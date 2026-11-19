@@ -281,6 +281,114 @@ async fn file_endpoints_require_the_token() {
     assert!(!root.join("x.txt").exists());
 }
 
+#[tokio::test]
+async fn upload_rejects_duplicate_names_in_one_batch() {
+    let (_d, srv, space, root) = project().await;
+    let res = srv
+        .post(&format!("/api/spaces/{}/upload", space.id))
+        .multipart(upload_form(&[("d.txt", b"first"), ("D.TXT", b"second")]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "duplicate file name: D.TXT".into()));
+    assert!(!root.join("d.txt").exists());
+    assert_no_temp_files(&root);
+}
+
+#[tokio::test]
+async fn upload_never_replaces_directories_or_links_and_writes_nothing() {
+    let (_d, srv, space, root) = project().await;
+    let res = srv
+        .post(&format!("/api/spaces/{}/upload?overwrite=1", space.id))
+        .multipart(upload_form(&[("g.txt", b"g"), ("src", b"not a dir")]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(error(res).await, (StatusCode::CONFLICT, "cannot replace: src".into()));
+    assert!(root.join("src").is_dir());
+    assert!(!root.join("g.txt").exists(), "a rejected batch writes nothing");
+    assert_no_temp_files(&root);
+
+    if make_dir_link(&root.join("src"), &root.join("link")) {
+        let res = srv
+            .post(&format!("/api/spaces/{}/upload?overwrite=1", space.id))
+            .multipart(upload_form(&[("link", b"x")]))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(error(res).await, (StatusCode::CONFLICT, "cannot replace: link".into()));
+        assert!(std::fs::symlink_metadata(root.join("link")).unwrap().file_type().is_symlink() || root.join("link").is_dir());
+    }
+}
+
+#[tokio::test]
+async fn upload_rejects_names_unsafe_on_windows() {
+    let (_d, srv, space, root) = project().await;
+    let listing = || {
+        let mut names: Vec<_> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let before = listing();
+    let long = "a".repeat(256);
+    for name in ["CON", "nul.txt", "com1", "LPT9.log", "b.txt.", "c.txt ", "...", "a*b.txt", "a?b", "a<b", "a|b", "a\"b", long.as_str()] {
+        let res = srv
+            .post(&format!("/api/spaces/{}/upload", space.id))
+            .multipart(upload_form(&[(name, b"x")]))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid file name".into()), "{name:?}");
+    }
+    assert_eq!(listing(), before, "rejected uploads create nothing");
+    // Names that merely contain a reserved word stay valid.
+    let res = srv
+        .post(&format!("/api/spaces/{}/upload", space.id))
+        .multipart(upload_form(&[("console.txt", b"ok"), ("con.d", b"no")]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid file name".into()));
+    let res = srv
+        .post(&format!("/api/spaces/{}/upload", space.id))
+        .multipart(upload_form(&[("console.txt", b"ok")]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+}
+
+#[tokio::test]
+async fn invalid_path_characters_are_400() {
+    let (_d, srv, space, _) = project().await;
+    for path in ["a\0b", "a*b", "a?b", "a|b"] {
+        let res = srv
+            .get(&format!("/api/spaces/{}/file/view", space.id))
+            .query(&[("path", path)])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid path".into()), "{path:?}");
+    }
+    for path in ["%2e%2e", "%5C%5C%3F%5CC%3A%5Cwindows%5Cwin.ini", "%5C%5C127.0.0.1%5Cc%24%5Cx", "%20/../a"] {
+        let res = srv.get(&format!("/api/spaces/{}/file?path={path}", space.id)).send().await.unwrap();
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "path escapes the space".into()), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn tree_hides_links_that_leave_the_space() {
+    let (_d, srv, space, root) = project().await;
+    if !make_dir_link(root.parent().unwrap(), &root.join("escape")) || !make_dir_link(&root.join("src"), &root.join("inner")) {
+        eprintln!("skipping: cannot create directory links here");
+        return;
+    }
+    let res = srv.get(&format!("/api/spaces/{}/tree", space.id)).send().await.unwrap();
+    let entries: Vec<TreeEntry> = res.json().await.unwrap();
+    assert!(!names(&entries).contains(&"escape"));
+    assert!(names(&entries).contains(&"inner"), "links inside the space stay visible");
+}
+
 fn assert_no_temp_files(dir: &Path) {
     let leftovers: Vec<_> = std::fs::read_dir(dir)
         .unwrap()

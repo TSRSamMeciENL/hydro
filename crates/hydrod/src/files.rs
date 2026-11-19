@@ -29,6 +29,9 @@ enum FsErr {
     NotFile,
     BadName,
     Exists(String),
+    CannotReplace(String),
+    Duplicate(String),
+    BadPath,
     BadBody(String),
     Io(std::io::Error),
 }
@@ -48,6 +51,9 @@ impl From<FsErr> for ApiErr {
             FsErr::NotFile => ApiErr(StatusCode::BAD_REQUEST, "not a file".into()),
             FsErr::BadName => ApiErr(StatusCode::BAD_REQUEST, "invalid file name".into()),
             FsErr::Exists(name) => ApiErr(StatusCode::CONFLICT, format!("file exists: {name}")),
+            FsErr::CannotReplace(name) => ApiErr(StatusCode::CONFLICT, format!("cannot replace: {name}")),
+            FsErr::Duplicate(name) => ApiErr(StatusCode::BAD_REQUEST, format!("duplicate file name: {name}")),
+            FsErr::BadPath => ApiErr(StatusCode::BAD_REQUEST, "invalid path".into()),
             FsErr::BadBody(msg) => ApiErr(StatusCode::BAD_REQUEST, msg),
             FsErr::Io(e) => ApiErr::internal(e),
         }
@@ -73,6 +79,9 @@ impl Sandbox {
         let parts: Vec<&str> = rel.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect();
         if parts.iter().any(|p| *p == ".." || p.contains(':')) {
             return Err(FsErr::Escape);
+        }
+        if parts.iter().any(|p| p.chars().any(forbidden_char)) {
+            return Err(FsErr::BadPath);
         }
         Ok(parts)
     }
@@ -149,6 +158,12 @@ fn list_dir(sb: &Sandbox, rel: &str, all: bool) -> Result<Vec<TreeEntry>, FsErr>
     for item in walker.flatten() {
         if item.depth() == 0 || item.file_name() == ".git" {
             continue;
+        }
+        // Links that lead outside the space would only fail when opened; leave them out.
+        if let Ok(target) = std::fs::canonicalize(item.path()) {
+            if !target.starts_with(&sb.root) {
+                continue;
+            }
         }
         let name = item.file_name().to_string_lossy().into_owned();
         let meta = std::fs::metadata(item.path()).or_else(|_| std::fs::symlink_metadata(item.path()));
@@ -237,12 +252,25 @@ pub struct UploadQuery {
     overwrite: Option<String>,
 }
 
-/// A plain file name: no separators, drives, streams, control characters, or dot-only names.
+/// Characters Windows forbids in names; NUL and controls everywhere.
+fn forbidden_char(c: char) -> bool {
+    matches!(c, '<' | '>' | '"' | '|' | '?' | '*') || c.is_control()
+}
+
+const RESERVED: &[&str] = &[
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1",
+    "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+/// A plain file name that every Windows tool can handle: no separators, drives, streams, forbidden characters,
+/// trailing dots or spaces, device names (with or without an extension), and at most 255 bytes.
 fn valid_upload_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
     !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.chars().any(|c| matches!(c, '/' | '\\' | ':') || c.is_control())
+        && name.len() <= 255
+        && !name.ends_with(['.', ' '])
+        && !name.chars().any(|c| matches!(c, '/' | '\\' | ':') || forbidden_char(c))
+        && !RESERVED.contains(&stem.as_str())
 }
 
 struct Staged {
@@ -264,18 +292,17 @@ pub async fn upload(
     }
     let overwrite = q.overwrite.as_deref() == Some("1");
     let mut staged = Vec::new();
-    // Everything is staged into temp files first, so a rejected batch leaves the directory untouched.
+    // Everything is staged into temp files and checked first, so a rejected batch leaves the directory untouched.
     let result = async {
         stage_all(multipart, &dir, &mut staged).await?;
-        if !overwrite {
-            if let Some(s) = staged.iter().find(|s| s.target.exists()) {
-                return Err(FsErr::Exists(s.name.clone()));
+        for s in &staged {
+            match std::fs::symlink_metadata(&s.target) {
+                Ok(m) if !m.file_type().is_file() => return Err(FsErr::CannotReplace(s.name.clone())),
+                Ok(_) if !overwrite => return Err(FsErr::Exists(s.name.clone())),
+                _ => {}
             }
         }
-        for s in &staged {
-            tokio::fs::rename(&s.temp, &s.target).await?;
-        }
-        Ok(())
+        commit(&staged, &dir).map_err(FsErr::from)
     }
     .await;
     if let Err(e) = result {
@@ -297,12 +324,60 @@ pub async fn upload(
     Ok((StatusCode::CREATED, Json(created)))
 }
 
+/// Moves staged files into place. Replaced files are kept aside until all moves succeed; on failure every
+/// move is undone and the originals are restored.
+fn commit(staged: &[Staged], dir: &Path) -> std::io::Result<()> {
+    let mut done: Vec<(&Path, Option<PathBuf>)> = Vec::new();
+    let result = (|| {
+        for s in staged {
+            let backup = if s.target.exists() {
+                let b = dir.join(format!(".{}{TEMP_SUFFIX}", Uuid::new_v4().simple()));
+                std::fs::rename(&s.target, &b)?;
+                Some(b)
+            } else {
+                None
+            };
+            if let Err(e) = std::fs::rename(&s.temp, &s.target) {
+                if let Some(b) = backup {
+                    let _ = std::fs::rename(b, &s.target);
+                }
+                return Err(e);
+            }
+            done.push((&s.target, backup));
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => {
+            for (_, backup) in done {
+                if let Some(b) = backup {
+                    let _ = std::fs::remove_file(b);
+                }
+            }
+            Ok(())
+        }
+        Err(e) => {
+            for (target, backup) in done.into_iter().rev() {
+                let _ = std::fs::remove_file(target);
+                if let Some(b) = backup {
+                    let _ = std::fs::rename(b, target);
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
 async fn stage_all(mut multipart: Multipart, dir: &Path, staged: &mut Vec<Staged>) -> Result<(), FsErr> {
     let bad_body = |e: axum::extract::multipart::MultipartError| FsErr::BadBody(e.body_text());
     while let Some(mut field) = multipart.next_field().await.map_err(bad_body)? {
         let name = field.file_name().unwrap_or_default().to_string();
         if !valid_upload_name(&name) {
             return Err(FsErr::BadName);
+        }
+        // Windows and macOS file systems are case-insensitive: d.txt and D.TXT are the same file.
+        if staged.iter().any(|s| s.name.to_lowercase() == name.to_lowercase()) {
+            return Err(FsErr::Duplicate(name));
         }
         let temp = dir.join(format!(".{}{TEMP_SUFFIX}", Uuid::new_v4().simple()));
         staged.push(Staged { temp: temp.clone(), target: dir.join(&name), name });
