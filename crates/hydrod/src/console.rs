@@ -11,6 +11,8 @@ use uuid::Uuid;
 
 const SCROLLBACK_BYTES: usize = 512 * 1024;
 const READ_CHUNK: usize = 16 * 1024;
+/// Cursor position request ConPTY sends on startup; it blocks until answered.
+const STARTUP_DSR: &[u8] = b"\x1b[6n";
 
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -105,11 +107,28 @@ impl Console {
 
     fn pump(&self, mut reader: Box<dyn Read + Send>, waiter: std::thread::JoinHandle<Option<u32>>) {
         let mut buf = vec![0u8; READ_CHUNK];
+        let mut startup_dsr_pending = true;
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let chunk = Bytes::copy_from_slice(&buf[..n]);
+                    let mut data = &buf[..n];
+                    let mut owned;
+                    if startup_dsr_pending {
+                        if let Some(pos) = find(data, STARTUP_DSR) {
+                            // Answer it here so consoles start even with no client attached; a fresh console's
+                            // cursor is at the origin. Strip it so attached terminals do not answer twice.
+                            startup_dsr_pending = false;
+                            let _ = self.write(b"\x1b[1;1R");
+                            owned = data[..pos].to_vec();
+                            owned.extend_from_slice(&data[pos + STARTUP_DSR.len()..]);
+                            data = &owned;
+                        }
+                    }
+                    if data.is_empty() {
+                        continue;
+                    }
+                    let chunk = Bytes::copy_from_slice(data);
                     let mut shared = self.shared.lock().unwrap();
                     shared.scrollback.extend(chunk.iter());
                     let excess = shared.scrollback.len().saturating_sub(SCROLLBACK_BYTES);
@@ -165,4 +184,8 @@ impl Console {
             exited: self.exited(),
         }
     }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
 }

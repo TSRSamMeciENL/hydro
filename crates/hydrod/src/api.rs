@@ -4,6 +4,7 @@ use std::path::Path as FsPath;
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -169,8 +170,13 @@ async fn delete_console(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiRes
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn console_ws(State(d): State<Daemon>, Path(id): Path<Uuid>, ws: WebSocketUpgrade) -> ApiResult<Response> {
+async fn console_ws(
+    State(d): State<Daemon>,
+    Path(id): Path<Uuid>,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> ApiResult<Response> {
     let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    let ws = ws.map_err(|e| ApiErr::bad_request(e.body_text()))?;
     Ok(ws.on_upgrade(move |socket| stream_console(socket, console)))
 }
 
