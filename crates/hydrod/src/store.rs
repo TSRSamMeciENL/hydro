@@ -58,7 +58,15 @@ pub fn load_or_create_token(dir: &Path) -> anyhow::Result<String> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(TOKEN_FILE);
     match std::fs::read_to_string(&path) {
-        Ok(t) if !t.trim().is_empty() => return Ok(t.trim().to_string()),
+        Ok(t) if !t.trim().is_empty() => {
+            let t = t.trim();
+            // Safe characters need no URL encoding, so header and ?token= forms always match.
+            let safe = t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+            if t.len() < 32 || !safe {
+                anyhow::bail!("token file must hold at least 32 characters from [A-Za-z0-9_-]");
+            }
+            return Ok(t.to_string());
+        }
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),

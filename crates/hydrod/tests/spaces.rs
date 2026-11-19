@@ -140,3 +140,61 @@ async fn spaces_and_token_persist_across_restarts() {
     assert_eq!(srv.token, token);
     assert_eq!(srv.spaces().await, vec![created]);
 }
+
+#[tokio::test]
+async fn query_token_parsing_is_strict() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let c = srv.client();
+    let status = |q: String| {
+        let c = c.clone();
+        let url = srv.url(&format!("/api/spaces{q}"));
+        async move { c.get(url).send().await.unwrap().status() }
+    };
+    assert_eq!(status(format!("?token={}&token=bad", srv.token)).await, 200);
+    assert_eq!(status(format!("?x=1&token={}", srv.token)).await, 200);
+    assert_eq!(status(format!("?token=bad&token={}", srv.token)).await, 401);
+    assert_eq!(status("?token=".into()).await, 401);
+    let res = c.get(srv.url("/api/spaces")).header("Authorization", format!("bearer {}", srv.token)).send().await.unwrap();
+    assert_eq!(res.status(), 401);
+    let res = c.put(srv.url("/api/spaces")).send().await.unwrap();
+    assert_eq!(res.status(), 401);
+}
+
+#[tokio::test]
+async fn unknown_api_paths_are_json_404() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let res = srv.get("/api/nope").send().await.unwrap();
+    assert_eq!(res.status(), 404);
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "not found");
+}
+
+#[tokio::test]
+async fn relative_cwd_is_rejected() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    for cwd in [".", ".."] {
+        let res = srv.post("/api/spaces").json(&json!({ "name": "x", "cwd": cwd })).send().await.unwrap();
+        assert_eq!(res.status(), 400);
+        assert_eq!(res.json::<ApiError>().await.unwrap().error, "cwd must be an absolute path");
+    }
+    assert!(srv.spaces().await.is_empty());
+}
+
+#[tokio::test]
+async fn weak_or_unsafe_token_files_refuse_to_start() {
+    for bad in ["x", "my pass#1-but-long-enough-to-pass-length-check"] {
+        let (_d, dir) = common::tempdir();
+        std::fs::write(dir.join("token"), bad).unwrap();
+        let err = hydrod::Daemon::open(common::config(&dir)).await.err().expect("must refuse");
+        assert_eq!(
+            err.to_string(),
+            "token file must hold at least 32 characters from [A-Za-z0-9_-]"
+        );
+    }
+    let (_d, dir) = common::tempdir();
+    let good = "abcdefghijklmnopqrstuvwxyz_-0123456789";
+    std::fs::write(dir.join("token"), format!("{good}\n")).unwrap();
+    assert_eq!(hydrod::Daemon::open(common::config(&dir)).await.unwrap().token(), good);
+}

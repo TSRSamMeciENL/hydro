@@ -25,6 +25,12 @@ async fn serves_the_ui_with_spa_fallback_and_keeps_api_protected() {
     assert!(deep.text().await.unwrap().contains("<title>hydro</title>"));
 
     assert_eq!(c.get(srv.url("/api/spaces")).send().await.unwrap().status(), 401);
+
+    std::fs::write(dir.join("secret.txt"), "top-secret").unwrap();
+    for path in ["/..%5csecret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt"] {
+        let body = c.get(srv.url(path)).send().await.unwrap().text().await.unwrap();
+        assert!(!body.contains("top-secret"), "{path} leaked a file outside ui_dir");
+    }
 }
 
 #[tokio::test]

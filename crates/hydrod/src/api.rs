@@ -53,7 +53,8 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/consoles/{id}", delete(delete_console))
         .route("/consoles/{id}/ws", get(console_ws))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
-        .route("/health", get(|| async { "ok" }));
+        .route("/health", get(|| async { "ok" }))
+        .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) });
 
     let mut app = Router::new().nest("/api", api);
     if let Some(dir) = &daemon.inner.ui_dir {
@@ -86,6 +87,9 @@ fn valid_name(name: &str) -> ApiResult<String> {
 
 async fn create_space(State(d): State<Daemon>, Json(req): Json<CreateSpace>) -> ApiResult<(StatusCode, Json<Space>)> {
     let name = valid_name(&req.name)?;
+    if !FsPath::new(&req.cwd).is_absolute() {
+        return Err(ApiErr::bad_request("cwd must be an absolute path"));
+    }
     if !FsPath::new(&req.cwd).is_dir() {
         return Err(ApiErr::bad_request("cwd is not a directory"));
     }
