@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -17,9 +17,12 @@ use uuid::Uuid;
 
 use crate::console::{Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{auth, Daemon};
+use crate::{auth, files, Daemon};
 
-pub struct ApiErr(StatusCode, String);
+/// Largest accepted upload request.
+const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
+
+pub struct ApiErr(pub StatusCode, pub String);
 
 impl ApiErr {
     pub fn unauthorized() -> Self {
@@ -28,10 +31,10 @@ impl ApiErr {
     fn bad_request(msg: impl Into<String>) -> Self {
         Self(StatusCode::BAD_REQUEST, msg.into())
     }
-    fn not_found(what: &str) -> Self {
+    pub fn not_found(what: &str) -> Self {
         Self(StatusCode::NOT_FOUND, format!("{what} not found"))
     }
-    fn internal(err: impl std::fmt::Display) -> Self {
+    pub fn internal(err: impl std::fmt::Display) -> Self {
         tracing::error!("{err:#}");
         Self(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
     }
@@ -50,6 +53,10 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces", get(list_spaces).post(create_space))
         .route("/spaces/{id}", delete(delete_space).patch(rename_space))
         .route("/spaces/{id}/consoles", post(create_console))
+        .route("/spaces/{id}/tree", get(files::tree))
+        .route("/spaces/{id}/file", get(files::download))
+        .route("/spaces/{id}/file/view", get(files::view))
+        .route("/spaces/{id}/upload", post(files::upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)))
         .route("/consoles/{id}", delete(delete_console))
         .route("/consoles/{id}/ws", get(console_ws))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
