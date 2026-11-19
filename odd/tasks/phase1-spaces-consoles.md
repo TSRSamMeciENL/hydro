@@ -27,12 +27,12 @@ and a minimal web UI with xterm.js, reachable from the phone browser over Tailsc
 
 ## Tasks
 
-- [ ] T1 (S7) Monorepo scaffold: Cargo workspace (`crates/hydro-proto`, `crates/hydrod`), `ui/` (Vite+Svelte),
-  README, .gitignore — route: inline — commit: pending
-- [ ] T2 (S2, S6) Daemon spaces API + token auth + persisted state, with integration tests — inline — pending
-- [ ] T3 (S3, S4) PTY consoles + scrollback + WebSocket streaming, with integration tests — inline — pending
-- [ ] T4 (S5) Bind modes (loopback / `--tailscale` / `--bind`) and static UI serving — inline — pending
-- [ ] T5 (S8) Minimal UI: spaces sidebar, console tabs, xterm.js — inline — pending
+- [x] T1 (S7) Monorepo scaffold: Cargo workspace (`crates/hydro-proto`, `crates/hydrod`), `ui/` (Vite+Svelte),
+  README, .gitignore — route: inline — commit: 0e46f73
+- [x] T2 (S2, S6) Daemon spaces API + token auth + persisted state, with integration tests — inline — 0d1876c
+- [x] T3 (S3, S4) PTY consoles + scrollback + WebSocket streaming, with integration tests — inline — d5a3ed6
+- [x] T4 (S5) Bind modes (loopback / `--tailscale` / `--bind`) and static UI serving — inline — e50052e
+- [x] T5 (S8) Minimal UI: spaces sidebar, console tabs, xterm.js — inline — 24e4ee4
 - [ ] T6 (S5, S6) Verify (security item 2) + phone check over Tailscale — gentle-ai-verify — pending
 
 ## Log
@@ -49,3 +49,10 @@ and a minimal web UI with xterm.js, reachable from the phone browser over Tailsc
   pnpm not installed → use npm workspaces. Tailscale IP 100.125.66.87.
 - L4 (later phases, out of Phase 1): file tree + code viewer (Shiki) + upload/download; git diff local then GitHub PRs;
   agent detection/status; Tauri 2 desktop + Android app.
+- L5 (evidence): 25 Rust tests pass (8 spaces, 8 consoles, 2 static UI, 6 bind, 1 auth unit). T2 RED observed (8/8 failed
+  against stub); T3/T4 tests written alongside implementation (no separate RED). ConPTY sends ESC[6n on startup and
+  blocks until answered → daemon answers the first one. `--tailscale` smoke: listens only on 100.125.66.87, 401 without
+  token. Browser e2e (ego-browser): desktop OK; mobile DPR>=2 painted blank with xterm WebGL while buffer was correct →
+  WebGL disabled on narrow/coarse-pointer devices; re-verified at 390x844 DPR3 with touch.
+- L6 (follow-ups): malformed JSON bodies return axum's plain-text rejection instead of `{"error":...}`; DSR queries after
+  startup are only answered when a client is attached; token file has default user ACLs.
