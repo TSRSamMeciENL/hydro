@@ -28,7 +28,7 @@ confined to the space directory.
 - [x] T3 (S3, S4) `POST .../upload` multipart with no-overwrite default, with tests — inline — cc60c5f, 849cc76
 - [x] T4 (S2, S3, S6) UI: Files mode with lazy tree, Shiki viewer, download/upload, phone layout — inline — a92c675
 - [x] T5 (S4, S5) Independent verify (security item 2, data item 1) + browser e2e — gentle-ai-verify — 849cc76
-- [ ] T6 (S7) Touch → mouse events (tap = click, swipe = wheel) and a phone input bar instead of xterm's IME path — inline — pending
+- [x] T6 (S7) Touch → mouse events (tap = click, swipe = wheel) and a phone input bar instead of xterm's IME path — inline — 0021e47, see L7
 
 ## Log
 
@@ -54,3 +54,12 @@ confined to the space directory.
 - L6 (user): "En mobile cuando ingreso, no me deja dar clic en consola, la consola es TUI es PI asi qeu hay cosas que
   deberia dejarme dar clic en mobile. En mobile cuando escribo por ejemplo "HOLA IA" elimino y escribo de nuevo se copia
   y pega y es confuso no se puede escribir, corrije y en auto despues continua con el proyecto"
+- L7 (evidence, T6): root cause 1 — the Windows built-in ConPTY swallows ESC[?1000h/?1006h (raw capture showed ?1049h
+  passed, mouse modes dropped), so no click could reach Pi even on desktop; Microsoft's ConPTY package (pinned
+  1.25.261109001, SHA-256 checked, Authenticode Valid CN=Microsoft Corporation) passes them through. Root cause 2 —
+  xterm.js composes phone-keyboard words in its textarea and resends them after edits; touch devices now type through an
+  input bar and the textarea gets inputmode=none. Browser e2e with CDP touch: tap → ESC[<0;9;8M/m, 120 px swipe → 5 wheel
+  reports, "HOLA IA" typed/deleted/retyped → one "HOLA IA" + "\r". Verify (gentle-ai-verify): S7 met, no desktop
+  regressions, fetch fails closed on bad hash; fixed its findings in the follow-up commit (build.rs no longer reruns every
+  build without vendor, no blur → no focus-out per tap, HYDRO_REQUIRE_CONPTY for CI, x86_64-only copy). Pending: a run on
+  the user's real phone with Gboard and Pi.

@@ -8,10 +8,17 @@ const FILES: [&str; 2] = ["conpty.dll", "OpenConsole.exe"];
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let vendor = manifest.join("../../vendor/conpty/x64");
-    for name in FILES {
-        println!("cargo:rerun-if-changed={}", vendor.join(name).display());
+    // Watching a missing file would rerun this script on every build; `npm run conpty` touches build.rs instead.
+    println!("cargo:rerun-if-changed=build.rs");
+    let present = FILES.iter().all(|f| vendor.join(f).is_file());
+    if present {
+        for name in FILES {
+            println!("cargo:rerun-if-changed={}", vendor.join(name).display());
+        }
     }
-    if std::env::var("CARGO_CFG_WINDOWS").is_err() || !FILES.iter().all(|f| vendor.join(f).is_file()) {
+    let windows_x64 = std::env::var("CARGO_CFG_WINDOWS").is_ok()
+        && std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "x86_64");
+    if !present || !windows_x64 {
         return;
     }
     // OUT_DIR sits under <target>/<profile>/build/ (hydrod-<hash>/out, or hydrod/<hash>/out with Cargo's newer

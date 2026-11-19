@@ -87,7 +87,7 @@
     let unbindTouch = () => {};
     if (touch) {
       term.textarea?.setAttribute("inputmode", "none");
-      unbindTouch = bindTouch(host, term);
+      unbindTouch = bindTouch(host);
     }
 
     const input = term.onData((data) => send({ type: "input", data }));

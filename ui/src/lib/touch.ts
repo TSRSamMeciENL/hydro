@@ -1,5 +1,3 @@
-import type { Terminal } from "@xterm/xterm";
-
 /** Finger travel that counts as one wheel notch. */
 const WHEEL_STEP = 24;
 /** Movement below this is still a tap. */
@@ -11,7 +9,7 @@ const TAP_SLOP = 10;
  * notches, both dispatched to xterm so it encodes them for whatever mouse protocol the app enabled
  * (or scrolls its own buffer when the app asked for none).
  */
-export function bindTouch(host: HTMLElement, term: Terminal): () => void {
+export function bindTouch(host: HTMLElement): () => void {
   let start: { x: number; y: number } | null = null;
   let lastY = 0;
   let moved = false;
@@ -58,8 +56,6 @@ export function bindTouch(host: HTMLElement, term: Terminal): () => void {
       const t = e.changedTouches[0];
       mouse("mousedown", t.clientX, t.clientY, 1);
       mouse("mouseup", t.clientX, t.clientY, 0);
-      // xterm focuses its textarea on mousedown; blur it so a tap never steals focus from the input bar.
-      term.textarea?.blur();
     }
     start = null;
   };

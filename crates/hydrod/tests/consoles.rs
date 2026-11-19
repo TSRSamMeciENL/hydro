@@ -214,6 +214,8 @@ async fn websocket_requires_token() {
 async fn mouse_mode_requests_reach_the_client() {
     let vendored = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/conpty/x64/conpty.dll");
     if !vendored.is_file() {
+        // CI sets HYDRO_REQUIRE_CONPTY=1 so a missing vendor dir fails instead of passing silently.
+        assert!(std::env::var_os("HYDRO_REQUIRE_CONPTY").is_none(), "vendor/conpty missing; run `npm run conpty`");
         eprintln!("skipping: run `npm run conpty` to test with the sideloaded ConPTY");
         return;
     }

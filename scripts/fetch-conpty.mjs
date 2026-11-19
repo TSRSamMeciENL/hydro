@@ -4,7 +4,7 @@
 // and crates/hydrod/build.rs copies these files there on every build.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,4 +38,7 @@ try {
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
+// build.rs only watches files that exist; touching it makes the next build copy the new files.
+const now = new Date();
+utimesSync(join(repo, "crates", "hydrod", "build.rs"), now, now);
 console.log(`ConPTY ${VERSION} ready in ${dest}`);
