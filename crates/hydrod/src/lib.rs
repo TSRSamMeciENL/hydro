@@ -2,6 +2,7 @@
 
 mod api;
 mod auth;
+pub mod bind;
 mod console;
 mod store;
 
