@@ -33,8 +33,7 @@ and a minimal web UI with xterm.js, reachable from the phone browser over Tailsc
 - [x] T3 (S3, S4) PTY consoles + scrollback + WebSocket streaming, with integration tests — inline — d5a3ed6
 - [x] T4 (S5) Bind modes (loopback / `--tailscale` / `--bind`) and static UI serving — inline — e50052e
 - [x] T5 (S8) Minimal UI: spaces sidebar, console tabs, xterm.js — inline — 24e4ee4
-- [ ] T6 (S5, S6) Verify (security item 2) + phone check over Tailscale — gentle-ai-verify — 924cea3 (verify done;
-  phone check pending on the user)
+- [x] T6 (S5, S6) Verify (security item 2) + phone check over Tailscale — gentle-ai-verify — 924cea3
 
 ## Log
 
@@ -61,3 +60,4 @@ and a minimal web UI with xterm.js, reachable from the phone browser over Tailsc
   [A-Za-z0-9_-], absolute cwd, JSON 404 for unknown /api/*), with query-token and traversal regression pins; 28 tests
   pass. Open notes: no WebSocket Origin check (token still required), Bearer scheme case-sensitive, token printed to
   stdout. RDD assess of 924cea3: medium, reviewDue=false (under budget).
+- L8 (user): "Si esta funcional" — phone check over Tailscale passed. Phase 1 closed.
