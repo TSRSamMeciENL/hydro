@@ -21,11 +21,11 @@ confined to the space directory.
 
 ## Tasks
 
-- [ ] T1 (S1, S4, S5) Path sandbox + `GET /api/spaces/{id}/tree` with tests — inline — pending
-- [ ] T2 (S2, S3, S4) `GET .../file/view` (JSON text/binary/too-large) + `GET .../file` (raw download) with tests — inline — pending
-- [ ] T3 (S3, S4) `POST .../upload` multipart with no-overwrite default, with tests — inline — pending
-- [ ] T4 (S2, S3, S6) UI: Files mode with lazy tree, Shiki viewer, download/upload, phone layout — inline — pending
-- [ ] T5 (S4, S5) Independent verify (security item 2, data item 1) + browser e2e — gentle-ai-verify — pending
+- [x] T1 (S1, S4, S5) Path sandbox + `GET /api/spaces/{id}/tree` with tests — inline — cc60c5f
+- [x] T2 (S2, S3, S4) `GET .../file/view` (JSON text/binary/too-large) + `GET .../file` (raw download) with tests — inline — cc60c5f
+- [x] T3 (S3, S4) `POST .../upload` multipart with no-overwrite default, with tests — inline — cc60c5f, 849cc76
+- [x] T4 (S2, S3, S6) UI: Files mode with lazy tree, Shiki viewer, download/upload, phone layout — inline — a92c675
+- [x] T5 (S4, S5) Independent verify (security item 2, data item 1) + browser e2e — gentle-ai-verify — 849cc76
 
 ## Log
 
@@ -38,3 +38,13 @@ confined to the space directory.
 - L2 (user): "Si esta funcional" — phase 1 confirmed on the phone; continue with phase 2 as proposed
   (tree, Shiki viewer, upload/download). Branch feat/phase2-files stacked on feat/phase1-spaces-consoles.
 - L3 (decision): "esquema" interpreted as the file tree; a symbol outline is a possible later addition.
+- L4 (evidence): files tests RED 11/11 against missing routes, then GREEN. Browser e2e (ego-browser): desktop tree +
+  Rust highlighting with line numbers; a Files.svelte $effect self-loop hung the renderer (load() read `children`
+  synchronously while the effect reset it) and the tree reset on every 5 s spaces refresh — fixed with untrack and a
+  derived space id. Phone viewport (390x844 DPR3, touch): native-picker upload into odd/, open, download (200,
+  attachment, exact bytes), back to tree. Main bundle 136 KB gzip; Shiki lazy chunk 67 KB.
+- L5 (verify, gentle-ai-verify): S1, S2, S4, S5 met; S3 unmet — B1 partial batch written on mid-batch failure, B2
+  duplicate names silently overwrote each other; advisories: Windows-unsafe names (CON, trailing dot), overwrite could
+  replace a link, 500 on invalid characters, tree listed escaping junctions. All fixed in 849cc76 with RED-first tests
+  (5 failing → 46 passing). RDD assess of 849cc76: medium, reviewDue=false. Not testable deterministically: rollback when
+  a rename fails mid-commit for an I/O reason (code path reviewed, not exercised).
