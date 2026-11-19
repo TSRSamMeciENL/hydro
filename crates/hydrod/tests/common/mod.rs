@@ -1,0 +1,106 @@
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+
+use hydrod::{Config, Daemon};
+use tokio::net::TcpListener;
+
+pub struct TestServer {
+    pub base: String,
+    pub addr: std::net::SocketAddr,
+    pub token: String,
+    pub daemon: Daemon,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+pub fn config(state_dir: &Path) -> Config {
+    Config {
+        state_dir: state_dir.to_path_buf(),
+        ui_dir: None,
+        default_shell: default_shell(),
+    }
+}
+
+pub fn default_shell() -> Vec<String> {
+    if cfg!(windows) {
+        vec!["cmd.exe".into(), "/Q".into()]
+    } else {
+        vec!["/bin/sh".into()]
+    }
+}
+
+pub async fn start(state_dir: &Path) -> TestServer {
+    start_with(config(state_dir)).await
+}
+
+pub async fn start_with(config: Config) -> TestServer {
+    let daemon = Daemon::open(config).await.expect("daemon opens");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = daemon.router();
+    let task = tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    TestServer {
+        base: format!("http://{addr}"),
+        addr,
+        token: daemon.token().to_string(),
+        daemon,
+        task,
+    }
+}
+
+impl TestServer {
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base, path)
+    }
+
+    pub fn client(&self) -> reqwest::Client {
+        reqwest::Client::new()
+    }
+
+    pub fn get(&self, path: &str) -> reqwest::RequestBuilder {
+        self.client().get(self.url(path)).bearer_auth(&self.token)
+    }
+
+    pub fn post(&self, path: &str) -> reqwest::RequestBuilder {
+        self.client().post(self.url(path)).bearer_auth(&self.token)
+    }
+
+    pub fn patch(&self, path: &str) -> reqwest::RequestBuilder {
+        self.client().patch(self.url(path)).bearer_auth(&self.token)
+    }
+
+    pub fn delete(&self, path: &str) -> reqwest::RequestBuilder {
+        self.client().delete(self.url(path)).bearer_auth(&self.token)
+    }
+
+    pub async fn spaces(&self) -> Vec<hydro_proto::Space> {
+        let res = self.get("/api/spaces").send().await.unwrap();
+        assert_eq!(res.status(), 200);
+        res.json().await.unwrap()
+    }
+
+    pub async fn create_space(&self, name: &str, cwd: &Path) -> hydro_proto::Space {
+        let res = self
+            .post("/api/spaces")
+            .json(&serde_json::json!({ "name": name, "cwd": cwd.to_string_lossy() }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 201);
+        res.json().await.unwrap()
+    }
+}
+
+pub fn tempdir() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    (dir, path)
+}

@@ -1,0 +1,221 @@
+//! HTTP and WebSocket routes.
+
+use std::path::Path as FsPath;
+use std::sync::Arc;
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{middleware, Json, Router};
+use hydro_proto::{ApiError, ClientMsg, CreateConsole, CreateSpace, RenameSpace, ServerMsg, Space};
+use tokio::sync::broadcast::error::RecvError;
+use tower_http::services::{ServeDir, ServeFile};
+use uuid::Uuid;
+
+use crate::console::{Console, Event, Spawn};
+use crate::store::SpaceRecord;
+use crate::{auth, Daemon};
+
+pub struct ApiErr(StatusCode, String);
+
+impl ApiErr {
+    pub fn unauthorized() -> Self {
+        Self(StatusCode::UNAUTHORIZED, "unauthorized".into())
+    }
+    fn bad_request(msg: impl Into<String>) -> Self {
+        Self(StatusCode::BAD_REQUEST, msg.into())
+    }
+    fn not_found(what: &str) -> Self {
+        Self(StatusCode::NOT_FOUND, format!("{what} not found"))
+    }
+    fn internal(err: impl std::fmt::Display) -> Self {
+        tracing::error!("{err:#}");
+        Self(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+    }
+}
+
+impl IntoResponse for ApiErr {
+    fn into_response(self) -> Response {
+        (self.0, Json(ApiError { error: self.1 })).into_response()
+    }
+}
+
+type ApiResult<T> = Result<T, ApiErr>;
+
+pub fn router(daemon: Daemon) -> Router {
+    let api = Router::new()
+        .route("/spaces", get(list_spaces).post(create_space))
+        .route("/spaces/{id}", delete(delete_space).patch(rename_space))
+        .route("/spaces/{id}/consoles", post(create_console))
+        .route("/consoles/{id}", delete(delete_console))
+        .route("/consoles/{id}/ws", get(console_ws))
+        .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
+        .route("/health", get(|| async { "ok" }));
+
+    let mut app = Router::new().nest("/api", api);
+    if let Some(dir) = &daemon.inner.ui_dir {
+        app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));
+    }
+    app.with_state(daemon)
+}
+
+fn space_view(daemon: &Daemon, rec: &SpaceRecord) -> Space {
+    Space {
+        id: rec.id,
+        name: rec.name.clone(),
+        cwd: rec.cwd.clone(),
+        consoles: daemon.consoles_of(rec.id).iter().map(|c| c.info()).collect(),
+    }
+}
+
+async fn list_spaces(State(d): State<Daemon>) -> Json<Vec<Space>> {
+    let store = d.inner.store.lock().await;
+    Json(store.spaces.iter().map(|s| space_view(&d, s)).collect())
+}
+
+fn valid_name(name: &str) -> ApiResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(ApiErr::bad_request("name must not be empty"));
+    }
+    Ok(name.to_string())
+}
+
+async fn create_space(State(d): State<Daemon>, Json(req): Json<CreateSpace>) -> ApiResult<(StatusCode, Json<Space>)> {
+    let name = valid_name(&req.name)?;
+    if !FsPath::new(&req.cwd).is_dir() {
+        return Err(ApiErr::bad_request("cwd is not a directory"));
+    }
+    let rec = SpaceRecord { id: Uuid::new_v4(), name, cwd: req.cwd };
+    let mut store = d.inner.store.lock().await;
+    store.spaces.push(rec.clone());
+    if let Err(e) = store.save() {
+        store.spaces.pop();
+        return Err(ApiErr::internal(e));
+    }
+    Ok((StatusCode::CREATED, Json(space_view(&d, &rec))))
+}
+
+async fn rename_space(
+    State(d): State<Daemon>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<RenameSpace>,
+) -> ApiResult<Json<Space>> {
+    let name = valid_name(&req.name)?;
+    let mut store = d.inner.store.lock().await;
+    let rec = store.spaces.iter_mut().find(|s| s.id == id).ok_or_else(|| ApiErr::not_found("space"))?;
+    let old = std::mem::replace(&mut rec.name, name);
+    let view = rec.clone();
+    if let Err(e) = store.save() {
+        store.spaces.iter_mut().find(|s| s.id == id).unwrap().name = old;
+        return Err(ApiErr::internal(e));
+    }
+    Ok(Json(space_view(&d, &view)))
+}
+
+async fn delete_space(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let mut store = d.inner.store.lock().await;
+    let idx = store.spaces.iter().position(|s| s.id == id).ok_or_else(|| ApiErr::not_found("space"))?;
+    let rec = store.spaces.remove(idx);
+    if let Err(e) = store.save() {
+        store.spaces.insert(idx, rec);
+        return Err(ApiErr::internal(e));
+    }
+    for console in d.consoles_of(id) {
+        console.kill();
+        d.remove_console(console.id);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn create_console(
+    State(d): State<Daemon>,
+    Path(space_id): Path<Uuid>,
+    Json(req): Json<CreateConsole>,
+) -> ApiResult<(StatusCode, Json<hydro_proto::Console>)> {
+    let cwd = {
+        let store = d.inner.store.lock().await;
+        store.spaces.iter().find(|s| s.id == space_id).ok_or_else(|| ApiErr::not_found("space"))?.cwd.clone()
+    };
+    let command = req.command.unwrap_or_else(|| d.inner.default_shell.clone());
+    if command.first().is_none_or(|p| p.trim().is_empty()) {
+        return Err(ApiErr::bad_request("command must not be empty"));
+    }
+    let title = match req.title.as_deref().map(str::trim) {
+        Some(t) if !t.is_empty() => t.to_string(),
+        _ => format!("console {}", d.consoles_of(space_id).len() + 1),
+    };
+    let spawn = Spawn {
+        space_id,
+        title,
+        command,
+        cwd,
+        cols: req.cols.unwrap_or(80).max(1),
+        rows: req.rows.unwrap_or(24).max(1),
+    };
+    let console = tokio::task::spawn_blocking(move || Console::spawn(spawn))
+        .await
+        .map_err(ApiErr::internal)?
+        .map_err(|e| ApiErr::bad_request(format!("failed to start console: {e}")))?;
+    d.inner.consoles.lock().unwrap().push(Arc::clone(&console));
+    Ok((StatusCode::CREATED, Json(console.info())))
+}
+
+async fn delete_console(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let console = d.remove_console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    console.kill();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn console_ws(State(d): State<Daemon>, Path(id): Path<Uuid>, ws: WebSocketUpgrade) -> ApiResult<Response> {
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    Ok(ws.on_upgrade(move |socket| stream_console(socket, console)))
+}
+
+fn exit_frame(code: Option<u32>) -> Message {
+    Message::Text(serde_json::to_string(&ServerMsg::Exit { code }).unwrap().into())
+}
+
+async fn stream_console(mut socket: WebSocket, console: Arc<Console>) {
+    let mut attach = console.attach();
+    if !attach.scrollback.is_empty()
+        && socket.send(Message::Binary(attach.scrollback.into())).await.is_err()
+    {
+        return;
+    }
+    if let Some(code) = attach.exit {
+        let _ = socket.send(exit_frame(code)).await;
+    }
+    loop {
+        tokio::select! {
+            event = attach.events.recv(), if attach.exit.is_none() => match event {
+                Ok(Event::Output(chunk)) => {
+                    if socket.send(Message::Binary(chunk)).await.is_err() { return; }
+                }
+                Ok(Event::Exit(code)) => {
+                    attach.exit = Some(code);
+                    if socket.send(exit_frame(code)).await.is_err() { return; }
+                }
+                // A slow client skips output it could not keep up with.
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return,
+            },
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientMsg>(&text) {
+                    Ok(ClientMsg::Input { data }) => {
+                        let console = Arc::clone(&console);
+                        let _ = tokio::task::spawn_blocking(move || console.write(data.as_bytes())).await;
+                    }
+                    Ok(ClientMsg::Resize { cols, rows }) => {
+                        let _ = console.resize(cols.max(1), rows.max(1));
+                    }
+                    Err(_) => {}
+                },
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+}
