@@ -6,6 +6,7 @@
   --muted: #7d8596;
   --accent: #7aa2f7;
   --danger: #f7768e;
+  --mono: "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   color-scheme: dark;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
@@ -19,6 +20,11 @@ button.ghost:hover { color: var(--text); }
 button.danger:hover { color: var(--danger); }
 input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; width: 100%; }
 code { color: var(--accent); }
+a { color: var(--accent); }
+a.button { background: var(--line); color: var(--text); border-radius: 6px; padding: 6px 10px; text-decoration: none; white-space: nowrap; }
+.modes { display: flex; background: var(--panel); border-radius: 7px; padding: 2px; margin-right: 6px; flex-shrink: 0; }
+.modes button { background: transparent; color: var(--muted); padding: 4px 10px; }
+.modes button.on { background: var(--line); color: var(--text); }
 
 .login { display: grid; place-items: center; height: 100%; padding: 16px; }
 .login form { display: grid; gap: 10px; width: min(360px, 100%); }

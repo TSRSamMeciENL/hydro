@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, clearToken, initToken, saveToken, Unauthorized, type Space } from "./lib/api";
+  import Files from "./lib/Files.svelte";
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
@@ -14,6 +15,7 @@
   let newName = $state("");
   let newCwd = $state("");
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);
+  let mode = $state<"terminal" | "files">("terminal");
 
   let activeSpace = $derived(spaces.find((s) => s.id === activeSpaceId) ?? null);
 
@@ -145,6 +147,12 @@
       <nav class="tabs">
         <button class="ghost menu" aria-label="Spaces" onclick={() => (drawerOpen = !drawerOpen)}>☰</button>
         {#if activeSpace}
+          <div class="modes">
+            <button class:on={mode === "terminal"} onclick={() => (mode = "terminal")}>Terminal</button>
+            <button class:on={mode === "files"} onclick={() => (mode = "files")}>Files</button>
+          </div>
+        {/if}
+        {#if activeSpace && mode === "terminal"}
           {#each activeSpace.consoles as c (c.id)}
             <div class="tab" class:active={c.id === activeConsoleId} class:exited={c.exited}>
               <button onclick={() => (activeConsoleId = c.id)}>{c.title}</button>
@@ -156,7 +164,9 @@
       </nav>
       {#if error}<div class="error">{error}</div>{/if}
       <div class="viewport">
-        {#if activeConsoleId}
+        {#if activeSpace && mode === "files"}
+          <Files {token} space={activeSpace} />
+        {:else if activeConsoleId}
           {#key activeConsoleId}
             <Terminal bind:this={terminal} {token} consoleId={activeConsoleId} />
           {/key}
@@ -166,7 +176,7 @@
           <div class="placeholder">Create a space to start.</div>
         {/if}
       </div>
-      {#if activeConsoleId}
+      {#if activeConsoleId && mode === "terminal"}
         <div class="keys">
           {#each keys as [label, seq]}
             <button onclick={() => terminal?.sendKey(seq)}>{label}</button>

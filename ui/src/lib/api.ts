@@ -12,6 +12,21 @@ export interface Space {
   consoles: Console[];
 }
 
+export interface TreeEntry {
+  name: string;
+  path: string;
+  dir: boolean;
+  size: number;
+}
+
+export type FileContent = { kind: "text"; text: string } | { kind: "binary" } | { kind: "too_large" };
+
+export interface FileView {
+  path: string;
+  size: number;
+  content: FileContent;
+}
+
 const TOKEN_KEY = "hydro.token";
 
 /** Takes `?token=` from the URL once, keeps it in localStorage and removes it from the address bar. */
@@ -56,4 +71,41 @@ export async function api<T>(token: string, method: string, path: string, body?:
 export function consoleSocketUrl(token: string, id: string): string {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   return `${proto}//${location.host}/api/consoles/${id}/ws?token=${encodeURIComponent(token)}`;
+}
+
+export function downloadUrl(token: string, spaceId: string, path: string): string {
+  const q = new URLSearchParams({ path, token });
+  return `/api/spaces/${spaceId}/file?${q}`;
+}
+
+export class Conflict extends Error {}
+
+/** Uploads files into `dir`; throws Conflict when a name exists and overwrite is false. */
+export async function upload(token: string, spaceId: string, dir: string, files: FileList | File[], overwrite: boolean) {
+  const form = new FormData();
+  for (const f of Array.from(files)) form.append("file", f, f.name);
+  const q = new URLSearchParams({ path: dir });
+  if (overwrite) q.set("overwrite", "1");
+  const res = await fetch(`/api/spaces/${spaceId}/upload?${q}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  if (res.status === 401) throw new Unauthorized("unauthorized");
+  const body = await res.json().catch(() => ({ error: res.statusText }));
+  if (res.status === 409) throw new Conflict(body.error);
+  if (!res.ok) throw new Error(body.error ?? res.statusText);
+  return body as TreeEntry[];
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let n = bytes / 1024;
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
 }
