@@ -4,6 +4,7 @@
   "workspaces": ["ui"],
   "scripts": {
     "ui:dev": "npm run dev -w ui",
-    "ui:build": "npm run build -w ui"
+    "ui:build": "npm run build -w ui",
+    "conpty": "node scripts/fetch-conpty.mjs"
   }
 }

@@ -18,6 +18,8 @@ confined to the space directory.
   resolving outside the space are rejected with HTTP 400 `path escapes the space` and no side effects.
 - S5. Same token auth as phase 1 for every new endpoint (header or `?token=`).
 - S6. Phone layout: tree and viewer as separate screens with a back action; upload uses the native picker.
+- S7. Mobile console (L6): taps in the terminal must reach TUIs like Pi as mouse clicks; typing on the phone must not
+  duplicate text ("escribo por ejemplo \"HOLA IA\" elimino y escribo de nuevo se copia y pega").
 
 ## Tasks
 
@@ -26,6 +28,7 @@ confined to the space directory.
 - [x] T3 (S3, S4) `POST .../upload` multipart with no-overwrite default, with tests — inline — cc60c5f, 849cc76
 - [x] T4 (S2, S3, S6) UI: Files mode with lazy tree, Shiki viewer, download/upload, phone layout — inline — a92c675
 - [x] T5 (S4, S5) Independent verify (security item 2, data item 1) + browser e2e — gentle-ai-verify — 849cc76
+- [ ] T6 (S7) Touch → mouse events (tap = click, swipe = wheel) and a phone input bar instead of xterm's IME path — inline — pending
 
 ## Log
 
@@ -48,3 +51,6 @@ confined to the space directory.
   replace a link, 500 on invalid characters, tree listed escaping junctions. All fixed in 849cc76 with RED-first tests
   (5 failing → 46 passing). RDD assess of 849cc76: medium, reviewDue=false. Not testable deterministically: rollback when
   a rename fails mid-commit for an I/O reason (code path reviewed, not exercised).
+- L6 (user): "En mobile cuando ingreso, no me deja dar clic en consola, la consola es TUI es PI asi qeu hay cosas que
+  deberia dejarme dar clic en mobile. En mobile cuando escribo por ejemplo "HOLA IA" elimino y escribo de nuevo se copia
+  y pega y es confuso no se puede escribir, corrije y en auto despues continua con el proyecto"

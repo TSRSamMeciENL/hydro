@@ -29,6 +29,14 @@ struct Args {
     shell: Option<Vec<String>>,
 }
 
+/// The ConPTY built into Windows drops mouse-mode requests; a newer one beside the binary passes them through.
+fn sideloaded_conpty() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("conpty.dll").is_file() && dir.join("OpenConsole.exe").is_file()))
+        .unwrap_or(false)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -56,6 +64,9 @@ async fn main() -> anyhow::Result<()> {
         let dev = PathBuf::from("ui/dist");
         dev.join("index.html").is_file().then_some(dev)
     });
+    if cfg!(windows) && !sideloaded_conpty() {
+        tracing::warn!("conpty.dll not found next to hydrod: TUI apps will not receive mouse input; run `npm run conpty` and rebuild");
+    }
     if ui_dir.is_none() {
         tracing::warn!("no web UI found; build it with `npm run ui:build` or pass --ui-dir");
     }

@@ -5,17 +5,20 @@
   import { WebglAddon } from "@xterm/addon-webgl";
   import "@xterm/xterm/css/xterm.css";
   import { consoleSocketUrl } from "./api";
+  import { bindTouch } from "./touch";
 
   let { token, consoleId }: { token: string; consoleId: string } = $props();
 
   let host: HTMLDivElement;
   let term: Terminal;
   let ws: WebSocket | null = null;
+  const touch = matchMedia("(pointer: coarse)").matches;
 
-  /** Sends raw input, used by the on-screen key bar. */
+  /** Sends raw input, used by the key bar and the phone input bar. */
   export function sendKey(data: string) {
     send({ type: "input", data });
-    term?.focus();
+    // On phones focus stays in the input bar; focusing xterm would close the keyboard.
+    if (!touch) term?.focus();
   }
 
   function send(msg: unknown) {
@@ -35,8 +38,7 @@
     term.loadAddon(fit);
     term.open(host);
     // WebGL paints blank on high-DPI mobile viewports; phones use the DOM renderer.
-    const coarse = matchMedia("(pointer: coarse)").matches;
-    if (!narrow && !coarse) {
+    if (!narrow && !touch) {
       try {
         const webgl = new WebglAddon();
         webgl.onContextLoss(() => webgl.dispose());
@@ -80,6 +82,14 @@
       ws = socket;
     };
 
+    // Phone keyboards compose words in xterm's textarea and resend them after edits (duplicated text), so on touch
+    // devices typing goes through the input bar and the textarea never raises the keyboard.
+    let unbindTouch = () => {};
+    if (touch) {
+      term.textarea?.setAttribute("inputmode", "none");
+      unbindTouch = bindTouch(host, term);
+    }
+
     const input = term.onData((data) => send({ type: "input", data }));
     const observer = new ResizeObserver(() => resize());
     observer.observe(host);
@@ -89,6 +99,7 @@
 
     return () => {
       disposed = true;
+      unbindTouch();
       clearTimeout(retry);
       observer.disconnect();
       input.dispose();

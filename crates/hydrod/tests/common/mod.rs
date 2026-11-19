@@ -39,7 +39,24 @@ pub async fn start(state_dir: &Path) -> TestServer {
     start_with(config(state_dir)).await
 }
 
+/// Tests run against the same sideloaded ConPTY as the daemon when `npm run conpty` fetched it:
+/// LoadLibrary("conpty.dll") searches PATH after the executable's directory.
+fn use_vendored_conpty() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/conpty/x64");
+        if cfg!(windows) && vendor.join("conpty.dll").is_file() {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let mut dirs = vec![vendor];
+            dirs.extend(std::env::split_paths(&path));
+            // SAFETY: runs once, before any console (and its PTY threads) exists in this test process.
+            unsafe { std::env::set_var("PATH", std::env::join_paths(dirs).unwrap()) };
+        }
+    });
+}
+
 pub async fn start_with(config: Config) -> TestServer {
+    use_vendored_conpty();
     let daemon = Daemon::open(config).await.expect("daemon opens");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

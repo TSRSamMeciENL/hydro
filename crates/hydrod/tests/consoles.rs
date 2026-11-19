@@ -206,3 +206,29 @@ async fn websocket_requires_token() {
         other => panic!("unexpected error: {other:?}"),
     }
 }
+
+/// TUIs ask for mouse input with ESC[?1000h; the ConPTY built into Windows drops it, so taps never reach them.
+/// With the vendored ConPTY (`npm run conpty`) the request must arrive at the client.
+#[cfg(windows)]
+#[tokio::test]
+async fn mouse_mode_requests_reach_the_client() {
+    let vendored = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/conpty/x64/conpty.dll");
+    if !vendored.is_file() {
+        eprintln!("skipping: run `npm run conpty` to test with the sideloaded ConPTY");
+        return;
+    }
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let script = "[Console]::Write([char]27 + '[?1000h' + [char]27 + '[?1006h'); Write-Output mouse-on; Start-Sleep 2";
+    let c = create_console(
+        &srv,
+        space.id,
+        json!({ "command": ["powershell.exe", "-NoProfile", "-Command", script] }),
+    )
+    .await;
+    let mut ws = connect(&srv, c.id).await;
+    let (out, _) = read_until(&mut ws, "mouse-on", false).await;
+    assert!(out.contains("\x1b[?1000h"), "mouse mode was swallowed: {out:?}");
+    assert!(out.contains("\x1b[?1006h"), "SGR mouse mode was swallowed: {out:?}");
+}
