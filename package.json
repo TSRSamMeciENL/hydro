@@ -1,0 +1,9 @@
+{
+  "name": "proyect-hydro",
+  "private": true,
+  "workspaces": ["ui"],
+  "scripts": {
+    "ui:dev": "npm run dev -w ui",
+    "ui:build": "npm run build -w ui"
+  }
+}
