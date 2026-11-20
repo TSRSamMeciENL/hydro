@@ -1,7 +1,8 @@
 //! Git integration through the `git` CLI: status, branches and parsed diffs for a space's repository.
 //!
-//! git runs without a shell, with `--` before pathspecs, validated refs, and repository-configurable helpers that
-//! could execute commands (external diff, textconv, fsmonitor, pager) switched off.
+//! git runs without a shell, with `--` before pathspecs, validated refs, and every repository-configurable way to
+//! execute commands switched off: external diff, textconv, fsmonitor, pager, filters the repository itself defines,
+//! lazy fetches of partial clones, transports, and submodules (which carry their own config).
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -53,19 +54,30 @@ struct Repo<'a> {
     space: &'a Path,
     /// Path of the space directory inside the repository (`sub/dir/`), empty at the top level.
     prefix: String,
+    /// `-c` settings that disable the filter drivers the repository's own config defines.
+    filter_overrides: Vec<String>,
 }
 
-async fn git<I, S>(dir: &Path, args: I) -> Result<Vec<u8>, GitErr>
+async fn git<I, S>(dir: &Path, overrides: &[String], args: I) -> Result<Vec<u8>, GitErr>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
     let mut cmd = tokio::process::Command::new("git");
     cmd.arg("-C").arg(dir);
-    for setting in ["core.quotepath=false", "core.fsmonitor=false", "color.ui=never", "diff.noprefix=false"] {
+    let fixed = ["core.quotepath=false", "core.fsmonitor=false", "color.ui=never", "diff.noprefix=false", "protocol.allow=never"];
+    for setting in fixed.iter().map(|s| s.to_string()).chain(overrides.iter().cloned()) {
         cmd.arg("-c").arg(setting);
     }
+    // Inherited GIT_DIR, GIT_CONFIG_*, GIT_INDEX_FILE... would point git somewhere else or add settings.
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().to_ascii_uppercase().starts_with("GIT_") {
+            cmd.env_remove(key);
+        }
+    }
     cmd.args(args)
+        // Partial clones would otherwise fetch missing objects from the remote, and a crafted remote runs commands.
+        .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_PAGER", "cat")
@@ -91,8 +103,9 @@ where
 
 impl<'a> Repo<'a> {
     async fn open(space: &'a Path) -> Result<Self, GitErr> {
-        let out = git(space, ["rev-parse", "--show-prefix"]).await?;
-        Ok(Self { space, prefix: String::from_utf8_lossy(&out).trim().to_string() })
+        let out = git(space, &[], ["rev-parse", "--show-prefix"]).await?;
+        let prefix = String::from_utf8_lossy(&out).trim().to_string();
+        Ok(Self { space, prefix, filter_overrides: repo_filter_overrides(space).await })
     }
 
     async fn run<I, S>(&self, args: I) -> Result<Vec<u8>, GitErr>
@@ -100,7 +113,7 @@ impl<'a> Repo<'a> {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        git(self.space, args).await
+        git(self.space, &self.filter_overrides, args).await
     }
 
     async fn has_head(&self) -> bool {
@@ -130,6 +143,27 @@ impl<'a> Repo<'a> {
     }
 }
 
+/// Filter drivers defined by the repository's own config (and files it includes) run commands while git reads the
+/// working tree. They are emptied for every call; drivers from the user's global or system config (git-lfs) stay,
+/// since the user installed them.
+async fn repo_filter_overrides(space: &Path) -> Vec<String> {
+    let mut drivers = std::collections::BTreeSet::new();
+    for scope in ["--local", "--worktree"] {
+        let args = ["config", scope, "--includes", "--name-only", "--get-regexp", r"^filter\..*\.[a-z]+$"];
+        // No match (exit 1) or no worktree config simply means nothing to disable.
+        let Ok(out) = git(space, &[], args).await else { continue };
+        for name in String::from_utf8_lossy(&out).lines() {
+            if let Some(driver) = name.strip_prefix("filter.").and_then(|rest| rest.rsplit_once('.')).map(|(d, _)| d) {
+                drivers.insert(driver.to_string());
+            }
+        }
+    }
+    drivers
+        .iter()
+        .flat_map(|d| ["clean=", "smudge=", "process=", "required=false"].map(|kv| format!("filter.{d}.{kv}")))
+        .collect()
+}
+
 /// A literal pathspec limited to the space directory: the sandboxed filter path, or the space itself.
 fn pathspec(filter: Option<&str>) -> Result<String, ApiErr> {
     match filter.filter(|p| !p.is_empty()) {
@@ -150,7 +184,7 @@ pub async fn status(State(d): State<Daemon>, UrlPath(space): UrlPath<Uuid>) -> R
 
 async fn read_status(repo: &Repo<'_>, spec: &str) -> Result<GitStatus, GitErr> {
     let out = repo
-        .run(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--", spec])
+        .run(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=all", "--", spec])
         .await?;
     Ok(parse_status(&String::from_utf8_lossy(&out)))
 }
@@ -254,7 +288,8 @@ pub async fn diff(
     let spec = pathspec(q.path.as_deref())?;
     let repo = Repo::open(sb.root()).await?;
 
-    let mut args: Vec<String> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--src-prefix=a/", "--dst-prefix=b/"]
+    let mut args: Vec<String> =
+        ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "-M", "--src-prefix=a/", "--dst-prefix=b/"]
         .map(String::from)
         .to_vec();
     match q.source {
@@ -297,7 +332,14 @@ fn cut_at_file_boundary(out: &[u8], limit: usize) -> (String, bool) {
         return (String::from_utf8_lossy(out).into_owned(), false);
     }
     let head = &out[..limit];
-    let cut = head.windows(12).rposition(|w| w == b"\ndiff --git ").map(|i| i + 1).unwrap_or(0);
+    // Prefer a file boundary; a single huge file is cut at its last complete line instead of disappearing.
+    let cut = head
+        .windows(12)
+        .rposition(|w| w == b"\ndiff --git ")
+        .map(|i| i + 1)
+        .filter(|&i| i > 0)
+        .or_else(|| head.iter().rposition(|&b| b == b'\n').map(|i| i + 1))
+        .unwrap_or(0);
     (String::from_utf8_lossy(&out[..cut]).into_owned(), true)
 }
 

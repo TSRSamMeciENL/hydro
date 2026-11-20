@@ -226,3 +226,73 @@ async fn non_repositories_and_missing_tokens_are_rejected() {
         assert_eq!(res.status(), 401);
     }
 }
+
+/// A repository's own config can define filters that git runs while reading the working tree. hydrod must never
+/// execute them: an agent or archive that writes .git/config would otherwise run commands on every request.
+#[tokio::test]
+async fn repository_defined_filters_never_run() {
+    let (_d, srv, space, root) = repo().await;
+    std::fs::write(root.join(".gitattributes"), "*.rs filter=evil\n").unwrap();
+    git(&root, &["config", "filter.evil.clean", "sh -c 'touch .git/clean-ran; cat'"]);
+    git(&root, &["config", "filter.evil.process", "sh -c 'touch .git/process-ran'"]);
+    // Filters can also come from a file the repo config includes.
+    std::fs::write(root.join(".git/extra.cfg"), "[filter \"inc\"]\n\tclean = sh -c 'touch .git/include-ran; cat'\n").unwrap();
+    git(&root, &["config", "include.path", "extra.cfg"]);
+    std::fs::write(root.join(".gitattributes"), "*.rs filter=evil\n*.txt filter=inc\n").unwrap();
+    std::fs::write(root.join("src/lib.rs"), "changed\n").unwrap();
+
+    for query in [&[][..], &[("source", "staged")][..]] {
+        let res = srv.get(&format!("/api/spaces/{}/git/diff", space.id)).query(query).send().await.unwrap();
+        assert_eq!(res.status(), 200);
+    }
+    for ep in ["status", "branches"] {
+        let res = srv.get(&format!("/api/spaces/{}/git/{ep}", space.id)).send().await.unwrap();
+        assert_eq!(res.status(), 200);
+    }
+    for marker in ["clean-ran", "process-ran", "include-ran"] {
+        assert!(!root.join(".git").join(marker).exists(), "repo-configured filter ran: {marker}");
+    }
+    // The change is still reported (compared without the filter).
+    let d = diff(&srv, &space, &[("path", "src/lib.rs")]).await;
+    assert_eq!(d.files.len(), 1);
+}
+
+/// Partial clones fetch missing objects from their remote on demand; a crafted remote URL (ext::) executes commands.
+#[tokio::test]
+async fn partial_clones_never_fetch_lazily() {
+    let (_d, dir) = common::tempdir();
+    let origin = dir.join("origin");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "-q", "-b", "main"]);
+    git(&origin, &["config", "user.name", "T"]);
+    git(&origin, &["config", "user.email", "t@e.com"]);
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    std::fs::write(origin.join("f.txt"), "one\n").unwrap();
+    git(&origin, &["add", "."]);
+    git(&origin, &["commit", "-q", "-m", "one"]);
+    std::fs::write(origin.join("f.txt"), "two\n").unwrap();
+    git(&origin, &["commit", "-q", "-am", "two"]);
+
+    let url = format!("file:///{}", origin.to_string_lossy().replace('\\', "/").trim_start_matches('/'));
+    let clone = dir.join("clone");
+    let out = Command::new("git")
+        .args(["clone", "-q", "--filter=blob:none", "--no-checkout", &url])
+        .arg(&clone)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let marker = dir.join("lazy-ran");
+    let evil = format!("ext::sh -c touch% {}", marker.to_string_lossy().replace('\\', "/"));
+    git(&clone, &["config", "remote.origin.url", &evil]);
+    git(&clone, &["config", "protocol.ext.allow", "always"]);
+
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("clone", &clone).await;
+    let _ = srv
+        .get(&format!("/api/spaces/{}/git/diff", space.id))
+        .query(&[("source", "refs"), ("base", "origin/main~1"), ("head", "origin/main")])
+        .send()
+        .await
+        .unwrap();
+    assert!(!marker.exists(), "a lazy fetch ran the remote's command");
+}

@@ -22,9 +22,9 @@ syntax highlighting, on desktop and phone. GitHub pull requests come in a later 
 
 ## Tasks
 
-- [ ] T1 (S2, S3, S5) Daemon git layer: status, branches, unified-diff parser, diff endpoint, with tests — inline — pending
-- [ ] T2 (S1, S4) UI Changes mode: file list, unified/split diff, ref picker, phone layout — inline — pending
-- [ ] T3 (S5) Independent verify (git invocation safety) + browser e2e — gentle-ai-verify — pending
+- [x] T1 (S2, S3, S5) Daemon git layer: status, branches, unified-diff parser, diff endpoint, with tests — inline — 4c04973
+- [x] T2 (S1, S4) UI Changes mode: file list, unified/split diff, ref picker, phone layout — inline — cca4bde
+- [x] T3 (S5) Independent verify (git invocation safety) + browser e2e — gentle-ai-verify — see L5
 
 ## Log
 
@@ -37,3 +37,15 @@ syntax highlighting, on desktop and phone. GitHub pull requests come in a later 
 - L2 (decision, earlier): diff priority = local git first, then GitHub PRs.
 - L3 (user): "corrije y en auto despues continua con el proyecto" — continue automatically after the mobile fix.
   Branch feat/phase3-diff stacked on feat/phase2-files. Implementation uses the git CLI (2.55 installed).
+- L4 (evidence): git tests RED 11/11, GREEN after one parser fix (the "\\ No newline" marker follows the hunk's last
+  counted line). Browser e2e on a temp repo: working tree (staged + edited), main...feature/auth showing only the
+  branch's own changes, split view with Rust highlighting; phone list → unified diff → back. Found and fixed in the e2e:
+  default head equal to base showed an empty compare; an older diff response arriving last overwrote a newer one
+  (request sequence guard); split view line-number columns took 25% each (colgroup).
+- L5 (verify, gentle-ai-verify): S1-S4 met; S5 partially met — repo-local filter drivers (filter.<x>.clean/process,
+  also via include.path) ran on status/diff, and a partial clone's lazy fetch executed an ext:: remote. Both reproduced
+  as RED tests, fixed by emptying repo-defined filters per call (global/system drivers such as git-lfs kept),
+  GIT_NO_LAZY_FETCH=1, protocol.allow=never, dropping inherited GIT_* env, --ignore-submodules=all; 63 tests pass.
+  Also: a single file over 8 MiB is now cut at its last complete line instead of vanishing. Open notes: status lists
+  names under a junction leaving the space (names only), subdirectory spaces show repo-root paths, CRLF-only changes
+  render as identical lines, output buffered in memory before the cut.
