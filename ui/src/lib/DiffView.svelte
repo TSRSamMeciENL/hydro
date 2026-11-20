@@ -1,0 +1,144 @@
+<script lang="ts">
+  import type { DiffLine, FileDiff } from "./api";
+  import { escapeHtml, HIGHLIGHT_LIMIT } from "./text";
+
+  let { file, split }: { file: FileDiff; split: boolean } = $props();
+
+  /** HTML per line: the old side (context + deletions) and new side (context + additions), each highlighted as one text. */
+  let oldHtml = $state<string[]>([]);
+  let newHtml = $state<string[]>([]);
+
+  const side = (f: FileDiff, kinds: string[]) => f.hunks.flatMap((h) => h.lines.filter((l) => kinds.includes(l.kind)));
+
+  $effect(() => {
+    const target = file;
+    const oldLines = side(target, ["context", "del"]).map((l) => l.text);
+    const newLines = side(target, ["context", "add"]).map((l) => l.text);
+    oldHtml = oldLines.map(escapeHtml);
+    newHtml = newLines.map(escapeHtml);
+    const size = oldLines.join("\n").length + newLines.join("\n").length;
+    if (size > HIGHLIGHT_LIMIT) return;
+    import("./highlight").then(async (hl) => {
+      const lang = hl.languageFor(target.path);
+      const [o, n] = await Promise.all([
+        hl.highlightLines(oldLines.join("\n"), lang).catch(() => null),
+        hl.highlightLines(newLines.join("\n"), lang).catch(() => null),
+      ]);
+      if (target !== file) return;
+      if (o && o.length === oldLines.length) oldHtml = o;
+      if (n && n.length === newLines.length) newHtml = n;
+    });
+  });
+
+  interface Row {
+    line: DiffLine;
+    html: string;
+  }
+  interface Pair {
+    left: Row | null;
+    right: Row | null;
+  }
+
+  /** Lines of each hunk with their highlighted HTML, in order. */
+  let hunks = $derived.by(() => {
+    let o = 0;
+    let n = 0;
+    return file.hunks.map((h) => ({
+      header: h.header,
+      rows: h.lines.map((line): Row => {
+        if (line.kind === "del") return { line, html: oldHtml[o++] ?? "" };
+        if (line.kind === "add") return { line, html: newHtml[n++] ?? "" };
+        if (line.kind === "context") {
+          o++;
+          return { line, html: newHtml[n++] ?? "" };
+        }
+        return { line, html: escapeHtml(line.text) };
+      }),
+    }));
+  });
+
+  /** Side-by-side rows: context on both sides; a run of deletions pairs up with the additions that follow. */
+  function pairs(rows: Row[]): Pair[] {
+    const out: Pair[] = [];
+    let i = 0;
+    while (i < rows.length) {
+      const r = rows[i];
+      if (r.line.kind === "del" || r.line.kind === "add") {
+        const dels: Row[] = [];
+        const adds: Row[] = [];
+        while (i < rows.length && rows[i].line.kind === "del") dels.push(rows[i++]);
+        while (i < rows.length && rows[i].line.kind === "add") adds.push(rows[i++]);
+        for (let k = 0; k < Math.max(dels.length, adds.length); k++) out.push({ left: dels[k] ?? null, right: adds[k] ?? null });
+      } else if (r.line.kind === "context") {
+        out.push({ left: r, right: r });
+        i++;
+      } else {
+        out.push({ left: null, right: r });
+        i++;
+      }
+    }
+    return out;
+  }
+
+  const sign = (kind: string) => (kind === "add" ? "+" : kind === "del" ? "-" : " ");
+</script>
+
+{#if file.binary}
+  <div class="notice">Binary file changed.</div>
+{:else if file.hunks.length === 0}
+  <div class="notice">No content changes{file.old_path ? ` (renamed from ${file.old_path})` : ""}.</div>
+{:else}
+  <div class="diff">
+    <table class:split>
+      {#if split}
+        <!-- Fixed layout takes widths from the first row, which is a full-width hunk header. -->
+        <colgroup><col class="lncol" /><col /><col class="lncol" /><col /></colgroup>
+      {/if}
+      <tbody>
+        {#each hunks as hunk}
+          <tr class="hunk"><td colspan="4">{hunk.header}</td></tr>
+          {#if split}
+            {#each pairs(hunk.rows) as p}
+              <tr>
+                <td class="ln {p.left?.line.kind}">{p.left?.line.old ?? ""}</td>
+                <td class="code {p.left ? p.left.line.kind : 'empty'}">{@html p.left ? p.left.html : ""}</td>
+                <td class="ln {p.right?.line.kind}">{p.right?.line.new ?? ""}</td>
+                <td class="code {p.right ? p.right.line.kind : 'empty'}">{@html p.right ? p.right.html : ""}</td>
+              </tr>
+            {/each}
+          {:else}
+            {#each hunk.rows as r}
+              <tr>
+                <td class="ln {r.line.kind}">{r.line.old ?? ""}</td>
+                <td class="ln {r.line.kind}">{r.line.new ?? ""}</td>
+                <td class="sign {r.line.kind}">{sign(r.line.kind)}</td>
+                <td class="code {r.line.kind}">{@html r.html}</td>
+              </tr>
+            {/each}
+          {/if}
+        {/each}
+      </tbody>
+    </table>
+  </div>
+{/if}
+
+<style>
+  .notice { padding: 20px; color: var(--muted); }
+  .diff { overflow: auto; height: 100%; font-family: var(--mono); font-size: 13px; line-height: 1.5; tab-size: 4; -moz-tab-size: 4; }
+  table { border-collapse: collapse; min-width: 100%; }
+  table.split { table-layout: fixed; width: 100%; }
+  table.split .lncol { width: 4.5em; }
+  table.split .code { white-space: pre-wrap; word-break: break-all; }
+  td { padding: 0 8px; vertical-align: top; }
+  .hunk td { background: #161b2e; color: #7d8fbf; padding: 4px 10px; position: sticky; left: 0; }
+  .ln { color: #4b5263; text-align: right; user-select: none; min-width: 3.5ch; padding: 0 6px; }
+  .sign { user-select: none; width: 1ch; padding: 0 4px; }
+  .code { white-space: pre; color: #e6edf3; width: 100%; }
+  .add { background: rgba(46, 160, 67, 0.15); }
+  .del { background: rgba(248, 81, 73, 0.15); }
+  .ln.add, .sign.add { color: #3fb950; background: rgba(46, 160, 67, 0.25); }
+  .ln.del, .sign.del { color: #f85149; background: rgba(248, 81, 73, 0.25); }
+  .no_newline { color: var(--muted); font-style: italic; }
+  .empty { background: #11141b; }
+  @media (max-width: 700px) { .diff { font-size: 12px; } }
+</style>

@@ -27,6 +27,46 @@ export interface FileView {
   content: FileContent;
 }
 
+export type ChangeKind = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "untracked" | "conflicted";
+export type LineKind = "context" | "add" | "del" | "no_newline";
+
+export interface DiffLine {
+  kind: LineKind;
+  old: number | null;
+  new: number | null;
+  text: string;
+}
+
+export interface Hunk {
+  header: string;
+  old_start: number;
+  old_lines: number;
+  new_start: number;
+  new_lines: number;
+  lines: DiffLine[];
+}
+
+export interface FileDiff {
+  path: string;
+  old_path: string | null;
+  kind: ChangeKind;
+  binary: boolean;
+  additions: number;
+  deletions: number;
+  hunks: Hunk[];
+}
+
+export interface Diff {
+  files: FileDiff[];
+  truncated: boolean;
+}
+
+export interface Branches {
+  current: string | null;
+  local: string[];
+  remote: string[];
+}
+
 const TOKEN_KEY = "hydro.token";
 
 /** Takes `?token=` from the URL once, keeps it in localStorage and removes it from the address bar. */
