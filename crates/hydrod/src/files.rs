@@ -61,11 +61,24 @@ impl From<FsErr> for ApiErr {
 }
 
 /// The canonical space directory; every client path is resolved against it and must stay inside it.
-struct Sandbox {
+pub(crate) struct Sandbox {
     root: PathBuf,
 }
 
 impl Sandbox {
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Validates a client path without requiring it to exist (git pathspecs may name deleted files).
+    pub(crate) fn check_relative(rel: &str) -> Result<String, ApiErr> {
+        Ok(Self::components(rel)?.join("/"))
+    }
+
+    pub(crate) fn resolve_existing(&self, rel: &str) -> Result<PathBuf, ApiErr> {
+        Ok(self.resolve(rel)?)
+    }
+
     fn new(cwd: &str) -> Result<Self, FsErr> {
         let root = std::fs::canonicalize(cwd).map_err(|_| FsErr::NotFound)?;
         Ok(Self { root })
@@ -105,7 +118,7 @@ impl Sandbox {
     }
 }
 
-async fn sandbox(d: &Daemon, space: Uuid) -> Result<Sandbox, ApiErr> {
+pub(crate) async fn sandbox(d: &Daemon, space: Uuid) -> Result<Sandbox, ApiErr> {
     let cwd = {
         let store = d.inner.store.lock().await;
         store.spaces.iter().find(|s| s.id == space).ok_or_else(|| ApiErr::not_found("space"))?.cwd.clone()

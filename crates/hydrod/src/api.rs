@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::console::{Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{auth, files, Daemon};
+use crate::{auth, files, git, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -56,6 +56,9 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces/{id}/tree", get(files::tree))
         .route("/spaces/{id}/file", get(files::download))
         .route("/spaces/{id}/file/view", get(files::view))
+        .route("/spaces/{id}/git/status", get(git::status))
+        .route("/spaces/{id}/git/branches", get(git::branches))
+        .route("/spaces/{id}/git/diff", get(git::diff))
         .route("/spaces/{id}/upload", post(files::upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)))
         .route("/consoles/{id}", delete(delete_console))
         .route("/consoles/{id}/ws", get(console_ws))

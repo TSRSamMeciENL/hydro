@@ -5,6 +5,7 @@ mod auth;
 pub mod bind;
 mod console;
 mod files;
+mod git;
 mod store;
 
 use std::path::PathBuf;
