@@ -1,14 +1,60 @@
-use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::io::IsTerminal;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-use clap::Parser;
+use clap::{Args, Parser, Subcommand};
 use hydrod::bind::{self, BindOpts};
+use hydrod::service::{self, RunInfo};
 use hydrod::{Config, Daemon};
 
 /// Hydro daemon: spaces, consoles and the web UI over HTTP/WebSocket.
+///
+/// Without a command it serves in this terminal; `start` runs it in the background without a window.
 #[derive(Parser, Debug)]
-#[command(version)]
-struct Args {
+#[command(version, args_conflicts_with_subcommands = true)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Cmd>,
+    #[command(flatten)]
+    serve: ServeArgs,
+}
+
+#[derive(Subcommand, Debug)]
+enum Cmd {
+    /// Run hydrod in the background without a window and return.
+    Start(ServeArgs),
+    /// Stop the background hydrod; its consoles are closed.
+    Stop(StateArg),
+    /// Show whether hydrod is running (exit code 3 when it is not).
+    Status(StateArg),
+    /// Start hydrod in the background when you log in to Windows.
+    Autostart {
+        #[command(subcommand)]
+        action: AutostartCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum AutostartCmd {
+    /// Register `hydrod start` with these options to run at login.
+    On(ServeArgs),
+    /// Remove the login entry.
+    Off,
+    /// Show the registered command.
+    Status,
+}
+
+#[derive(Args, Debug, Clone, Default)]
+struct StateArg {
+    /// Where spaces and the API token are stored [default: <data dir>/hydro].
+    #[arg(long)]
+    state_dir: Option<PathBuf>,
+}
+
+#[derive(Args, Debug, Clone, Default)]
+struct ServeArgs {
     /// Listen on this exact address (e.g. 127.0.0.1:7420). Listening on 0.0.0.0 exposes a shell to the network.
     #[arg(long, conflicts_with = "tailscale")]
     bind: Option<SocketAddr>,
@@ -21,15 +67,116 @@ struct Args {
     /// Where spaces and the API token are stored [default: <data dir>/hydro].
     #[arg(long)]
     state_dir: Option<PathBuf>,
-    /// Built web UI to serve at / [default: ./ui/dist when present].
+    /// Built web UI to serve at / [default: ui/dist here, beside hydrod, or in its source tree].
     #[arg(long)]
     ui_dir: Option<PathBuf>,
-    /// GitHub CLI program and leading arguments [default: gh].
-    #[arg(long, num_args = 1.., allow_hyphen_values = true)]
-    gh: Option<Vec<String>>,
-    /// Default console program and arguments, e.g. --shell pwsh -NoLogo.
+    /// Default console program and arguments, e.g. --shell pwsh -NoLogo. Put it after the other options.
     #[arg(long, num_args = 1.., allow_hyphen_values = true)]
     shell: Option<Vec<String>>,
+    /// GitHub CLI program and leading arguments [default: gh]. Put it last.
+    #[arg(long, num_args = 1.., allow_hyphen_values = true)]
+    gh: Option<Vec<String>>,
+}
+
+/// Parses serve options alone (the tail of a multi-value option that swallowed other options).
+#[derive(Parser, Debug)]
+struct ServeOnly {
+    #[command(flatten)]
+    args: ServeArgs,
+}
+
+const SERVE_FLAGS: &[&str] = &["--bind", "--tailscale", "--port", "--state-dir", "--ui-dir", "--shell", "--gh"];
+
+/// Splits off the first serve option found among a multi-value option's values, with everything after it.
+fn take_options(values: &mut Option<Vec<String>>) -> Vec<String> {
+    let Some(list) = values else { return Vec::new() };
+    let is_flag = |a: &String| SERVE_FLAGS.iter().any(|f| a == f || a.starts_with(&format!("{f}=")));
+    let Some(i) = list.iter().position(is_flag) else { return Vec::new() };
+    let tail = list.split_off(i);
+    if list.is_empty() {
+        *values = None;
+    }
+    tail
+}
+
+impl ServeArgs {
+    /// `--shell` and `--gh` take every following value, hyphenated ones included, so `--shell pwsh -NoLogo --port 9`
+    /// would swallow `--port 9`. Values that are serve options are parsed as options again.
+    fn normalize(mut self) -> anyhow::Result<Self> {
+        loop {
+            let mut tail = take_options(&mut self.shell);
+            if tail.is_empty() {
+                tail = take_options(&mut self.gh);
+            }
+            if tail.is_empty() {
+                return Ok(self);
+            }
+            let more = ServeOnly::try_parse_from(std::iter::once("hydrod".to_string()).chain(tail))?.args;
+            self.bind = self.bind.or(more.bind);
+            self.tailscale |= more.tailscale;
+            self.port = self.port.or(more.port);
+            self.state_dir = self.state_dir.or(more.state_dir);
+            self.ui_dir = self.ui_dir.or(more.ui_dir);
+            self.shell = self.shell.or(more.shell);
+            self.gh = self.gh.or(more.gh);
+        }
+    }
+
+    /// The same options as arguments, with paths made absolute (a background or login process may start elsewhere).
+    fn to_args(&self) -> Vec<String> {
+        let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().into_owned();
+        let mut a = Vec::new();
+        if let Some(b) = self.bind {
+            a.extend(["--bind".into(), b.to_string()]);
+        }
+        if self.tailscale {
+            a.push("--tailscale".into());
+        }
+        if let Some(p) = self.port {
+            a.extend(["--port".into(), p.to_string()]);
+        }
+        if let Some(s) = &self.state_dir {
+            a.extend(["--state-dir".into(), abs(s)]);
+        }
+        if let Some(u) = &self.ui_dir {
+            a.extend(["--ui-dir".into(), abs(u)]);
+        }
+        // Multi-value options last: each one takes every following value.
+        if let Some(shell) = &self.shell {
+            a.push("--shell".into());
+            a.extend(shell.iter().cloned());
+        }
+        if let Some(gh) = &self.gh {
+            a.push("--gh".into());
+            a.extend(gh.iter().cloned());
+        }
+        a
+    }
+}
+
+fn state_dir(arg: &Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    match arg {
+        Some(dir) => Ok(dir.clone()),
+        None => Ok(dirs::data_dir().ok_or_else(|| anyhow::anyhow!("no data directory; pass --state-dir"))?.join("hydro")),
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let result = match cli.command {
+        None => cli.serve.normalize().and_then(serve),
+        Some(Cmd::Start(args)) => args.normalize().and_then(start),
+        Some(Cmd::Stop(s)) => stop(&s),
+        Some(Cmd::Status(s)) => status(&s),
+        Some(Cmd::Autostart { action }) => autostart(action),
+    };
+    match result {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// The ConPTY built into Windows drops mouse-mode requests; a newer one beside the binary passes them through.
@@ -41,13 +188,13 @@ fn sideloaded_conpty() -> bool {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     tracing_subscriber::fmt()
+        .with_ansi(std::io::stdout().is_terminal())
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "hydrod=info".into()),
         )
         .init();
-    let args = Args::parse();
 
     let addr = bind::resolve(
         &BindOpts { bind: args.bind, tailscale: args.tailscale, port: args.port },
@@ -56,20 +203,14 @@ async fn main() -> anyhow::Result<()> {
     if addr.ip().is_unspecified() {
         tracing::warn!("listening on all interfaces: anyone who can reach {addr} and has the token gets a shell");
     }
-
-    let state_dir = match args.state_dir {
-        Some(dir) => dir,
-        None => dirs::data_dir()
-            .ok_or_else(|| anyhow::anyhow!("no data directory; pass --state-dir"))?
-            .join("hydro"),
-    };
-    let ui_dir = args.ui_dir.or_else(|| {
-        let dev = PathBuf::from("ui/dist");
-        dev.join("index.html").is_file().then_some(dev)
-    });
+    let state_dir = state_dir(&args.state_dir)?;
+    if let Some(other) = service::running(&state_dir) {
+        anyhow::bail!("hydrod is already running (pid {}) at {}", other.pid, other.url);
+    }
     if cfg!(windows) && !sideloaded_conpty() {
         tracing::warn!("conpty.dll not found next to hydrod: TUI apps will not receive mouse input; run `npm run conpty` and rebuild");
     }
+    let ui_dir = args.ui_dir.clone().or_else(service::find_ui_dir);
     if ui_dir.is_none() {
         tracing::warn!("no web UI found; build it with `npm run ui:build` or pass --ui-dir");
     }
@@ -82,17 +223,204 @@ async fn main() -> anyhow::Result<()> {
     })
     .await?;
 
-    let shutdown = daemon.clone();
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    // Local clients (hydrod stop/status) reach an all-interfaces listener through loopback.
+    let local = if addr.ip().is_unspecified() { SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), addr.port()) } else { addr };
+    service::write_run(&state_dir, &RunInfo { pid: std::process::id(), url: format!("http://{local}/") })?;
     tracing::info!("state in {}", state_dir.display());
     println!("hydro listening on http://{addr}/");
     println!("open: http://{addr}/?token={}", daemon.token());
-    axum::serve(listener, daemon.router())
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+
+    let requested = daemon.clone();
+    let result = axum::serve(listener, daemon.router())
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = requested.shutdown_requested() => {}
+            }
         })
-        .await?;
+        .await;
     // Consoles cannot outlive the daemon; close their whole process trees instead of leaving orphans.
-    tokio::task::spawn_blocking(move || shutdown.shutdown()).await?;
-    Ok(())
+    let closing = daemon.clone();
+    tokio::task::spawn_blocking(move || closing.shutdown()).await?;
+    service::remove_run(&state_dir);
+    tracing::info!("stopped");
+    result?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn pid_alive(pid: u32) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let Ok(mut sys) = System::new() else { return false };
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true, ProcessRefreshKind::nothing());
+    sys.process(Pid::from_u32(pid)).is_some()
+}
+
+fn start(args: ServeArgs) -> anyhow::Result<ExitCode> {
+    let state = state_dir(&args.state_dir)?;
+    if let Some(info) = service::running(&state) {
+        println!("hydrod is already running (pid {}) at {}", info.pid, info.url);
+        return Ok(ExitCode::SUCCESS);
+    }
+    std::fs::create_dir_all(&state)?;
+    service::remove_run(&state);
+    let log_path = state.join(service::LOG_FILE);
+    let log = std::fs::File::create(&log_path)?;
+    let mut child_args = args.to_args();
+    if args.state_dir.is_none() {
+        child_args.extend(["--state-dir".into(), state.to_string_lossy().into_owned()]);
+    }
+    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    cmd.args(&child_args).stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // A hidden console rather none: git, gh and consoles started by hydrod inherit it instead of opening windows.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        windows_std::keep_std_handles_private();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if child.try_wait()?.is_some() {
+            break;
+        }
+        if let Some(info) = service::running(&state).filter(|i| i.pid == child.id()) {
+            let token = std::fs::read_to_string(state.join("token")).unwrap_or_default();
+            println!("hydrod started (pid {})", info.pid);
+            println!("open: {}?token={}", info.url, token.trim());
+            println!("logs: {}", log_path.display());
+            return Ok(ExitCode::SUCCESS);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    eprintln!("hydrod did not start; see {}", log_path.display());
+    Ok(ExitCode::FAILURE)
+}
+
+#[cfg(windows)]
+mod windows_std {
+    use std::ffi::c_void;
+
+    const STD_INPUT_HANDLE: u32 = -10i32 as u32;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
+    }
+
+    /// Windows passes every inheritable handle to a child. Our own stdout pipe (from whoever ran `hydrod start`)
+    /// would stay open in the background daemon, and that caller would wait for its end forever.
+    pub fn keep_std_handles_private() {
+        for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: plain Win32 calls on this process's standard handles; invalid or null handles are skipped.
+            unsafe {
+                let handle = GetStdHandle(which);
+                if !handle.is_null() && handle as isize != -1 {
+                    SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+                }
+            }
+        }
+    }
+}
+
+fn stop(arg: &StateArg) -> anyhow::Result<ExitCode> {
+    let state = state_dir(&arg.state_dir)?;
+    let Some(info) = service::running(&state) else {
+        service::remove_run(&state);
+        println!("hydrod is not running");
+        return Ok(ExitCode::SUCCESS);
+    };
+    let token = std::fs::read_to_string(state.join("token")).unwrap_or_default();
+    let accepted = service::request(&info.url, "POST", "/api/shutdown", Some(token.trim())) == Some(202);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while accepted && Instant::now() < deadline && pid_alive(info.pid) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    anyhow::ensure!(!pid_alive(info.pid), "hydrod (pid {}) did not stop", info.pid);
+    service::remove_run(&state);
+    println!("hydrod stopped (pid {})", info.pid);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn status(arg: &StateArg) -> anyhow::Result<ExitCode> {
+    let state = state_dir(&arg.state_dir)?;
+    match service::running(&state) {
+        Some(info) => {
+            println!("hydrod is running (pid {}) at {}", info.pid, info.url);
+            Ok(ExitCode::SUCCESS)
+        }
+        None => {
+            println!("hydrod is not running");
+            Ok(ExitCode::from(3))
+        }
+    }
+}
+
+fn autostart(action: AutostartCmd) -> anyhow::Result<ExitCode> {
+    anyhow::ensure!(cfg!(windows), "autostart is only available on Windows; use a systemd user unit or launchd agent");
+    match action {
+        AutostartCmd::On(args) => {
+            let args = args.normalize()?;
+            let mut start_args = vec!["start".to_string()];
+            start_args.extend(args.to_args());
+            let line = service::command_line(&std::env::current_exe()?, &start_args);
+            service::autostart_set(&line)?;
+            println!("hydrod will start at login: {line}");
+        }
+        AutostartCmd::Off => {
+            if service::autostart_remove()? {
+                println!("hydrod will no longer start at login");
+            } else {
+                println!("hydrod was not set to start at login");
+            }
+        }
+        AutostartCmd::Status => match service::autostart_get() {
+            Some(line) => println!("hydrod starts at login: {line}"),
+            None => println!("hydrod does not start at login"),
+        },
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serve_options_round_trip_through_arguments() {
+        let cli = Cli::parse_from(["hydrod", "start", "--port", "9", "--shell", "pwsh", "-NoLogo", "--gh", "node", "fake.mjs"]);
+        let Some(Cmd::Start(args)) = cli.command else { panic!("start") };
+        let args = args.normalize().unwrap();
+        assert_eq!(args.port, Some(9));
+        assert_eq!(args.shell, Some(vec!["pwsh".into(), "-NoLogo".into()]));
+        assert_eq!(args.gh, Some(vec!["node".into(), "fake.mjs".into()]));
+        let again = Cli::parse_from(std::iter::once("hydrod".to_string()).chain(args.to_args())).serve.normalize().unwrap();
+        assert_eq!(again.shell, args.shell);
+        assert_eq!(again.gh, args.gh);
+        assert_eq!(again.port, Some(9));
+    }
+
+    #[test]
+    fn options_after_a_multi_value_option_are_not_swallowed() {
+        let cli = Cli::parse_from(["hydrod", "--shell", "pwsh", "-NoLogo", "--port", "9", "--tailscale"]);
+        let args = cli.serve.normalize().unwrap();
+        assert_eq!(args.shell, Some(vec!["pwsh".into(), "-NoLogo".into()]));
+        assert_eq!((args.port, args.tailscale), (Some(9), true));
+        let cli = Cli::parse_from(["hydrod", "--gh", "gh", "--shell=cmd.exe"]);
+        let args = cli.serve.normalize().unwrap();
+        assert_eq!((args.gh, args.shell), (Some(vec!["gh".into()]), Some(vec!["cmd.exe".into()])));
+    }
 }

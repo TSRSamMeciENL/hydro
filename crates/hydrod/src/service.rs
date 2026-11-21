@@ -1,0 +1,139 @@
+//! Running hydrod in the background: the run file a daemon writes, talking to a running daemon, and starting it when
+//! the user logs in (Windows `Run` registry key, per user, no admin rights).
+
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+pub const RUN_FILE: &str = "daemon.json";
+pub const LOG_FILE: &str = "hydrod.log";
+
+/// Written by a serving daemon, removed when it stops.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunInfo {
+    pub pid: u32,
+    /// Base URL a local client can reach, e.g. `http://127.0.0.1:7420/`.
+    pub url: String,
+}
+
+pub fn read_run(state: &Path) -> Option<RunInfo> {
+    serde_json::from_slice(&std::fs::read(state.join(RUN_FILE)).ok()?).ok()
+}
+
+pub fn write_run(state: &Path, info: &RunInfo) -> std::io::Result<()> {
+    std::fs::write(state.join(RUN_FILE), serde_json::to_vec(info)?)
+}
+
+pub fn remove_run(state: &Path) {
+    let _ = std::fs::remove_file(state.join(RUN_FILE));
+}
+
+/// `host:port` of an `http://host:port/` URL.
+fn authority(url: &str) -> Option<&str> {
+    url.strip_prefix("http://")?.split('/').next()
+}
+
+/// A minimal HTTP/1.1 request without a body; returns the response status.
+pub fn request(url: &str, method: &str, path: &str, token: Option<&str>) -> Option<u16> {
+    let host = authority(url)?;
+    let addr = host.to_socket_addrs().ok()?.next()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: 0\r\n");
+    if let Some(t) = token {
+        req.push_str(&format!("Authorization: Bearer {t}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut head = [0u8; 32];
+    let n = stream.read(&mut head).ok()?;
+    std::str::from_utf8(&head[..n]).ok()?.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// The daemon serving this state directory, if its run file is current and it answers.
+pub fn running(state: &Path) -> Option<RunInfo> {
+    let info = read_run(state)?;
+    (request(&info.url, "GET", "/api/health", None) == Some(200)).then_some(info)
+}
+
+pub const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+pub const RUN_VALUE: &str = "Hydro";
+
+/// The command line stored for start at login: the quoted executable, then arguments, quoted when needed.
+pub fn command_line(exe: &Path, args: &[String]) -> String {
+    let quote = |s: &str| if s.is_empty() || s.contains([' ', '\t']) { format!("\"{s}\"") } else { s.to_string() };
+    std::iter::once(format!("\"{}\"", exe.display())).chain(args.iter().map(|a| quote(a))).collect::<Vec<_>>().join(" ")
+}
+
+/// The data of `Hydro` in `reg query` output.
+fn parse_reg_query(out: &str) -> Option<String> {
+    out.lines().find_map(|l| {
+        let l = l.trim_start();
+        let rest = l.strip_prefix(RUN_VALUE)?.trim_start().strip_prefix("REG_SZ")?;
+        Some(rest.trim().to_string())
+    })
+}
+
+fn reg(args: &[&str]) -> std::io::Result<std::process::Output> {
+    std::process::Command::new("reg").args(args).output()
+}
+
+/// The command registered to start at login, if any.
+pub fn autostart_get() -> Option<String> {
+    let out = reg(&["query", RUN_KEY, "/v", RUN_VALUE]).ok()?;
+    out.status.success().then(|| parse_reg_query(&String::from_utf8_lossy(&out.stdout))).flatten()
+}
+
+pub fn autostart_set(command: &str) -> anyhow::Result<()> {
+    let out = reg(&["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", command, "/f"])?;
+    anyhow::ensure!(out.status.success(), "reg add failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(())
+}
+
+/// Removes the login entry; false when there was none.
+pub fn autostart_remove() -> anyhow::Result<bool> {
+    if autostart_get().is_none() {
+        return Ok(false);
+    }
+    let out = reg(&["delete", RUN_KEY, "/v", RUN_VALUE, "/f"])?;
+    anyhow::ensure!(out.status.success(), "reg delete failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(true)
+}
+
+/// The built UI: `ui/dist` in the working directory, beside the executable, or in the repository the executable
+/// was built in (`target/<profile>/hydrod` → `../../ui/dist`). Login items start in another working directory.
+pub fn find_ui_dir() -> Option<PathBuf> {
+    let mut candidates = vec![PathBuf::from("ui/dist")];
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        candidates.push(dir.join("ui/dist"));
+        candidates.push(dir.join("../../ui/dist"));
+    }
+    candidates.into_iter().find(|c| c.join("index.html").is_file()).map(|c| std::path::absolute(&c).unwrap_or(c))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_line_quotes_paths_with_spaces() {
+        let line = command_line(Path::new(r"C:\proyectos git\hydro\hydrod.exe"), &["start".into(), "--tailscale".into(), "--ui-dir".into(), r"C:\a b\dist".into()]);
+        assert_eq!(line, r#""C:\proyectos git\hydro\hydrod.exe" start --tailscale --ui-dir "C:\a b\dist""#);
+    }
+
+    #[test]
+    fn parses_reg_query_output() {
+        let out = "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\r\n    Hydro    REG_SZ    \"C:\\x\\hydrod.exe\" start\r\n\r\n";
+        assert_eq!(parse_reg_query(out).as_deref(), Some("\"C:\\x\\hydrod.exe\" start"));
+        assert_eq!(parse_reg_query("    HydroOther    REG_SZ    x"), None);
+    }
+
+    #[test]
+    fn authority_of_urls() {
+        assert_eq!(authority("http://127.0.0.1:7420/"), Some("127.0.0.1:7420"));
+        assert_eq!(authority("https://x/"), None);
+    }
+}

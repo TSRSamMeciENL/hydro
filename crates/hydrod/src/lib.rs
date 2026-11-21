@@ -4,6 +4,7 @@ mod agents;
 mod api;
 mod auth;
 pub mod bind;
+pub mod service;
 mod console;
 mod files;
 mod git;
@@ -53,6 +54,8 @@ struct Inner {
     orphans: Mutex<Vec<procs::Tracked>>,
     /// The agent found in each console at the last monitor tick.
     agents: Mutex<HashMap<Uuid, (agents::Kind, u32)>>,
+    /// Signalled by POST /api/shutdown (`hydrod stop`).
+    shutdown: tokio::sync::Notify,
 }
 
 /// An agent that printed nothing for this long is taken to be waiting for the user.
@@ -75,6 +78,7 @@ impl Daemon {
                 trees: Mutex::new(HashMap::new()),
                 orphans: Mutex::new(Vec::new()),
                 agents: Mutex::new(HashMap::new()),
+                shutdown: tokio::sync::Notify::new(),
             }),
         };
         // Whatever the previous run's consoles left alive is reported as orphaned.
@@ -108,6 +112,11 @@ impl Daemon {
     /// Console info for clients, with its agent.
     fn console_info(&self, console: &Console) -> hydro_proto::Console {
         hydro_proto::Console { agent: self.agent_of(console), ..console.info() }
+    }
+
+    /// Resolves when a client asked the daemon to stop.
+    pub async fn shutdown_requested(&self) {
+        self.inner.shutdown.notified().await
     }
 
     fn tracked_path(&self) -> PathBuf {

@@ -69,6 +69,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/consoles/{id}", delete(delete_console))
         .route("/consoles/{id}/ws", get(console_ws))
         .route("/processes", get(processes))
+        .route("/shutdown", post(request_shutdown))
         .route("/orphans/{pid}", delete(kill_orphan))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/health", get(|| async { "ok" }))
@@ -192,6 +193,12 @@ async fn delete_console(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiRes
     let d2 = d.clone();
     tokio::task::spawn_blocking(move || d2.kill_console_tree(&console)).await.map_err(ApiErr::internal)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Stops the daemon after this response; its consoles are closed.
+async fn request_shutdown(State(d): State<Daemon>) -> StatusCode {
+    d.inner.shutdown.notify_one();
+    StatusCode::ACCEPTED
 }
 
 async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {
