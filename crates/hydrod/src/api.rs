@@ -31,6 +31,9 @@ impl ApiErr {
     pub fn unauthorized() -> Self {
         Self(StatusCode::UNAUTHORIZED, "unauthorized".into())
     }
+    pub fn forbidden(msg: impl Into<String>) -> Self {
+        Self(StatusCode::FORBIDDEN, msg.into())
+    }
     fn bad_request(msg: impl Into<String>) -> Self {
         Self(StatusCode::BAD_REQUEST, msg.into())
     }
@@ -199,7 +202,7 @@ async fn delete_console(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiRes
 }
 
 /// Stops the daemon after this response; its consoles are closed.
-async fn request_shutdown(State(d): State<Daemon>) -> StatusCode {
+async fn request_shutdown(_: auth::Owner, State(d): State<Daemon>) -> StatusCode {
     d.inner.shutdown.notify_one();
     StatusCode::ACCEPTED
 }

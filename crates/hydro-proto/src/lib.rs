@@ -358,3 +358,16 @@ pub struct CommitDetail {
 pub struct ApiError {
     pub error: String,
 }
+
+/// A paired phone or other client with its own key. Times are RFC 3339 UTC; `None` until it happens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: Uuid,
+    pub name: String,
+    pub platform: String,
+    pub paired_at: String,
+    pub first_seen: Option<String>,
+    pub last_seen: Option<String>,
+    pub last_ip: Option<String>,
+    pub revoked_at: Option<String>,
+}

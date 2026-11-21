@@ -48,7 +48,7 @@ enum AutostartCmd {
 
 #[derive(Args, Debug, Clone, Default)]
 struct StateArg {
-    /// Where spaces and the API token are stored [default: <data dir>/hydro].
+    /// Where spaces, the API token and paired devices are stored [default: <data dir>/hydro].
     #[arg(long)]
     state_dir: Option<PathBuf>,
 }
@@ -64,7 +64,7 @@ struct ServeArgs {
     /// Port for the loopback or Tailscale address [default: 7420].
     #[arg(long, conflicts_with = "bind")]
     port: Option<u16>,
-    /// Where spaces and the API token are stored [default: <data dir>/hydro].
+    /// Where spaces, the API token and paired devices are stored [default: <data dir>/hydro].
     #[arg(long)]
     state_dir: Option<PathBuf>,
     /// Built web UI to serve at / [default: ui/dist here, beside hydrod, or in its source tree].
@@ -232,7 +232,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     println!("open: http://{addr}/?token={}", daemon.token());
 
     let requested = daemon.clone();
-    let result = axum::serve(listener, daemon.router())
+    let result = axum::serve(listener, daemon.router().into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}

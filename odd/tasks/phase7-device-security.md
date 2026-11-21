@@ -40,7 +40,7 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
 
 ## Tasks
 
-- [ ] T1 (S2, S3, S4) Device registry (hashed keys), principal-aware auth middleware, roles, first/last seen — gentle-ai-worker — pending
+- [x] T1 (S2, S3, S4) Device registry (hashed keys), principal-aware auth middleware, roles, first/last seen — gentle-ai-worker — done (commit: see L5)
 - [ ] T2 (S1, S2, S6) Pairing codes, `/api/pair`, rate limiting of failed auth and pairing — gentle-ai-worker — pending
 - [ ] T3 (S3) Devices API: list, rename, revoke (closes the device's WebSockets) — gentle-ai-worker — pending
 - [ ] T4 (S5) Audit log: writer, events wired through the API, `/api/audit` + CSV, rotation — gentle-ai-worker — pending
@@ -60,3 +60,8 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
   redesign UI (in parallel, ui/** only), then agent notification hooks, then the Tauri desktop installer and Android app.
 - L4 (routing): worktree `../hydro-security` on branch `feat/phase7-device-security`; one bounded writer per task,
   allowed surfaces `crates/hydrod/**`, `crates/hydro-proto/**`, `Cargo.lock`; the parent commits each task.
+- L5 (evidence T1): device registry `crates/hydrod/src/devices.rs` (SHA-256 key hashes in `<state>/devices.json`,
+  atomic writes, constant-time match over all records, use persisted at most once a minute and flushed on clean
+  shutdown), `auth::Principal` + `auth::Owner` (403 `owner only`, applied to `/api/shutdown`). New dependency `sha2`.
+  `cargo test --workspace`: 124 passed, 0 failed (was 118); clippy warnings only in untouched files. Open for later
+  tasks: T2 reuses `devices::rfc3339` for `expires_at`; T3 adds the revoked-key 401 test with its revoke endpoint.

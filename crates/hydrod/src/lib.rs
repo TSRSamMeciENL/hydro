@@ -1,4 +1,4 @@
-//! hydrod: the Hydro daemon. Owns spaces, consoles (PTYs), and the HTTP/WebSocket API.
+//! hydrod: the Hydro daemon. Owns spaces, consoles (PTYs), paired devices, and the HTTP/WebSocket API.
 
 mod agents;
 mod api;
@@ -7,6 +7,7 @@ pub mod bind;
 mod browse;
 pub mod service;
 mod console;
+mod devices;
 mod files;
 mod git;
 mod github;
@@ -45,6 +46,7 @@ struct Inner {
     default_shell: Vec<String>,
     gh_command: Vec<String>,
     store: tokio::sync::Mutex<Store>,
+    devices: tokio::sync::Mutex<devices::Devices>,
     /// Live consoles in creation order.
     consoles: Mutex<Vec<Arc<Console>>>,
     state_dir: PathBuf,
@@ -66,6 +68,7 @@ impl Daemon {
     pub async fn open(config: Config) -> anyhow::Result<Self> {
         let store = Store::open(&config.state_dir)?;
         let token = store::load_or_create_token(&config.state_dir)?;
+        let devices = devices::Devices::open(&config.state_dir)?;
         let daemon = Self {
             inner: Arc::new(Inner {
                 token,
@@ -73,6 +76,7 @@ impl Daemon {
                 default_shell: config.default_shell,
                 gh_command: config.gh_command,
                 store: tokio::sync::Mutex::new(store),
+                devices: tokio::sync::Mutex::new(devices),
                 consoles: Mutex::new(Vec::new()),
                 state_dir: config.state_dir,
                 monitor: procs::Monitor::new(),
@@ -207,6 +211,19 @@ impl Daemon {
             self.kill_console_tree(&console);
         }
         let _ = procs::save_tracked(&self.tracked_path(), &self.inner.orphans.lock().unwrap());
+        if let Err(e) = self.inner.devices.blocking_lock().flush() {
+            tracing::warn!("cannot record device use: {e:#}");
+        }
+    }
+
+    /// Registers a device and returns it with its key; the key is not kept and cannot be shown again.
+    pub async fn register_device(&self, name: &str, platform: &str) -> anyhow::Result<(hydro_proto::Device, String)> {
+        self.inner.devices.lock().await.register(name, platform)
+    }
+
+    /// Every registered device, revoked ones included, in pairing order.
+    pub async fn devices(&self) -> Vec<hydro_proto::Device> {
+        self.inner.devices.lock().await.list()
     }
 
     pub fn token(&self) -> &str {

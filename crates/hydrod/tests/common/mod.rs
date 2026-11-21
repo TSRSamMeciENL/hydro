@@ -63,7 +63,7 @@ pub async fn start_with(config: Config) -> TestServer {
     let addr = listener.local_addr().unwrap();
     let router = daemon.router();
     let task = tokio::spawn(async move {
-        axum::serve(listener, router).await.unwrap();
+        axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
     });
     TestServer {
         base: format!("http://{addr}"),

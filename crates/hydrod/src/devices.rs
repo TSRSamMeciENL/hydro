@@ -1,0 +1,169 @@
+//! Paired devices: each has its own key, stored only as a SHA-256 hash in `<state>/devices.json`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::Context;
+use hydro_proto::Device;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+const DEVICES_FILE: &str = "devices.json";
+
+/// Use is written to disk at most this often per device (in memory it is always current).
+const PERSIST_EVERY: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DeviceRecord {
+    #[serde(flatten)]
+    device: Device,
+    /// Lowercase hex SHA-256 of the key.
+    key_hash: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct DevicesFile {
+    devices: Vec<DeviceRecord>,
+}
+
+pub struct Devices {
+    path: PathBuf,
+    records: Vec<DeviceRecord>,
+    /// When each device's use was last written; unwritten use is saved on shutdown.
+    persisted: HashMap<Uuid, Instant>,
+    dirty: bool,
+}
+
+impl Devices {
+    pub fn open(dir: &Path) -> anyhow::Result<Self> {
+        let path = dir.join(DEVICES_FILE);
+        let records = match std::fs::read(&path) {
+            Ok(bytes) => {
+                let file: DevicesFile =
+                    serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
+                file.devices
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        Ok(Self { path, records, persisted: HashMap::new(), dirty: false })
+    }
+
+    /// Writes the registry atomically: a temp file next to the target, then a rename.
+    fn save(&mut self) -> anyhow::Result<()> {
+        let file = DevicesFile { devices: self.records.clone() };
+        let tmp = self.path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&file)?).with_context(|| format!("writing {}", tmp.display()))?;
+        std::fs::rename(&tmp, &self.path).with_context(|| format!("replacing {}", self.path.display()))?;
+        self.dirty = false;
+        Ok(())
+    }
+
+    /// Saves use not yet written; for a clean shutdown.
+    pub fn flush(&mut self) -> anyhow::Result<()> {
+        if self.dirty {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    pub fn list(&self) -> Vec<Device> {
+        self.records.iter().map(|r| r.device.clone()).collect()
+    }
+
+    /// Adds a device with a new random key and returns both; only the key's hash is kept.
+    pub fn register(&mut self, name: &str, platform: &str) -> anyhow::Result<(Device, String)> {
+        // Three v4 UUIDs: 366 bits from the OS CSPRNG, hex so it needs no URL encoding.
+        let key = format!("{}{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let device = Device {
+            id: Uuid::new_v4(),
+            name: name.to_string(),
+            platform: platform.to_string(),
+            paired_at: rfc3339(SystemTime::now()),
+            first_seen: None,
+            last_seen: None,
+            last_ip: None,
+            revoked_at: None,
+        };
+        self.records.push(DeviceRecord { device: device.clone(), key_hash: hash_key(&key) });
+        if let Err(e) = self.save() {
+            self.records.pop();
+            return Err(e);
+        }
+        Ok((device, key))
+    }
+
+    /// The unrevoked device holding `key`, with its use recorded; `None` leaves the registry untouched.
+    pub fn authenticate(&mut self, key: &str, ip: Option<String>) -> Option<Device> {
+        let hash = hash_key(key);
+        // Compare against every record so timing does not reveal which one matched.
+        let found = self
+            .records
+            .iter()
+            .enumerate()
+            .fold(None, |found, (i, r)| if crate::auth::constant_time_eq(r.key_hash.as_bytes(), hash.as_bytes()) { Some(i) } else { found });
+        let idx = found.filter(|&i| self.records[i].device.revoked_at.is_none())?;
+        let now = rfc3339(SystemTime::now());
+        let device = &mut self.records[idx].device;
+        device.first_seen.get_or_insert_with(|| now.clone());
+        device.last_seen = Some(now);
+        if ip.is_some() {
+            device.last_ip = ip;
+        }
+        let device = device.clone();
+        self.dirty = true;
+        let due = self.persisted.get(&device.id).is_none_or(|t| t.elapsed() >= PERSIST_EVERY);
+        if due {
+            match self.save() {
+                Ok(()) => {
+                    self.persisted.insert(device.id, Instant::now());
+                }
+                Err(e) => tracing::warn!("cannot record device use: {e:#}"),
+            }
+        }
+        Some(device)
+    }
+}
+
+fn hash_key(key: &str) -> String {
+    Sha256::digest(key.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// UTC time as RFC 3339 with milliseconds, e.g. `2023-11-14T22:13:20.000Z`.
+pub fn rfc3339(t: SystemTime) -> String {
+    let ms = t.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let (secs, ms) = (ms / 1000, ms % 1000);
+    let (y, m, d) = civil_from_days((secs / 86_400) as i64);
+    let rem = secs % 86_400;
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{ms:03}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// Year, month and day of a count of days since 1970-01-01 (Howard Hinnant's algorithm).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rfc3339;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn formats_utc_times() {
+        assert_eq!(rfc3339(UNIX_EPOCH), "1970-01-01T00:00:00.000Z");
+        assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_millis(1_700_000_000_123)), "2023-11-14T22:13:20.123Z");
+        assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_secs(951_782_400)), "2000-02-29T00:00:00.000Z");
+        assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_secs(1_735_689_599)), "2024-12-31T23:59:59.000Z");
+    }
+}
