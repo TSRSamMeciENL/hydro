@@ -1,0 +1,55 @@
+{
+  "title": "Hydro — Material ligero",
+  "brief": "Rediseño de Hydro con Material Design ligero (sin librería JS), íconos por agente y por tipo de archivo, paneles laterales siempre abiertos y redimensionables, móvil con varias máquinas, y vinculación de teléfonos por QR con auditoría.",
+  "artboards": [
+    {
+      "file": "01-desktop-workspace.html",
+      "title": "Desktop · workspace",
+      "tradeoff": "Panel de spaces/agentes y panel de revisión siempre abiertos, redimensionables y con el ancho guardado; la consola se queda con el espacio que dejan",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-desktop-review.html",
+      "title": "Desktop · revisión e historial",
+      "tradeoff": "El usuario ensanchó el panel derecho (816 px) para revisar historial; la consola queda angosta pero visible",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-mobile.html",
+      "title": "Mobile · máquinas → proyectos → resto (7 pantallas)",
+      "tradeoff": "Varias máquinas como inicio: un paso más para llegar a una consola, a cambio de ver todo lo que corre en todas las máquinas",
+      "width": 2840,
+      "height": 960
+    },
+    {
+      "file": "04-system-icons.html",
+      "title": "Sistema, íconos y peso",
+      "tradeoff": "Material como sistema, no como librería: menos peso, pero los componentes se mantienen a mano",
+      "width": 1440,
+      "height": 2340
+    },
+    {
+      "file": "05-desktop-devices.html",
+      "title": "Desktop · dispositivos, QR y auditoría",
+      "tradeoff": "Una clave por dispositivo, revocable, con primer y último acceso y auditoría completa; requiere que el daemon emita claves por dispositivo en vez del token único actual",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "06-desktop-files.html",
+      "title": "Desktop · archivos y editores abiertos",
+      "tradeoff": "Explorador + pestañas + visor dentro del panel derecho; el explorador ocupa 290 px del panel, el código queda con ~560 px a este ancho",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "07-mobile-files.html",
+      "title": "Mobile · archivos (3 pantallas)",
+      "tradeoff": "Árbol y código en pantallas separadas; los abiertos como fichas y en una hoja inferior, un toque más para saltar entre archivos",
+      "width": 1280,
+      "height": 960
+    }
+  ]
+}

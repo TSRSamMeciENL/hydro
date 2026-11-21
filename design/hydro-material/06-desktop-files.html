@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hydro — files and open editors</title>
+<style>
+:root{
+  --primary:#9ECAFF;--on-primary:#003258;--primary-container:#00497D;--on-primary-container:#D1E4FF;
+  --secondary-container:#3B4858;--on-secondary-container:#D7E3F8;
+  --surface:#111418;--surface-lowest:#0B0E12;--surface-low:#191C20;--surface-container:#1D2024;--surface-high:#272A2F;--surface-highest:#32353A;
+  --on-surface:#E1E2E8;--on-surface-variant:#C3C7CF;--outline:#8D9199;--outline-variant:#43474E;
+  --working:#9ECAFF;--waiting:#FFB951;--waiting-container:#4A3400;--on-waiting-container:#FFDDB3;--done:#7DDB9A;--done-container:#00391C;--error:#FFB4AB;
+  --add-bg:rgba(46,160,67,.16);--add-fg:#7DDB9A;--del-bg:rgba(248,81,73,.16);--del-fg:#FFB4AB;
+  --r-xs:4px;--r-sm:8px;--r-md:12px;--r-lg:16px;--r-xl:28px;--r-full:999px;
+  --font:"Segoe UI Variable Text","Segoe UI",Roboto,system-ui,-apple-system,sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--surface);color:var(--on-surface);font:14px/20px var(--font)}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:var(--r-sm)}
+.icon{width:20px;height:20px;flex:none;color:var(--on-surface-variant)}
+.i16{width:16px;height:16px;flex:none}
+.i18{width:18px;height:18px;flex:none}
+.i24{width:24px;height:24px;flex:none}
+.label-s{font-size:11px;line-height:16px;font-weight:500;letter-spacing:.04em}
+.label-m{font-size:12px;line-height:16px;font-weight:500}
+.label-l{font-size:14px;line-height:20px;font-weight:500}
+.title-m{font-size:16px;line-height:24px;font-weight:600}
+.title-l{font-size:22px;line-height:28px;font-weight:500}
+.muted{color:var(--on-surface-variant)}
+.mono{font-family:var(--mono)}
+.icon-btn{width:40px;height:40px;display:inline-grid;place-items:center;border-radius:var(--r-full);position:relative}
+.icon-btn:hover{background:rgba(225,226,232,.08)}
+.badge{position:absolute;top:6px;right:6px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--waiting);color:#2A1800;font-size:10px;line-height:16px;font-weight:700;text-align:center}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--r-sm);border:1px solid var(--outline-variant);font-size:12px;font-weight:500;color:var(--on-surface-variant);white-space:nowrap}
+.chip.status{border:0;height:24px;padding:0 8px;border-radius:var(--r-full)}
+.chip.working{background:rgba(158,202,255,.14);color:var(--working)}
+.chip.waiting{background:var(--waiting-container);color:var(--on-waiting-container)}
+.chip.done{background:var(--done-container);color:var(--done)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+.dot.working{background:var(--working);animation:pulse 1.4s ease-in-out infinite}
+.dot.waiting{background:var(--waiting)}
+.dot.done{background:var(--done)}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.btn{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 20px;border-radius:var(--r-full);font-weight:500;font-size:14px}
+.btn.filled{background:var(--primary);color:var(--on-primary)}
+.btn.tonal{background:var(--secondary-container);color:var(--on-secondary-container)}
+.btn.text{color:var(--primary);padding:0 12px}
+.btn.outlined{border:1px solid var(--outline);color:var(--primary)}
+.btn.sm{height:32px;padding:0 14px;font-size:13px}
+.agent-ring{position:relative;display:inline-grid}
+.agent-ring::after{content:"";position:absolute;inset:-3px;border-radius:8px;border:2px solid transparent}
+.agent-ring.waiting::after{border-color:var(--waiting)}
+.agent-ring.working::after{border-color:var(--working);animation:pulse 1.4s ease-in-out infinite}
+.agent-ring.done::after{border-color:var(--done)}
+.add{background:var(--add-bg)} .del{background:var(--del-bg)}
+.plus{color:var(--add-fg);font-family:var(--mono);font-size:12px} .minus{color:var(--del-fg);font-family:var(--mono);font-size:12px}
+
+body{height:900px;overflow:hidden}
+.app{display:grid;grid-template-columns:272px 6px 300px 6px 1fr;height:900px}
+/* Navigation drawer */
+.drawer{background:var(--surface-low);display:flex;flex-direction:column;padding:12px 12px 12px;gap:4px;min-height:0}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 8px}
+.logo{width:32px;height:32px;border-radius:10px;background:var(--primary-container);display:grid;place-items:center;color:var(--on-primary-container)}
+.conn{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--on-surface-variant)}
+.conn .dot{background:var(--done)}
+.new{margin:4px 0 12px;justify-content:center}
+.section{padding:12px 16px 6px}
+.nav-item{display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 12px 6px 16px;border-radius:var(--r-full);text-align:left;width:100%}
+.nav-item:hover{background:rgba(225,226,232,.06)}
+.nav-item.active{background:var(--secondary-container);color:var(--on-secondary-container)}
+.nav-item .text{flex:1;min-width:0;display:flex;flex-direction:column}
+.nav-item .text b{font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-item .text span{font-size:12px;color:var(--on-surface-variant);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-item.compact{min-height:48px}
+.agents-stack{display:flex;gap:6px}
+.divider{height:1px;background:var(--outline-variant);margin:8px 12px}
+.bottom{margin-top:auto}
+
+.handle{position:relative;cursor:col-resize;background:var(--surface);display:grid;place-items:center}
+.handle::before{content:"";width:2px;height:100%;background:var(--outline-variant)}
+.handle::after{content:"";position:absolute;top:50%;width:4px;height:32px;margin-top:-16px;border-radius:2px;background:var(--outline)}
+.handle.hot::before{background:var(--primary)}.handle.hot::after{background:var(--primary)}
+.tip{position:absolute;top:50%;left:12px;margin-top:-18px;white-space:nowrap;padding:6px 10px;border-radius:var(--r-xs);background:var(--surface-highest);color:var(--on-surface);font-size:12px;box-shadow:0 2px 6px rgba(0,0,0,.4);z-index:2}
+
+.tip.left{left:auto;right:12px}
+.center{display:flex;flex-direction:column;min-width:0}
+.appbar{display:flex;align-items:center;gap:6px;height:56px;padding:0 6px 0 16px}
+.tabs{display:flex;gap:2px;padding:0 8px;border-bottom:1px solid var(--outline-variant)}
+.tab{display:flex;align-items:center;gap:6px;height:44px;padding:0 10px;position:relative;color:var(--on-surface-variant);font-weight:500;font-size:13px}
+.tab.active{color:var(--primary)}.tab.active::after{content:"";position:absolute;left:8px;right:8px;bottom:0;height:3px;border-radius:3px 3px 0 0;background:var(--primary)}
+.console{flex:1;margin:10px 10px 10px;border-radius:var(--r-md);background:var(--surface-lowest);padding:12px 14px;font:12.5px/20px var(--mono);color:#D6DAE1;white-space:pre;overflow:hidden}
+.c-dim{color:#7D8596}.c-ok{color:var(--done)}.c-acc{color:var(--primary)}
+.panel{background:var(--surface-low);display:flex;flex-direction:column;min-width:0;min-height:0}
+.ptabs{display:flex;align-items:center;gap:4px;height:56px;padding:0 10px;border-bottom:1px solid var(--outline-variant)}
+.ptab{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:var(--r-full);color:var(--on-surface-variant);font-weight:500}
+.ptab.active{background:var(--secondary-container);color:var(--on-secondary-container)}
+.grow{flex:1}
+.body{flex:1;display:grid;grid-template-columns:290px 1fr;min-height:0}
+/* explorer */
+.explorer{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--outline-variant);position:relative}
+.ex-top{display:flex;flex-direction:column;gap:8px;padding:10px 10px 8px}
+.wt{display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;border-radius:var(--r-sm);background:var(--surface-container);font-size:13px;width:100%;text-align:left}
+.wt .tx{flex:1;min-width:0;display:flex;flex-direction:column;line-height:15px}.wt .tx span{font-size:11px;color:var(--on-surface-variant)}
+.filter{display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;border-radius:var(--r-full);background:var(--surface-container);color:var(--on-surface-variant);font-size:13px}
+.ex-tools{display:flex;align-items:center;gap:4px;padding:0 4px 4px 12px;font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--on-surface-variant)}
+.ex-tools .icon-btn{width:32px;height:32px}
+.tree{flex:1;overflow:hidden;padding-bottom:8px}
+.row{display:flex;align-items:center;gap:6px;height:28px;padding-right:10px;font-size:13px;position:relative}
+.row .chev{width:14px;color:var(--on-surface-variant);font-size:10px;text-align:center;flex:none}
+.row .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row.mod .name{color:#F2C97D}.row.new .name{color:var(--add-fg)}.row.ign .name{color:var(--outline)}
+.row .g{font:600 11px var(--mono);width:12px;text-align:center}
+.g.M{color:var(--waiting)}.g.U{color:var(--done)}.g.dot{color:var(--waiting)}
+.row.open{background:rgba(158,202,255,.06)}
+.row.active{background:rgba(158,202,255,.14)}
+.row .guide{position:absolute;top:0;bottom:0;width:1px;background:var(--outline-variant)}
+.pop{position:absolute;left:10px;right:10px;top:52px;border-radius:var(--r-md);background:var(--surface-highest);box-shadow:0 8px 20px rgba(0,0,0,.5);padding:6px;z-index:3}
+.pop .opt{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--r-sm);font-size:13px}
+.pop .opt.on{background:var(--secondary-container);color:var(--on-secondary-container)}
+.pop .opt .tx{flex:1;display:flex;flex-direction:column;line-height:16px}.pop .opt .tx span{font-size:11px;color:var(--on-surface-variant)}
+.pop .hd{padding:6px 10px 4px;font-size:11px;font-weight:600;letter-spacing:.06em;color:var(--on-surface-variant)}
+/* editor */
+.editor{display:flex;flex-direction:column;min-width:0;min-height:0}
+.otabs{display:flex;align-items:flex-end;height:40px;padding:0 6px;background:var(--surface-container);gap:2px;overflow:hidden}
+.otab{display:flex;align-items:center;gap:8px;height:34px;padding:0 6px 0 12px;border-radius:var(--r-sm) var(--r-sm) 0 0;font-size:13px;color:var(--on-surface-variant);white-space:nowrap}
+.otab.active{background:var(--surface-lowest);color:var(--on-surface)}
+.otab .x{width:22px;height:22px;border-radius:50%;display:grid;place-items:center}
+.otab .g{font:600 10px var(--mono);color:var(--waiting)}
+.crumbbar{display:flex;align-items:center;gap:6px;height:40px;padding:0 6px 0 14px;background:var(--surface-lowest);border-bottom:1px solid #1c2027;font-size:12px;color:var(--on-surface-variant)}
+.crumbbar b{color:var(--on-surface);font-weight:500}
+.crumbbar .meta{margin-left:10px}
+.crumbbar .icon-btn{width:32px;height:32px}
+.crumbbar .tg{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:var(--r-full);border:1px solid var(--outline-variant);font-size:12px}
+.crumbbar .tg.on{background:var(--secondary-container);color:var(--on-secondary-container);border-color:transparent}
+.code{flex:1;background:var(--surface-lowest);font:13px/21px var(--mono);overflow:hidden;padding-top:6px}
+.cl{display:grid;grid-template-columns:4px 46px 1fr;white-space:pre;position:relative}
+.cl .mark{width:3px}
+.cl .mark.add{background:var(--add-fg)}.cl .mark.mod{background:var(--waiting)}
+.cl .n{color:#4B5263;text-align:right;padding-right:16px}
+.cl.cur{background:rgba(158,202,255,.06)}.cl.cur .n{color:var(--on-surface)}
+.ig{border-left:1px solid #262b34;margin-left:0;padding-left:0}
+.k{color:#C792EA}.s{color:#C3E88D}.f{color:#82AAFF}.n2{color:#F78C6C}.c{color:#676E95}.t{color:#F07178}.a{color:#FFCB6B}.p{color:#89DDFF}
+.status{display:flex;align-items:center;gap:14px;height:28px;padding:0 14px;background:var(--surface-container);font-size:12px;color:var(--on-surface-variant)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;padding:10px 12px;border-top:1px solid var(--outline-variant);font-size:11px;color:var(--on-surface-variant)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sq{width:10px;height:10px;border-radius:2px}
+</style></head><body><svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="gem" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4285F4"/><stop offset="1" stop-color="#9B72CB"/></linearGradient></defs>
+<symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM7 10l3 2-3 2M12.5 15H17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 4v10M6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9c0 5-6 4-11.5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-commit" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 12h6M15 12h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-diff" viewBox="0 0 24 24"><path d="M12 3v8M8 7h8M8 18h8M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-pr" viewBox="0 0 24 24"><path d="M6 4v16M6 4a2 2 0 1 0 0 .01M18 20a2 2 0 1 0 0-.01M18 18V9a3 3 0 0 0-3-3h-3M14 3l-2 3 2 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-files" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24"><path d="M7 7h10v10H7zM10 3v2M14 3v2M10 19v2M14 19v2M3 10h2M3 14h2M19 10h2M19 14h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-agent" viewBox="0 0 24 24"><path d="M8 9h8a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3zM12 5v4M12 5a1 1 0 1 0 0-.01M9.5 14h.01M14.5 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><path d="M12 6h.01M12 12h.01M12 18h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM7 10h.01M11 10h.01M15 10h.01M7 14h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M15 4h5v5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-comment" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-split" viewBox="0 0 24 24"><path d="M12 4v16M4 4h16v16H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="a-pi" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#7C4DFF"/><path d="M6.5 8.5h11M9.6 8.5v8.2M14.4 8.5v6.6c0 .9.5 1.5 1.6 1.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
+<symbol id="a-claude" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#D97757"/><g stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13M7.4 7.4l9.2 9.2M16.6 7.4l-9.2 9.2"/></g></symbol>
+<symbol id="a-codex" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#10A37F"/><path d="M12 5.5l5.7 3.3v6.4L12 18.5l-5.7-3.3V8.8z" stroke="#fff" fill="none" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2" fill="#fff"/></symbol>
+<symbol id="a-opencode" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#262626" stroke="#5c5c5c"/><path d="M9.5 7.5L5.5 12l4 4.5M14.5 7.5l4 4.5-4 4.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="a-gemini" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="url(#gem)"/><path d="M12 4.5c.6 4 3.5 6.9 7.5 7.5-4 .6-6.9 3.5-7.5 7.5-.6-4-3.5-6.9-7.5-7.5 4-.6 6.9-3.5 7.5-7.5z" fill="#fff"/></symbol>
+<symbol id="a-aider" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#0E9F8E"/><path d="M7 17l5-10 5 10M9 13.5h6" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="f-ts" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#3178C6"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#fff">TS</text></symbol>
+<symbol id="f-js" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#F0DB4F"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#2b2600">JS</text></symbol>
+<symbol id="f-rs" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#C4643A"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#fff">RS</text></symbol>
+<symbol id="f-py" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#3776AB"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#fff">PY</text></symbol>
+<symbol id="f-go" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#00ADD8"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#fff">GO</text></symbol>
+<symbol id="f-md" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#4F7CAC"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="8.5" fill="#fff">M↓</text></symbol>
+<symbol id="f-json" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#C9A227"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#231c00">{ }</text></symbol>
+<symbol id="f-css" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#2965F1"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="12" fill="#fff">#</text></symbol>
+<symbol id="f-html" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#E44D26"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="8" fill="#fff">&lt;/&gt;</text></symbol>
+<symbol id="f-toml" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#8B5E3C"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="8.5" fill="#fff">TO</text></symbol>
+<symbol id="f-yaml" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#B83C4A"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="7" fill="#fff">YML</text></symbol>
+<symbol id="f-sh" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#3E4A3D"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#9EE09E">$_</text></symbol>
+<symbol id="f-vue" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#1E2B26"/><path d="M5 6h3.5L12 12l3.5-6H19l-7 12z" fill="#41B883"/><path d="M8.5 6H11l1 1.8L13 6h2.5L12 12z" fill="#35495E"/></symbol>
+<symbol id="f-svelte" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#FF3E00"/><path d="M15.5 7.5c-1.6-1.4-4.3-1-5.6.7l-1.6 2c-1 1.4-.6 3.3.9 4.2M8.5 16.5c1.6 1.4 4.3 1 5.6-.7l1.6-2c1-1.4.6-3.3-.9-4.2" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round"/></symbol>
+<symbol id="f-lock" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#4A4F57"/><path d="M8.5 11V9a3.5 3.5 0 0 1 7 0v2M7.5 11h9v6.5h-9z" stroke="#E1E2E8" stroke-width="1.6" fill="none" stroke-linejoin="round"/></symbol>
+<symbol id="f-folder" viewBox="0 0 24 24"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h5.2l2 2H20a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5z" fill="#E8B84B"/><path d="M2.5 9.5h19" stroke="#B88A23" stroke-width="1"/></symbol>
+<symbol id="f-folder-src" viewBox="0 0 24 24"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h5.2l2 2H20a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5z" fill="#4CAF7A"/><path d="M10 11.5l-2 2 2 2M14 11.5l2 2-2 2" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round"/></symbol>
+<symbol id="f-git" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#F05033"/><path d="M9 7.5v9M9 16.5a1.5 1.5 0 1 0 0 .01M15 9.5a1.5 1.5 0 1 0 0 .01M15 11c0 2.5-3 2.5-6 4" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></symbol>
+<symbol id="f-file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="#5F6670"/><path d="M14 3v5h5" fill="#8D9199"/></symbol>
+</svg>
+<div class="app">
+  <nav class="drawer" aria-label="Spaces and agents">
+    <div class="brand"><span class="logo"><svg class="i18" aria-hidden="true"><use href="#i-terminal"/></svg></span><span class="title-m">Hydro</span>
+      <span class="conn" title="Connected over Tailscale"><span class="dot"></span>fl-pc · tailnet</span></div>
+    <button class="btn tonal new"><svg class="i18" aria-hidden="true"><use href="#i-add"/></svg>Open project</button>
+    <div class="section label-s muted">SPACES</div>
+    <button class="nav-item active"><svg class="i24" aria-hidden="true"><use href="#f-git"/></svg><span class="text"><b>proyect-hydro</b><span>feat/phase6 · 3 consoles</span></span><span class="agents-stack"><span class="agent-ring waiting"><svg class="i18" role="img" aria-label="Pi, waiting"><use href="#a-pi"/></svg></span></span></button>
+    <button class="nav-item"><svg class="i24" aria-hidden="true"><use href="#f-git"/></svg><span class="text"><b>perseo-web</b><span>main · 2 consoles</span></span><span class="agents-stack"><span class="agent-ring working"><svg class="i18" role="img" aria-label="Claude, working"><use href="#a-claude"/></svg></span></span></button>
+    <button class="nav-item"><svg class="i24" aria-hidden="true"><use href="#f-git"/></svg><span class="text"><b>prime-control</b><span>main · 1 console</span></span><span class="agents-stack"><span class="agent-ring done"><svg class="i18" role="img" aria-label="Codex, done"><use href="#a-codex"/></svg></span></span></button>
+    <button class="nav-item"><svg class="i24" aria-hidden="true"><use href="#f-git"/></svg><span class="text"><b>perseo_hoteles</b><span>develop · 1 console</span></span><span class="agents-stack"></span></button>
+    <div class="divider"></div>
+    <div class="section label-s muted">AGENTS · 3</div>
+    <button class="nav-item compact"><span class="agent-ring waiting"><svg class="i24" role="img" aria-label="Pi, waiting"><use href="#a-pi"/></svg></span><span class="text"><b>Pi</b><span>proyect-hydro · console 2</span></span><span class="chip status waiting"><span class="dot waiting"></span>Needs you</span></button>
+    <button class="nav-item compact"><span class="agent-ring working"><svg class="i24" role="img" aria-label="Claude, working"><use href="#a-claude"/></svg></span><span class="text"><b>Claude</b><span>perseo-web · builder</span></span><span class="chip status working"><span class="dot working"></span>Working</span></button>
+    <button class="nav-item compact"><span class="agent-ring done"><svg class="i24" role="img" aria-label="Codex, done"><use href="#a-codex"/></svg></span><span class="text"><b>Codex</b><span>prime-control · review</span></span><span class="chip status done"><span class="dot done"></span>Done</span></button>
+    <div class="bottom">
+      <div class="divider"></div>
+      <button class="nav-item compact"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span class="text"><b>Processes</b><span>7 consoles · 1.4 GB</span></span></button>
+      <button class="nav-item compact"><svg class="icon" aria-hidden="true"><use href="#i-tune"/></svg><span class="text"><b>Settings</b><span>Notifications, theme, Tailscale</span></span></button>
+    </div>
+  </nav>
+  <div class="handle" role="separator" aria-orientation="vertical" aria-label="Resize spaces panel" tabindex="0"></div>
+  <main class="center">
+    <header class="appbar"><span class="title-m">proyect-hydro</span><span class="grow"></span><button class="icon-btn" aria-label="Notifications, 1 new"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span class="badge">1</span></button></header>
+    <div class="tabs" role="tablist"><button class="tab active" role="tab" aria-selected="true"><span class="agent-ring waiting"><svg class="i18" role="img" aria-label="Pi, waiting"><use href="#a-pi"/></svg></span>Pi</button><button class="tab" role="tab"><svg class="i18" aria-hidden="true"><use href="#i-terminal"/></svg>shell</button><button class="icon-btn" aria-label="New console"><svg class="icon" aria-hidden="true"><use href="#i-add"/></svg></button></div>
+<div class="console" aria-label="Console output"><span class="c-acc">π pi</span> <span class="c-dim">proyect-hydro</span>
+<span class="c-ok">✓</span> Edited ui/src/App.svelte
+<span class="c-ok">✓</span> Edited ui/src/app.css
+<span class="c-ok">✓</span> npm run build <span class="c-dim">· ok</span>
+
+<span class="c-acc">●</span> Resizable panels done.
+  Width is saved per panel.
+
+<span class="c-dim">❯</span> <span style="background:var(--primary);color:var(--on-primary)"> </span></div>
+  </main>
+  <div class="handle hot" role="separator" aria-orientation="vertical" aria-label="Resize review panel" tabindex="0"><span class="tip left">↔ 856 px · ancho guardado</span></div>
+  <aside class="panel" aria-label="Review">
+    <div class="ptabs" role="tablist">
+      <button class="ptab active" aria-selected="true"><svg class="i18" aria-hidden="true"><use href="#i-files"/></svg>Files</button>
+      <button class="ptab"><svg class="i18" aria-hidden="true"><use href="#i-diff"/></svg>Changes</button>
+      <button class="ptab"><svg class="i18" aria-hidden="true"><use href="#i-history"/></svg>History</button>
+      <button class="ptab"><svg class="i18" aria-hidden="true"><use href="#i-pr"/></svg>PRs</button>
+    </div>
+    <div class="body">
+      <section class="explorer" aria-label="Project files">
+        <div class="ex-top">
+          <button class="wt" aria-haspopup="listbox" aria-expanded="true"><svg class="i18" aria-hidden="true"><use href="#f-git"/></svg><span class="tx"><b>proyect-hydro</b><span>feat/phase6 · main worktree</span></span><svg class="i16" aria-hidden="true"><use href="#i-chev"/></svg></button>
+          <div class="filter"><svg class="i16" aria-hidden="true"><use href="#i-search"/></svg>Filter files…</div>
+        </div>
+        <div class="pop" role="listbox" aria-label="Worktrees">
+          <div class="hd">WORKTREES · 3</div>
+          <div class="opt on" role="option" aria-selected="true"><svg class="i18" aria-hidden="true"><use href="#f-git"/></svg><span class="tx"><b>proyect-hydro</b><span>feat/phase6 · C:\proyectos git\proyect-hydro</span></span><svg class="i16" aria-hidden="true"><use href="#i-check"/></svg></div>
+          <div class="opt" role="option"><svg class="i18" aria-hidden="true"><use href="#f-git"/></svg><span class="tx"><b>hydro-security</b><span>feat/device-keys · ..\hydro-security</span></span><span class="agent-ring working"><svg class="i18" role="img" aria-label="Pi, working"><use href="#a-pi"/></svg></span></div>
+          <div class="opt" role="option"><svg class="i18" aria-hidden="true"><use href="#f-git"/></svg><span class="tx"><b>hydro-hotfix</b><span>fix/ws-reconnect · ..\hydro-hotfix · 2 changed</span></span></div>
+        </div>
+        <div class="ex-tools"><span class="grow">EXPLORER</span><button class="icon-btn" aria-label="Show ignored files" title="Show ignored files"><svg class="i16" aria-hidden="true"><use href="#i-tune"/></svg></button><button class="icon-btn" aria-label="Upload files" title="Upload"><svg class="i16" aria-hidden="true"><use href="#i-upload"/></svg></button><button class="icon-btn" aria-label="Collapse all" title="Collapse all"><svg class="i16" aria-hidden="true"><use href="#i-back"/></svg></button></div>
+        <div class="tree" role="tree">
+          <div class="row mod" style="padding-left:10px"><span class="chev">▾</span><svg class="i16" aria-hidden="true"><use href="#f-folder"/></svg><span class="name">crates</span><span class="g dot">●</span></div>
+          <div class="row" style="padding-left:24px"><span class="guide" style="left:17px"></span><span class="chev">▸</span><svg class="i16" aria-hidden="true"><use href="#f-folder"/></svg><span class="name">hydro-proto</span></div>
+          <div class="row mod" style="padding-left:24px"><span class="guide" style="left:17px"></span><span class="chev">▾</span><svg class="i16" aria-hidden="true"><use href="#f-folder"/></svg><span class="name">hydrod</span><span class="g dot">●</span></div>
+          <div class="row mod" style="padding-left:38px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="chev">▾</span><svg class="i16" aria-hidden="true"><use href="#f-folder-src"/></svg><span class="name">src</span><span class="g dot">●</span></div>
+          <div class="row" style="padding-left:52px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="guide" style="left:45px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-rs"/></svg><span class="name">agents.rs</span></div>
+          <div class="row" style="padding-left:52px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="guide" style="left:45px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-rs"/></svg><span class="name">api.rs</span></div>
+          <div class="row mod open" style="padding-left:52px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="guide" style="left:45px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-rs"/></svg><span class="name">console.rs</span><span class="g M">M</span></div>
+          <div class="row mod" style="padding-left:52px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="guide" style="left:45px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-rs"/></svg><span class="name">git.rs</span><span class="g M">M</span></div>
+          <div class="row" style="padding-left:52px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="guide" style="left:45px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-rs"/></svg><span class="name">lib.rs</span></div>
+          <div class="row" style="padding-left:38px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="chev">▸</span><svg class="i16" aria-hidden="true"><use href="#f-folder"/></svg><span class="name">tests</span></div>
+          <div class="row" style="padding-left:38px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-toml"/></svg><span class="name">Cargo.toml</span></div>
+          <div class="row" style="padding-left:10px"><span class="chev">▸</span><svg class="i16" aria-hidden="true"><use href="#f-folder"/></svg><span class="name">design</span></div>
+          <div class="row mod" style="padding-left:10px"><span class="chev">▾</span><svg class="i16" aria-hidden="true"><use href="#f-folder"/></svg><span class="name">ui</span><span class="g dot">●</span></div>
+          <div class="row mod" style="padding-left:24px"><span class="guide" style="left:17px"></span><span class="chev">▾</span><svg class="i16" aria-hidden="true"><use href="#f-folder-src"/></svg><span class="name">src</span><span class="g dot">●</span></div>
+          <div class="row new" style="padding-left:38px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="chev">▾</span><svg class="i16" aria-hidden="true"><use href="#f-folder"/></svg><span class="name">lib</span><span class="g dot">●</span></div>
+          <div class="row new" style="padding-left:52px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="guide" style="left:45px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-svelte"/></svg><span class="name">History.svelte</span><span class="g U">U</span></div>
+          <div class="row mod open" style="padding-left:52px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="guide" style="left:45px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-ts"/></svg><span class="name">api.ts</span><span class="g M">M</span></div>
+          <div class="row" style="padding-left:52px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="guide" style="left:45px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-svelte"/></svg><span class="name">Terminal.svelte</span></div>
+          <div class="row mod active" style="padding-left:38px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-svelte"/></svg><span class="name">App.svelte</span><span class="g M">M</span></div>
+          <div class="row mod" style="padding-left:38px"><span class="guide" style="left:17px"></span><span class="guide" style="left:31px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-css"/></svg><span class="name">app.css</span><span class="g M">M</span></div>
+          <div class="row" style="padding-left:24px"><span class="guide" style="left:17px"></span><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-json"/></svg><span class="name">package.json</span></div>
+          <div class="row ign" style="padding-left:10px"><span class="chev">▸</span><svg class="i16" aria-hidden="true"><use href="#f-folder"/></svg><span class="name">node_modules</span></div>
+          <div class="row" style="padding-left:10px"><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-git"/></svg><span class="name">.gitignore</span></div>
+          <div class="row mod open" style="padding-left:10px"><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-md"/></svg><span class="name">README.md</span><span class="g M">M</span></div>
+          <div class="row" style="padding-left:10px"><span class="chev"></span><svg class="i16" aria-hidden="true"><use href="#f-lock"/></svg><span class="name">Cargo.lock</span></div>
+        </div>
+        <div class="legend" aria-label="Legend"><span><span class="sq" style="background:var(--add-fg)"></span>new line</span><span><span class="sq" style="background:var(--waiting)"></span>changed line</span><span style="color:#F2C97D">modified</span><span style="color:var(--add-fg)">new</span><span style="color:var(--outline)">ignored</span></div>
+      </section>
+      <section class="editor" aria-label="Open files">
+        <div class="otabs" role="tablist" aria-label="Open files">
+          <div class="otab active" role="tab" aria-selected="true"><svg class="i16" aria-hidden="true"><use href="#f-svelte"/></svg>App.svelte<span class="g">M</span><span class="x"><svg class="i16" aria-hidden="true"><use href="#i-close"/></svg></span></div>
+          <div class="otab" role="tab"><svg class="i16" aria-hidden="true"><use href="#f-ts"/></svg>api.ts<span class="g">M</span><span class="x"><svg class="i16" aria-hidden="true"><use href="#i-close"/></svg></span></div>
+          <div class="otab" role="tab"><svg class="i16" aria-hidden="true"><use href="#f-rs"/></svg>console.rs<span class="g">M</span><span class="x"><svg class="i16" aria-hidden="true"><use href="#i-close"/></svg></span></div>
+          <div class="otab" role="tab"><svg class="i16" aria-hidden="true"><use href="#f-md"/></svg>README.md<span class="x"><svg class="i16" aria-hidden="true"><use href="#i-close"/></svg></span></div>
+        </div>
+        <div class="crumbbar">ui <svg class="i16" aria-hidden="true"><use href="#i-chev"/></svg> src <svg class="i16" aria-hidden="true"><use href="#i-chev"/></svg> <b>App.svelte</b><span class="meta">226 lines · read-only</span><span class="grow"></span>
+          <span class="tg on"><svg class="i16" aria-hidden="true"><use href="#i-diff"/></svg>Changes</span><span class="tg">Wrap</span>
+          <button class="icon-btn" aria-label="Download"><svg class="i16" aria-hidden="true"><use href="#i-upload"/></svg></button><button class="icon-btn" aria-label="More"><svg class="i16" aria-hidden="true"><use href="#i-more"/></svg></button></div>
+        <div class="code" aria-label="ui/src/App.svelte, lines 94 to 125"><div class="cl"><span class="mark mod"></span><span class="n">94</span><span><span class="ig">  </span><span class="k">async function</span> <span class="f">spaceCreated</span>(space: <span class="a">Space</span>) {</span></div><div class="cl"><span class="mark mod"></span><span class="n">95</span><span><span class="ig">  </span><span class="ig">  </span>creating = <span class="n2">false</span>;</span></div><div class="cl"><span class="mark "></span><span class="n">96</span><span><span class="ig">  </span><span class="ig">  </span><span class="k">await</span> <span class="f">refresh</span>();</span></div><div class="cl"><span class="mark "></span><span class="n">97</span><span><span class="ig">  </span><span class="ig">  </span><span class="f">selectSpace</span>(space.id);</span></div><div class="cl"><span class="mark "></span><span class="n">98</span><span><span class="ig">  </span>}</span></div><div class="cl"><span class="mark "></span><span class="n">99</span><span></span></div><div class="cl"><span class="mark add"></span><span class="n">100</span><span><span class="ig">  </span><span class="c">/** Wide windows: review views open in a panel on the right. */</span></span></div><div class="cl"><span class="mark add"></span><span class="n">101</span><span><span class="ig">  </span><span class="k">function</span> <span class="f">openView</span>(v: <span class="a">View</span>) {</span></div><div class="cl"><span class="mark add"></span><span class="n">102</span><span><span class="ig">  </span><span class="ig">  </span><span class="k">if</span> (wide) {</span></div><div class="cl cur"><span class="mark add"></span><span class="n">103</span><span><span class="ig">  </span><span class="ig">  </span><span class="ig">  </span>panel = panel === v ? <span class="n2">null</span> : v;</span></div><div class="cl"><span class="mark add"></span><span class="n">104</span><span><span class="ig">  </span><span class="ig">  </span><span class="ig">  </span>localStorage.<span class="f">setItem</span>(<span class="s">"hydro.panel"</span>, panel ?? <span class="s">""</span>);</span></div><div class="cl"><span class="mark add"></span><span class="n">105</span><span><span class="ig">  </span><span class="ig">  </span>} <span class="k">else</span> {</span></div><div class="cl"><span class="mark add"></span><span class="n">106</span><span><span class="ig">  </span><span class="ig">  </span><span class="ig">  </span>mode = v;</span></div><div class="cl"><span class="mark add"></span><span class="n">107</span><span><span class="ig">  </span><span class="ig">  </span>}</span></div><div class="cl"><span class="mark add"></span><span class="n">108</span><span><span class="ig">  </span>}</span></div><div class="cl"><span class="mark "></span><span class="n">109</span><span></span></div><div class="cl"><span class="mark add"></span><span class="n">110</span><span><span class="ig">  </span><span class="k">function</span> <span class="f">startResize</span>(e: <span class="a">PointerEvent</span>) {</span></div><div class="cl"><span class="mark add"></span><span class="n">111</span><span><span class="ig">  </span><span class="ig">  </span><span class="k">const</span> startX = e.clientX;</span></div><div class="cl"><span class="mark add"></span><span class="n">112</span><span><span class="ig">  </span><span class="ig">  </span><span class="k">const</span> startWidth = panelWidth;</span></div><div class="cl"><span class="mark add"></span><span class="n">113</span><span><span class="ig">  </span><span class="ig">  </span><span class="k">const</span> <span class="f">move</span> = (ev: <span class="a">PointerEvent</span>) <span class="p">=&gt;</span> {</span></div><div class="cl"><span class="mark add"></span><span class="n">114</span><span><span class="ig">  </span><span class="ig">  </span><span class="ig">  </span>panelWidth = Math.<span class="f">round</span>(Math.<span class="f">min</span>(</span></div><div class="cl"><span class="mark add"></span><span class="n">115</span><span><span class="ig">  </span><span class="ig">  </span><span class="ig">  </span><span class="ig">  </span>Math.<span class="f">max</span>(startWidth + startX - ev.clientX, <span class="n2">320</span>),</span></div><div class="cl"><span class="mark add"></span><span class="n">116</span><span><span class="ig">  </span><span class="ig">  </span><span class="ig">  </span><span class="ig">  </span>window.innerWidth - <span class="n2">520</span>,</span></div><div class="cl"><span class="mark add"></span><span class="n">117</span><span><span class="ig">  </span><span class="ig">  </span><span class="ig">  </span>));</span></div><div class="cl"><span class="mark add"></span><span class="n">118</span><span><span class="ig">  </span><span class="ig">  </span>};</span></div><div class="cl"><span class="mark add"></span><span class="n">119</span><span><span class="ig">  </span><span class="ig">  </span>window.<span class="f">addEventListener</span>(<span class="s">"pointermove"</span>, move);</span></div><div class="cl"><span class="mark add"></span><span class="n">120</span><span><span class="ig">  </span>}</span></div><div class="cl"><span class="mark "></span><span class="n">121</span><span><span class="p">&lt;/</span><span class="t">script</span><span class="p">&gt;</span></span></div><div class="cl"><span class="mark "></span><span class="n">122</span><span></span></div><div class="cl"><span class="mark "></span><span class="n">123</span><span><span class="p">{</span><span class="k">#if</span> !token<span class="p">}</span></span></div><div class="cl"><span class="mark "></span><span class="n">124</span><span><span class="ig">  </span><span class="p">&lt;</span><span class="t">main</span> <span class="a">class</span>=<span class="s">"login"</span><span class="p">&gt;</span></span></div><div class="cl"><span class="mark "></span><span class="n">125</span><span><span class="ig">  </span><span class="ig">  </span><span class="p">&lt;</span><span class="t">form</span> <span class="a">onsubmit</span>=<span class="p">{</span>login<span class="p">}&gt;</span></span></div></div>
+        <div class="status"><span>Ln 103, Col 5</span><span>Spaces: 2</span><span>UTF-8 · LF</span><span class="grow"></span><span><svg class="i16" aria-hidden="true"><use href="#i-branch"/></svg>+31 −2 vs HEAD</span></div>
+      </section>
+    </div>
+  </aside>
+</div>
+</body></html>
