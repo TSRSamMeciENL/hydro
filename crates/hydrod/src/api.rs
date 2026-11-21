@@ -88,10 +88,12 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/audit", get(list_audit))
         .route("/audit.csv", get(export_audit))
         .route("/orphans/{pid}", delete(kill_orphan))
+        .route("/machine", get(this_machine))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/pair", post(pair))
         .route("/health", get(|| async { ([(crate::service::PID_HEADER, std::process::id().to_string())], "ok") }))
-        .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) });
+        .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) })
+        .layer(middleware::from_fn(crate::cors::cors));
 
     let mut app = Router::new().nest("/api", api);
     if let Some(dir) = &daemon.inner.ui_dir {
@@ -290,6 +292,11 @@ fn machine(url: String) -> Machine {
         version: env!("CARGO_PKG_VERSION").into(),
         url,
     }
+}
+
+/// This daemon, for a client that talks to several machines (any authenticated principal).
+async fn this_machine(headers: HeaderMap) -> ApiResult<Json<Machine>> {
+    Ok(Json(machine(base_url(&headers)?)))
 }
 
 /// Opens a single-use code for linking a phone; the previous unused code stops working.

@@ -43,8 +43,8 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
 - [x] T1 (S2, S3, S4) Device registry (hashed keys), principal-aware auth middleware, roles, first/last seen — gentle-ai-worker — done (8c1e5c8)
 - [x] T2 (S1, S2, S6) Pairing codes, `/api/pair`, rate limiting of failed auth and pairing — gentle-ai-worker — done (326a0c7)
 - [x] T3 (S3) Devices API: list, rename, revoke (closes the device's WebSockets) — gentle-ai-worker — done (e36dad5)
-- [x] T4 (S5) Audit log: writer, events wired through the API, `/api/audit` + CSV, rotation — gentle-ai-worker — done (commit: see L8)
-- [ ] T5 (S7) `/api/machine` and CORS — gentle-ai-worker — pending
+- [x] T4 (S5) Audit log: writer, events wired through the API, `/api/audit` + CSV, rotation — gentle-ai-worker — done (a74574d)
+- [x] T5 (S7) `/api/machine` and CORS — gentle-ai-worker — done (commit: see L9)
 - [ ] T6 Independent verify (security item 2) + RDD review — gentle-ai-verify — pending
 
 ## Log
@@ -85,3 +85,9 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
   100/max 1000, `before`, `kind`; 400 `invalid limit`/`invalid before`) and `GET /api/audit.csv`
   (`at,kind,actor,ip,detail`, CRLF), owner only. `cargo test --workspace`: 158 passed, 0 failed (was 143).
   For T6: a locked IP cannot read the audit log either; sign-in tracking resets on restart.
+- L9 (evidence T5): `GET /api/machine` behind auth (owner or device; 401 otherwise), built by the same function as
+  `/api/pair`'s `machine`. `crates/hydrod/src/cors.rs` on the whole `/api` router: no `Origin` → untouched;
+  preflight → 204 with `Access-Control-Allow-Origin: *`, methods `GET, POST, PATCH, DELETE`, headers
+  `authorization, content-type`, max-age 600, before auth; other cross-origin responses only
+  `Access-Control-Allow-Origin: *`; never `Allow-Credentials`; static UI gets no CORS headers. `*` follows S7 "any
+  origin ... no cookies/credentials". `cargo test --workspace`: 166 passed, 0 failed (was 158).

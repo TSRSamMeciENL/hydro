@@ -9,6 +9,7 @@ mod browse;
 mod clock;
 pub mod service;
 mod console;
+mod cors;
 mod devices;
 mod files;
 mod git;
