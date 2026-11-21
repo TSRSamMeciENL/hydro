@@ -149,6 +149,23 @@ export interface ProcessReport {
   orphans: Orphan[];
 }
 
+export interface DirEntry {
+  name: string;
+  path: string;
+  git: boolean;
+}
+
+export interface DirListing {
+  path: string;
+  parent: string | null;
+  roots: string[];
+  home: string | null;
+  git: boolean;
+  suggested_name: string;
+  name_source: "git" | "folder";
+  entries: DirEntry[];
+}
+
 const TOKEN_KEY = "hydro.token";
 
 /** Takes `?token=` from the URL once, keeps it in localStorage and removes it from the address bar. */

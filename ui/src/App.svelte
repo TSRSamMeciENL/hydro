@@ -6,6 +6,7 @@
   const loadChanges = () => import("./lib/Changes.svelte");
   const loadPulls = () => import("./lib/Pulls.svelte");
   const loadProcesses = () => import("./lib/Processes.svelte");
+  const loadNewSpace = () => import("./lib/NewSpace.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
@@ -16,8 +17,6 @@
   let error = $state<string | null>(null);
   let drawerOpen = $state(false);
   let creating = $state(false);
-  let newName = $state("");
-  let newCwd = $state("");
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);
   let mode = $state<"terminal" | "files" | "changes" | "prs">("terminal");
   let showProcesses = $state(false);
@@ -86,17 +85,13 @@
 
   function selectSpace(id: string) {
     showProcesses = false;
+    creating = false;
     activeSpaceId = id;
     activeConsoleId = spaces.find((s) => s.id === id)?.consoles.at(-1)?.id ?? null;
     drawerOpen = false;
   }
 
-  async function createSpace(ev: SubmitEvent) {
-    ev.preventDefault();
-    const space = await call<Space>("POST", "/spaces", { name: newName, cwd: newCwd });
-    if (!space) return;
-    newName = "";
-    newCwd = "";
+  async function spaceCreated(space: Space) {
     creating = false;
     await refresh();
     selectSpace(space.id);
@@ -162,15 +157,8 @@
     <aside>
       <header>
         <span class="brand">Hydro</span>
-        <button class="ghost" title="New space" onclick={() => (creating = !creating)}>+</button>
+        <button class="ghost" title="New space" onclick={() => { creating = true; showProcesses = false; drawerOpen = false; }}>+</button>
       </header>
-      {#if creating}
-        <form class="new-space" onsubmit={createSpace}>
-          <input placeholder="name" bind:value={newName} required />
-          <input placeholder="directory, e.g. C:\proyectos git\app" bind:value={newCwd} required />
-          <button type="submit">Create space</button>
-        </form>
-      {/if}
       <ul>
         {#each spaces as space (space.id)}
           <li class:active={space.id === activeSpaceId}>
@@ -221,7 +209,11 @@
       </nav>
       {#if error}<div class="error">{error}</div>{/if}
       <div class="viewport">
-        {#if showProcesses}
+        {#if creating}
+          {#await loadNewSpace() then view}
+            <view.default {token} oncreated={spaceCreated} oncancel={() => (creating = false)} />
+          {/await}
+        {:else if showProcesses}
           {#await loadProcesses() then view}
             <view.default {token} onopen={openConsole} onchange={refresh} />
           {/await}
@@ -238,10 +230,10 @@
         {:else if activeSpace}
           <div class="placeholder"><button onclick={newConsole}>Open a console in {activeSpace.name}</button></div>
         {:else}
-          <div class="placeholder">Create a space to start.</div>
+          <div class="placeholder"><button onclick={() => (creating = true)}>Open a project folder</button></div>
         {/if}
       </div>
-      {#if activeConsoleId && mode === "terminal" && touch && !showProcesses}
+      {#if activeConsoleId && mode === "terminal" && touch && !showProcesses && !creating}
         <form class="compose" onsubmit={sendDraft}>
           <input
             bind:this={composer}
@@ -255,7 +247,7 @@
           <button type="submit">Send</button>
         </form>
       {/if}
-      {#if activeConsoleId && mode === "terminal" && !showProcesses}
+      {#if activeConsoleId && mode === "terminal" && !showProcesses && !creating}
         <div class="keys">
           {#each keys as [label, seq]}
             <button onclick={() => terminal?.sendKey(seq)}>{label}</button>

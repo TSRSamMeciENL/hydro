@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::console::{Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{auth, files, git, github, Daemon};
+use crate::{auth, browse, files, git, github, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -69,6 +69,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/consoles/{id}", delete(delete_console))
         .route("/consoles/{id}/ws", get(console_ws))
         .route("/processes", get(processes))
+        .route("/fs/dirs", get(browse::dirs))
         .route("/shutdown", post(request_shutdown))
         .route("/orphans/{pid}", delete(kill_orphan))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))

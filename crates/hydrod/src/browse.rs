@@ -1,0 +1,116 @@
+//! Browsing the computer's folders to pick a space directory. Only folder names are listed: never file contents.
+//! Token holders can already open a shell, so this exposes nothing they cannot reach.
+
+use std::path::{Path, PathBuf};
+
+use axum::extract::Query;
+use axum::http::StatusCode;
+use axum::Json;
+use hydro_proto::{DirEntry, DirListing};
+use serde::Deserialize;
+
+use crate::api::ApiErr;
+use crate::git;
+
+fn bad(status: StatusCode, msg: &str) -> ApiErr {
+    ApiErr(status, msg.into())
+}
+
+#[derive(Deserialize)]
+pub struct DirsQuery {
+    path: Option<String>,
+}
+
+pub async fn dirs(Query(q): Query<DirsQuery>) -> Result<Json<DirListing>, ApiErr> {
+    let path = match q.path.filter(|p| !p.trim().is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => dirs::home_dir().ok_or_else(|| bad(StatusCode::BAD_REQUEST, "path must be absolute"))?,
+    };
+    if !path.is_absolute() {
+        return Err(bad(StatusCode::BAD_REQUEST, "path must be absolute"));
+    }
+    let meta = tokio::fs::metadata(&path).await.map_err(|_| bad(StatusCode::NOT_FOUND, "path not found"))?;
+    if !meta.is_dir() {
+        return Err(bad(StatusCode::BAD_REQUEST, "not a directory"));
+    }
+    let listed = path.clone();
+    let entries = tokio::task::spawn_blocking(move || list(&listed))
+        .await
+        .map_err(ApiErr::internal)?
+        .map_err(|_| bad(StatusCode::BAD_REQUEST, "cannot read directory"))?;
+    let git = is_repo(&path);
+    let (suggested_name, name_source) = match git.then_some(()).and(repo_name(&path).await) {
+        Some(name) => (name, "git"),
+        None => (folder_name(&path), "folder"),
+    };
+    Ok(Json(DirListing {
+        path: path.to_string_lossy().into_owned(),
+        parent: path.parent().map(|p| p.to_string_lossy().into_owned()),
+        roots: roots(),
+        home: dirs::home_dir().map(|h| h.to_string_lossy().into_owned()),
+        git,
+        suggested_name,
+        name_source: name_source.into(),
+        entries,
+    }))
+}
+
+fn is_repo(dir: &Path) -> bool {
+    // A file for worktrees and submodules, a folder otherwise.
+    dir.join(".git").exists()
+}
+
+fn folder_name(dir: &Path) -> String {
+    dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.to_string_lossy().into_owned())
+}
+
+/// The repository name of `origin` (else the first remote): the last URL segment without `.git`.
+async fn repo_name(dir: &Path) -> Option<String> {
+    let mut remotes = git::remotes(dir).await.ok()?;
+    remotes.sort_by_key(|(name, _)| name != "origin");
+    let url = &remotes.first()?.1;
+    let last = url.trim_end_matches('/').rsplit(['/', ':', '\\']).next()?;
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn hidden(entry: &std::fs::DirEntry, name: &str) -> bool {
+    if name.starts_with('.') || name.starts_with('$') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const HIDDEN: u32 = 0x2;
+        const SYSTEM: u32 = 0x4;
+        if entry.metadata().is_ok_and(|m| m.file_attributes() & (HIDDEN | SYSTEM) != 0) {
+            return true;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = entry;
+    false
+}
+
+fn list(dir: &Path) -> std::io::Result<Vec<DirEntry>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Follows links: a junction to a folder is a folder.
+        if hidden(&entry, &name) || !entry.path().is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        out.push(DirEntry { git: is_repo(&path), path: path.to_string_lossy().into_owned(), name });
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
+}
+
+fn roots() -> Vec<String> {
+    if cfg!(windows) {
+        (b'A'..=b'Z').map(|d| format!("{}:\\", d as char)).filter(|d| Path::new(d).is_dir()).collect()
+    } else {
+        vec!["/".into()]
+    }
+}

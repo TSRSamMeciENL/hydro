@@ -4,6 +4,7 @@ mod agents;
 mod api;
 mod auth;
 pub mod bind;
+mod browse;
 pub mod service;
 mod console;
 mod files;

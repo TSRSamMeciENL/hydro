@@ -1,0 +1,116 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { api, type DirListing, type Space } from "./api";
+
+  let { token, oncreated, oncancel }: { token: string; oncreated: (space: Space) => void; oncancel: () => void } = $props();
+
+  let listing = $state<DirListing | null>(null);
+  let error = $state<string | null>(null);
+  let loading = $state(false);
+  let name = $state("");
+  /** Once the user types a name, browsing no longer replaces it. */
+  let nameEdited = $state(false);
+  let creating = $state(false);
+  let seq = 0;
+
+  async function go(path?: string) {
+    const mine = ++seq;
+    loading = true;
+    try {
+      const q = path ? `?${new URLSearchParams({ path })}` : "";
+      const l = await api<DirListing>(token, "GET", `/fs/dirs${q}`);
+      if (mine !== seq) return;
+      listing = l;
+      error = null;
+      if (!nameEdited) name = l.suggested_name;
+    } catch (e) {
+      if (mine === seq) error = (e as Error).message;
+    } finally {
+      if (mine === seq) loading = false;
+    }
+  }
+
+  onMount(() => {
+    go(localStorage.getItem("hydro.lastBrowse") ?? undefined);
+  });
+
+  async function create() {
+    if (!listing || !name.trim()) return;
+    creating = true;
+    try {
+      const space = await api<Space>(token, "POST", "/spaces", { name: name.trim(), cwd: listing.path });
+      if (listing.parent) localStorage.setItem("hydro.lastBrowse", listing.parent);
+      oncreated(space);
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      creating = false;
+    }
+  }
+</script>
+
+<div class="picker">
+  <header>
+    <b>New space</b>
+    <span class="hint">Choose the project folder</span>
+    <button class="ghost" onclick={oncancel} aria-label="Cancel">✕</button>
+  </header>
+  <div class="nav">
+    <button onclick={() => listing?.parent && go(listing.parent)} disabled={!listing?.parent || loading} title="Up one folder">↑</button>
+    <button onclick={() => go(listing?.home ?? undefined)} disabled={loading} title="Home">⌂</button>
+    {#if listing && listing.roots.length > 1}
+      <select aria-label="Drive" value="" onchange={(e) => go((e.currentTarget as HTMLSelectElement).value)}>
+        <option value="" disabled>Drive</option>
+        {#each listing.roots as r}<option value={r}>{r}</option>{/each}
+      </select>
+    {/if}
+    <span class="path" title={listing?.path}>{listing?.path ?? "…"}</span>
+  </div>
+  {#if error}<div class="error">{error}</div>{/if}
+  <div class="list">
+    {#each listing?.entries ?? [] as e (e.path)}
+      <button class="row" onclick={() => go(e.path)}>
+        <span class="icon">{e.git ? "⎇" : "📁"}</span>
+        <span class="name">{e.name}</span>
+        {#if e.git}<span class="git">git</span>{/if}
+      </button>
+    {:else}
+      <div class="empty">{loading ? "Loading…" : "No folders here."}</div>
+    {/each}
+  </div>
+  <form class="footer" onsubmit={(ev) => { ev.preventDefault(); create(); }}>
+    <label>
+      <span>Name {#if listing && !nameEdited}<em>({listing.name_source === "git" ? "from git" : "from folder"})</em>{/if}</span>
+      <input bind:value={name} oninput={() => (nameEdited = true)} placeholder="Space name" required />
+    </label>
+    <button type="submit" disabled={!listing || !name.trim() || creating}>
+      {creating ? "Creating…" : "Open this folder"}
+    </button>
+  </form>
+</div>
+
+<style>
+  .picker { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .hint { flex: 1; color: var(--muted); font-size: 12px; }
+  .nav { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  .nav button { padding: 5px 10px; }
+  .nav select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px; }
+  .path { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .list { flex: 1; overflow: auto; }
+  .row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border-radius: 0; padding: 9px 14px; border-bottom: 1px solid #1a1e28; }
+  .row:hover { background: var(--panel); }
+  .icon { width: 18px; text-align: center; color: var(--muted); }
+  .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .git { font-size: 11px; color: #3fb950; border: 1px solid #2c5a37; border-radius: 8px; padding: 0 6px; }
+  .empty { color: var(--muted); padding: 16px; }
+  .error { background: #3a1d26; color: var(--danger); padding: 8px 12px; }
+  .footer { display: flex; align-items: flex-end; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
+  .footer label { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .footer em { font-style: normal; color: var(--accent); }
+  .footer input { font-size: 16px; }
+  @media (max-width: 700px) {
+    .footer { flex-direction: column; align-items: stretch; }
+    .row { padding: 12px 14px; }
+  }
+</style>

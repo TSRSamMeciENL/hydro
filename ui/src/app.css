@@ -35,7 +35,6 @@ a.button { background: var(--line); color: var(--text); border-radius: 6px; padd
 aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 aside header { display: flex; justify-content: space-between; align-items: center; padding: 10px 10px 10px 14px; }
 .brand { font-weight: 600; letter-spacing: 0.02em; }
-.new-space { display: grid; gap: 6px; padding: 0 10px 10px; }
 aside ul { list-style: none; margin: 0; padding: 0 6px; overflow: auto; }
 aside li { display: flex; align-items: center; border-radius: 6px; }
 aside li.active { background: var(--line); }

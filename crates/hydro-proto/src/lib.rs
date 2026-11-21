@@ -299,6 +299,31 @@ pub struct ProcessReport {
     pub orphans: Vec<Orphan>,
 }
 
+/// A folder on the computer, for picking a space's directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirEntry {
+    pub name: String,
+    pub path: String,
+    /// The folder is the root of a git repository.
+    pub git: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirListing {
+    pub path: String,
+    pub parent: Option<String>,
+    /// Drives on Windows, `/` elsewhere.
+    pub roots: Vec<String>,
+    pub home: Option<String>,
+    /// The listed folder is the root of a git repository.
+    pub git: bool,
+    /// Name for a space here: the git remote's repository name, else the folder name.
+    pub suggested_name: String,
+    /// "git" or "folder".
+    pub name_source: String,
+    pub entries: Vec<DirEntry>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiError {
     pub error: String,
