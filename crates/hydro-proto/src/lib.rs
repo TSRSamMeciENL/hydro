@@ -358,3 +358,114 @@ pub struct CommitDetail {
 pub struct ApiError {
     pub error: String,
 }
+
+/// A paired phone or other client with its own key. Times are RFC 3339 UTC; `None` until it happens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: Uuid,
+    pub name: String,
+    pub platform: String,
+    pub paired_at: String,
+    pub first_seen: Option<String>,
+    pub last_seen: Option<String>,
+    pub last_ip: Option<String>,
+    pub revoked_at: Option<String>,
+}
+
+/// Body of `PATCH /api/devices/{id}` (owner only).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameDevice {
+    pub name: String,
+}
+
+/// A single-use code a new device pairs with (`POST /api/devices/pairing`, owner only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingCode {
+    /// `HYD-XXXX-XXXX`.
+    pub code: String,
+    /// RFC 3339 UTC.
+    pub expires_at: String,
+    /// Base URL of this daemon, as the desktop reached it.
+    pub url: String,
+    /// Text to show as a QR code: `hydro://pair?url=<url>&code=<code>`.
+    pub qr: String,
+}
+
+/// Body of `POST /api/pair`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairRequest {
+    pub code: String,
+    pub name: String,
+    pub platform: String,
+}
+
+/// A daemon a client can talk to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machine {
+    /// Host name.
+    pub name: String,
+    pub os: String,
+    /// hydrod version.
+    pub version: String,
+    pub url: String,
+}
+
+/// Answer to a successful `POST /api/pair`; the key is shown only here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paired {
+    pub device_id: Uuid,
+    pub key: String,
+    pub machine: Machine,
+}
+
+/// One security-relevant action: a line of `<state>/audit.jsonl`, and an item of `GET /api/audit` (owner only).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuditEvent {
+    /// RFC 3339 UTC; strictly increasing, so it also pages (`?before=`).
+    pub at: String,
+    /// e.g. `auth.failed`, `device.paired`, `file.downloaded`.
+    pub kind: String,
+    pub actor: AuditActor,
+    pub ip: Option<String>,
+    /// Kind-specific facts; never keys, tokens, codes or file contents.
+    pub detail: serde_json::Value,
+}
+
+/// Who acted: `"owner"`, `"unknown"` (not authenticated), or a device as `{ "id", "name" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "ActorRepr", into = "ActorRepr")]
+pub enum AuditActor {
+    Owner,
+    Device { id: Uuid, name: String },
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum ActorRepr {
+    Named(String),
+    Device { id: Uuid, name: String },
+}
+
+impl From<AuditActor> for ActorRepr {
+    fn from(a: AuditActor) -> Self {
+        match a {
+            AuditActor::Owner => Self::Named("owner".into()),
+            AuditActor::Unknown => Self::Named("unknown".into()),
+            AuditActor::Device { id, name } => Self::Device { id, name },
+        }
+    }
+}
+
+impl TryFrom<ActorRepr> for AuditActor {
+    type Error = String;
+
+    fn try_from(r: ActorRepr) -> Result<Self, String> {
+        match r {
+            ActorRepr::Named(n) if n == "owner" => Ok(Self::Owner),
+            ActorRepr::Named(n) if n == "unknown" => Ok(Self::Unknown),
+            ActorRepr::Named(n) => Err(format!("unknown actor {n:?}")),
+            ActorRepr::Device { id, name } => Ok(Self::Device { id, name }),
+        }
+    }
+}

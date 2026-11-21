@@ -385,3 +385,25 @@ async fn gh_errors_never_echo_tokens() {
     assert!(!message.contains("SECRET") && !message.contains("11ABC"), "{message}");
     assert!(message.contains("[redacted]"), "{message}");
 }
+
+#[tokio::test]
+async fn posted_comments_are_audited_without_their_text() {
+    let gh = setup().await;
+    let created = json!({ "id": 5, "user": { "login": "me" }, "body": "x", "created_at": "t", "html_url": "u" });
+    gh.respond(json!({ "POST repos/octo/hello/issues/7/comments": { "status": 201, "body": created } }));
+    let res = gh.srv.post(&gh.url("/prs/7/comments")).json(&json!({ "body": "private review words" })).send().await.unwrap();
+    assert_eq!(res.status(), 201);
+    // A comment gh refuses is not audited.
+    gh.respond(json!({}));
+    let res = gh.srv.post(&gh.url("/prs/8/comments")).json(&json!({ "body": "never posted" })).send().await.unwrap();
+    assert!(!res.status().is_success());
+
+    let res = gh.srv.get("/api/audit?kind=pr.commented").send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    let events: Vec<hydro_proto::AuditEvent> = res.json().await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!((&events[0].actor, events[0].ip.as_deref()), (&hydro_proto::AuditActor::Owner, Some("127.0.0.1")));
+    assert_eq!(events[0].detail, json!({ "space_id": gh.space.id, "repo": "octo/hello", "number": 7, "comment_id": 5 }));
+    let res = gh.srv.get("/api/audit.csv").send().await.unwrap();
+    assert!(!res.text().await.unwrap().contains("review words"));
+}

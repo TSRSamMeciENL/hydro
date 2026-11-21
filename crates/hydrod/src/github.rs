@@ -17,7 +17,7 @@ use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::api::ApiErr;
-use crate::{files, git, Daemon};
+use crate::{auth, files, git, Daemon};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const DIFF_LIMIT: usize = 8 * 1024 * 1024;
@@ -324,11 +324,25 @@ fn valid_repo_path(p: &str) -> bool {
         && p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
 }
 
+/// Posts a comment and audits it as `pr.commented` (where, not what).
 pub async fn post_comment(
+    who: auth::Who,
     State(d): State<Daemon>,
     UrlPath((space, n)): UrlPath<(Uuid, u64)>,
     body: Result<Json<NewComment>, JsonRejection>,
 ) -> Result<(StatusCode, Json<PrComment>), ApiErr> {
+    let (repo, comment) = submit_comment(&d, space, n, body).await?;
+    let detail = json!({ "space_id": space, "repo": format!("{}/{}", repo.owner, repo.name), "number": n, "comment_id": comment.id });
+    d.audit("pr.commented", who.actor, who.ip, detail);
+    Ok((StatusCode::CREATED, Json(comment)))
+}
+
+async fn submit_comment(
+    d: &Daemon,
+    space: Uuid,
+    n: u64,
+    body: Result<Json<NewComment>, JsonRejection>,
+) -> Result<(GhRepo, PrComment), ApiErr> {
     let number = pr_number(n)?;
     let Json(req) = body.map_err(|_| bad("invalid request body"))?;
     if req.body.trim().is_empty() {
@@ -346,9 +360,9 @@ pub async fn post_comment(
         if id == 0 {
             return Err(bad("invalid comment id"));
         }
-        let repo = gh_repo(&d, space).await?;
+        let repo = gh_repo(d, space).await?;
         let endpoint = repo.endpoint(&format!("pulls/{number}/comments/{id}/replies"));
-        return create(&d, &endpoint, json!({ "body": req.body })).await;
+        return create(d, repo, &endpoint, json!({ "body": req.body })).await;
     }
     if line_fields {
         let Some(path) = &req.path else {
@@ -363,19 +377,21 @@ pub async fn post_comment(
         if !valid_repo_path(path) {
             return Err(bad("invalid path"));
         }
-        let repo = gh_repo(&d, space).await?;
+        let repo = gh_repo(d, space).await?;
         // Anchor the comment on the PR's current head, as GitHub's own UI does.
-        let head = fetch_pr(&d, &repo, &number).await?.head_sha;
+        let head = fetch_pr(d, &repo, &number).await?.head_sha;
         let input = json!({ "body": req.body, "commit_id": head, "path": path, "line": line, "side": side });
-        return create(&d, &repo.endpoint(&format!("pulls/{number}/comments")), input).await;
+        let endpoint = repo.endpoint(&format!("pulls/{number}/comments"));
+        return create(d, repo, &endpoint, input).await;
     }
-    let repo = gh_repo(&d, space).await?;
-    create(&d, &repo.endpoint(&format!("issues/{number}/comments")), json!({ "body": req.body })).await
+    let repo = gh_repo(d, space).await?;
+    let endpoint = repo.endpoint(&format!("issues/{number}/comments"));
+    create(d, repo, &endpoint, json!({ "body": req.body })).await
 }
 
-async fn create(d: &Daemon, endpoint: &str, input: Value) -> Result<(StatusCode, Json<PrComment>), ApiErr> {
+async fn create(d: &Daemon, repo: GhRepo, endpoint: &str, input: Value) -> Result<(GhRepo, PrComment), ApiErr> {
     let out = run(d, &["api", "-X", "POST", endpoint, "--input", "-"], Some(input)).await?;
-    Ok((StatusCode::CREATED, Json(comment(&parse_json(&out)?))))
+    Ok((repo, comment(&parse_json(&out)?)))
 }
 
 #[cfg(test)]
