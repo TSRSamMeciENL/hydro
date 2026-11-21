@@ -86,7 +86,7 @@ fn space_view(daemon: &Daemon, rec: &SpaceRecord) -> Space {
         id: rec.id,
         name: rec.name.clone(),
         cwd: rec.cwd.clone(),
-        consoles: daemon.consoles_of(rec.id).iter().map(|c| c.info()).collect(),
+        consoles: daemon.consoles_of(rec.id).iter().map(|c| daemon.console_info(c)).collect(),
     }
 }
 
@@ -184,7 +184,7 @@ async fn create_console(
         .map_err(ApiErr::internal)?
         .map_err(|e| ApiErr::bad_request(format!("failed to start console: {e}")))?;
     d.inner.consoles.lock().unwrap().push(Arc::clone(&console));
-    Ok((StatusCode::CREATED, Json(console.info())))
+    Ok((StatusCode::CREATED, Json(d.console_info(&console))))
 }
 
 async fn delete_console(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
@@ -214,6 +214,7 @@ async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {
                 cpu: processes.iter().fold(0.0, |sum, p| sum + p.cpu),
                 memory: processes.iter().map(|p| p.memory).sum(),
                 processes,
+                agent: d.agent_of(c),
             }
         })
         .collect();

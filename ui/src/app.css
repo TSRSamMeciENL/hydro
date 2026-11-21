@@ -44,6 +44,13 @@ aside li.empty { color: var(--muted); padding: 8px; }
 .space .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .space .count { color: var(--muted); font-size: 12px; }
 .scrim { display: none; }
+.agents { display: flex; gap: 3px; align-items: center; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; flex-shrink: 0; vertical-align: middle; }
+.agents .dot { margin-right: 0; }
+.dot.working { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.dot.waiting { background: #e3b341; box-shadow: 0 0 0 2px rgba(227, 179, 65, 0.25); }
+.tab b.agent { font-weight: 600; margin-right: 6px; color: var(--text); }
+@keyframes pulse { 50% { opacity: 0.35; } }
 .procs-btn { margin: auto 8px 10px; background: transparent; color: var(--muted); text-align: left; border: 1px solid var(--line); }
 .procs-btn:hover, .procs-btn.on { color: var(--text); background: var(--line); }
 

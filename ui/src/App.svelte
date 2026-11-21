@@ -52,6 +52,13 @@
   }
 
   let activeSpace = $derived(spaces.find((s) => s.id === activeSpaceId) ?? null);
+  const agentsOf = (s: Space) => s.consoles.filter((c) => c.agent);
+  let waitingCount = $derived(spaces.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0));
+
+  // Agents waiting for you show up in the browser tab title.
+  $effect(() => {
+    document.title = waitingCount ? `(${waitingCount}) Hydro` : "Hydro";
+  });
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T | undefined> {
     if (!token) return;
@@ -136,7 +143,7 @@
 
   onMount(() => {
     refresh();
-    const timer = setInterval(refresh, 5000);
+    const timer = setInterval(refresh, 2500);
     return () => clearInterval(timer);
   });
 </script>
@@ -169,7 +176,13 @@
           <li class:active={space.id === activeSpaceId}>
             <button class="space" onclick={() => selectSpace(space.id)} title={space.cwd}>
               <span class="name">{space.name}</span>
-              <span class="count">{space.consoles.length}</span>
+              {#if agentsOf(space).length}
+                <span class="agents">
+                  {#each agentsOf(space) as c (c.id)}<span class="dot {c.agent?.state}" title="{c.agent?.label}: {c.agent?.state}"></span>{/each}
+                </span>
+              {:else}
+                <span class="count">{space.consoles.length}</span>
+              {/if}
             </button>
             <button class="ghost danger" title="Delete space" onclick={() => deleteSpace(space)}>×</button>
           </li>
@@ -197,7 +210,9 @@
         {#if activeSpace && mode === "terminal"}
           {#each activeSpace.consoles as c (c.id)}
             <div class="tab" class:active={c.id === activeConsoleId} class:exited={c.exited}>
-              <button onclick={() => (activeConsoleId = c.id)}>{c.title}</button>
+              <button onclick={() => (activeConsoleId = c.id)} title={c.agent ? `${c.agent.label}: ${c.agent.state === "working" ? "working" : "waiting for you"}` : c.title}>
+                {#if c.agent}<span class="dot {c.agent.state}"></span><b class="agent">{c.agent.label}</b>{/if}{c.title}
+              </button>
               <button class="ghost" title="Close console" onclick={() => closeConsole(c.id)}>×</button>
             </div>
           {/each}

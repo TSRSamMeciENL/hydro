@@ -4,6 +4,15 @@ export interface Console {
   title: string;
   exited: boolean;
   pid: number | null;
+  agent: AgentInfo | null;
+}
+
+export interface AgentInfo {
+  kind: string;
+  label: string;
+  pid: number;
+  /** working: printing output; waiting: quiet, most likely waiting for you. */
+  state: "working" | "waiting";
 }
 
 export interface Space {
@@ -125,6 +134,7 @@ export interface ConsoleProcess {
   cpu: number;
   memory: number;
   processes: ProcInfo[];
+  agent: AgentInfo | null;
 }
 
 export interface Orphan {

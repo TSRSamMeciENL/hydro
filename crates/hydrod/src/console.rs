@@ -201,6 +201,7 @@ impl Console {
             title: self.title.clone(),
             exited: self.exited(),
             pid: self.pid,
+            agent: None,
         }
     }
 }

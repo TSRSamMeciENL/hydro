@@ -23,6 +23,27 @@ pub struct Console {
     /// Process id of the console's shell (or command).
     #[serde(default)]
     pub pid: Option<u32>,
+    /// The coding agent running in this console, if any.
+    #[serde(default)]
+    pub agent: Option<AgentInfo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentState {
+    /// The agent is printing: thinking, running tools, streaming.
+    Working,
+    /// The agent went quiet: it most likely waits for the user.
+    Waiting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentInfo {
+    /// Stable id: pi, claude, codex, opencode, gemini, aider.
+    pub kind: String,
+    pub label: String,
+    pub pid: u32,
+    pub state: AgentState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +280,8 @@ pub struct ConsoleProcess {
     pub memory: u64,
     /// The shell first, then its descendants.
     pub processes: Vec<ProcInfo>,
+    #[serde(default)]
+    pub agent: Option<AgentInfo>,
 }
 
 /// A process from a console of a previous hydrod run that is still alive.

@@ -1,5 +1,6 @@
 //! hydrod: the Hydro daemon. Owns spaces, consoles (PTYs), and the HTTP/WebSocket API.
 
+mod agents;
 mod api;
 mod auth;
 pub mod bind;
@@ -15,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
 use axum::Router;
-use hydro_proto::ProcInfo;
+use hydro_proto::{AgentInfo, AgentState, ProcInfo};
 use uuid::Uuid;
 
 use console::Console;
@@ -50,7 +51,12 @@ struct Inner {
     trees: Mutex<HashMap<Uuid, Vec<(ProcInfo, u64)>>>,
     /// Processes from consoles of a previous run that are still alive.
     orphans: Mutex<Vec<procs::Tracked>>,
+    /// The agent found in each console at the last monitor tick.
+    agents: Mutex<HashMap<Uuid, (agents::Kind, u32)>>,
 }
+
+/// An agent that printed nothing for this long is taken to be waiting for the user.
+const WAITING_AFTER_SECS: u64 = 4;
 
 impl Daemon {
     pub async fn open(config: Config) -> anyhow::Result<Self> {
@@ -68,6 +74,7 @@ impl Daemon {
                 monitor: procs::Monitor::new(),
                 trees: Mutex::new(HashMap::new()),
                 orphans: Mutex::new(Vec::new()),
+                agents: Mutex::new(HashMap::new()),
             }),
         };
         // Whatever the previous run's consoles left alive is reported as orphaned.
@@ -83,6 +90,26 @@ impl Daemon {
         Ok(daemon)
     }
 
+    /// The console's agent and whether it is working or waiting, from the last tick and the console's output.
+    fn agent_of(&self, console: &Console) -> Option<AgentInfo> {
+        if console.exited() {
+            return None;
+        }
+        let (kind, pid) = *self.inner.agents.lock().unwrap().get(&console.id)?;
+        let quiet = console.idle_secs().is_none_or(|s| s >= WAITING_AFTER_SECS);
+        Some(AgentInfo {
+            kind: kind.id.into(),
+            label: kind.label.into(),
+            pid,
+            state: if quiet { AgentState::Waiting } else { AgentState::Working },
+        })
+    }
+
+    /// Console info for clients, with its agent.
+    fn console_info(&self, console: &Console) -> hydro_proto::Console {
+        hydro_proto::Console { agent: self.agent_of(console), ..console.info() }
+    }
+
     fn tracked_path(&self) -> PathBuf {
         self.inner.state_dir.join(procs::TRACKED_FILE)
     }
@@ -96,11 +123,15 @@ impl Daemon {
         };
         let consoles = self.inner.consoles.lock().unwrap().clone();
         let mut trees = HashMap::new();
+        let mut found = HashMap::new();
         let mut tracked = Vec::new();
         for console in &consoles {
             let Some(pid) = console.pid else { continue };
-            let tree: Vec<(ProcInfo, u64)> = table
-                .tree(pid)
+            let rows = table.tree(pid);
+            if let Some(agent) = agents::detect(&rows) {
+                found.insert(console.id, agent);
+            }
+            let tree: Vec<(ProcInfo, u64)> = rows
                 .into_iter()
                 .map(|r| (ProcInfo { pid: r.pid, name: r.name.clone(), cpu: r.cpu, memory: r.memory }, r.start_time))
                 .collect();
@@ -116,6 +147,7 @@ impl Daemon {
             trees.insert(console.id, tree);
         }
         *self.inner.trees.lock().unwrap() = trees;
+        *self.inner.agents.lock().unwrap() = found;
         let mut orphans = self.inner.orphans.lock().unwrap();
         orphans.retain(|o| table.is_alive(o.pid, o.start_time));
         tracked.extend(orphans.iter().cloned());
