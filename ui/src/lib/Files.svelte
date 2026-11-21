@@ -1,28 +1,61 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, Conflict, formatSize, upload, type Space, type TreeEntry } from "./api";
+  import { api, Conflict, formatSize, upload, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
+  import { ignoredPaths, indexStatus, rowStatus, treeRows } from "./explorer";
+  import { fileIcon } from "./icons";
+  import { closeTab, openTab } from "./tabs";
+  import Icon from "./Icon.svelte";
   import Viewer from "./Viewer.svelte";
 
-  let { token, space }: { token: string; space: Space } = $props();
+  let { token, space, compact = false }: { token: string; space: Space; compact?: boolean } = $props();
 
   let children = $state<Record<string, TreeEntry[]>>({});
   let expanded = $state<Record<string, boolean>>({ "": true });
+  let ignored = $state(new Set<string>());
   let showIgnored = $state(false);
+  let filter = $state("");
   let currentDir = $state("");
-  let openFile = $state<string | null>(null);
+  /** Open files in tab order and the one on screen. */
+  let tabs = $state<string[]>([]);
+  let active = $state<string | null>(null);
+  /** Narrow layouts show the tree or the open file; this is the file. */
+  let viewing = $state(false);
+  let status = $state<GitStatus | null>(null);
   let error = $state<string | null>(null);
   let busy = $state(false);
   let picker: HTMLInputElement;
 
+  let git = $derived(indexStatus(status));
+  let kinds = $derived(new Map<string, ChangeKind>((status?.files ?? []).map((f) => [f.path, f.kind])));
+  let rows = $derived(treeRows(children, expanded, filter, ignored));
+
   async function load(dir: string) {
-    const q = new URLSearchParams({ path: dir });
-    if (showIgnored) q.set("all", "1");
+    const get = (all: boolean) => {
+      const q = new URLSearchParams({ path: dir });
+      if (all) q.set("all", "1");
+      return api<TreeEntry[]>(token, "GET", `/spaces/${space.id}/tree?${q}`);
+    };
     try {
-      children[dir] = await api<TreeEntry[]>(token, "GET", `/spaces/${space.id}/tree?${q}`);
+      if (showIgnored) {
+        // The plain listing leaves ignored entries out; what only the full one has is ignored.
+        const [all, visible] = await Promise.all([get(true), get(false)]);
+        ignored = new Set([...ignored, ...ignoredPaths(all, visible)]);
+        children[dir] = all;
+      } else {
+        children[dir] = await get(false);
+      }
       error = null;
     } catch (e) {
       error = (e as Error).message;
     }
+  }
+
+  /** Git marks; a space outside a repository simply has none. */
+  async function loadStatus(id: string) {
+    const s = await api<GitStatus>(token, "GET", `/spaces/${id}/git/status`).catch(() => null);
+    if (id !== space.id) return;
+    // Polling would otherwise redraw the whole tree every time.
+    if (JSON.stringify(s) !== JSON.stringify(untrack(() => status))) status = s;
   }
 
   // The spaces list is refetched every few seconds; only a different space id resets the tree.
@@ -36,10 +69,25 @@
     untrack(() => {
       children = {};
       expanded = { "": true };
+      ignored = new Set();
       currentDir = "";
-      openFile = null;
       load("");
     });
+  });
+
+  $effect(() => {
+    const id = spaceId;
+    untrack(() => {
+      tabs = [];
+      active = null;
+      viewing = false;
+      filter = "";
+      status = null;
+    });
+    const tick = () => document.hidden || loadStatus(id);
+    tick();
+    const timer = setInterval(tick, 5000);
+    return () => clearInterval(timer);
   });
 
   function toggle(entry: TreeEntry) {
@@ -50,7 +98,19 @@
 
   function open(entry: TreeEntry) {
     currentDir = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
-    openFile = entry.path;
+    tabs = openTab(tabs, entry.path);
+    active = entry.path;
+    viewing = true;
+  }
+
+  function close(path: string) {
+    ({ tabs, active } = closeTab(tabs, path, active));
+    if (!active) viewing = false;
+  }
+
+  function collapseAll() {
+    expanded = { "": true };
+    filter = "";
   }
 
   async function onPick() {
@@ -66,6 +126,7 @@
       }
       await load(currentDir);
       expanded[currentDir] = true;
+      loadStatus(space.id);
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -73,78 +134,117 @@
       picker.value = "";
     }
   }
+
+  const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 </script>
 
-<div class="files" class:viewing={openFile !== null}>
-  <div class="tree">
-    <div class="toolbar">
-      <span class="dir" title={currentDir || space.name}>/{currentDir}</span>
-      <label class="toggle"><input type="checkbox" bind:checked={showIgnored} /> ignored</label>
-      <button onclick={() => picker.click()} disabled={busy}>{busy ? "Uploading…" : "Upload"}</button>
+<div class="files" class:viewing={viewing && active !== null}>
+  <section class="explorer" aria-label="Project files">
+    <label class="filter">
+      <Icon name="i-search" size={16} />
+      <input type="search" placeholder="Filter files…" bind:value={filter} aria-label="Filter files" />
+    </label>
+    <div class="tools">
+      <span class="grow label-s" title={currentDir || space.name}>EXPLORER</span>
+      <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Show ignored files" aria-label="Show ignored files" onclick={() => (showIgnored = !showIgnored)}><Icon name="i-tune" size={16} /></button>
+      <button class="icon-btn sm" title={busy ? "Uploading…" : `Upload to /${currentDir}`} aria-label="Upload files" disabled={busy} onclick={() => picker.click()}><Icon name="i-upload" size={16} /></button>
+      <button class="icon-btn sm" title="Collapse all" aria-label="Collapse all" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
       <input type="file" multiple hidden bind:this={picker} onchange={onPick} />
     </div>
     {#if error}<div class="error">{error}</div>{/if}
-    <div class="list">
-      {@render level("", 0)}
+    <div class="tree" role="tree" aria-label="Files">
+      {#each rows as row (row.entry.path)}
+        {@const e = row.entry}
+        {@const st = rowStatus(row, git)}
+        <button
+          class="row {st.tone ?? ''}"
+          class:open={tabs.includes(e.path)}
+          class:active={e.path === active}
+          role="treeitem"
+          aria-level={row.depth + 1}
+          aria-expanded={e.dir ? row.expanded : undefined}
+          aria-selected={e.path === active}
+          style:padding-left="{10 + row.depth * 14}px"
+          title={e.path}
+          onclick={() => (e.dir ? toggle(e) : open(e))}
+        >
+          {#each { length: row.depth } as _, i}<span class="guide" style:left="{17 + i * 14}px"></span>{/each}
+          <span class="chev">{e.dir ? (row.expanded ? "▾" : "▸") : ""}</span>
+          <Icon name={fileIcon(e.path, e.dir)} size={16} />
+          <span class="name">{e.name}</span>
+          {#if st.dot}<span class="g {st.tone}" aria-label="has changes">●</span>
+          {:else if st.letter}<span class="g {st.tone}">{st.letter}</span>
+          {:else if compact && !e.dir}<span class="size">{formatSize(e.size)}</span>{/if}
+        </button>
+      {:else}
+        <div class="empty">{filter.trim() ? "No loaded file matches." : "Empty folder."}</div>
+      {/each}
     </div>
-  </div>
-  <div class="view">
-    {#if openFile}
-      <Viewer {token} spaceId={space.id} path={openFile} onback={() => (openFile = null)} />
-    {:else}
-      <div class="placeholder">Select a file to view it.</div>
+  </section>
+  <section class="editor" aria-label="Open files">
+    {#if tabs.length}
+      <div class="otabs" role="tablist" aria-label="Open files">
+        {#each tabs as path (path)}
+          {@const mark = git.files.get(path)}
+          <div class="otab" class:active={path === active}>
+            <button role="tab" aria-selected={path === active} title={path} onclick={() => { active = path; viewing = true; }} onauxclick={(ev) => ev.button === 1 && close(path)}>
+              <Icon name={fileIcon(path)} size={16} />{baseName(path)}{#if mark}<span class="g {mark.tone}">{mark.letter}</span>{/if}
+            </button>
+            <button class="x" title="Close" aria-label="Close {baseName(path)}" onclick={() => close(path)}><Icon name="i-close" size={16} /></button>
+          </div>
+        {/each}
+      </div>
     {/if}
-  </div>
+    <div class="view">
+      {#if active}
+        <Viewer {token} spaceId={space.id} path={active} change={kinds.get(active) ?? null} onback={() => (viewing = false)} />
+      {:else}
+        <div class="placeholder">Select a file to view it.</div>
+      {/if}
+    </div>
+  </section>
 </div>
 
-{#snippet level(dir: string, depth: number)}
-  {#each children[dir] ?? [] as entry (entry.path)}
-    {#if entry.dir}
-      <button
-        class="row"
-        class:current={entry.path === currentDir}
-        style:padding-left="{8 + depth * 14}px"
-        onclick={() => toggle(entry)}
-      >
-        <span class="chev">{expanded[entry.path] ? "▾" : "▸"}</span>{entry.name}
-      </button>
-      {#if expanded[entry.path]}{@render level(entry.path, depth + 1)}{/if}
-    {:else}
-      <button
-        class="row file"
-        class:active={entry.path === openFile}
-        style:padding-left="{22 + depth * 14}px"
-        onclick={() => open(entry)}
-      >
-        <span class="name">{entry.name}</span><span class="size">{formatSize(entry.size)}</span>
-      </button>
-    {/if}
-  {/each}
-{/snippet}
-
 <style>
-  .files { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; height: 100%; min-height: 0; }
-  .tree { display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; }
-  .toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-  .dir { flex: 1; font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .toggle { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-  .toggle input { width: auto; }
-  .list { overflow: auto; flex: 1; padding: 4px 0; }
-  .row { display: flex; align-items: center; gap: 4px; width: 100%; text-align: left; background: transparent; border-radius: 0; padding: 5px 8px; font-size: 13px; white-space: nowrap; }
-  .row:hover { background: var(--line); }
-  .row.current, .row.active { background: #1f2533; }
-  .chev { width: 12px; color: var(--muted); }
-  .file .name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
-  .size { color: var(--muted); font-size: 11px; }
-  .view { min-width: 0; min-height: 0; }
-  .placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); }
-  .error { background: #3a1d26; color: var(--danger); padding: 6px 10px; font-size: 13px; }
+  .files { display: grid; grid-template-columns: minmax(220px, 290px) 1fr; height: 100%; min-height: 0; }
+  .explorer { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--outline-variant); }
+  .filter { display: flex; align-items: center; gap: 8px; height: 36px; margin: 10px 10px 6px; padding: 0 12px; border-radius: var(--r-full); background: var(--surface-container); color: var(--on-surface-variant); flex: none; }
+  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 13px; }
+  .tools { display: flex; align-items: center; gap: 2px; padding: 0 4px 4px 14px; color: var(--on-surface-variant); flex: none; }
+  .tools .grow { flex: 1; font-weight: 600; letter-spacing: 0.06em; }
+  .tools .on { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .tree { overflow: auto; flex: 1; padding-bottom: 8px; }
+  .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 10px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font-size: 13px; white-space: nowrap; color: var(--on-surface); }
+  .row .chev { width: 14px; color: var(--on-surface-variant); font-size: 10px; text-align: center; flex: none; }
+  .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .row .guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--outline-variant); }
+  .row.open { background: rgba(158, 202, 255, 0.06); }
+  .row.active { background: rgba(158, 202, 255, 0.14); }
+  .row.mod .name { color: #f2c97d; }
+  .row.new .name { color: var(--add-fg); }
+  .row.del .name, .row.conflict .name { color: var(--del-fg); }
+  .row.ign .name { color: var(--outline); }
+  .g { font: 600 11px var(--mono); min-width: 12px; text-align: center; flex: none; }
+  .g.mod { color: var(--waiting); }
+  .g.new { color: var(--done); }
+  .g.del, .g.conflict { color: var(--del-fg); }
+  .size { font-size: 11px; color: var(--on-surface-variant); flex: none; }
+  .empty { padding: 8px 16px; font-size: 13px; color: var(--on-surface-variant); }
+  .editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .otabs { display: flex; align-items: flex-end; gap: 2px; height: 40px; padding: 0 6px; background: var(--surface-container); overflow-x: auto; flex: none; }
+  .otab { display: flex; align-items: center; height: 34px; padding-right: 4px; border-radius: var(--r-sm) var(--r-sm) 0 0; color: var(--on-surface-variant); flex-shrink: 0; }
+  .otab.active { background: var(--surface-lowest); color: var(--on-surface); }
+  .otab > button[role="tab"] { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 4px 0 12px; background: transparent; color: inherit; font-size: 13px; white-space: nowrap; border-radius: var(--r-sm) 0 0 0; }
+  .otab .g { font-size: 10px; }
+  .otab .x { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: transparent; color: var(--on-surface-variant); }
+  .view { flex: 1; min-width: 0; min-height: 0; }
+  .error { background: #3a1d26; color: var(--error); padding: 6px 10px; font-size: 13px; }
   @container (max-width: 700px) {
     .files { grid-template-columns: 1fr; }
-    .tree { border-right: 0; }
-    .row { padding-top: 9px; padding-bottom: 9px; }
-    .view { display: none; }
-    .viewing .tree { display: none; }
-    .viewing .view { display: block; }
+    .explorer { border-right: 0; }
+    .row { height: 34px; gap: 7px; font-size: 13.5px; }
+    .editor { display: none; }
+    .viewing .explorer { display: none; }
+    .viewing .editor { display: flex; }
   }
 </style>

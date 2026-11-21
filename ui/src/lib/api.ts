@@ -71,6 +71,20 @@ export interface Diff {
   truncated: boolean;
 }
 
+export interface ChangedFile {
+  path: string;
+  old_path: string | null;
+  kind: ChangeKind;
+  staged: boolean;
+  unstaged: boolean;
+}
+
+export interface GitStatus {
+  branch: string | null;
+  head: string | null;
+  files: ChangedFile[];
+}
+
 export interface Branches {
   current: string | null;
   local: string[];

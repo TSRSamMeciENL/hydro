@@ -7,6 +7,15 @@ export function nextActive(ids: string[], closing: string, active: string | null
   return ids[i + 1] ?? ids[i - 1] ?? null;
 }
 
+/** Open files as tabs: a new one goes to the end, an open one stays where it is. */
+export function openTab(tabs: string[], path: string): string[] {
+  return tabs.includes(path) ? tabs : [...tabs, path];
+}
+
+export function closeTab(tabs: string[], path: string, active: string | null): { tabs: string[]; active: string | null } {
+  return { tabs: tabs.filter((t) => t !== path), active: nextActive(tabs, path, active) };
+}
+
 export interface Banner {
   console: Console;
   agent: AgentInfo;

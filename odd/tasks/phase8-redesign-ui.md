@@ -31,9 +31,9 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
 
 ## Tasks
 
-- [x] T1 (S1, S2) Design tokens, base components, icon sprite and `agentIcon`/`fileIcon` helpers — gentle-ai-worker — done (commit: see L6)
-- [x] T2 (S3) Desktop shell: drawer, resizable persisted side panels, console tabs, waiting banner — gentle-ai-worker — done (commit: see L6)
-- [ ] T3 (S4) Files explorer with git status, open-file tabs, viewer gutter marks and toggles — gentle-ai-worker — pending
+- [x] T1 (S1, S2) Design tokens, base components, icon sprite and `agentIcon`/`fileIcon` helpers — gentle-ai-worker — done (b1eeb97)
+- [x] T2 (S3) Desktop shell: drawer, resizable persisted side panels, console tabs, waiting banner — gentle-ai-worker — done (b1eeb97)
+- [x] T3 (S4) Files explorer with git status, open-file tabs, viewer gutter marks and toggles — gentle-ai-worker — done (commit: see L7)
 - [ ] T4 (S5) Changes, History, PRs, Processes restyle — gentle-ai-worker — pending
 - [ ] T5 (S6) Mobile flow: machines → projects → project, compact tree, chips and sheets — gentle-ai-worker — pending
 - [ ] T6 (S6) Multi-machine pairing on phone + desktop Devices page (needs phase 7) — gentle-ai-worker — pending
@@ -65,3 +65,11 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
   Known gaps vs artboard 01: no branch chip/search/bell in the app bar, no console status bar, generic banner text
   (daemon does not send the agent's question), no "done" agent state (API reports only working/waiting). Settings
   page minimal: "Reset sizes" and "Disconnect".
+- L7 (evidence T3): `ui/src/lib/explorer.ts` (git marks, ignored paths, tree rows, filter, gutter marks, indent
+  levels), `Files.svelte` (filter, file icons, indent guides, git letters/colors and folder dots from
+  `/git/status` polled every 5 s, ignored toggle, Upload/Collapse all, open-file tabs), `Viewer.svelte` (crumb bar,
+  Changes and Wrap toggles saved per device, gutter marks from `/git/diff?path=`, indent guides); phone tree rows
+  34 px. `npm test` 39/39 (was 29), `svelte-check` 0/0, first-load JS ~110 KiB gzip (explorer in a lazy chunk).
+  API gaps for later daemon work: git status paths are repo-relative (wrong marks when a space is a repo subfolder),
+  no file search endpoint (filter sees loaded folders only), no worktree API (no selector). Omitted vs artboards:
+  color legend, Ln/Col status bar, "More" menu; file view refreshes on open only.

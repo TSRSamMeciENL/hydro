@@ -1,15 +1,34 @@
 <script lang="ts">
-  import { api, downloadUrl, formatSize, type FileView } from "./api";
+  import { api, downloadUrl, formatSize, type ChangeKind, type Diff, type FileDiff, type FileView } from "./api";
+  import { gutterMarks, indentLevels } from "./explorer";
   import { escapeHtml, HIGHLIGHT_LIMIT } from "./text";
+  import Icon from "./Icon.svelte";
 
-  let { token, spaceId, path, onback }: { token: string; spaceId: string; path: string; onback: () => void } =
-    $props();
+  let {
+    token,
+    spaceId,
+    path,
+    change = null,
+    onback,
+  }: { token: string; spaceId: string; path: string; change?: ChangeKind | null; onback: () => void } = $props();
+
+  const stored = (key: string, fallback: boolean) => {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === "1";
+  };
 
   let view = $state<FileView | null>(null);
   let lines = $state<string[]>([]);
+  let guides = $state<{ unit: number; levels: number[] }>({ unit: 4, levels: [] });
   let error = $state<string | null>(null);
-  let wrap = $state(localStorage.getItem("hydro.wrap") === "1");
+  // Phones wrap by default (artboard 07); a choice once made is kept.
+  let wrap = $state(stored("hydro.wrap", matchMedia("(pointer: coarse)").matches));
+  let showChanges = $state(stored("hydro.marks", true));
+  let fileDiff = $state<FileDiff | null>(null);
   let lang = $state("text");
+
+  let marks = $derived(showChanges ? gutterMarks(fileDiff) : new Map());
+  let crumbs = $derived(path.split("/"));
 
   $effect(() => {
     const target = path;
@@ -22,7 +41,9 @@
         view = v;
         if (v.content.kind !== "text") return;
         const text = v.content.text.replace(/\r\n/g, "\n").replace(/\n$/, "");
-        lines = text.split("\n").map(escapeHtml);
+        const raw = text.split("\n");
+        guides = indentLevels(raw);
+        lines = raw.map(escapeHtml);
         const hl = await import("./highlight");
         if (target !== path) return;
         lang = hl.languageFor(target);
@@ -34,19 +55,43 @@
       .catch((e) => (error = e.message));
   });
 
-  function toggleWrap() {
-    wrap = !wrap;
-    localStorage.setItem("hydro.wrap", wrap ? "1" : "0");
+  // Changed-line marks come from the file's worktree diff, fetched only for files git reports as changed.
+  $effect(() => {
+    const target = path;
+    fileDiff = null;
+    if (!change || change === "deleted") return;
+    api<Diff>(token, "GET", `/spaces/${spaceId}/git/diff?${new URLSearchParams({ path: target })}`)
+      .then((d) => {
+        if (target === path) fileDiff = d.files[0] ?? null;
+      })
+      .catch(() => {});
+  });
+
+  function toggle(key: string, on: boolean) {
+    localStorage.setItem(key, on ? "1" : "0");
+    return on;
   }
 </script>
 
 <div class="viewer">
-  <header>
-    <button class="ghost back" onclick={onback} aria-label="Back to files">‹</button>
-    <span class="path" title={path}>{path}</span>
-    {#if view}<span class="meta">{lang} · {formatSize(view.size)}{#if lines.length} · {lines.length} lines{/if}</span>{/if}
-    <button class="ghost" class:on={wrap} onclick={toggleWrap} title="Wrap long lines">wrap</button>
-    <a class="button" href={downloadUrl(token, spaceId, path)} download>Download</a>
+  <header class="crumbbar">
+    <button class="icon-btn sm back" onclick={onback} aria-label="Back to files"><Icon name="i-back" size={18} /></button>
+    <span class="crumbs" title={path}>
+      {#each crumbs as part, i}
+        {#if i < crumbs.length - 1}<span class="dir">{part}</span><Icon name="i-chev" size={16} />{:else}<b>{part}</b>{/if}
+      {/each}
+    </span>
+    {#if view}
+      <span class="meta">
+        {#if lines.length}{lines.length} lines{:else}{formatSize(view.size)}{/if}<span class="ro">{" · read-only"}</span>{#if fileDiff}{" · "}<span class="plus">+{fileDiff.additions}</span> <span class="minus">−{fileDiff.deletions}</span>{/if}
+      </span>
+    {/if}
+    <span class="grow"></span>
+    <button class="tg" class:on={showChanges} aria-pressed={showChanges} title="Mark changed lines" onclick={() => (showChanges = toggle("hydro.marks", !showChanges))}>
+      <Icon name="i-diff" size={16} />Changes
+    </button>
+    <button class="tg" class:on={wrap} aria-pressed={wrap} title="Wrap long lines" onclick={() => (wrap = toggle("hydro.wrap", !wrap))}>Wrap</button>
+    <a class="icon-btn sm download" href={downloadUrl(token, spaceId, path)} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
   </header>
   {#if error}
     <div class="notice error">{error}</div>
@@ -57,11 +102,11 @@
   {:else if view.content.kind === "too_large"}
     <div class="notice">Too large to display ({formatSize(view.size)}). <a href={downloadUrl(token, spaceId, path)} download>Download it</a>.</div>
   {:else}
-    <div class="code" class:wrap>
-      <table>
+    <div class="code" class:wrap aria-label="{path}, {lang}">
+      <table style:--unit={guides.unit}>
         <tbody>
           {#each lines as line, i}
-            <tr><td class="ln">{i + 1}</td><td class="src">{@html line}{"\n"}</td></tr>
+            <tr><td class="ln {marks.get(i + 1) ?? ''}">{i + 1}</td><td class="src" style:--ig={guides.levels[i] || null}>{@html line}{"\n"}</td></tr>
           {/each}
         </tbody>
       </table>
@@ -70,24 +115,40 @@
 </div>
 
 <style>
-  .viewer { display: flex; flex-direction: column; height: 100%; min-width: 0; }
-  header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); min-width: 0; }
-  .back { display: none; font-size: 20px; line-height: 1; }
-  .path { font-family: var(--mono); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; flex: 1; min-width: 0; }
-  .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .on { color: var(--accent); }
-  .notice { padding: 24px; color: var(--muted); }
-  .notice.error { color: var(--danger); }
-  .code { flex: 1; overflow: auto; font-family: var(--mono); font-size: 13px; line-height: 1.5; tab-size: 4; -moz-tab-size: 4; }
+  .viewer { display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--surface-lowest); }
+  .crumbbar { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 6px 0 14px; border-bottom: 1px solid #1c2027; font-size: 12px; color: var(--on-surface-variant); min-width: 0; flex: none; }
+  .back { display: none; }
+  .crumbs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; flex-shrink: 1; }
+  .crumbs .dir { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs b { color: var(--on-surface); font-weight: 500; flex: none; }
+  .meta { margin-left: 8px; white-space: nowrap; }
+  .plus { color: var(--add-fg); font-family: var(--mono); }
+  .minus { color: var(--del-fg); font-family: var(--mono); }
+  .grow { flex: 1; }
+  .tg { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-full); border: 1px solid var(--outline-variant); background: transparent; color: var(--on-surface-variant); font-size: 12px; flex: none; }
+  .tg.on { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; }
+  .download :global(svg) { rotate: 180deg; }
+  .notice { padding: 24px; color: var(--on-surface-variant); }
+  .notice.error { color: var(--error); }
+  .code { flex: 1; overflow: auto; padding-top: 6px; font: 13px/21px var(--mono); tab-size: 4; -moz-tab-size: 4; }
   table { border-collapse: collapse; min-width: 100%; }
   td { padding: 0; vertical-align: top; }
-  .ln { color: #4b5263; text-align: right; padding: 0 12px 0 10px; user-select: none; position: sticky; left: 0; background: var(--bg); min-width: 3ch; }
+  .ln { width: 1px; white-space: nowrap; color: #4b5263; text-align: right; padding: 0 16px 0 10px; user-select: none; position: sticky; left: 0; background-color: var(--surface-lowest); min-width: 3ch; }
+  /* Changed-line marks: a 3 px bar on the gutter's left edge. */
+  .ln.add { box-shadow: inset 3px 0 var(--add-fg); }
+  .ln.mod { box-shadow: inset 3px 0 var(--waiting); }
+  .ln.del { background-image: linear-gradient(var(--del-fg), var(--del-fg)); background-size: 3px 6px; background-repeat: no-repeat; }
   .src { white-space: pre; padding-right: 24px; color: #e6edf3; }
+  /* Indent guides: one 1 px line per indentation unit, drawn under the leading whitespace. */
+  .src { background-image: repeating-linear-gradient(to right, #262b34 0 1px, transparent 1px calc(var(--unit) * 1ch)); background-size: calc(var(--ig, 0) * var(--unit) * 1ch) 100%; background-repeat: no-repeat; }
   .wrap .src { white-space: pre-wrap; word-break: break-all; }
-  tr:hover .src, tr:hover .ln { background: #161b22; }
+  tr:hover .src, tr:hover .ln { background-color: #161b22; }
   @container (max-width: 700px) {
-    .back { display: inline-block; }
-    .meta { display: none; }
-    .code { font-size: 12px; }
+    .back { display: inline-grid; }
+    .crumbbar { padding-left: 2px; }
+    .crumbs .dir, .crumbs :global(svg), .ro, .tg :global(svg) { display: none; }
+    .meta { margin-left: 4px; }
+    .tg { padding: 0 8px; }
+    .code { font-size: 12px; line-height: 20px; }
   }
 </style>
