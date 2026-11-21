@@ -91,3 +91,12 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
   `authorization, content-type`, max-age 600, before auth; other cross-origin responses only
   `Access-Control-Allow-Origin: *`; never `Allow-Credentials`; static UI gets no CORS headers. `*` follows S7 "any
   origin ... no cookies/credentials". `cargo test --workspace`: 166 passed, 0 failed (was 158).
+- L10 (T6 verify, gentle-ai-verify at 31096da): S1, S2, S3, S7 pass; S4, S5, S6 partial. 166 tests pass. Blockers:
+  (1) S5: `/api/pair` logs caller-controlled `name`/`platform` of unbounded length (2 MB default body limit) into
+  `pairing.failed`; 14 unauthenticated requests rotated real events out of the log. Fix: cap name/platform (64 chars)
+  for pairing and rename, body limit on `/api/pair`, log only bounded values. (2) S4 vs S6: lockout is checked before
+  the owner token (`auth.rs:64`), so any web page (`<img src=...?token=x>` x10) locks the desktop out, including
+  `/api/shutdown` and `/api/audit`. Ruling: defect; S4 says the owner keeps working exactly as before. Fix: match the
+  owner token in constant time before the lockout check; lockout stays for device keys and `/api/pair`. Advisory:
+  QR `url` from Host header (phase 8), non-UTF-8 audit line → 500 (read leniently), in-flight HTTP of a revoked
+  device completes (matches S3). CORS `*` without credentials accepted.
