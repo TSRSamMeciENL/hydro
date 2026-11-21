@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, clearToken, initToken, saveToken, Unauthorized, type Space } from "./lib/api";
-  import Changes from "./lib/Changes.svelte";
-  import Files from "./lib/Files.svelte";
-  import Pulls from "./lib/Pulls.svelte";
+  // Review modes load on first use, so opening a console only downloads the terminal.
+  const loadFiles = () => import("./lib/Files.svelte");
+  const loadChanges = () => import("./lib/Changes.svelte");
+  const loadPulls = () => import("./lib/Pulls.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
@@ -192,12 +193,12 @@
       </nav>
       {#if error}<div class="error">{error}</div>{/if}
       <div class="viewport">
-        {#if activeSpace && mode === "files"}
-          <Files {token} space={activeSpace} />
-        {:else if activeSpace && mode === "changes"}
-          <Changes {token} space={activeSpace} />
-        {:else if activeSpace && mode === "prs"}
-          <Pulls {token} space={activeSpace} />
+        {#if activeSpace && mode !== "terminal"}
+          {#await mode === "files" ? loadFiles() : mode === "changes" ? loadChanges() : loadPulls()}
+            <div class="placeholder">Loading…</div>
+          {:then view}
+            <view.default {token} space={activeSpace} />
+          {/await}
         {:else if activeConsoleId}
           {#key activeConsoleId}
             <Terminal bind:this={terminal} {token} consoleId={activeConsoleId} />

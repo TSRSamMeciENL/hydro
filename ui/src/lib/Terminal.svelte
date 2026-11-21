@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import { Terminal } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
-  import { WebglAddon } from "@xterm/addon-webgl";
   import "@xterm/xterm/css/xterm.css";
   import { consoleSocketUrl } from "./api";
   import { bindTouch } from "./touch";
@@ -39,13 +38,16 @@
     term.open(host);
     // WebGL paints blank on high-DPI mobile viewports; phones use the DOM renderer.
     if (!narrow && !touch) {
-      try {
-        const webgl = new WebglAddon();
-        webgl.onContextLoss(() => webgl.dispose());
-        term.loadAddon(webgl);
-      } catch {
-        // Falls back to the DOM renderer.
-      }
+      // Loaded on demand: phones never download the WebGL renderer.
+      import("@xterm/addon-webgl")
+        .then(({ WebglAddon }) => {
+          const webgl = new WebglAddon();
+          webgl.onContextLoss(() => webgl.dispose());
+          term.loadAddon(webgl);
+        })
+        .catch(() => {
+          // Falls back to the DOM renderer.
+        });
     }
 
     let exited = false;
