@@ -1,0 +1,203 @@
+//! Hydro for Windows: hydrod's web UI in a window that hides to the tray, starts at login, and turns hydrod's
+//! `notify` events into native notifications. Quitting from the tray stops hydrod and its consoles.
+//!
+//! Environment: `HYDRO_STATE_DIR` and `HYDRO_PORT` choose the daemon (default: hydrod's own data dir and 7420);
+//! `HYDRO_NO_AUTOSTART=1` leaves the login entries alone.
+
+pub mod daemon;
+pub mod plan;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_notification::NotificationExt as _;
+
+use daemon::Hydrod;
+use plan::Plan;
+
+/// Login entry name; hydrod's own entry is `Hydro`, and `hydrod autostart off` must not remove the app's.
+const AUTOSTART_NAME: &str = "Hydro Desktop";
+/// Written once the app set up its login entry, so a user who later turns it off keeps it off.
+const AUTOSTART_MARKER: &str = "autostart-configured";
+
+struct Quitting(AtomicBool);
+
+pub fn run() {
+    let minimized = std::env::args().any(|a| a == "--minimized");
+    tauri::Builder::default()
+        // First: a second launch only brings this one's window forward.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_autostart::Builder::new().app_name(AUTOSTART_NAME).arg("--minimized").build())
+        .plugin(tauri_plugin_notification::init())
+        .manage(Quitting(AtomicBool::new(false)))
+        .setup(move |app| {
+            build_tray(app)?;
+            let handle = app.handle().clone();
+            // A click on a toast still on screen; one in the Action Center relaunches the app, which lands in the
+            // single-instance handler.
+            app.notification().on_action(move |_| show_main(&handle))?;
+            if !minimized {
+                show_main(app.handle());
+            }
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Err(e) = boot(&handle) {
+                    show_error(&handle, &e);
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing hides to the tray; only the tray's Quit ends the app.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to build the Hydro app")
+        .run(|_app, event| {
+            if let RunEvent::ExitRequested { api, code: None, .. } = event {
+                api.prevent_exit();
+            }
+        });
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Show Hydro", true, None::<&str>)?;
+    let exit = MenuItem::with_id(app, "quit", "Quit Hydro (closes consoles)", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &exit])?;
+    let mut tray = TrayIconBuilder::with_id("hydro")
+        .tooltip("Hydro")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => show_main(app),
+            "quit" => quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Shows why the app could not reach hydrod, in the window it would have loaded.
+fn show_error(app: &AppHandle, message: &str) {
+    if let Some(window) = app.get_webview_window("main") {
+        let text = serde_json::to_string(message).unwrap_or_default();
+        let _ = window.eval(format!("{{const s=document.getElementById('status');if(s){{s.className='error';s.textContent={text};}}}}"));
+    }
+    show_main(app);
+}
+
+fn hydrod() -> Result<Hydrod, String> {
+    let state_dir = plan::state_dir(std::env::var_os("HYDRO_STATE_DIR"), dirs::data_dir())
+        .ok_or("no data directory for hydrod; set HYDRO_STATE_DIR")?;
+    Hydrod::beside_app(state_dir).map_err(|e| e.to_string())
+}
+
+/// Attaches to the hydrod serving the state directory or starts the bundled one, then loads its UI and listens for
+/// its events.
+fn boot(app: &AppHandle) -> Result<(), String> {
+    let hydrod = hydrod()?;
+    if plan::plan(hydrod.status_code())? == Plan::Start {
+        let port = plan::port(std::env::var("HYDRO_PORT").ok().as_deref())?;
+        let ui_dir = app.path().resource_dir().ok().map(|d| plan::plain_path(&d.join("ui").join("dist"))).filter(|d| d.join("index.html").is_file());
+        hydrod.start(&plan::start_args(port, &hydrod.state_dir, ui_dir.as_deref()))?;
+    }
+    let base = hydrod.run_file().as_deref().and_then(plan::daemon_url).ok_or("hydrod wrote no run file")?;
+    daemon::wait_healthy(&base, Duration::from_secs(20))?;
+    let token = hydrod.token().ok_or("hydrod has no owner token")?;
+    let url = plan::app_url(&base, &token).parse::<tauri::Url>().map_err(|e| e.to_string())?;
+    if let Some(window) = app.get_webview_window("main") {
+        window.navigate(url).map_err(|e| e.to_string())?;
+    }
+    if let Some(events) = plan::events_url(&base, &token) {
+        let app = app.clone();
+        std::thread::spawn(move || listen(&app, &events));
+    }
+    if std::env::var_os("HYDRO_NO_AUTOSTART").is_none() {
+        setup_autostart(app, &hydrod);
+    }
+    Ok(())
+}
+
+/// Once: the app starts at login, and hydrod's own login entry goes, so hydrod is not started twice.
+fn setup_autostart(app: &AppHandle, hydrod: &Hydrod) {
+    let Ok(dir) = app.path().app_config_dir() else { return };
+    let marker = dir.join(AUTOSTART_MARKER);
+    if marker.exists() {
+        return;
+    }
+    let removed = hydrod.autostart_off();
+    if app.autolaunch().enable().is_ok() {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&marker, format!("{}\n", removed.unwrap_or_else(|e| e)));
+    }
+}
+
+/// Follows `/api/events` and shows each `notify` event; reconnects with backoff while hydrod lacks the endpoint or
+/// restarts.
+fn listen(app: &AppHandle, url: &str) {
+    let mut failures = 0u32;
+    loop {
+        if app.state::<Quitting>().0.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Ok((mut socket, _)) = tungstenite::connect(url) {
+            failures = 0;
+            while let Ok(message) = socket.read() {
+                match message {
+                    tungstenite::Message::Text(text) => {
+                        if let Some(toast) = plan::toast(text.as_str()) {
+                            let _ = app.notification().builder().title(toast.title).body(toast.body).show();
+                        }
+                    }
+                    tungstenite::Message::Close(_) => break,
+                    _ => {}
+                }
+            }
+        }
+        std::thread::sleep(plan::backoff(failures));
+        failures = failures.saturating_add(1);
+    }
+}
+
+/// Stops hydrod (its consoles close with it) and exits.
+fn quit(app: &AppHandle) {
+    if app.state::<Quitting>().0.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    if let Some(tray) = app.tray_by_id("hydro") {
+        let _ = tray.set_tooltip(Some("Hydro is closing…"));
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Ok(hydrod) = hydrod() {
+            let _ = hydrod.stop();
+        }
+        app.exit(0);
+    });
+}

@@ -1,0 +1,44 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Hydro",
+  "version": "0.1.0",
+  "identifier": "ec.perseo.hydro",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Hydro",
+        "url": "index.html",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 360,
+        "minHeight": 480,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Perseo",
+    "shortDescription": "Hydro: agent consoles and spaces",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "externalBin": ["binaries/hydrod"],
+    "resources": {
+      "../../../vendor/conpty/x64/conpty.dll": "conpty.dll",
+      "../../../vendor/conpty/x64/OpenConsole.exe": "OpenConsole.exe",
+      "../../../ui/dist/": "ui/dist/"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

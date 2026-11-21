@@ -23,10 +23,10 @@ merged into `master` at the end.
 
 ## Tasks
 
-- [x] T1 (S1, S2) hydrod: console hook env, `POST /api/hooks/{agent}`, `hydrod hook` CLI, hook state + activity, event bus and `/api/events` — gentle-ai-worker (crates/**) — done (commit: see L6)
+- [x] T1 (S1, S2) hydrod: console hook env, `POST /api/hooks/{agent}`, `hydrod hook` CLI, hook state + activity, event bus and `/api/events` — gentle-ai-worker (crates/**) — done (7830162)
 - [ ] T2 (S3) Automatic hook installation for Claude Code, Codex and Pi (backup, idempotent, no-op outside Hydro) — gentle-ai-worker (crates/**, hooks assets) — pending
 - [ ] T3 (S1, S2) UI: live updates from `/api/events`, show what the agent is doing — gentle-ai-worker (ui/**) — pending
-- [ ] T4 (S2, S4, S5, S6) Tauri app: hydrod sidecar, tray (close hides, right-click quit ends all), autostart, single instance, native notifications, NSIS — gentle-ai-worker (apps/desktop/**) — pending
+- [x] T4 (S2, S4, S5, S6) Tauri app: hydrod sidecar, tray (close hides, right-click quit ends all), autostart, single instance, native notifications, NSIS — gentle-ai-worker (apps/desktop/**) — done (commit: see L7)
 - [ ] T5 Build and install the NSIS app, verify hooks, notifications and tray end to end; full build/run commands — gentle-ai-verify — pending
 
 ## Log
@@ -77,3 +77,12 @@ merged into `master` at the end.
 - L6 (T1 done): hooks also accepted from the daemon's own listen address (Tailscale-only bind); `HYDRO_URL` is the
   listen address, or `127.0.0.1:<port>` when listening on 0.0.0.0. Parent run: 194/195, the only failure the
   pre-existing flaky processes test.
+- L7 (T4 evidence): Tauri v2 app in `apps/desktop` (own Cargo workspace and npm package, `@tauri-apps/cli` dev
+  dependency), identifier `ec.perseo.hydro`. Boot: `hydrod status` → attach, else `hydrod start --port <p>
+  --state-dir <dir> --ui-dir <resources>/ui/dist`, wait for /api/health, open `<url>/?token=<owner token>`. Close
+  hides to tray; tray "Show Hydro" / "Quit Hydro (closes consoles)" (quit = `hydrod stop`); single instance.
+  Autostart: first boot runs `hydrod autostart off`, registers "Hydro Desktop" with `--minimized`, marker file keeps a
+  later user opt-out. Notifications: `/api/events` `notify` → native toast, backoff 1-30 s. NSIS currentUser;
+  hydrod.exe, conpty.dll and OpenConsole.exe side by side in $INSTDIR. Env: HYDRO_STATE_DIR, HYDRO_PORT,
+  HYDRO_NO_AUTOSTART. 11 unit tests (parent rerun ok). First installer built with the pre-T1 hydrod (5.2 MiB); T5
+  rebuilds it. Toast click shows the window only until T3's `#console=<id>` exists.

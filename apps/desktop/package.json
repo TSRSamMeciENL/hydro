@@ -1,0 +1,13 @@
+{
+  "name": "hydro-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "sidecar": "node scripts/prepare-sidecar.mjs",
+    "icons": "tauri icon icons-src/hydro.svg -o src-tauri/icons",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6"
+  }
+}
