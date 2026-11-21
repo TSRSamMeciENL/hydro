@@ -1,0 +1,62 @@
+# Phase 7 — Device keys, QR pairing, audit log
+
+Replace the single shared token with per-device keys: phones link by scanning a QR (single-use code) shown on the
+desktop, each device can be listed and revoked with its first and last login, every security-relevant action is
+written to an audit log, and failed logins are rate-limited. Daemon only (`crates/**`); the UI comes in phase 8.
+
+## Specs
+
+- S1. "deberiamos implementar que la version desktop permita generar el QR para enlazar el telefono" — the owner
+  (the existing token in `<state>/token`, used by the desktop) creates a pairing code: `POST /api/devices/pairing`
+  returns `{ code, expires_at, url, qr }` where `code` looks like `HYD-XXXX-XXXX` (unambiguous uppercase letters and
+  digits), it is valid 5 minutes and works once, and `qr` is the text to encode: `hydro://pair?url=<base url>&code=<code>`.
+  Creating a new code invalidates the previous unused one.
+- S2. A phone links with `POST /api/pair` (no auth) `{ code, name, platform }` → `201 { device_id, key, machine }`.
+  The key is random (≥ 256 bits), returned once and stored only as a SHA-256 hash in `<state>/devices.json`.
+  Wrong, expired or used code → `400 {"error":"invalid or expired code"}` and nothing is stored.
+- S3. "llevar control de telefonos enlazados y cuando se logueo primera vez y ultima vez" — `GET /api/devices`
+  lists devices: id, name, platform, paired_at, first_seen, last_seen, last_ip, revoked_at. `PATCH /api/devices/{id}`
+  renames; `DELETE /api/devices/{id}` revokes: its key stops working at once (401) and its open WebSockets are
+  closed; revoked devices stay listed. first_seen = first authenticated request, last_seen/last_ip updated on use
+  (persisted at most once a minute per device).
+- S4. Roles: requests with the owner token act as **owner**; requests with a device key act as that **device**.
+  Devices can use consoles, files, git, GitHub and processes like today, but only the owner can create pairing codes,
+  list/rename/revoke devices, read the audit log and call `/api/shutdown`; a device gets `403 {"error":"owner only"}`.
+  Every existing endpoint keeps working with the owner token exactly as before (all current tests pass).
+- S5. "ademas de auditoria por temas de seguridad" — append-only `<state>/audit.jsonl`, one JSON event per line:
+  `{ at, kind, actor, ip, detail }` with actor = "owner", a device id+name, or "unknown". Kinds at least:
+  `auth.signin` (first request of a device after 30 min without activity or from a new IP), `auth.failed`,
+  `auth.locked`, `pairing.created`, `pairing.failed`, `device.paired`, `device.renamed`, `device.revoked`,
+  `console.created`, `console.closed`, `console.attached`, `file.downloaded`, `file.uploaded`, `pr.commented`,
+  `space.created`, `space.deleted`, `daemon.shutdown`. Never log keys, tokens, codes or file contents.
+  `GET /api/audit?limit=&before=&kind=` (owner) returns newest first; `GET /api/audit.csv` exports.
+  Rotated at 10 MB to `audit.1.jsonl` (one generation kept).
+- S6. Brute force: 10 failed authentications (or pairing attempts) from one IP within 5 minutes → that IP gets
+  `429 {"error":"too many attempts, try again later"}` for 5 minutes on authenticated routes and `/api/pair`;
+  audited once as `auth.locked`.
+- S7. Multi-machine phones: `GET /api/machine` (any authenticated principal) → `{ name, os, version, url }` so a
+  phone can list several machines; `/api/*` answers CORS (any origin, `Authorization` and `Content-Type` headers, no
+  cookies/credentials) so a client served by one machine can talk to another machine's daemon.
+
+## Tasks
+
+- [ ] T1 (S2, S3, S4) Device registry (hashed keys), principal-aware auth middleware, roles, first/last seen — gentle-ai-worker — pending
+- [ ] T2 (S1, S2, S6) Pairing codes, `/api/pair`, rate limiting of failed auth and pairing — gentle-ai-worker — pending
+- [ ] T3 (S3) Devices API: list, rename, revoke (closes the device's WebSockets) — gentle-ai-worker — pending
+- [ ] T4 (S5) Audit log: writer, events wired through the API, `/api/audit` + CSV, rotation — gentle-ai-worker — pending
+- [ ] T5 (S7) `/api/machine` and CORS — gentle-ai-worker — pending
+- [ ] T6 Independent verify (security item 2) + RDD review — gentle-ai-verify — pending
+
+## Log
+
+- L1 (user, during the redesign review): "de hecho deberiamos implementar que la version desktop permita generar el QR
+  para enlazar el telefono y llevar control de telefonos enlazados y cuando se logueo primera vez y ultima vez ademas
+  de auditoria por temas de seguridad"
+- L2 (user): "Dale apruebo todo el plan de rediseño para PC y mobile, arranca con lo demas, organizate con ODD y
+  trabaja con la delegacion"
+- L3 (decisions, architect defaults recorded for review): the existing token becomes the owner key (desktop, local);
+  phones pair to get device keys and can no longer pair others; transport stays HTTP over Tailscale (WireGuard
+  encrypted); console keystrokes are not audited, console attach/create/close are. Order after this phase: phase 8
+  redesign UI (in parallel, ui/** only), then agent notification hooks, then the Tauri desktop installer and Android app.
+- L4 (routing): worktree `../hydro-security` on branch `feat/phase7-device-security`; one bounded writer per task,
+  allowed surfaces `crates/hydrod/**`, `crates/hydro-proto/**`, `Cargo.lock`; the parent commits each task.

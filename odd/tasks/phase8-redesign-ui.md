@@ -1,0 +1,58 @@
+# Phase 8 — Material redesign of the UI (desktop and mobile)
+
+Implement the approved design in `design/hydro-material/` (artboards 01–07) in the Svelte UI: a lightweight Material
+system, agent and file-type icons, both side panels always open and resizable, the files explorer with open editors,
+and the polished mobile flow. UI only (`ui/**`); daemon features it needs come from phases 7 and later.
+
+## Specs
+
+- S1. "quiero que uses un material desing ligero para no aumentar el consumo de uso de la app" — tokens, type,
+  shape, states and components from `design/hydro-material/04-system-icons.html`, written as CSS custom properties
+  and Svelte components; no Material/JS UI library, no web fonts, no new npm dependencies; icons from one inline
+  SVG sprite. The first-load JS stays within +15 KB gzip of today's (106 KB on phones).
+- S2. "quiero que tenga iconos para saber el agente o agentes que tienes" and "icon desing para los tipos de
+  archovos como js ts vue etc." — the agent icons (Pi, Claude, Codex, OpenCode, Gemini, Aider, generic) with
+  working/waiting/done rings, and the 19 file-type icons from artboard 04, chosen by extension or file name.
+- S3. "El panel izquierdo y derecho siempre abierto y con opcion a redimensionar y que esa redimension se guarde por
+  defecto como el usuario haya dejado" — desktop (≥ 1000 px): left drawer (spaces with agent icons, Agents section,
+  Processes, Settings) and right panel (Files, Changes, History, PRs) always visible; each resizable by dragging its
+  handle and with the keyboard (arrows on the focused handle), within min/max bounds; widths saved and restored.
+  Layout as artboards 01, 02, 06: console tabs with agent icon and state, "needs a decision" banner for a waiting agent.
+- S4. "muestrame en el mockup como se ve los archivos abiertos del proyecto y como se veria el worktree" (artboards
+  06, 07) — explorer: filter, file-type icons, indent guides, git status (modified/new/ignored colors and letters,
+  dot on folders with changes) from `/git/status`, ignored toggle, upload, collapse all; several open files as tabs
+  with close; breadcrumb with line count; Wrap and Changes toggles; changed-line gutter marks from the file's diff;
+  line numbers and indent guides. Worktree selector shown only when the daemon offers worktrees (later phase).
+- S5. Changes, History, PRs and Processes restyled with the same components (artboards 01, 02).
+- S6. "el Inicio real de celular deben ser las maquinas luego los proyectos y de ahi lo demas" (artboards 03, 07) —
+  phone: Machines → Projects → project with bottom navigation (Consoles, Review, Files, History); compact 34 px tree;
+  open files as chips plus a bottom sheet; key bar as chips. In this phase the machine list holds the current machine;
+  adding machines (QR pairing) and the desktop Devices page (artboard 05) come in T6 once phase 7's API is merged.
+
+## Tasks
+
+- [ ] T1 (S1, S2) Design tokens, base components, icon sprite and `agentIcon`/`fileIcon` helpers — gentle-ai-worker — pending
+- [ ] T2 (S3) Desktop shell: drawer, resizable persisted side panels, console tabs, waiting banner — gentle-ai-worker — pending
+- [ ] T3 (S4) Files explorer with git status, open-file tabs, viewer gutter marks and toggles — gentle-ai-worker — pending
+- [ ] T4 (S5) Changes, History, PRs, Processes restyle — gentle-ai-worker — pending
+- [ ] T5 (S6) Mobile flow: machines → projects → project, compact tree, chips and sheets — gentle-ai-worker — pending
+- [ ] T6 (S6) Multi-machine pairing on phone + desktop Devices page (needs phase 7) — gentle-ai-worker — pending
+- [ ] T7 Browser e2e desktop/phone against the artboards + bundle-size check — inline — pending
+
+## Log
+
+- L1 (user, redesign brief): "Dale hagamos el rediseño, quieor que uses un material desing ligero para no aumentar el
+  consumo de uso de la app, quiero que tenga iconos para saber el agente o agentes que tienes, asi mismo el uso de icon
+  desing para los tipos de archovos como js ts vue etc. Ademas quiero hacer el diseño mobile mas pulido, entregame una
+  propuesta clara yo reviso y de digo que ajustamos"
+- L2 (user, review): "Para los iconos diria mantenerlos como los hiciste esta perfecto, El panel izquierdo y derecho
+  siempre abierto y con opcion a redimensionar y que esa redimension se guarde por defecto como el usuario haya dejado,
+  el color y temas dejalos tal cual, el Inicio real de celular deben ser las maquinas luego los proyectos y de ahi lo
+  demas, porque debe tener opcion de conectarse a varias maquinas"
+- L3 (user): "Hay mucho espacio desaprovechado entre los archivos del worktree mejora eso haz mas compacta la vista"
+  — mobile tree rows 34 px (artboard 07).
+- L4 (user): "Dale apruebo todo el plan de rediseño para PC y mobile, arranca con lo demas, organizate con ODD y
+  trabaja con la delegacion"
+- L5 (routing): worktree `../hydro-redesign` on branch `feat/phase8-redesign-ui`; one bounded writer per task, allowed
+  surfaces `ui/src/**`, `ui/tests/**`, `ui/index.html`; the parent commits each task. Runs in parallel with phase 7
+  (disjoint surfaces: `crates/**` there).
