@@ -99,6 +99,8 @@
     }
 
     let exited = false;
+    /** While the scrollback is replayed, replies xterm generates to old queries must not reach the shell. */
+    let replaying = false;
     let disposed = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -113,12 +115,16 @@
       socket.onopen = () => {
         // The daemon replays its scrollback on every attach.
         term.reset();
+        replaying = true;
         resize();
       };
       socket.onmessage = (ev) => {
         if (typeof ev.data === "string") {
           const msg = JSON.parse(ev.data);
-          if (msg.type === "exit") {
+          if (msg.type === "replayed") {
+            // Cleared once xterm has processed everything written so far.
+            term.write("", () => (replaying = false));
+          } else if (msg.type === "exit") {
             exited = true;
             term.write(`\r\n\x1b[90m[process exited${msg.code == null ? "" : " with code " + msg.code}]\x1b[0m\r\n`);
           }
@@ -143,7 +149,9 @@
       unbindTouch = bindTouch(host);
     }
 
-    const input = term.onData((data) => send({ type: "input", data }));
+    const input = term.onData((data) => {
+      if (!replaying) send({ type: "input", data });
+    });
     const observer = new ResizeObserver(() => resize());
     observer.observe(host);
     fit.fit();

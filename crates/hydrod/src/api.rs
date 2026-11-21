@@ -279,6 +279,10 @@ async fn stream_console(mut socket: WebSocket, console: Arc<Console>) {
     {
         return;
     }
+    let replayed = serde_json::to_string(&ServerMsg::Replayed).unwrap();
+    if socket.send(Message::Text(replayed.into())).await.is_err() {
+        return;
+    }
     if let Some(code) = attach.exit {
         let _ = socket.send(exit_frame(code)).await;
     }

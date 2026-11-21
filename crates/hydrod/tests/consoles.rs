@@ -53,7 +53,10 @@ async fn read_until(ws: &mut Ws, needle: &str, want_exit: bool) -> (String, Opti
             .unwrap_or_else(|_| panic!("timed out waiting for {needle:?}; got {:?}", String::from_utf8_lossy(&out)));
         match frame {
             Some(Ok(Message::Binary(b))) => out.extend_from_slice(&b),
-            Some(Ok(Message::Text(t))) => exit = Some(serde_json::from_str(&t).unwrap()),
+            Some(Ok(Message::Text(t))) => match serde_json::from_str(&t).unwrap() {
+                ServerMsg::Replayed => {}
+                msg => exit = Some(msg),
+            },
             Some(Ok(_)) => {}
             other => panic!("socket ended early: {other:?}; got {:?}", String::from_utf8_lossy(&out)),
         }
@@ -233,4 +236,59 @@ async fn mouse_mode_requests_reach_the_client() {
     let (out, _) = read_until(&mut ws, "mouse-on", false).await;
     assert!(out.contains("\x1b[?1000h"), "mouse mode was swallowed: {out:?}");
     assert!(out.contains("\x1b[?1006h"), "SGR mouse mode was swallowed: {out:?}");
+}
+
+/// The sideloaded ConPTY asks for device attributes (ESC[c) at startup. Unanswered, a client attaching later answers
+/// while replaying the scrollback and the reply reaches the shell as typed text ("[?1;2c" at the prompt).
+#[cfg(windows)]
+#[tokio::test]
+async fn startup_terminal_queries_are_answered_before_any_client_attaches() {
+    let vendored = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/conpty/x64/conpty.dll");
+    if !vendored.is_file() {
+        assert!(std::env::var_os("HYDRO_REQUIRE_CONPTY").is_none(), "vendor/conpty missing; run `npm run conpty`");
+        eprintln!("skipping: run `npm run conpty` to test with the sideloaded ConPTY");
+        return;
+    }
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({})).await;
+    // Nobody attached while the shell starts.
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let mut ws = connect(&srv, c.id).await;
+    let input = json!({ "type": "input", "data": "echo marker-%CD:~0,1%\r\n" }).to_string();
+    ws.send(Message::Text(input.into())).await.unwrap();
+    let (out, _) = read_until(&mut ws, "marker-", false).await;
+    assert!(!out.contains("\x1b[c"), "the startup query is left for a client to answer: {out:?}");
+    assert!(!out.contains("[?1;2c") && !out.contains("[?61"), "a query reply reached the shell: {out:?}");
+}
+
+/// After the scrollback, the daemon says the replay is over, so clients can ignore replies their terminal generates
+/// while re-reading old output (a replayed query must not answer into the shell again).
+#[tokio::test]
+async fn attaching_sends_scrollback_then_a_replayed_marker() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({ "command": print_cmd("replay-me") })).await;
+    let mut first = connect(&srv, c.id).await;
+    read_until(&mut first, "replay-me", true).await;
+    drop(first);
+
+    let mut ws = connect(&srv, c.id).await;
+    let mut seen = Vec::new();
+    while let Some(Ok(frame)) = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.unwrap() {
+        match frame {
+            Message::Binary(b) => seen.push(if String::from_utf8_lossy(&b).contains("replay-me") { "scrollback" } else { "output" }),
+            Message::Text(t) => match serde_json::from_str::<ServerMsg>(&t).unwrap() {
+                ServerMsg::Replayed => seen.push("replayed"),
+                ServerMsg::Exit { .. } => {
+                    seen.push("exit");
+                    break;
+                }
+            },
+            _ => {}
+        }
+    }
+    assert_eq!(&seen[..2], ["scrollback", "replayed"], "{seen:?}");
 }

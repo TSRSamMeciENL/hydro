@@ -82,6 +82,8 @@ pub enum ClientMsg {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ServerMsg {
+    /// The scrollback replay is complete; what follows is live output.
+    Replayed,
     Exit { code: Option<u32> },
 }
 

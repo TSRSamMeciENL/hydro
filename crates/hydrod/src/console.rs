@@ -13,8 +13,10 @@ use uuid::Uuid;
 
 const SCROLLBACK_BYTES: usize = 512 * 1024;
 const READ_CHUNK: usize = 16 * 1024;
-/// Cursor position request ConPTY sends on startup; it blocks until answered.
-const STARTUP_DSR: &[u8] = b"\x1b[6n";
+/// Queries ConPTY sends while a console starts, with the replies a fresh terminal would give: the cursor position
+/// (it blocks until answered) and the device attributes. Answered here so consoles start with no client attached;
+/// a client answering later, while replaying the scrollback, would type the reply into the shell.
+const STARTUP_QUERIES: [(&[u8], &[u8]); 2] = [(b"\x1b[6n", b"\x1b[1;1R"), (b"\x1b[c", b"\x1b[?1;2c")];
 
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -116,29 +118,29 @@ impl Console {
 
     fn pump(&self, mut reader: Box<dyn Read + Send>, waiter: std::thread::JoinHandle<Option<u32>>) {
         let mut buf = vec![0u8; READ_CHUNK];
-        let mut startup_dsr_pending = true;
+        // Only the first occurrence of each: later queries come from apps, and the attached terminal answers them.
+        let mut pending = [true; STARTUP_QUERIES.len()];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let mut data = &buf[..n];
-                    let mut owned;
-                    if startup_dsr_pending {
-                        if let Some(pos) = find(data, STARTUP_DSR) {
-                            // Answer it here so consoles start even with no client attached; a fresh console's
-                            // cursor is at the origin. Strip it so attached terminals do not answer twice.
-                            startup_dsr_pending = false;
-                            let _ = self.write(b"\x1b[1;1R");
-                            owned = data[..pos].to_vec();
-                            owned.extend_from_slice(&data[pos + STARTUP_DSR.len()..]);
-                            data = &owned;
+                    let mut data = buf[..n].to_vec();
+                    for (i, (query, reply)) in STARTUP_QUERIES.iter().enumerate() {
+                        if !pending[i] {
+                            continue;
+                        }
+                        if let Some(pos) = find(&data, query) {
+                            pending[i] = false;
+                            let _ = self.write(reply);
+                            // Stripped, so an attached terminal does not answer it a second time.
+                            data.drain(pos..pos + query.len());
                         }
                     }
                     if data.is_empty() {
                         continue;
                     }
                     self.last_output.store(now_ms(), Ordering::Relaxed);
-                    let chunk = Bytes::copy_from_slice(data);
+                    let chunk = Bytes::from(data);
                     let mut shared = self.shared.lock().unwrap();
                     shared.scrollback.extend(chunk.iter());
                     let excess = shared.scrollback.len().saturating_sub(SCROLLBACK_BYTES);
