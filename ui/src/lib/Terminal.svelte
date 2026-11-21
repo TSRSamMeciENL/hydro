@@ -31,6 +31,12 @@
     if (!touch) term?.focus();
   }
 
+  /** Puts the cursor in the console: the keyboard field on phones, xterm elsewhere. */
+  export function focus() {
+    if (touch) openKeyboard();
+    else term?.focus();
+  }
+
   /** Shows or hides the phone keyboard. */
   export function toggleKeyboard() {
     if (!field) return;
@@ -79,7 +85,7 @@
       fontSize: narrow ? 12 : 13,
       fontFamily: "'Cascadia Mono', 'JetBrains Mono', Menlo, Consolas, monospace",
       scrollback: 10000,
-      theme: { background: "#0f1115", foreground: "#d6dae1", cursor: "#7aa2f7", selectionBackground: "#2c3450" },
+      theme: { background: "#0b0e12", foreground: "#d6dae1", cursor: "#9ecaff", selectionBackground: "#2c3450" },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);

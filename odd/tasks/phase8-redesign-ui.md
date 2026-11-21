@@ -31,8 +31,8 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
 
 ## Tasks
 
-- [ ] T1 (S1, S2) Design tokens, base components, icon sprite and `agentIcon`/`fileIcon` helpers — gentle-ai-worker — pending
-- [ ] T2 (S3) Desktop shell: drawer, resizable persisted side panels, console tabs, waiting banner — gentle-ai-worker — pending
+- [x] T1 (S1, S2) Design tokens, base components, icon sprite and `agentIcon`/`fileIcon` helpers — gentle-ai-worker — done (commit: see L6)
+- [x] T2 (S3) Desktop shell: drawer, resizable persisted side panels, console tabs, waiting banner — gentle-ai-worker — done (commit: see L6)
 - [ ] T3 (S4) Files explorer with git status, open-file tabs, viewer gutter marks and toggles — gentle-ai-worker — pending
 - [ ] T4 (S5) Changes, History, PRs, Processes restyle — gentle-ai-worker — pending
 - [ ] T5 (S6) Mobile flow: machines → projects → project, compact tree, chips and sheets — gentle-ai-worker — pending
@@ -56,3 +56,12 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
 - L5 (routing): worktree `../hydro-redesign` on branch `feat/phase8-redesign-ui`; one bounded writer per task, allowed
   surfaces `ui/src/**`, `ui/tests/**`, `ui/index.html`; the parent commits each task. Runs in parallel with phase 7
   (disjoint surfaces: `crates/**` there).
+- L6 (evidence T1+T2): tokens and base components in `ui/src/app.css` (old variable names alias the new roles),
+  single sprite `Sprite.svelte` (51 symbols from artboard 04), `Icon`/`AgentIcon`, `icons.ts` (`agentIcon`,
+  `fileIcon`), `panels.ts` (clamped widths, persisted per side, legacy key kept), `tabs.ts`; new desktop shell in
+  `App.svelte` (drawer, resizable panels by drag and keyboard, console tabs, waiting banner); narrow/phone layout
+  unchanged apart from restyle. `npm test` 29/29 (was 10/10), `svelte-check` 0/0, first-load JS gzip 105.27 → 110.76
+  KiB (+5.49, limit +15). Decision: L2 "el color y temas dejalos tal cual" read as the approved artboard palette.
+  Known gaps vs artboard 01: no branch chip/search/bell in the app bar, no console status bar, generic banner text
+  (daemon does not send the agent's question), no "done" agent state (API reports only working/waiting). Settings
+  page minimal: "Reset sizes" and "Disconnect".
