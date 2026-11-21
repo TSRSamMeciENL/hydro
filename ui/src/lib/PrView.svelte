@@ -2,6 +2,10 @@
   import { untrack } from "svelte";
   import { api, type DiffLine, type PrComment, type PullDetail, type Side, type Space } from "./api";
   import DiffView from "./DiffView.svelte";
+  import Icon from "./Icon.svelte";
+  import { gitMark } from "./explorer";
+  import { fileIcon } from "./icons";
+  import { splitPath } from "./review";
 
   let {
     token,
@@ -171,7 +175,7 @@
       <span>{when(c.created_at)}</span>
       {#if c.outdated}<span class="tag">outdated</span>{/if}
       {#if located && c.path}<span class="where">{c.path}{c.line === null ? "" : `:${c.line}`}</span>{/if}
-      {#if link}<a href={link} target="_blank" rel="noopener noreferrer">GitHub ↗</a>{/if}
+      {#if link}<a href={link} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />GitHub</a>{/if}
     </div>
     <div class="body">{c.body}</div>
   </div>
@@ -182,8 +186,8 @@
     <!-- svelte-ignore a11y_autofocus -->
     <textarea bind:value={text} {placeholder} rows="3" autofocus></textarea>
     <div class="actions">
-      <button type="button" class="ghost" onclick={() => (compose = null)}>Cancel</button>
-      <button type="submit" disabled={posting || !text.trim()}>{posting ? "Sending…" : "Comment"}</button>
+      <button type="button" class="btn text sm" onclick={() => (compose = null)}>Cancel</button>
+      <button type="submit" class="btn filled sm" disabled={posting || !text.trim()}>{posting ? "Sending…" : "Comment"}</button>
     </div>
   </form>
 {/snippet}
@@ -196,37 +200,45 @@
     {#if compose?.key === k}
       {@render form(compose.mode === "reply" ? "Reply…" : `Comment on line ${(side === "LEFT" ? line.old : line.new) ?? ""}…`)}
     {:else if thread.length}
-      <button class="ghost reply" onclick={() => { compose = { key: k, mode: "reply", replyTo: rootOf(thread[0]).id }; text = ""; }}>Reply</button>
+      <button class="btn text sm reply" onclick={() => { compose = { key: k, mode: "reply", replyTo: rootOf(thread[0]).id }; text = ""; }}>Reply</button>
     {/if}
   </div>
 {/snippet}
 
 <div class="prview" class:viewing={selected !== null}>
   <header class="top">
-    <button class="ghost back" onclick={() => (narrow && selected !== null ? (selected = null) : onback())} aria-label="Back">‹</button>
+    <button class="icon-btn sm back" onclick={() => (narrow && selected !== null ? (selected = null) : onback())} aria-label="Back"><Icon name="i-back" size={18} /></button>
     {#if detail}
       <span class="title">{detail.pr.title} <span class="num">#{detail.pr.number}</span></span>
-      <span class="meta">{detail.pr.author} · {detail.pr.head} → {detail.pr.base}</span>
-      {#if safeUrl(detail.pr.url)}<a class="gh" href={safeUrl(detail.pr.url)} target="_blank" rel="noopener noreferrer">GitHub ↗</a>{/if}
+      <span class="meta"><span class="chip"><Icon name="i-branch" size={16} />{detail.pr.head} → {detail.pr.base}</span>{detail.pr.author}</span>
+      {#if safeUrl(detail.pr.url)}<a class="btn text sm gh" href={safeUrl(detail.pr.url)} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />GitHub</a>{/if}
     {:else}
       <span class="title">#{number}</span>
     {/if}
   </header>
-  {#if error}<div class="error">{error}</div>{/if}
+  {#if error}<div class="alert">{error}</div>{/if}
   {#if detail}
     <div class="cols">
       <div class="files">
-        <button class="row" class:active={selected === CONVERSATION} onclick={() => (selected = CONVERSATION)}>
-          <span class="path">Conversation</span><span class="count">{conversation.length}</span>
-        </button>
-        {#if detail.diff.truncated}<div class="warn">Diff too large: showing the first part only.</div>{/if}
-        {#each detail.diff.files as f (f.path)}
-          <button class="row" class:active={f.path === selected} onclick={() => (selected = f.path)} title={f.path}>
-            <span class="path">{f.path}</span>
-            {#if perFile.get(f.path)}<span class="count">💬 {perFile.get(f.path)}</span>{/if}
-            <span class="plus">+{f.additions}</span><span class="minus">−{f.deletions}</span>
+        <div class="list-card">
+          <button class="row" class:active={selected === CONVERSATION} onclick={() => (selected = CONVERSATION)}>
+            <Icon name="i-comment" size={18} /><span class="path">Conversation</span><span class="count">{conversation.length}</span>
           </button>
-        {/each}
+        </div>
+        {#if detail.diff.truncated}<div class="note">Diff too large: showing the first part only.</div>{/if}
+        <div class="list-card">
+          {#each detail.diff.files as f (f.path)}
+            {@const mark = gitMark(f.kind)}
+            {@const p = splitPath(f.path)}
+            <button class="row" class:active={f.path === selected} onclick={() => (selected = f.path)} title={f.path}>
+              <Icon name={fileIcon(f.path)} size={18} />
+              <span class="path"><span class="dir">{p.dir}</span>{p.name}</span>
+              {#if perFile.get(f.path)}<span class="count" title="Comments"><Icon name="i-comment" size={16} />{perFile.get(f.path)}</span>{/if}
+              <span class="st {mark.tone}">{mark.letter}</span>
+              <span class="plus">+{f.additions}</span><span class="minus">−{f.deletions}</span>
+            </button>
+          {/each}
+        </div>
       </div>
       <div class="view">
         {#if selected === CONVERSATION}
@@ -236,14 +248,20 @@
             {#if compose?.mode === "pr"}
               {@render form("Comment on this pull request…")}
             {:else}
-              <button onclick={() => { compose = { key: CONVERSATION, mode: "pr" }; text = ""; }}>Add a comment</button>
+              <button class="btn tonal sm add" onclick={() => { compose = { key: CONVERSATION, mode: "pr" }; text = ""; }}><Icon name="i-comment" size={16} />Add a comment</button>
             {/if}
           </div>
         {:else if file}
           <div class="filebar">
-            <span class="path">{file.path}</span>
+            <Icon name={fileIcon(file.path)} size={18} />
+            <span class="path label-l" title={file.path}>{file.path}</span>
             <span class="hint">{narrow ? "Tap" : "Click"} a line number to comment</span>
-            {#if !narrow}<button class="ghost" class:on={split} onclick={toggleSplit} title="Side by side">split</button>{/if}
+            {#if !narrow}
+              <div class="segmented" role="group" aria-label="Diff layout">
+                <button class:on={!split} aria-pressed={!split} onclick={() => split && toggleSplit()}>Unified</button>
+                <button class:on={split} aria-pressed={split} onclick={() => !split && toggleSplit()} title="Side by side" aria-label="Side by side"><Icon name="i-split" size={16} /></button>
+              </div>
+            {/if}
           </div>
           <div class="body"><DiffView {file} split={split && !narrow} onpick={pick} {hasExtra} {extra} /></div>
         {:else}
@@ -258,48 +276,46 @@
 
 <style>
   .prview { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .top { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); min-width: 0; }
-  .top .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .num { color: var(--muted); font-weight: 400; }
-  .top .meta { color: var(--muted); font-size: 12px; white-space: nowrap; flex: 1; overflow: hidden; text-overflow: ellipsis; }
-  .gh { font-size: 12px; white-space: nowrap; }
-  .back { font-size: 20px; line-height: 1; }
+  .top { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px; border-bottom: 1px solid var(--outline-variant); min-width: 0; min-height: 56px; }
+  .top .title { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .num { color: var(--on-surface-variant); font-weight: 400; font-family: var(--mono); font-size: 13px; }
+  .top .meta { display: flex; align-items: center; gap: 8px; color: var(--on-surface-variant); font-size: 12px; white-space: nowrap; flex: 1; min-width: 0; overflow: hidden; }
+  .top .meta .chip { font-family: var(--mono); overflow: hidden; flex-shrink: 1; }
+  .gh { white-space: nowrap; text-decoration: none; }
   .cols { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; flex: 1; min-height: 0; }
-  .files { overflow: auto; border-right: 1px solid var(--line); }
-  .row { display: flex; align-items: center; gap: 6px; width: 100%; background: transparent; border-radius: 0; padding: 7px 10px; font-size: 13px; text-align: left; }
-  .row:hover { background: var(--line); }
-  .row.active { background: #1f2533; }
-  .row .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-  .count { font-size: 11px; color: var(--muted); }
-  .plus { color: #3fb950; font-size: 12px; font-family: var(--mono); }
-  .minus { color: #f85149; font-size: 12px; font-family: var(--mono); margin-left: 4px; }
-  .warn { padding: 6px 10px; font-size: 12px; color: #e3b341; }
+  .files { overflow: auto; border-right: 1px solid var(--outline-variant); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+  .list-card { padding: 4px 0; flex: none; }
+  .row { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; background: transparent; border-radius: 0; padding: 0 12px; font-size: 13px; text-align: left; }
+  .row.active { background: rgba(158, 202, 255, 0.12); }
+  .row .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dir { color: var(--on-surface-variant); }
+  .count { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--on-surface-variant); }
   .view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .filebar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-  .filebar .path { flex: 1; font-family: var(--mono); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hint { color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .on { color: var(--accent); }
-  .body { flex: 1; min-height: 0; }
-  .conversation { overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; max-width: 900px; }
-  .thread { position: sticky; left: 0; max-width: min(760px, 92vw); padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; font-family: system-ui, sans-serif; font-size: 13px; }
-  .comment { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; }
-  .comment .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); font-size: 12px; color: var(--muted); }
-  .comment .head b { color: var(--text); }
-  .comment .head a { margin-left: auto; }
-  .comment .body { padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
-  .tag { background: var(--line); border-radius: 8px; padding: 0 6px; }
+  .filebar { display: flex; align-items: center; gap: 10px; padding: 10px 12px 8px 16px; min-width: 0; }
+  .filebar .path { flex: 1; min-width: 0; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hint { color: var(--on-surface-variant); font-size: 12px; white-space: nowrap; }
+  .body { flex: 1; min-height: 0; margin: 0 8px 8px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
+  .conversation { overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; max-width: 900px; }
+  .add { align-self: flex-start; }
+  .thread { position: sticky; left: 0; max-width: min(760px, 92vw); padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+  .comment { border-radius: var(--r-md); background: var(--surface-container); overflow: hidden; }
+  .comment .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px 0; font-size: 12px; color: var(--on-surface-variant); }
+  .comment .head b { color: var(--on-surface); font-weight: 500; }
+  .comment .head a { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
+  .comment .body { margin: 0; padding: 6px 12px 10px; background: transparent; border-radius: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+  .tag { background: var(--surface-highest); border-radius: var(--r-full); padding: 0 8px; }
   .where { font-family: var(--mono); }
   .reply { align-self: flex-start; }
   .compose { display: flex; flex-direction: column; gap: 6px; }
-  .compose textarea { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; resize: vertical; }
+  .compose textarea { font: inherit; font-size: 14px; color: var(--on-surface); background: var(--surface); border: 1px solid var(--outline-variant); border-radius: var(--r-sm); padding: 8px 10px; resize: vertical; }
+  .compose textarea:focus { border-color: var(--primary); outline: none; }
   .actions { display: flex; justify-content: flex-end; gap: 6px; }
-  .error { background: #3a1d26; color: var(--danger); padding: 8px 12px; font-size: 13px; }
-  .placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); }
+  .placeholder { display: grid; place-items: center; height: 100%; color: var(--on-surface-variant); }
   @container (max-width: 700px) {
     .top .meta, .gh, .hint { display: none; }
     .cols { grid-template-columns: 1fr; }
     .files { border-right: 0; }
-    .row { padding: 11px 10px; }
+    .row { height: 44px; }
     .view { display: none; }
     .viewing .files { display: none; }
     .viewing .view { display: flex; }

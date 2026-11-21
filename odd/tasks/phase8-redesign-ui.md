@@ -33,8 +33,8 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
 
 - [x] T1 (S1, S2) Design tokens, base components, icon sprite and `agentIcon`/`fileIcon` helpers — gentle-ai-worker — done (b1eeb97)
 - [x] T2 (S3) Desktop shell: drawer, resizable persisted side panels, console tabs, waiting banner — gentle-ai-worker — done (b1eeb97)
-- [x] T3 (S4) Files explorer with git status, open-file tabs, viewer gutter marks and toggles — gentle-ai-worker — done (commit: see L7)
-- [ ] T4 (S5) Changes, History, PRs, Processes restyle — gentle-ai-worker — pending
+- [x] T3 (S4) Files explorer with git status, open-file tabs, viewer gutter marks and toggles — gentle-ai-worker — done (5d3f019)
+- [x] T4 (S5) Changes, History, PRs, Processes restyle — gentle-ai-worker — done (commit: see L8)
 - [ ] T5 (S6) Mobile flow: machines → projects → project, compact tree, chips and sheets — gentle-ai-worker — pending
 - [ ] T6 (S6) Multi-machine pairing on phone + desktop Devices page (needs phase 7) — gentle-ai-worker — pending
 - [ ] T7 Browser e2e desktop/phone against the artboards + bundle-size check — inline — pending
@@ -73,3 +73,10 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
   API gaps for later daemon work: git status paths are repo-relative (wrong marks when a space is a repo subfolder),
   no file search endpoint (filter sees loaded folders only), no worktree API (no selector). Omitted vs artboards:
   color legend, Ln/Col status bar, "More" menu; file view refreshes on open only.
+- L8 (evidence T4): Changes, DiffView, History, Pulls, PrView and Processes restyled with the Material tokens,
+  segmented controls, chips, list cards and icons (artboards 01/02); data flow and `$effect`/`untrack` patterns
+  unchanged. New `ui/src/lib/review.ts` (`splitPath`, `commitAgent`, `consoleStatus`, `idleLabel`). Changed-file
+  letters come from the shared `gitMark`, so `type_changed` now shows `M` instead of `T`. `npm test` 43/43 (was 39),
+  `svelte-check` 0/0, first-load JS ~110.7 KiB gzip. Not done: Changes count badge on the tab, refresh icon in the
+  sprite, "Done" agent state (no API data). API gaps: commit agent inferred from author/`Co-Authored-By:`, no PR
+  comment/check counts in the list.

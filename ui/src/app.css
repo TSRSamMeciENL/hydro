@@ -112,6 +112,21 @@ a.button { background: var(--surface-high); color: var(--on-surface); border-rad
 .app-badge { position: absolute; top: 2px; right: 0; min-width: 18px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
 .app-badge.waiting { background: var(--waiting); color: #2a1800; }
 .placeholder { display: grid; place-items: center; height: 100%; color: var(--on-surface-variant); padding: 16px; text-align: center; }
+select { font: inherit; font-size: 13px; color: var(--on-surface); background: var(--surface-container); border: 1px solid var(--outline-variant); border-radius: var(--r-sm); height: 32px; padding: 0 8px; min-width: 0; }
+select:focus { border-color: var(--primary); outline: none; }
+.switch { position: relative; width: 36px; height: 20px; padding: 0; border-radius: 10px; background: var(--surface-highest); border: 2px solid var(--outline); flex: none; }
+.switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--outline); transition: left 0.15s; }
+.switch[aria-checked="true"] { background: var(--primary); border-color: var(--primary); }
+.switch[aria-checked="true"]::after { left: 18px; background: var(--on-primary); }
+.list-card { border-radius: var(--r-md); background: var(--surface-container); }
+.st { font: 600 11px var(--mono); width: 12px; text-align: center; flex: none; }
+.st.mod { color: var(--waiting); }
+.st.new { color: var(--done); }
+.st.del, .st.conflict { color: var(--error); }
+.plus { color: var(--add-fg); font-family: var(--mono); font-size: 12px; }
+.minus { color: var(--del-fg); font-family: var(--mono); font-size: 12px; }
+.alert { margin: 8px; padding: 8px 12px; border-radius: var(--r-sm); background: #3a1d26; color: var(--error); font-size: 13px; }
+.note { padding: 6px 12px; font-size: 12px; color: var(--waiting); }
 
 /* Login */
 .login { display: grid; place-items: center; height: 100%; padding: 16px; }

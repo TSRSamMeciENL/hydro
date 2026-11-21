@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, formatSize, type ConsoleProcess, type ProcessReport } from "./api";
+  import AgentIcon from "./AgentIcon.svelte";
+  import Icon from "./Icon.svelte";
+  import { consoleStatus, idleLabel } from "./review";
 
   let {
     token,
@@ -66,35 +69,28 @@
     });
   }
 
-  function idle(c: ConsoleProcess): string {
-    if (c.exited) return "exited";
-    if (c.idle_secs === null) return "no output yet";
-    const s = c.idle_secs;
-    if (s < 5) return "active now";
-    if (s < 60) return `quiet ${s}s`;
-    if (s < 3600) return `quiet ${Math.floor(s / 60)}m`;
-    return `quiet ${Math.floor(s / 3600)}h`;
-  }
+  const chip = { working: "working", waiting: "waiting", idle: "", exited: "" };
 </script>
 
 <div class="procs">
-  <div class="toolbar">
-    <b>Processes</b>
-    {#if report}<span class="sum">{report.consoles.length} consoles · CPU {totals.cpu.toFixed(0)}% · {formatSize(totals.memory)}</span>{/if}
-    <button onclick={closeExited} disabled={busy || exited.length === 0}>Close exited ({exited.length})</button>
-  </div>
-  {#if error}<div class="error">{error}</div>{/if}
+  <header class="head">
+    <h2 class="title-l">Processes</h2>
+    {#if report}<span class="sum on-variant">{report.consoles.length} consoles · CPU {totals.cpu.toFixed(0)}% · {formatSize(totals.memory)}</span>{/if}
+    <span class="grow"></span>
+    <button class="btn outlined sm" onclick={closeExited} disabled={busy || exited.length === 0}>Close exited ({exited.length})</button>
+  </header>
+  {#if error}<div class="alert">{error}</div>{/if}
 
   {#if report?.orphans.length}
-    <div class="orphans">
+    <div class="orphans" role="status">
       <div class="otitle">
-        <span>⚠ {report.orphans.length} process(es) still running from a previous run</span>
-        <button class="danger" onclick={killOrphans} disabled={busy}>Kill all</button>
+        <span class="label-l">{report.orphans.length} process(es) still running from a previous run</span>
+        <button class="btn filled sm kill-all" onclick={killOrphans} disabled={busy}>Kill all</button>
       </div>
       {#each report.orphans as o (o.pid)}
         <div class="orow">
           <span class="name">{o.name}</span><span class="muted">PID {o.pid} · {o.console_title} · {o.space_name}</span>
-          <button class="ghost danger" onclick={() => run(() => api(token, "DELETE", `/orphans/${o.pid}`))} disabled={busy}>Kill</button>
+          <button class="btn text sm" onclick={() => run(() => api(token, "DELETE", `/orphans/${o.pid}`))} disabled={busy}>Kill</button>
         </div>
       {/each}
     </div>
@@ -102,20 +98,24 @@
 
   <div class="list">
     {#each report?.consoles ?? [] as c (c.console_id)}
-      <div class="card" class:exited={c.exited}>
+      {@const status = consoleStatus(c)}
+      <div class="card list-card" class:exited={c.exited}>
         <div class="row">
-          <button class="ghost chev" onclick={() => (expanded[c.console_id] = !expanded[c.console_id])} aria-label="Show processes">
-            {expanded[c.console_id] ? "▾" : "▸"}
+          <button class="icon-btn sm chev" class:open={expanded[c.console_id]} onclick={() => (expanded[c.console_id] = !expanded[c.console_id])} aria-label="Show processes" aria-expanded={!!expanded[c.console_id]}>
+            <Icon name="i-chev" size={18} />
           </button>
+          {#if c.agent}
+            <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.exited ? undefined : c.agent.state} size={24} />
+          {:else}
+            <Icon name="i-terminal" size={24} />
+          {/if}
           <div class="main">
-            <span class="title">{c.title} <span class="muted">· {c.space_name}</span></span>
-            <span class="muted">
-              <span class="state" class:run={!c.exited}>{idle(c)}</span>
-              · PID {c.pid ?? "?"} · {c.processes.length} proc · CPU {c.cpu.toFixed(0)}% · {formatSize(c.memory)}
-            </span>
+            <span class="title">{c.agent ? `${c.agent.label} · ${c.title}` : c.title} <span class="muted">· {c.space_name}</span></span>
+            <span class="muted">PID {c.pid ?? "?"} · {c.processes.length} proc · CPU {c.cpu.toFixed(0)}% · {formatSize(c.memory)}</span>
           </div>
-          {#if !c.exited}<button class="ghost" onclick={() => onopen(c.space_id, c.console_id)}>Open</button>{/if}
-          <button class="danger" onclick={() => kill(c)} disabled={busy}>{c.exited ? "Close" : "Kill"}</button>
+          <span class="chip status {chip[status]}">{#if chip[status]}<span class="dot {chip[status]}"></span>{/if}{status === "waiting" ? "Needs you" : idleLabel(c)}</span>
+          {#if !c.exited}<button class="btn text sm" onclick={() => onopen(c.space_id, c.console_id)}>Open</button>{/if}
+          <button class="btn outlined sm danger" onclick={() => kill(c)} disabled={busy}>{c.exited ? "Close" : "Kill"}</button>
         </div>
         {#if expanded[c.console_id]}
           <div class="tree">
@@ -134,27 +134,36 @@
 </div>
 
 <style>
-  .procs { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .toolbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  .sum { flex: 1; color: var(--muted); font-size: 12px; }
-  .list { overflow: auto; flex: 1; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-  .card { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .procs { display: flex; flex-direction: column; height: 100%; min-height: 0; max-width: 1040px; }
+  .head { display: flex; align-items: center; gap: 12px; padding: 20px 24px 12px; flex-wrap: wrap; }
+  .head h2 { margin: 0; }
+  .sum { font-size: 12px; }
+  .grow { flex: 1; }
+  .list { overflow: auto; flex: 1; padding: 0 16px 16px; display: flex; flex-direction: column; gap: 8px; }
   .card.exited { opacity: 0.6; }
-  .row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
-  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px 8px 6px; flex-wrap: wrap; }
+  .main { flex: 1; min-width: 160px; display: flex; flex-direction: column; }
   .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .muted { color: var(--muted); font-size: 12px; }
-  .state.run { color: #3fb950; }
-  .chev { padding: 2px 6px; }
-  .tree { padding: 0 12px 8px 40px; display: flex; flex-direction: column; gap: 3px; font-family: var(--mono); font-size: 12px; }
+  .muted { color: var(--on-surface-variant); font-size: 12px; }
+  .chip.status:not(.working):not(.waiting) { background: var(--surface-highest); }
+  .chev :global(svg) { transition: rotate 0.15s; }
+  .chev.open :global(svg) { rotate: 90deg; }
+  .tree { margin: 0 12px 0 52px; padding: 8px 0 12px; border-top: 1px solid var(--outline-variant); display: flex; flex-direction: column; gap: 4px; font: 12px/18px var(--mono); }
   .proc { display: flex; gap: 10px; flex-wrap: wrap; }
-  .name { font-family: var(--mono); font-size: 12px; }
-  button.danger { color: var(--danger); }
-  .orphans { margin: 8px; border: 1px solid #6b4a12; background: #2a2110; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-  .otitle { display: flex; align-items: center; gap: 10px; color: #e3b341; }
+  .name { font: 12px var(--mono); }
+  .btn.danger { color: var(--error); border-color: var(--outline-variant); }
+  .orphans { margin: 0 16px 12px; border-radius: var(--r-md); background: var(--waiting-container); color: var(--on-waiting-container); padding: 10px 12px 10px 16px; display: flex; flex-direction: column; gap: 6px; }
+  .otitle { display: flex; align-items: center; gap: 10px; }
   .otitle span { flex: 1; }
+  .kill-all { background: var(--waiting); color: #2a1800; }
+  .orphans .btn.text { color: var(--waiting); }
   .orow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .orow .muted { flex: 1; }
-  .error { background: #3a1d26; color: var(--danger); padding: 8px 12px; }
+  .orow .muted { flex: 1; color: var(--on-waiting-container); }
   .pad { padding: 16px; }
+  @media (max-width: 700px) {
+    .head { padding: 12px 12px 8px; }
+    .list { padding: 0 8px 8px; }
+    .orphans { margin: 0 8px 8px; }
+    .tree { margin-left: 12px; }
+  }
 </style>

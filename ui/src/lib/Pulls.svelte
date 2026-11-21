@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { api, type PullList, type Space } from "./api";
   import PrView from "./PrView.svelte";
+  import Icon from "./Icon.svelte";
 
   let { token, space, compact = false }: { token: string; space: Space; compact?: boolean } = $props();
 
@@ -51,6 +52,12 @@
     if (s < 86400) return `${Math.round(s / 3600)}h`;
     return `${Math.round(s / 86400)}d`;
   }
+
+  const states: [typeof prState, string][] = [
+    ["open", "Open"],
+    ["closed", "Closed"],
+    ["all", "All"],
+  ];
 </script>
 
 {#if opened !== null}
@@ -58,25 +65,27 @@
 {:else}
   <div class="pulls">
     <div class="toolbar">
-      <span class="repo">{list?.repo ?? ""}</span>
-      <select bind:value={prState} aria-label="Pull request state">
-        <option value="open">Open</option>
-        <option value="closed">Closed</option>
-        <option value="all">All</option>
-      </select>
-      <button class="ghost" onclick={load} disabled={loading} title="Refresh">{loading ? "…" : "↻"}</button>
+      <div class="segmented" role="group" aria-label="Pull request state">
+        {#each states as [s, label]}
+          <button class:on={prState === s} aria-pressed={prState === s} onclick={() => (prState = s)}>{label}</button>
+        {/each}
+      </div>
+      <span class="grow"></span>
+      {#if list?.repo}<span class="chip repo" title={list.repo}><Icon name="i-pr" size={16} /><span>{list.repo}</span></span>{/if}
+      <button class="icon-btn sm" onclick={load} disabled={loading} title="Refresh" aria-label="Refresh">{loading ? "…" : "↻"}</button>
     </div>
     {#if error}
-      <div class="error">{error}</div>
+      <div class="alert">{error}</div>
     {:else if list}
-      <div class="list">
+      <div class="list list-card">
         {#each list.prs as pr (pr.number)}
           <button class="pr" onclick={() => (opened = pr.number)}>
-            <span class="state {pr.draft ? 'draft' : pr.state}">{pr.draft ? "draft" : pr.state}</span>
+            <span class="state {pr.draft ? 'draft' : pr.state}"><Icon name="i-pr" size={16} />{pr.draft ? "draft" : pr.state}</span>
             <span class="main">
               <span class="title">{pr.title}</span>
-              <span class="meta">#{pr.number} · {pr.author} · {pr.head} → {pr.base} · {ago(pr.updated_at)}</span>
+              <span class="meta"><span class="num">#{pr.number}</span> · {pr.author} · <span class="mono">{pr.head} → {pr.base}</span> · {ago(pr.updated_at)}</span>
             </span>
+            <Icon name="i-chev" size={18} />
           </button>
         {:else}
           <div class="empty">No {prState === "all" ? "" : prState} pull requests.</div>
@@ -90,20 +99,22 @@
 
 <style>
   .pulls { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-  .repo { flex: 1; font-family: var(--mono); font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; }
-  .list { overflow: auto; flex: 1; }
-  .pr { display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left; background: transparent; border-radius: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-  .pr:hover { background: var(--panel); }
-  .main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .title { font-weight: 500; overflow-wrap: anywhere; }
-  .meta { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-  .state { font-size: 11px; border-radius: 10px; padding: 1px 8px; flex-shrink: 0; margin-top: 2px; }
-  .state.open { background: #1f3d2a; color: #3fb950; }
-  .state.merged { background: #2d2350; color: #a371f7; }
-  .state.closed { background: #3d1f24; color: #f85149; }
-  .state.draft { background: var(--line); color: var(--muted); }
-  .error { background: #3a1d26; color: var(--danger); padding: 10px 12px; }
-  .empty { color: var(--muted); padding: 16px; }
+  .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; min-width: 0; }
+  .grow { flex: 1; }
+  .repo { min-width: 0; overflow: hidden; font-family: var(--mono); }
+  .repo span { overflow: hidden; text-overflow: ellipsis; }
+  .list { overflow: auto; margin: 0 8px 8px; flex: 0 1 auto; min-height: 0; }
+  .pr { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; text-align: left; background: transparent; border-radius: 0; padding: 8px 12px 8px 16px; color: var(--on-surface-variant); }
+  .pr + .pr { border-top: 1px solid var(--outline-variant); }
+  .main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .title { font-weight: 500; color: var(--on-surface); overflow-wrap: anywhere; }
+  .meta { font-size: 12px; overflow-wrap: anywhere; }
+  .num { color: var(--primary); font-family: var(--mono); }
+  .mono { font-family: var(--mono); }
+  .state { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 6px; border-radius: var(--r-full); font-size: 11px; font-weight: 500; flex-shrink: 0; }
+  .state.open { background: var(--done-container); color: var(--done); }
+  .state.merged { background: rgba(199, 146, 234, 0.16); color: #c792ea; }
+  .state.closed { background: #3a1d26; color: var(--error); }
+  .state.draft { background: var(--surface-highest); color: var(--on-surface-variant); }
+  .empty { color: var(--on-surface-variant); padding: 16px; }
 </style>
