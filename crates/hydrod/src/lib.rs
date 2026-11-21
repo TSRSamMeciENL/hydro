@@ -5,12 +5,15 @@ mod api;
 mod auth;
 pub mod bind;
 mod browse;
+mod clock;
 pub mod service;
 mod console;
 mod devices;
 mod files;
 mod git;
 mod github;
+mod limit;
+mod pairing;
 mod procs;
 mod store;
 
@@ -24,6 +27,8 @@ use uuid::Uuid;
 
 use console::Console;
 use store::Store;
+
+pub use devices::rfc3339;
 
 pub struct Config {
     pub state_dir: PathBuf,
@@ -59,6 +64,10 @@ struct Inner {
     agents: Mutex<HashMap<Uuid, (agents::Kind, u32)>>,
     /// Signalled by POST /api/shutdown (`hydrod stop`).
     shutdown: tokio::sync::Notify,
+    /// Time for pairing codes and lockouts.
+    clock: clock::Clock,
+    pairing: Mutex<pairing::Pairing>,
+    limiter: Mutex<limit::Limiter>,
 }
 
 /// An agent that printed nothing for this long is taken to be waiting for the user.
@@ -84,6 +93,9 @@ impl Daemon {
                 orphans: Mutex::new(Vec::new()),
                 agents: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
+                clock: clock::Clock::default(),
+                pairing: Mutex::new(pairing::Pairing::default()),
+                limiter: Mutex::new(limit::Limiter::default()),
             }),
         };
         // Whatever the previous run's consoles left alive is reported as orphaned.
@@ -224,6 +236,25 @@ impl Daemon {
     /// Every registered device, revoked ones included, in pairing order.
     pub async fn devices(&self) -> Vec<hydro_proto::Device> {
         self.inner.devices.lock().await.list()
+    }
+
+    /// Whether `ip` is locked out after too many failed attempts.
+    fn locked_out(&self, ip: Option<std::net::IpAddr>) -> bool {
+        ip.is_some_and(|ip| self.inner.limiter.lock().unwrap().is_locked(ip, self.inner.clock.now()))
+    }
+
+    /// Counts a failed authentication or pairing attempt from `ip`.
+    fn record_failure(&self, ip: Option<std::net::IpAddr>) {
+        let Some(ip) = ip else { return };
+        if self.inner.limiter.lock().unwrap().fail(ip, self.inner.clock.now()) {
+            tracing::warn!("{ip} locked out after {} failed attempts", limit::MAX_FAILURES);
+        }
+    }
+
+    /// Moves the daemon's clock (pairing code expiry, lockouts) forward; for tests.
+    #[doc(hidden)]
+    pub fn advance_clock(&self, by: std::time::Duration) {
+        self.inner.clock.advance(by);
     }
 
     pub fn token(&self) -> &str {

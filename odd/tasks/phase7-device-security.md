@@ -40,8 +40,8 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
 
 ## Tasks
 
-- [x] T1 (S2, S3, S4) Device registry (hashed keys), principal-aware auth middleware, roles, first/last seen — gentle-ai-worker — done (commit: see L5)
-- [ ] T2 (S1, S2, S6) Pairing codes, `/api/pair`, rate limiting of failed auth and pairing — gentle-ai-worker — pending
+- [x] T1 (S2, S3, S4) Device registry (hashed keys), principal-aware auth middleware, roles, first/last seen — gentle-ai-worker — done (8c1e5c8)
+- [x] T2 (S1, S2, S6) Pairing codes, `/api/pair`, rate limiting of failed auth and pairing — gentle-ai-worker — done (commit: see L6)
 - [ ] T3 (S3) Devices API: list, rename, revoke (closes the device's WebSockets) — gentle-ai-worker — pending
 - [ ] T4 (S5) Audit log: writer, events wired through the API, `/api/audit` + CSV, rotation — gentle-ai-worker — pending
 - [ ] T5 (S7) `/api/machine` and CORS — gentle-ai-worker — pending
@@ -65,3 +65,10 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
   shutdown), `auth::Principal` + `auth::Owner` (403 `owner only`, applied to `/api/shutdown`). New dependency `sha2`.
   `cargo test --workspace`: 124 passed, 0 failed (was 118); clippy warnings only in untouched files. Open for later
   tasks: T2 reuses `devices::rfc3339` for `expires_at`; T3 adds the revoked-key 401 test with its revoke endpoint.
+- L6 (evidence T2): `POST /api/devices/pairing` (owner only, 201 `{code, expires_at, url, qr}`, one open code at a
+  time, 40-bit CSPRNG codes over A-Z/2-9 without look-alikes) and `POST /api/pair` (no auth, 201
+  `{device_id, key, machine}`, 400 `invalid or expired code`; rejected attempts leave devices and the code intact).
+  `limit::Limiter`: 10 failures per IP in 5 min lock it 5 min with 429 `too many attempts, try again later`; missing
+  or empty keys do not count; `fail` reports the lockout once for T4's `auth.locked`. Injected test clock
+  (`clock.rs`). `cargo test --workspace`: 137 passed, 0 failed (was 124). For T6 verify: a locked IP also blocks the
+  owner token from that IP (a local process could lock out the desktop for 5 min); `url` comes from the Host header.

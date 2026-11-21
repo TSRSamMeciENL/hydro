@@ -1,6 +1,6 @@
 //! Bearer-key guard for the API: the owner token or a paired device's key.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::header::AUTHORIZATION;
@@ -20,8 +20,18 @@ pub enum Principal {
     Device { id: Uuid, name: String },
 }
 
+/// The client's address, when the server was started with connect info.
+pub fn client_ip(extensions: &axum::http::Extensions) -> Option<IpAddr> {
+    extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip())
+}
+
 /// Accepts `Authorization: Bearer <key>` or `?token=<key>` (browsers cannot set headers on WebSockets).
+/// A wrong key counts toward the IP's lockout; a request without a key (or with an empty one) does not.
 pub async fn require_token(State(daemon): State<Daemon>, mut req: Request, next: Next) -> Result<Response, ApiErr> {
+    let ip = client_ip(req.extensions());
+    if daemon.locked_out(ip) {
+        return Err(ApiErr::too_many_attempts());
+    }
     let header = req
         .headers()
         .get(AUTHORIZATION)
@@ -31,14 +41,16 @@ pub async fn require_token(State(daemon): State<Daemon>, mut req: Request, next:
         .uri()
         .query()
         .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token=")));
-    let Some(given) = header.or(query) else { return Err(ApiErr::unauthorized()) };
+    let Some(given) = header.or(query).filter(|k| !k.is_empty()) else { return Err(ApiErr::unauthorized()) };
     let principal = if constant_time_eq(given.as_bytes(), daemon.token().as_bytes()) {
         Principal::Owner
     } else {
-        let ip = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string());
         let given = given.to_string();
-        let device = daemon.inner.devices.lock().await.authenticate(&given, ip);
-        let device = device.ok_or_else(ApiErr::unauthorized)?;
+        let device = daemon.inner.devices.lock().await.authenticate(&given, ip.map(|ip| ip.to_string()));
+        let Some(device) = device else {
+            daemon.record_failure(ip);
+            return Err(ApiErr::unauthorized());
+        };
         Principal::Device { id: device.id, name: device.name }
     };
     req.extensions_mut().insert(principal);

@@ -5,14 +5,16 @@ use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::StatusCode;
+use axum::http::header::HOST;
+use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{middleware, Json, Router};
 use hydro_proto::{
-    ApiError, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Orphan, ProcInfo, ProcessReport, RenameSpace, ServerMsg,
-    Space,
+    ApiError, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Machine, Orphan, PairRequest, Paired, PairingCode, ProcInfo,
+    ProcessReport, RenameSpace, ServerMsg, Space,
 };
 use tokio::sync::broadcast::error::RecvError;
 use tower_http::services::{ServeDir, ServeFile};
@@ -20,7 +22,7 @@ use uuid::Uuid;
 
 use crate::console::{Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{auth, browse, files, git, github, Daemon};
+use crate::{auth, browse, files, git, github, pairing, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -33,6 +35,9 @@ impl ApiErr {
     }
     pub fn forbidden(msg: impl Into<String>) -> Self {
         Self(StatusCode::FORBIDDEN, msg.into())
+    }
+    pub fn too_many_attempts() -> Self {
+        Self(StatusCode::TOO_MANY_REQUESTS, "too many attempts, try again later".into())
     }
     fn bad_request(msg: impl Into<String>) -> Self {
         Self(StatusCode::BAD_REQUEST, msg.into())
@@ -76,8 +81,10 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/processes", get(processes))
         .route("/fs/dirs", get(browse::dirs))
         .route("/shutdown", post(request_shutdown))
+        .route("/devices/pairing", post(create_pairing))
         .route("/orphans/{pid}", delete(kill_orphan))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
+        .route("/pair", post(pair))
         .route("/health", get(|| async { ([(crate::service::PID_HEADER, std::process::id().to_string())], "ok") }))
         .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) });
 
@@ -205,6 +212,63 @@ async fn delete_console(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiRes
 async fn request_shutdown(_: auth::Owner, State(d): State<Daemon>) -> StatusCode {
     d.inner.shutdown.notify_one();
     StatusCode::ACCEPTED
+}
+
+/// This daemon as the client reached it, from the `Host` header: `http://<host>`.
+fn base_url(headers: &HeaderMap) -> ApiResult<String> {
+    let host = headers.get(HOST).and_then(|h| h.to_str().ok()).filter(|h| !h.is_empty());
+    let host = host.ok_or_else(|| ApiErr::bad_request("missing Host header"))?;
+    Ok(format!("http://{host}"))
+}
+
+fn machine(url: String) -> Machine {
+    Machine {
+        name: sysinfo::System::host_name().unwrap_or_default(),
+        os: std::env::consts::OS.into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        url,
+    }
+}
+
+/// Opens a single-use code for linking a phone; the previous unused code stops working.
+async fn create_pairing(
+    _: auth::Owner,
+    State(d): State<Daemon>,
+    headers: HeaderMap,
+) -> ApiResult<(StatusCode, Json<PairingCode>)> {
+    let url = base_url(&headers)?;
+    let code = d.inner.pairing.lock().unwrap().create(d.inner.clock.now());
+    let expires_at = crate::rfc3339(d.inner.clock.wall() + pairing::CODE_TTL);
+    let qr = format!("hydro://pair?url={url}&code={code}");
+    Ok((StatusCode::CREATED, Json(PairingCode { code, expires_at, url, qr })))
+}
+
+/// Trades the open pairing code for a new device key (no auth). A wrong code counts toward the IP's lockout.
+async fn pair(
+    State(d): State<Daemon>,
+    extensions: Extensions,
+    headers: HeaderMap,
+    req: Result<Json<PairRequest>, JsonRejection>,
+) -> ApiResult<(StatusCode, Json<Paired>)> {
+    let ip = auth::client_ip(&extensions);
+    if d.locked_out(ip) {
+        return Err(ApiErr::too_many_attempts());
+    }
+    let Json(req) = req.map_err(|e| ApiErr(e.status(), e.body_text()))?;
+    let name = valid_name(&req.name)?;
+    let url = base_url(&headers)?;
+    let Some(expires) = d.inner.pairing.lock().unwrap().take(&req.code, d.inner.clock.now()) else {
+        d.record_failure(ip);
+        return Err(ApiErr::bad_request("invalid or expired code"));
+    };
+    let (device, key) = match d.register_device(&name, req.platform.trim()).await {
+        Ok(registered) => registered,
+        Err(e) => {
+            d.inner.pairing.lock().unwrap().restore(req.code, expires);
+            return Err(ApiErr::internal(e));
+        }
+    };
+    Ok((StatusCode::CREATED, Json(Paired { device_id: device.id, key, machine: machine(url) })))
 }
 
 async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {

@@ -371,3 +371,43 @@ pub struct Device {
     pub last_ip: Option<String>,
     pub revoked_at: Option<String>,
 }
+
+/// A single-use code a new device pairs with (`POST /api/devices/pairing`, owner only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingCode {
+    /// `HYD-XXXX-XXXX`.
+    pub code: String,
+    /// RFC 3339 UTC.
+    pub expires_at: String,
+    /// Base URL of this daemon, as the desktop reached it.
+    pub url: String,
+    /// Text to show as a QR code: `hydro://pair?url=<url>&code=<code>`.
+    pub qr: String,
+}
+
+/// Body of `POST /api/pair`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PairRequest {
+    pub code: String,
+    pub name: String,
+    pub platform: String,
+}
+
+/// A daemon a client can talk to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machine {
+    /// Host name.
+    pub name: String,
+    pub os: String,
+    /// hydrod version.
+    pub version: String,
+    pub url: String,
+}
+
+/// Answer to a successful `POST /api/pair`; the key is shown only here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paired {
+    pub device_id: Uuid,
+    pub key: String,
+    pub machine: Machine,
+}
