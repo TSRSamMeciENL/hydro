@@ -109,7 +109,7 @@
   .footer label { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
   .footer em { font-style: normal; color: var(--accent); }
   .footer input { font-size: 16px; }
-  @media (max-width: 700px) {
+  @container (max-width: 700px) {
     .footer { flex-direction: column; align-items: stretch; }
     .row { padding: 12px 14px; }
   }

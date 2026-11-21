@@ -5,6 +5,15 @@
   const loadFiles = () => import("./lib/Files.svelte");
   const loadChanges = () => import("./lib/Changes.svelte");
   const loadPulls = () => import("./lib/Pulls.svelte");
+  const loadHistory = () => import("./lib/History.svelte");
+  type View = "files" | "changes" | "history" | "prs";
+  const views: [View, string][] = [
+    ["files", "Files"],
+    ["changes", "Changes"],
+    ["history", "History"],
+    ["prs", "PRs"],
+  ];
+  const loaders = { files: loadFiles, changes: loadChanges, history: loadHistory, prs: loadPulls };
   const loadProcesses = () => import("./lib/Processes.svelte");
   const loadNewSpace = () => import("./lib/NewSpace.svelte");
   import Terminal from "./lib/Terminal.svelte";
@@ -18,8 +27,45 @@
   let drawerOpen = $state(false);
   let creating = $state(false);
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);
-  let mode = $state<"terminal" | "files" | "changes" | "prs">("terminal");
+  /** Phones and narrow windows: one view at a time. */
+  let mode = $state<"terminal" | View>("terminal");
   let showProcesses = $state(false);
+
+  /** Wide windows: the console stays in the center and review views open in a panel on the right. */
+  const wideQuery = matchMedia("(min-width: 1000px)");
+  const narrowQuery = matchMedia("(max-width: 760px)");
+  let wide = $state(wideQuery.matches);
+  let narrowScreen = $state(narrowQuery.matches);
+  wideQuery.addEventListener("change", (e) => (wide = e.matches));
+  narrowQuery.addEventListener("change", (e) => (narrowScreen = e.matches));
+  let panel = $state<View | null>((localStorage.getItem("hydro.panel") as View | null) || null);
+  let panelWidth = $state(Number(localStorage.getItem("hydro.panelWidth")) || 560);
+  let panelMax = $state(false);
+
+  function openView(v: View) {
+    if (wide) {
+      panel = panel === v ? null : v;
+      localStorage.setItem("hydro.panel", panel ?? "");
+      if (!panel) panelMax = false;
+    } else {
+      mode = v;
+    }
+  }
+
+  function startResize(e: PointerEvent) {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = panelWidth;
+    const move = (ev: PointerEvent) => {
+      panelWidth = Math.round(Math.min(Math.max(startWidth + startX - ev.clientX, 320), window.innerWidth - 520));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      localStorage.setItem("hydro.panelWidth", String(panelWidth));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+  }
 
   function openConsole(spaceId: string, consoleId: string) {
     activeSpaceId = spaceId;
@@ -30,6 +76,7 @@
   const touch = matchMedia("(pointer: coarse)").matches;
 
   let activeSpace = $derived(spaces.find((s) => s.id === activeSpaceId) ?? null);
+  let showPanel = $derived(wide && panel !== null && activeSpace !== null && !creating && !showProcesses);
   const agentsOf = (s: Space) => s.consoles.filter((c) => c.agent);
   let waitingCount = $derived(spaces.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0));
 
@@ -163,18 +210,18 @@
     </aside>
     <button class="scrim" aria-label="Close menu" onclick={() => (drawerOpen = false)}></button>
 
-    <section class="main">
+    <section class="main" class:hidden={showPanel && panelMax}>
       <nav class="tabs">
         <button class="ghost menu" aria-label="Spaces" onclick={() => (drawerOpen = !drawerOpen)}>☰</button>
         {#if activeSpace}
           <div class="modes">
-            <button class:on={mode === "terminal"} onclick={() => (mode = "terminal")}>Terminal</button>
-            <button class:on={mode === "files"} onclick={() => (mode = "files")}>Files</button>
-            <button class:on={mode === "changes"} onclick={() => (mode = "changes")}>Changes</button>
-            <button class:on={mode === "prs"} onclick={() => (mode = "prs")}>PRs</button>
+            {#if !wide}<button class:on={mode === "terminal"} onclick={() => (mode = "terminal")}>Terminal</button>{/if}
+            {#each views as [v, label]}
+              <button class:on={wide ? showPanel && panel === v : mode === v} onclick={() => openView(v)}>{label}</button>
+            {/each}
           </div>
         {/if}
-        {#if activeSpace && mode === "terminal"}
+        {#if activeSpace && (wide || mode === "terminal")}
           {#each activeSpace.consoles as c (c.id)}
             <div class="tab" class:active={c.id === activeConsoleId} class:exited={c.exited}>
               <button onclick={() => (activeConsoleId = c.id)} title={c.agent ? `${c.agent.label}: ${c.agent.state === "working" ? "working" : "waiting for you"}` : c.title}>
@@ -196,11 +243,11 @@
           {#await loadProcesses() then view}
             <view.default {token} onopen={openConsole} onchange={refresh} />
           {/await}
-        {:else if activeSpace && mode !== "terminal"}
-          {#await mode === "files" ? loadFiles() : mode === "changes" ? loadChanges() : loadPulls()}
+        {:else if activeSpace && !wide && mode !== "terminal"}
+          {#await loaders[mode]()}
             <div class="placeholder">Loading…</div>
           {:then view}
-            <view.default {token} space={activeSpace} />
+            <view.default {token} space={activeSpace} compact={narrowScreen} />
           {/await}
         {:else if activeConsoleId}
           {#key activeConsoleId}
@@ -212,7 +259,7 @@
           <div class="placeholder"><button onclick={() => (creating = true)}>Open a project folder</button></div>
         {/if}
       </div>
-      {#if activeConsoleId && mode === "terminal" && !showProcesses && !creating}
+      {#if activeConsoleId && (wide || mode === "terminal") && !showProcesses && !creating}
         <div class="keys">
           <!-- pointerdown default would move focus off the keyboard field and close the keyboard. -->
           {#if touch}<button class="kbd" onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Keyboard">⌨</button>{/if}
@@ -222,5 +269,30 @@
         </div>
       {/if}
     </section>
+
+    {#if showPanel && panel && activeSpace}
+      {#if !panelMax}
+        <div class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize panel" onpointerdown={startResize}></div>
+      {/if}
+      <section class="panel" class:max={panelMax} style:width={panelMax ? null : `${panelWidth}px`}>
+        <nav class="ptabs">
+          {#each views as [v, label]}
+            <button class:on={panel === v} onclick={() => { panel = v; localStorage.setItem("hydro.panel", v); }}>{label}</button>
+          {/each}
+          <span class="grow"></span>
+          <button class="ghost" title={panelMax ? "Restore" : "Maximize"} onclick={() => (panelMax = !panelMax)}>{panelMax ? "⤡" : "⤢"}</button>
+          <button class="ghost" title="Close panel" onclick={() => openView(panel!)}>×</button>
+        </nav>
+        <div class="panel-body">
+          {#key panel}
+            {#await loaders[panel]()}
+              <div class="placeholder">Loading…</div>
+            {:then view}
+              <view.default {token} space={activeSpace} compact={!panelMax && panelWidth < 760} />
+            {/await}
+          {/key}
+        </div>
+      </section>
+    {/if}
   </div>
 {/if}

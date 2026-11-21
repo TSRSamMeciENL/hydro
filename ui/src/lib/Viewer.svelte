@@ -85,7 +85,7 @@
   .src { white-space: pre; padding-right: 24px; color: #e6edf3; }
   .wrap .src { white-space: pre-wrap; word-break: break-all; }
   tr:hover .src, tr:hover .ln { background: #161b22; }
-  @media (max-width: 700px) {
+  @container (max-width: 700px) {
     .back { display: inline-block; }
     .meta { display: none; }
     .code { font-size: 12px; }

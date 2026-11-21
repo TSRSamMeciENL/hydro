@@ -3,7 +3,13 @@
   import { api, type DiffLine, type PrComment, type PullDetail, type Side, type Space } from "./api";
   import DiffView from "./DiffView.svelte";
 
-  let { token, space, number, onback }: { token: string; space: Space; number: number; onback: () => void } = $props();
+  let {
+    token,
+    space,
+    number,
+    onback,
+    compact = false,
+  }: { token: string; space: Space; number: number; onback: () => void; compact?: boolean } = $props();
 
   /** Where the comment form is open: under a diff line, under a thread (reply), or in the conversation. */
   type Compose =
@@ -20,7 +26,7 @@
   let text = $state("");
   let posting = $state(false);
   let split = $state(localStorage.getItem("hydro.split") === "1");
-  const narrow = matchMedia("(max-width: 700px)").matches;
+  let narrow = $derived(compact);
 
   let base = $derived(`/spaces/${space.id}/github/prs/${number}`);
   let file = $derived(detail?.diff.files.find((f) => f.path === selected) ?? null);
@@ -289,7 +295,7 @@
   .actions { display: flex; justify-content: flex-end; gap: 6px; }
   .error { background: #3a1d26; color: var(--danger); padding: 8px 12px; font-size: 13px; }
   .placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); }
-  @media (max-width: 700px) {
+  @container (max-width: 700px) {
     .top .meta, .gh, .hint { display: none; }
     .cols { grid-template-columns: 1fr; }
     .files { border-right: 0; }

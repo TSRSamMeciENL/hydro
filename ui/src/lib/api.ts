@@ -166,6 +166,36 @@ export interface DirListing {
   entries: DirEntry[];
 }
 
+export interface CommitInfo {
+  sha: string;
+  short: string;
+  author: string;
+  date: string;
+  parents: string[];
+  subject: string;
+  body: string;
+}
+
+export interface CommitLog {
+  commits: CommitInfo[];
+  has_more: boolean;
+}
+
+export interface CommitDetail {
+  commit: CommitInfo;
+  diff: Diff;
+}
+
+/** "3h", "2d" — compact relative time for lists. */
+export function ago(iso: string): string {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (!Number.isFinite(s)) return "";
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m`;
+  if (s < 86400) return `${Math.round(s / 3600)}h`;
+  if (s < 86400 * 60) return `${Math.round(s / 86400)}d`;
+  return new Date(iso).toLocaleDateString();
+}
+
 const TOKEN_KEY = "hydro.token";
 
 /** Takes `?token=` from the URL once, keeps it in localStorage and removes it from the address bar. */

@@ -139,7 +139,7 @@
   .view { min-width: 0; min-height: 0; }
   .placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); }
   .error { background: #3a1d26; color: var(--danger); padding: 6px 10px; font-size: 13px; }
-  @media (max-width: 700px) {
+  @container (max-width: 700px) {
     .files { grid-template-columns: 1fr; }
     .tree { border-right: 0; }
     .row { padding-top: 9px; padding-bottom: 9px; }

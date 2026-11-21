@@ -3,7 +3,7 @@
   import { api, type PullList, type Space } from "./api";
   import PrView from "./PrView.svelte";
 
-  let { token, space }: { token: string; space: Space } = $props();
+  let { token, space, compact = false }: { token: string; space: Space; compact?: boolean } = $props();
 
   let prState = $state<"open" | "closed" | "all">("open");
   let list = $state<PullList | null>(null);
@@ -54,7 +54,7 @@
 </script>
 
 {#if opened !== null}
-  <PrView {token} {space} number={opened} onback={() => (opened = null)} />
+  <PrView {token} {space} {compact} number={opened} onback={() => (opened = null)} />
 {:else}
   <div class="pulls">
     <div class="toolbar">

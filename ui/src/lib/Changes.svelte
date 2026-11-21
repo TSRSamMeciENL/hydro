@@ -3,7 +3,7 @@
   import { api, type Branches, type Diff, type FileDiff, type Space } from "./api";
   import DiffView from "./DiffView.svelte";
 
-  let { token, space }: { token: string; space: Space } = $props();
+  let { token, space, compact = false }: { token: string; space: Space; compact?: boolean } = $props();
 
   type Source = "worktree" | "staged" | "refs";
   let source = $state<Source>("worktree");
@@ -15,7 +15,7 @@
   let error = $state<string | null>(null);
   let loading = $state(false);
   let split = $state(localStorage.getItem("hydro.split") === "1");
-  const narrow = matchMedia("(max-width: 700px)").matches;
+  let narrow = $derived(compact);
 
   let spaceId = $derived(space.id);
   let current = $derived(diff?.files.find((f) => f.path === selected) ?? null);
@@ -189,7 +189,7 @@
   .back { display: none; font-size: 20px; line-height: 1; }
   .on { color: var(--accent); }
   .body { flex: 1; min-height: 0; }
-  @media (max-width: 700px) {
+  @container (max-width: 700px) {
     .changes { grid-template-columns: 1fr; }
     .list { border-right: 0; }
     .row { padding: 10px; }
