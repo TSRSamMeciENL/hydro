@@ -42,8 +42,8 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
 
 - [x] T1 (S2, S3, S4) Device registry (hashed keys), principal-aware auth middleware, roles, first/last seen — gentle-ai-worker — done (8c1e5c8)
 - [x] T2 (S1, S2, S6) Pairing codes, `/api/pair`, rate limiting of failed auth and pairing — gentle-ai-worker — done (326a0c7)
-- [x] T3 (S3) Devices API: list, rename, revoke (closes the device's WebSockets) — gentle-ai-worker — done (commit: see L7)
-- [ ] T4 (S5) Audit log: writer, events wired through the API, `/api/audit` + CSV, rotation — gentle-ai-worker — pending
+- [x] T3 (S3) Devices API: list, rename, revoke (closes the device's WebSockets) — gentle-ai-worker — done (e36dad5)
+- [x] T4 (S5) Audit log: writer, events wired through the API, `/api/audit` + CSV, rotation — gentle-ai-worker — done (commit: see L8)
 - [ ] T5 (S7) `/api/machine` and CORS — gentle-ai-worker — pending
 - [ ] T6 Independent verify (security item 2) + RDD review — gentle-ai-verify — pending
 
@@ -77,3 +77,11 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
   on HTTP and WS upgrade), 404 `device not found`; all owner only. Per-device `auth::Session` cancellation token,
   taken and cancelled under the devices lock; `console_ws` closes with 1008 `device revoked`. Future WS routes must
   watch `Extension<auth::Session>`. `cargo test --workspace`: 143 passed, 0 failed (was 137).
+- L8 (evidence T4): `crates/hydrod/src/audit.rs` appends `{at, kind, actor, ip, detail}` lines to `<state>/audit.jsonl`
+  (strictly increasing `at`, rotates to `audit.1.jsonl` at 10 MB, write failures only warn). Events: auth.signin
+  (first/idle 30 min/new ip), auth.failed (path only, never the query), auth.locked (once), pairing.created/failed,
+  device.paired/renamed/revoked, console.created/attached/closed (no keystrokes, L3), file.downloaded/uploaded,
+  pr.commented (never the text), space.created/deleted, daemon.shutdown. `GET /api/audit` (newest first, `limit`
+  100/max 1000, `before`, `kind`; 400 `invalid limit`/`invalid before`) and `GET /api/audit.csv`
+  (`at,kind,actor,ip,detail`, CRLF), owner only. `cargo test --workspace`: 158 passed, 0 failed (was 143).
+  For T6: a locked IP cannot read the audit log either; sign-in tracking resets on restart.

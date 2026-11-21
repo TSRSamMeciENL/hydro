@@ -417,3 +417,55 @@ pub struct Paired {
     pub key: String,
     pub machine: Machine,
 }
+
+/// One security-relevant action: a line of `<state>/audit.jsonl`, and an item of `GET /api/audit` (owner only).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuditEvent {
+    /// RFC 3339 UTC; strictly increasing, so it also pages (`?before=`).
+    pub at: String,
+    /// e.g. `auth.failed`, `device.paired`, `file.downloaded`.
+    pub kind: String,
+    pub actor: AuditActor,
+    pub ip: Option<String>,
+    /// Kind-specific facts; never keys, tokens, codes or file contents.
+    pub detail: serde_json::Value,
+}
+
+/// Who acted: `"owner"`, `"unknown"` (not authenticated), or a device as `{ "id", "name" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "ActorRepr", into = "ActorRepr")]
+pub enum AuditActor {
+    Owner,
+    Device { id: Uuid, name: String },
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum ActorRepr {
+    Named(String),
+    Device { id: Uuid, name: String },
+}
+
+impl From<AuditActor> for ActorRepr {
+    fn from(a: AuditActor) -> Self {
+        match a {
+            AuditActor::Owner => Self::Named("owner".into()),
+            AuditActor::Unknown => Self::Named("unknown".into()),
+            AuditActor::Device { id, name } => Self::Device { id, name },
+        }
+    }
+}
+
+impl TryFrom<ActorRepr> for AuditActor {
+    type Error = String;
+
+    fn try_from(r: ActorRepr) -> Result<Self, String> {
+        match r {
+            ActorRepr::Named(n) if n == "owner" => Ok(Self::Owner),
+            ActorRepr::Named(n) if n == "unknown" => Ok(Self::Unknown),
+            ActorRepr::Named(n) => Err(format!("unknown actor {n:?}")),
+            ActorRepr::Device { id, name } => Ok(Self::Device { id, name }),
+        }
+    }
+}

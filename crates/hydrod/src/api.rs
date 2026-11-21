@@ -6,23 +6,24 @@ use std::sync::Arc;
 use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, Extension, Path, State};
-use axum::http::header::HOST;
+use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, HOST};
 use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{middleware, Json, Router};
 use hydro_proto::{
-    ApiError, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Orphan, PairRequest, Paired, PairingCode,
+    ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Orphan, PairRequest, Paired, PairingCode,
     ProcInfo, ProcessReport, RenameDevice, RenameSpace, ServerMsg, Space,
 };
+use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
 
 use crate::console::{Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{auth, browse, files, git, github, pairing, Daemon};
+use crate::{audit, auth, browse, files, git, github, pairing, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -84,6 +85,8 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/devices", get(list_devices))
         .route("/devices/{id}", patch(rename_device).delete(revoke_device))
         .route("/devices/pairing", post(create_pairing))
+        .route("/audit", get(list_audit))
+        .route("/audit.csv", get(export_audit))
         .route("/orphans/{pid}", delete(kill_orphan))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/pair", post(pair))
@@ -119,7 +122,11 @@ fn valid_name(name: &str) -> ApiResult<String> {
     Ok(name.to_string())
 }
 
-async fn create_space(State(d): State<Daemon>, Json(req): Json<CreateSpace>) -> ApiResult<(StatusCode, Json<Space>)> {
+async fn create_space(
+    who: auth::Who,
+    State(d): State<Daemon>,
+    Json(req): Json<CreateSpace>,
+) -> ApiResult<(StatusCode, Json<Space>)> {
     let name = valid_name(&req.name)?;
     if !FsPath::new(&req.cwd).is_absolute() {
         return Err(ApiErr::bad_request("cwd must be an absolute path"));
@@ -134,6 +141,7 @@ async fn create_space(State(d): State<Daemon>, Json(req): Json<CreateSpace>) -> 
         store.spaces.pop();
         return Err(ApiErr::internal(e));
     }
+    d.audit("space.created", who.actor, who.ip, space_detail(&rec));
     Ok((StatusCode::CREATED, Json(space_view(&d, &rec))))
 }
 
@@ -154,7 +162,15 @@ async fn rename_space(
     Ok(Json(space_view(&d, &view)))
 }
 
-async fn delete_space(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+fn space_detail(rec: &SpaceRecord) -> serde_json::Value {
+    json!({ "space_id": rec.id, "name": rec.name, "cwd": rec.cwd })
+}
+
+fn console_detail(console: &Console) -> serde_json::Value {
+    json!({ "console_id": console.id, "space_id": console.space_id, "title": console.title })
+}
+
+async fn delete_space(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let mut store = d.inner.store.lock().await;
     let idx = store.spaces.iter().position(|s| s.id == id).ok_or_else(|| ApiErr::not_found("space"))?;
     let rec = store.spaces.remove(idx);
@@ -163,14 +179,20 @@ async fn delete_space(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResul
         return Err(ApiErr::internal(e));
     }
     let consoles: Vec<_> = d.consoles_of(id).into_iter().filter_map(|c| d.remove_console(c.id)).collect();
+    let details: Vec<_> = consoles.iter().map(|c| console_detail(c)).collect();
     let d2 = d.clone();
     tokio::task::spawn_blocking(move || consoles.iter().for_each(|c| d2.kill_console_tree(c)))
         .await
         .map_err(ApiErr::internal)?;
+    for detail in details {
+        d.audit("console.closed", who.actor.clone(), who.ip, detail);
+    }
+    d.audit("space.deleted", who.actor, who.ip, space_detail(&rec));
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn create_console(
+    who: auth::Who,
     State(d): State<Daemon>,
     Path(space_id): Path<Uuid>,
     Json(req): Json<CreateConsole>,
@@ -200,18 +222,22 @@ async fn create_console(
         .map_err(ApiErr::internal)?
         .map_err(|e| ApiErr::bad_request(format!("failed to start console: {e}")))?;
     d.inner.consoles.lock().unwrap().push(Arc::clone(&console));
+    d.audit("console.created", who.actor, who.ip, console_detail(&console));
     Ok((StatusCode::CREATED, Json(d.console_info(&console))))
 }
 
-async fn delete_console(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let console = d.remove_console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    let detail = console_detail(&console);
     let d2 = d.clone();
     tokio::task::spawn_blocking(move || d2.kill_console_tree(&console)).await.map_err(ApiErr::internal)?;
+    d.audit("console.closed", who.actor, who.ip, detail);
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Stops the daemon after this response; its consoles are closed.
-async fn request_shutdown(_: auth::Owner, State(d): State<Daemon>) -> StatusCode {
+async fn request_shutdown(_: auth::Owner, who: auth::Who, State(d): State<Daemon>) -> StatusCode {
+    d.audit("daemon.shutdown", who.actor, who.ip, json!({}));
     d.inner.shutdown.notify_one();
     StatusCode::ACCEPTED
 }
@@ -223,18 +249,30 @@ async fn list_devices(_: auth::Owner, State(d): State<Daemon>) -> Json<Vec<Devic
 
 async fn rename_device(
     _: auth::Owner,
+    who: auth::Who,
     State(d): State<Daemon>,
     Path(id): Path<Uuid>,
     Json(req): Json<RenameDevice>,
 ) -> ApiResult<Json<Device>> {
     let name = valid_name(&req.name)?;
-    let device = d.rename_device(id, &name).await.map_err(ApiErr::internal)?;
-    Ok(Json(device.ok_or_else(|| ApiErr::not_found("device"))?))
+    let renamed = d.rename_device(id, &name).await.map_err(ApiErr::internal)?;
+    let (old, device) = renamed.ok_or_else(|| ApiErr::not_found("device"))?;
+    d.audit("device.renamed", who.actor, who.ip, json!({ "device_id": id, "from": old, "to": device.name }));
+    Ok(Json(device))
 }
 
 /// Revokes a device: its key stops working and its open WebSockets are closed. It stays listed.
-async fn revoke_device(_: auth::Owner, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    d.revoke_device(id).await.map_err(ApiErr::internal)?.ok_or_else(|| ApiErr::not_found("device"))?;
+async fn revoke_device(
+    _: auth::Owner,
+    who: auth::Who,
+    State(d): State<Daemon>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let revoked = d.revoke_device(id).await.map_err(ApiErr::internal)?;
+    let (device, now_revoked) = revoked.ok_or_else(|| ApiErr::not_found("device"))?;
+    if now_revoked {
+        d.audit("device.revoked", who.actor, who.ip, json!({ "device_id": id, "name": device.name }));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -257,6 +295,7 @@ fn machine(url: String) -> Machine {
 /// Opens a single-use code for linking a phone; the previous unused code stops working.
 async fn create_pairing(
     _: auth::Owner,
+    who: auth::Who,
     State(d): State<Daemon>,
     headers: HeaderMap,
 ) -> ApiResult<(StatusCode, Json<PairingCode>)> {
@@ -264,6 +303,7 @@ async fn create_pairing(
     let code = d.inner.pairing.lock().unwrap().create(d.inner.clock.now());
     let expires_at = crate::rfc3339(d.inner.clock.wall() + pairing::CODE_TTL);
     let qr = format!("hydro://pair?url={url}&code={code}");
+    d.audit("pairing.created", who.actor, who.ip, json!({ "expires_at": expires_at }));
     Ok((StatusCode::CREATED, Json(PairingCode { code, expires_at, url, qr })))
 }
 
@@ -281,18 +321,40 @@ async fn pair(
     let Json(req) = req.map_err(|e| ApiErr(e.status(), e.body_text()))?;
     let name = valid_name(&req.name)?;
     let url = base_url(&headers)?;
+    let platform = req.platform.trim();
     let Some(expires) = d.inner.pairing.lock().unwrap().take(&req.code, d.inner.clock.now()) else {
+        d.audit("pairing.failed", AuditActor::Unknown, ip, json!({ "name": name, "platform": platform }));
         d.record_failure(ip);
         return Err(ApiErr::bad_request("invalid or expired code"));
     };
-    let (device, key) = match d.register_device(&name, req.platform.trim()).await {
+    let (device, key) = match d.register_device(&name, platform).await {
         Ok(registered) => registered,
         Err(e) => {
             d.inner.pairing.lock().unwrap().restore(req.code, expires);
             return Err(ApiErr::internal(e));
         }
     };
+    let actor = AuditActor::Device { id: device.id, name: device.name.clone() };
+    d.audit("device.paired", actor, ip, json!({ "platform": device.platform }));
     Ok((StatusCode::CREATED, Json(Paired { device_id: device.id, key, machine: machine(url) })))
+}
+
+/// The audit log, newest first (owner only): `?limit=` (100, at most 1000), `?before=<at>`, `?kind=`.
+async fn list_audit(
+    _: auth::Owner,
+    State(d): State<Daemon>,
+    Query(q): Query<audit::AuditQuery>,
+) -> ApiResult<Json<Vec<AuditEvent>>> {
+    let filter = audit::Filter::page(q)?;
+    Ok(Json(d.read_audit(filter).await.map_err(ApiErr::internal)?))
+}
+
+/// The audit log as CSV (owner only), newest first; every event unless `?limit=` is given.
+async fn export_audit(_: auth::Owner, State(d): State<Daemon>, Query(q): Query<audit::AuditQuery>) -> ApiResult<Response> {
+    let filter = audit::Filter::export(q)?;
+    let events = d.read_audit(filter).await.map_err(ApiErr::internal)?;
+    let headers = [(CONTENT_TYPE, "text/csv; charset=utf-8"), (CONTENT_DISPOSITION, "attachment; filename=\"audit.csv\"")];
+    Ok((headers, audit::to_csv(&events)).into_response())
 }
 
 async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {
@@ -350,6 +412,7 @@ async fn kill_orphan(State(d): State<Daemon>, Path(pid): Path<u32>) -> ApiResult
 }
 
 async fn console_ws(
+    who: auth::Who,
     State(d): State<Daemon>,
     Extension(session): Extension<auth::Session>,
     Path(id): Path<Uuid>,
@@ -357,6 +420,8 @@ async fn console_ws(
 ) -> ApiResult<Response> {
     let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
     let ws = ws.map_err(|e| ApiErr::bad_request(e.body_text()))?;
+    // Attaching is audited; what is typed into the console is not.
+    d.audit("console.attached", who.actor, who.ip, console_detail(&console));
     Ok(ws.on_upgrade(move |mut socket| async move {
         let revoked = tokio::select! {
             _ = stream_console(&mut socket, console) => false,

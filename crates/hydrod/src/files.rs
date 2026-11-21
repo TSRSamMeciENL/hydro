@@ -9,11 +9,12 @@ use axum::response::Response;
 use axum::Json;
 use hydro_proto::{FileContent, FileView, TreeEntry};
 use serde::Deserialize;
+use serde_json::json;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::api::ApiErr;
-use crate::Daemon;
+use crate::{auth, Daemon};
 
 /// Larger files are offered for download instead of being rendered.
 const VIEW_LIMIT: u64 = 2 * 1024 * 1024;
@@ -224,6 +225,7 @@ fn read_view(sb: &Sandbox, rel: &str) -> Result<FileView, FsErr> {
 }
 
 pub async fn download(
+    who: auth::Who,
     State(d): State<Daemon>,
     UrlPath(space): UrlPath<Uuid>,
     Query(q): Query<FileQuery>,
@@ -236,6 +238,8 @@ pub async fn download(
     }
     let file = tokio::fs::File::open(&path).await.map_err(FsErr::from)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let detail = json!({ "space_id": space, "path": sb.relative(&path), "size": meta.len() });
+    d.audit("file.downloaded", who.actor, who.ip, detail);
     // Always an opaque attachment: serving project HTML inline would run it with the UI's origin and token.
     Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
@@ -293,6 +297,7 @@ struct Staged {
 }
 
 pub async fn upload(
+    who: auth::Who,
     State(d): State<Daemon>,
     UrlPath(space): UrlPath<Uuid>,
     Query(q): Query<UploadQuery>,
@@ -325,7 +330,7 @@ pub async fn upload(
         return Err(e.into());
     }
     let base = sb.relative(&dir);
-    let created = staged
+    let created: Vec<TreeEntry> = staged
         .iter()
         .map(|s| TreeEntry {
             name: s.name.clone(),
@@ -334,6 +339,10 @@ pub async fn upload(
             size: std::fs::metadata(&s.target).map(|m| m.len()).unwrap_or(0),
         })
         .collect();
+    for entry in &created {
+        let detail = json!({ "space_id": space, "path": entry.path, "size": entry.size });
+        d.audit("file.uploaded", who.actor.clone(), who.ip, detail);
+    }
     Ok((StatusCode::CREATED, Json(created)))
 }
 

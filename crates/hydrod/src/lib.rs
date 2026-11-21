@@ -2,6 +2,7 @@
 
 mod agents;
 mod api;
+mod audit;
 mod auth;
 pub mod bind;
 mod browse;
@@ -18,11 +19,13 @@ mod procs;
 mod store;
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
 use axum::Router;
-use hydro_proto::{AgentInfo, AgentState, ProcInfo};
+use hydro_proto::{AgentInfo, AgentState, AuditActor, ProcInfo};
+use serde_json::json;
 use uuid::Uuid;
 
 use console::Console;
@@ -70,6 +73,9 @@ struct Inner {
     clock: clock::Clock,
     pairing: Mutex<pairing::Pairing>,
     limiter: Mutex<limit::Limiter>,
+    audit: audit::Audit,
+    /// Each device's last authenticated request (time and address) in this run, for `auth.signin`.
+    activity: Mutex<HashMap<Uuid, (std::time::Instant, Option<IpAddr>)>>,
 }
 
 /// An agent that printed nothing for this long is taken to be waiting for the user.
@@ -80,6 +86,7 @@ impl Daemon {
         let store = Store::open(&config.state_dir)?;
         let token = store::load_or_create_token(&config.state_dir)?;
         let devices = devices::Devices::open(&config.state_dir)?;
+        let audit = audit::Audit::new(&config.state_dir);
         let daemon = Self {
             inner: Arc::new(Inner {
                 token,
@@ -99,6 +106,8 @@ impl Daemon {
                 clock: clock::Clock::default(),
                 pairing: Mutex::new(pairing::Pairing::default()),
                 limiter: Mutex::new(limit::Limiter::default()),
+                audit,
+                activity: Mutex::new(HashMap::new()),
             }),
         };
         // Whatever the previous run's consoles left alive is reported as orphaned.
@@ -241,22 +250,45 @@ impl Daemon {
         self.inner.devices.lock().await.list()
     }
 
-    /// Renames a device; `None` when there is no such device.
-    async fn rename_device(&self, id: Uuid, name: &str) -> anyhow::Result<Option<hydro_proto::Device>> {
-        self.inner.devices.lock().await.rename(id, name)
+    /// Renames a device, returning its previous name with it; `None` when there is no such device.
+    async fn rename_device(&self, id: Uuid, name: &str) -> anyhow::Result<Option<(String, hydro_proto::Device)>> {
+        let mut devices = self.inner.devices.lock().await;
+        let Some(old) = devices.get(id).map(|d| d.name.clone()) else { return Ok(None) };
+        Ok(devices.rename(id, name)?.map(|device| (old, device)))
     }
 
-    /// Revokes a device: its key stops working and its open connections (WebSockets) are closed.
-    /// `None` when there is no such device.
-    async fn revoke_device(&self, id: Uuid) -> anyhow::Result<Option<hydro_proto::Device>> {
+    /// Revokes a device: its key stops working and its open connections (WebSockets) are closed. Returns it with
+    /// whether this call revoked it (false when it already was); `None` when there is no such device.
+    async fn revoke_device(&self, id: Uuid) -> anyhow::Result<Option<(hydro_proto::Device, bool)>> {
         let mut devices = self.inner.devices.lock().await;
+        let was_active = devices.get(id).is_some_and(|d| d.revoked_at.is_none());
         let device = devices.revoke(id, self.inner.clock.wall())?;
         if device.is_some() {
             if let Some(session) = self.inner.sessions.lock().unwrap().remove(&id) {
                 session.cancel();
             }
         }
-        Ok(device)
+        Ok(device.map(|d| (d, was_active)))
+    }
+
+    /// Writes an audit event; a failed write is logged, never returned.
+    fn audit(&self, kind: &str, actor: AuditActor, ip: Option<IpAddr>, detail: serde_json::Value) {
+        self.inner.audit.record(self.inner.clock.wall(), kind, actor, ip, detail);
+    }
+
+    /// Records a device's authenticated request and audits it as `auth.signin` when it is the device's first in
+    /// this run, comes from a new address, or follows 30 minutes without activity.
+    fn note_device_use(&self, id: Uuid, name: &str, ip: Option<IpAddr>) {
+        let now = self.inner.clock.now();
+        let previous = self.inner.activity.lock().unwrap().insert(id, (now, ip));
+        let reason = match previous {
+            None => "first",
+            Some((_, last_ip)) if last_ip != ip => "new ip",
+            Some((at, _)) if now.duration_since(at) >= audit::SIGNIN_IDLE => "idle",
+            Some(_) => return,
+        };
+        let actor = AuditActor::Device { id, name: name.to_string() };
+        self.audit("auth.signin", actor, ip, json!({ "reason": reason }));
     }
 
     /// Whether `ip` is locked out after too many failed attempts.
@@ -264,12 +296,21 @@ impl Daemon {
         ip.is_some_and(|ip| self.inner.limiter.lock().unwrap().is_locked(ip, self.inner.clock.now()))
     }
 
-    /// Counts a failed authentication or pairing attempt from `ip`.
+    /// Counts a failed authentication or pairing attempt from `ip`; the attempt that locks it is audited.
     fn record_failure(&self, ip: Option<std::net::IpAddr>) {
-        let Some(ip) = ip else { return };
-        if self.inner.limiter.lock().unwrap().fail(ip, self.inner.clock.now()) {
-            tracing::warn!("{ip} locked out after {} failed attempts", limit::MAX_FAILURES);
+        let Some(addr) = ip else { return };
+        let locked = self.inner.limiter.lock().unwrap().fail(addr, self.inner.clock.now());
+        if locked {
+            tracing::warn!("{addr} locked out after {} failed attempts", limit::MAX_FAILURES);
+            let until = rfc3339(self.inner.clock.wall() + limit::LOCKOUT);
+            self.audit("auth.locked", AuditActor::Unknown, ip, json!({ "until": until }));
         }
+    }
+
+    /// Audit events matching `filter`, newest first.
+    async fn read_audit(&self, filter: audit::Filter) -> anyhow::Result<Vec<hydro_proto::AuditEvent>> {
+        let d = self.clone();
+        tokio::task::spawn_blocking(move || d.inner.audit.read(&filter)).await?
     }
 
     /// Moves the daemon's clock (pairing code expiry, lockouts) forward; for tests.

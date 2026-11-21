@@ -2,11 +2,13 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, OriginalUri, Request, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::Response;
+use hydro_proto::AuditActor;
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -19,6 +21,30 @@ pub enum Principal {
     /// The token in `<state>/token`, used by the desktop.
     Owner,
     Device { id: Uuid, name: String },
+}
+
+impl Principal {
+    pub fn actor(&self) -> AuditActor {
+        match self {
+            Self::Owner => AuditActor::Owner,
+            Self::Device { id, name } => AuditActor::Device { id: *id, name: name.clone() },
+        }
+    }
+}
+
+/// Who made a request and from where, for the audit log; `unknown` without an authenticated principal.
+pub struct Who {
+    pub actor: AuditActor,
+    pub ip: Option<IpAddr>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Who {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        let actor = parts.extensions.get::<Principal>().map_or(AuditActor::Unknown, Principal::actor);
+        Ok(Who { actor, ip: client_ip(&parts.extensions) })
+    }
 }
 
 /// Cancelled when the request's principal loses access (its device is revoked); long-lived connections such as
@@ -56,11 +82,15 @@ pub async fn require_token(State(daemon): State<Daemon>, mut req: Request, next:
         let mut devices = daemon.inner.devices.lock().await;
         let Some(device) = devices.authenticate(&given, ip.map(|ip| ip.to_string())) else {
             drop(devices);
+            // The path only: the query may carry the guessed key.
+            let path = req.extensions().get::<OriginalUri>().map_or(req.uri(), |u| &u.0).path().to_string();
+            daemon.audit("auth.failed", AuditActor::Unknown, ip, json!({ "path": path }));
             daemon.record_failure(ip);
             return Err(ApiErr::unauthorized());
         };
         let session = daemon.inner.sessions.lock().unwrap().entry(device.id).or_default().clone();
         drop(devices);
+        daemon.note_device_use(device.id, &device.name, ip);
         (Principal::Device { id: device.id, name: device.name }, session)
     };
     req.extensions_mut().insert(principal);

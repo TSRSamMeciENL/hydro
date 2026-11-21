@@ -69,6 +69,10 @@ impl Devices {
         Ok(())
     }
 
+    pub fn get(&self, id: Uuid) -> Option<&Device> {
+        self.records.iter().map(|r| &r.device).find(|d| d.id == id)
+    }
+
     pub fn list(&self) -> Vec<Device> {
         self.records.iter().map(|r| r.device.clone()).collect()
     }
