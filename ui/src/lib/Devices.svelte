@@ -1,0 +1,359 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import { api } from "./api";
+  import { activeCount, deviceRows, type Device } from "./devices";
+  import type { MachineInfo } from "./machines";
+  import { countdown, isLoopback, pairError, pairPayload, withAddress } from "./pairing";
+  import { encodeQr, qrPath } from "./qr";
+  import Icon from "./Icon.svelte";
+
+  /** Desktop, owner only: linked devices, rename, revoke, and the "Link a phone" QR (artboard 05). */
+  let { token, machine }: { token: string; machine: MachineInfo | null } = $props();
+
+  interface Pairing {
+    code: string;
+    expires_at: string;
+    url: string;
+    qr: string;
+  }
+
+  const ADDRESS_KEY = "hydro.pairAddress";
+  /** How long a code lives (phase 7 S1), for the ring around the countdown. */
+  const TTL_MS = 5 * 60_000;
+
+  let devices = $state<Device[]>([]);
+  let error = $state<string | null>(null);
+  let now = $state(Date.now());
+  let editing = $state<string | null>(null);
+  let draft = $state("");
+  let dialog = $state(false);
+  let pairing = $state<Pairing | null>(null);
+  let pairingError = $state<string | null>(null);
+  /** The address the phone should use, as last confirmed; asked for when the daemon's own is loopback. */
+  let address = $state(localStorage.getItem(ADDRESS_KEY) ?? "");
+  /** What the owner is typing; it counts once confirmed with "Use". */
+  let typed = $state("");
+  let editAddress = $state(false);
+  /** The owner picked the address in this dialog. */
+  let custom = $state(false);
+  /** Devices there were when the code was made; a new one means the phone linked. */
+  let known = new Set<string>();
+  let linked = $state<Device | null>(null);
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  let rows = $derived(deviceRows(devices, now));
+  let loopback = $derived(!!pairing && isLoopback(pairing.url));
+  /** The owner's address when it is usable (not loopback). */
+  let chosen = $derived.by(() => {
+    const url = pairing && address.trim() ? withAddress(pairing.url, address) : null;
+    return url && !isLoopback(url) ? url : null;
+  });
+  /** What the QR points the phone to: the daemon's address, unless it is loopback or the owner changed it. */
+  let phoneUrl = $derived(pairing ? (loopback || custom ? chosen : pairing.url) : null);
+  let qr = $derived(pairing && phoneUrl ? encodeQr(pairPayload(phoneUrl, pairing.code)) : null);
+  let left = $derived(pairing ? countdown(pairing.expires_at, now) : null);
+  let fraction = $derived(pairing ? Math.max(0, Math.min(1, (Date.parse(pairing.expires_at) - now) / TTL_MS)) : 0);
+
+  async function load() {
+    try {
+      devices = await api<Device[]>(token, "GET", "/devices");
+      error = null;
+    } catch (e) {
+      error = pairError((e as Error).message);
+    }
+  }
+
+  onMount(() => {
+    load();
+    let ticks = 0;
+    timer = setInterval(() => {
+      now = Date.now();
+      // While a code is shown, look for the phone that uses it every 3 s.
+      if (dialog && pairing && !linked && left && ++ticks % 3 === 0) watch();
+    }, 1000);
+  });
+  onDestroy(() => clearInterval(timer));
+
+  async function watch() {
+    await load();
+    linked = devices.find((d) => !known.has(d.id)) ?? null;
+  }
+
+  async function newCode() {
+    pairingError = null;
+    linked = null;
+    known = new Set(devices.map((d) => d.id));
+    try {
+      pairing = await api<Pairing>(token, "POST", "/devices/pairing");
+      now = Date.now();
+    } catch (e) {
+      pairing = null;
+      pairingError = pairError((e as Error).message);
+    }
+  }
+
+  function openDialog() {
+    dialog = true;
+    editAddress = false;
+    typed = address;
+    newCode();
+  }
+
+  function closeDialog() {
+    dialog = false;
+    pairing = null;
+    linked = null;
+    load();
+  }
+
+  function useAddress(ev: SubmitEvent) {
+    ev.preventDefault();
+    const url = pairing && withAddress(pairing.url, typed);
+    if (!url) return void (pairingError = "Enter an address such as fl-pc.tail1234.ts.net or 100.125.66.87.");
+    if (isLoopback(url)) return void (pairingError = "That address is this computer's loopback; a phone cannot reach it.");
+    pairingError = null;
+    address = url.startsWith("https:") ? url : new URL(url).host;
+    localStorage.setItem(ADDRESS_KEY, address);
+    custom = true;
+    editAddress = false;
+  }
+
+  function startRename(d: Device) {
+    editing = d.id;
+    draft = d.name;
+  }
+
+  async function rename(ev: SubmitEvent, id: string) {
+    ev.preventDefault();
+    try {
+      await api(token, "PATCH", `/devices/${id}`, { name: draft.trim() });
+      editing = null;
+      await load();
+    } catch (e) {
+      error = pairError((e as Error).message);
+    }
+  }
+
+  async function revoke(id: string, name: string) {
+    if (!confirm(`Revoke "${name}"? Its key stops working at once and its open consoles are closed. It stays listed as revoked.`)) return;
+    let failure: string | null = null;
+    try {
+      await api(token, "DELETE", `/devices/${id}`);
+    } catch (e) {
+      failure = pairError((e as Error).message);
+    }
+    // The list is the truth: the request can fail after the daemon revoked the key (its connection is closed).
+    await load();
+    if (failure && !devices.find((d) => d.id === id)?.revoked_at) error = failure;
+  }
+</script>
+
+{#snippet deviceIcon(kind: "phone" | "tablet" | "browser")}
+  <svg class="dicon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+    {#if kind === "phone"}
+      <rect x="6.5" y="2.5" width="11" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+    {:else if kind === "tablet"}
+      <rect x="3.5" y="3.5" width="17" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M10.5 17.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+    {:else}
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" /><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18" fill="none" stroke="currentColor" stroke-width="1.6" />
+    {/if}
+  </svg>
+{/snippet}
+
+<div class="devices">
+  <div class="thispc">
+    <Icon name="i-terminal" size={24} />
+    <span class="tx">
+      <b>{machine?.name ?? location.hostname} (this computer)</b>
+      <span>{[machine?.version && `Hydro ${machine.version}`, machine?.os, `listening on ${location.host}`].filter(Boolean).join(" · ")}</span>
+    </span>
+    <span class="dstate active"><span class="dot done"></span>Online</span>
+  </div>
+  <div class="sec">
+    <h2>Linked devices · {activeCount(devices)} active</h2>
+    <button class="btn filled" onclick={openDialog}><Icon name="i-add" size={18} />Link a phone</button>
+  </div>
+  {#if error}<div class="err" role="alert">{error}</div>{/if}
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Device</th><th>Paired</th><th>First login</th><th>Last seen</th><th>Address</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {#each rows as r (r.id)}
+          <tr class:revoked={r.revoked}>
+            <td>
+              <span class="dev">
+                {@render deviceIcon(r.icon)}
+                {#if editing === r.id}
+                  <form class="rename" onsubmit={(e) => rename(e, r.id)}>
+                    <!-- svelte-ignore a11y_autofocus -->
+                    <input bind:value={draft} maxlength="64" aria-label="Device name" autofocus onkeydown={(e) => e.key === "Escape" && (editing = null)} />
+                    <button class="btn text sm" type="submit">Save</button>
+                  </form>
+                {:else}
+                  <span class="tx"><b>{r.name}</b><span>{r.platform}</span></span>
+                {/if}
+              </span>
+            </td>
+            <td data-label="Paired">{r.paired}</td>
+            <td data-label="First login">{r.firstSeen}</td>
+            <td data-label="Last seen">{r.lastSeen}</td>
+            <td data-label="Address" class="ip">{r.ip}</td>
+            <td><span class="dstate {r.tone}">{#if !r.revoked}<span class="dot {r.tone === 'active' ? 'done' : 'off'}"></span>{/if}{r.status}</span></td>
+            <td class="acts">
+              {#if !r.revoked && editing !== r.id}
+                <button class="btn text sm" onclick={() => startRename(devices.find((d) => d.id === r.id)!)}>Rename</button>
+                <button class="btn text sm danger" onclick={() => revoke(r.id, r.name)}>Revoke</button>
+              {/if}
+            </td>
+          </tr>
+        {:else}
+          <tr><td colspan="7" class="empty">No phones linked yet. Use “Link a phone” and scan the code with the phone.</td></tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+  <div class="note">
+    <Icon name="i-check" size={18} />
+    <span>Each device has its own key: revoking it closes its sessions at once, the others keep working. Pairing codes work once and expire after 5 minutes. Every link, rename and revoke is recorded in the audit log.</span>
+  </div>
+</div>
+
+{#if dialog}
+  <button class="scrim" aria-label="Close" onclick={closeDialog}></button>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pair-title">
+    <h3 id="pair-title">Link a phone</h3>
+    {#if linked}
+      <div class="linkedbox">
+        <Icon name="i-check" size={24} />
+        <span><b>{linked.name}</b> is linked. It can now open this computer's projects with its own key.</span>
+      </div>
+      <div class="dactions"><button class="btn filled" onclick={closeDialog}>Done</button></div>
+    {:else}
+      <div class="qrbox" class:blank={!qr}>
+        {#if qr && left}
+          <svg viewBox="0 0 {qr.size + 8} {qr.size + 8}" role="img" aria-label="Pairing QR code" shape-rendering="crispEdges">
+            <rect width={qr.size + 8} height={qr.size + 8} fill="#fff" />
+            <path d={qrPath(qr)} fill="#000" />
+          </svg>
+        {:else if pairing && !left}
+          <span>Code expired</span>
+        {:else if pairing}
+          <span>Choose the phone's address first</span>
+        {:else}
+          <span>{pairingError ? "No code" : "Creating a code…"}</span>
+        {/if}
+      </div>
+      <div class="side">
+        <ol class="steps">
+          <li>Open Hydro on the phone (it must reach this computer, e.g. on your tailnet).</li>
+          <li>Tap <b>Link a machine</b>.</li>
+          <li>Scan this code, or type the address and code:</li>
+        </ol>
+        {#if pairing}
+          <div>
+            <div class="code">{pairing.code}</div>
+            {#if left}
+              <span class="expires"><span class="ring" style:--f="{fraction * 100}%" aria-hidden="true"></span>Expires in {left} · single use</span>
+            {:else}
+              <span class="expires gone">Expired · create a new code</span>
+            {/if}
+          </div>
+          {#if loopback && (!phoneUrl || editAddress)}
+            <div class="warn" role="alert">
+              This code points to <code>{new URL(pairing.url).host}</code>, which only this computer can reach. Enter the address the phone uses,
+              for example this computer's Tailscale name or IP.
+            </div>
+          {/if}
+          {#if !phoneUrl || editAddress}
+            <form class="addr" onsubmit={useAddress}>
+              <label class="field">Address for the phone
+                <input bind:value={typed} placeholder="fl-pc.tail1234.ts.net" autocomplete="off" spellcheck="false" />
+              </label>
+              <button class="btn tonal sm" type="submit">Use</button>
+            </form>
+          {:else}
+            <div class="field">Address for the phone
+              <span class="addrline"><code>{phoneUrl}</code><button class="btn text sm" onclick={() => { typed = address; editAddress = true; }}>Change</button></span>
+            </div>
+          {/if}
+        {/if}
+        {#if pairingError}<div class="err" role="alert">{pairingError}</div>{/if}
+      </div>
+      <div class="dactions">
+        <button class="btn text" onclick={closeDialog}>Cancel</button>
+        <button class="btn tonal" onclick={newCode}>New code</button>
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .devices { display: flex; flex-direction: column; gap: 18px; padding-bottom: 24px; container: devices / inline-size; }
+  .thispc { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r-lg); background: var(--surface-container); }
+  .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .tx b { font-weight: 500; }
+  .tx span { font-size: 12px; color: var(--on-surface-variant); }
+  .sec { display: flex; align-items: center; gap: 12px; }
+  .sec h2 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; }
+  .tablewrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); padding: 8px 10px; border-bottom: 1px solid var(--outline-variant); white-space: nowrap; }
+  td { padding: 10px; border-bottom: 1px solid var(--outline-variant); vertical-align: middle; white-space: nowrap; }
+  td.empty { color: var(--on-surface-variant); white-space: normal; }
+  .dev { display: flex; align-items: center; gap: 12px; }
+  .dicon { flex: none; color: var(--on-surface-variant); }
+  .ip { font: 12px var(--mono); color: var(--on-surface-variant); }
+  tr.revoked td { color: var(--on-surface-variant); }
+  tr.revoked .tx b { text-decoration: line-through; }
+  .acts { text-align: right; }
+  .rename { display: flex; gap: 6px; align-items: center; }
+  .rename input { width: 200px; }
+  .dstate { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; flex: none; white-space: nowrap; }
+  .dstate.active { color: var(--done); }
+  .dstate.idle { color: var(--on-surface-variant); }
+  .dstate.revoked { color: var(--error); }
+  .dot.off { background: var(--outline); }
+  .btn.danger:hover { color: var(--error); }
+  .note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r-md); background: rgba(158, 202, 255, 0.08); font-size: 12.5px; line-height: 18px; color: var(--on-surface-variant); }
+  .note :global(svg) { color: var(--primary); margin-top: 1px; }
+  .err { background: #3a1d26; color: var(--error); padding: 8px 12px; border-radius: var(--r-sm); font-size: 13px; }
+  .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: rgba(0, 0, 0, 0.55); }
+  .scrim:hover, .scrim:active { box-shadow: none; }
+  .dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 41; width: min(600px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border-radius: var(--r-xl); background: var(--surface-high); padding: 24px; display: grid; grid-template-columns: 220px 1fr; gap: 16px 24px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+  .dialog h3 { grid-column: 1 / -1; margin: 0; font-size: 22px; line-height: 28px; font-weight: 500; }
+  .qrbox { width: 220px; height: 220px; padding: 4px; border-radius: var(--r-md); background: #fff; display: grid; place-items: center; }
+  .qrbox svg { width: 100%; height: 100%; }
+  .qrbox.blank { background: var(--surface-highest); color: var(--on-surface-variant); text-align: center; padding: 16px; font-size: 13px; }
+  .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 20px; }
+  .code { font: 600 20px var(--mono); letter-spacing: 0.08em; color: var(--on-surface); margin-top: 4px; user-select: all; }
+  .expires { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--on-surface-variant); }
+  .expires.gone { color: var(--error); }
+  .ring { width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(var(--primary) 0 var(--f), var(--outline-variant) var(--f) 100%); }
+  .warn { padding: 10px 12px; border-radius: var(--r-sm); background: var(--waiting-container); color: var(--on-waiting-container); font-size: 12.5px; line-height: 18px; }
+  .warn code { color: inherit; font-weight: 600; }
+  .addr { display: flex; align-items: flex-end; gap: 8px; }
+  .addr .field { flex: 1; }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--on-surface-variant); }
+  .field input { height: 40px; border-color: var(--outline); }
+  .addrline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .addrline code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .linkedbox { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: var(--r-md); background: var(--done-container); color: var(--done); }
+  .dactions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+  /* A narrow center column: each device becomes a small card with labelled values. */
+  @container devices (max-width: 720px) {
+    thead { display: none; }
+    table, tbody, td { display: block; }
+    tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--outline-variant); }
+    td { border: 0; padding: 0; white-space: normal; font-size: 12px; }
+    td:first-child, td.acts, td.empty { grid-column: 1 / -1; }
+    td:first-child { font-size: 13px; margin-bottom: 4px; }
+    td[data-label]::before { content: attr(data-label) " "; color: var(--on-surface-variant); font: 12px var(--font); }
+    td.acts { text-align: left; }
+    td.acts:empty { display: none; }
+  }
+  @media (max-width: 760px) {
+    .dialog { grid-template-columns: 1fr; }
+    .qrbox { margin: 0 auto; }
+  }
+</style>

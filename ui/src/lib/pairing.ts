@@ -1,0 +1,127 @@
+// Linking a phone to a machine (design/hydro-material/03-mobile.html, 05-desktop-devices.html): the QR text the
+// desktop shows, the code the phone types, and the phone's `POST /api/pair` call to that machine.
+import type { PairedEntry } from "./machines";
+
+const CODE = /^HYD([A-Z0-9]{4})([A-Z0-9]{4})$/;
+/** The daemon's limit for a device's name and platform. */
+const MAX = 64;
+
+/** `http(s)://host[:port]` of a typed address; a missing scheme means http. Anything else is null. */
+export function normalizeUrl(input: string): string | null {
+  let s = input.trim();
+  if (!s) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `http://${s}`;
+  try {
+    const u = new URL(s);
+    return (u.protocol === "http:" || u.protocol === "https:") && u.hostname ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `HYD-XXXX-XXXX` from what was typed, in any case, with or without dashes; else null. */
+export function normalizeCode(input: string): string | null {
+  const m = CODE.exec(input.toUpperCase().replace(/[\s-]/g, ""));
+  return m ? `HYD-${m[1]}-${m[2]}` : null;
+}
+
+/** The text the desktop encodes as a QR, in the daemon's own format. */
+export function pairPayload(url: string, code: string): string {
+  return `hydro://pair?url=${url}&code=${code}`;
+}
+
+/** Reads `hydro://pair?url=<url>&code=<code>`; null when it is not a usable pairing code. */
+export function parsePairing(text: string): { url: string; code: string } | null {
+  const s = text.trim();
+  if (!/^hydro:\/\/pair\?/i.test(s)) return null;
+  const q = new URLSearchParams(s.slice(s.indexOf("?") + 1));
+  const url = normalizeUrl(q.get("url") ?? "");
+  const code = normalizeCode(q.get("code") ?? "");
+  return url && code ? { url, code } : null;
+}
+
+/** Whether a phone could not reach this address: it points back at the computer itself. */
+export function isLoopback(url: string): boolean {
+  try {
+    const host = new URL(url).hostname;
+    return host === "localhost" || host === "[::1]" || /^127\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/** The daemon's address with the host the owner typed; its port stays unless the owner gave one. */
+export function withAddress(base: string, address: string): string | null {
+  const typed = address.trim();
+  if (!typed) return null;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(typed)) return normalizeUrl(typed);
+  const url = normalizeUrl(typed);
+  if (!url) return null;
+  const u = new URL(url);
+  if (!u.port) {
+    try {
+      u.port = new URL(base).port;
+    } catch {}
+  }
+  return u.origin;
+}
+
+/** What the daemon's errors mean to the person linking; unknown errors are shown as they come. */
+export function pairError(message: string): string {
+  switch (message) {
+    case "invalid or expired code":
+      return "Invalid or expired code. A code works once and expires after 5 minutes: create a new one on the computer.";
+    case "name too long":
+      return `Name too long: ${MAX} characters at most.`;
+    case "platform too long":
+      return `Platform too long: ${MAX} characters at most.`;
+    case "too many attempts, try again later":
+      return "Too many attempts, try again later (in 5 minutes).";
+    case "owner only":
+      return "Only the computer's owner can do this.";
+    default:
+      return message;
+  }
+}
+
+/** Trades a code for this phone's own key on the machine at `url` (cross-origin, no cookies). */
+export async function pairWith(fetcher: typeof fetch, url: string, code: string, name: string, platform: string): Promise<PairedEntry> {
+  let res: Response;
+  try {
+    res = await fetcher(`${url}/api/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, name, platform }),
+      credentials: "omit",
+    });
+  } catch {
+    throw new Error(`Can't reach ${url}. Check the address and that this phone is on the same network or tailnet.`);
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(pairError(body.error ?? res.statusText));
+  return { url, device_id: body.device_id, key: body.key, name: body.machine?.name || new URL(url).hostname };
+}
+
+/** "Chrome on Android" and "Android 14 · browser", from the browser's user agent. */
+export function deviceLabel(ua: string): { name: string; platform: string } {
+  let device = "";
+  let os = "";
+  let m: RegExpExecArray | null;
+  if ((m = /Android ([\d.]+)/.exec(ua))) [device, os] = ["Android", `Android ${m[1]}`];
+  else if ((m = /iPhone OS (\d+)_(\d+)/.exec(ua))) [device, os] = ["iPhone", `iOS ${m[1]}.${m[2]}`];
+  else if (/iPad/.test(ua)) [device, os] = ["iPad", "iPadOS"];
+  else if (/Windows/.test(ua)) [device, os] = ["Windows", "Windows"];
+  else if (/Mac OS X/.test(ua)) [device, os] = ["Mac", "macOS"];
+  else if (/CrOS/.test(ua)) [device, os] = ["Chromebook", "ChromeOS"];
+  else if (/Linux/.test(ua)) [device, os] = ["Linux", "Linux"];
+  const browser = /Edg(A|iOS)?\//.test(ua) ? "Edge" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "";
+  const name = browser && device ? `${browser} on ${device}` : browser || device || "Browser";
+  return { name: name.slice(0, MAX), platform: (os ? `${os} · browser` : "browser").slice(0, MAX) };
+}
+
+/** "4:32" until the code expires, then null. */
+export function countdown(expiresAt: string, now: number): string | null {
+  const left = Math.ceil((Date.parse(expiresAt) - now) / 1000);
+  if (!(left > 0)) return null;
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}

@@ -1,6 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CURRENT, currentMachine, homeSubtitle, machineAgents, machineDetail, machineIcon, machineList, machineStatus, type Machine } from "../src/lib/machines.ts";
+import {
+  addPaired,
+  CURRENT,
+  currentMachine,
+  homeSubtitle,
+  loadPaired,
+  machineAgents,
+  machineDetail,
+  machineIcon,
+  machineList,
+  machineState,
+  machineStatus,
+  pairedMachine,
+  probeMachine,
+  removePaired,
+  savePaired,
+  type Machine,
+  type PairedEntry,
+} from "../src/lib/machines.ts";
 import type { Console, Space } from "../src/lib/api.ts";
 
 const loc = { hostname: "100.125.66.87", origin: "http://100.125.66.87:7420" };
@@ -58,4 +76,82 @@ test("a machine card's icon: a server for Linux, a terminal otherwise", () => {
   assert.equal(machineIcon({ ...m, os: "Linux 6.8" }), "i-cpu");
   assert.equal(machineIcon({ ...m, os: "Windows 11" }), "i-terminal");
   assert.equal(machineIcon(m), "i-terminal");
+});
+
+const store = (init: Record<string, string> = {}) => {
+  const data = new Map(Object.entries(init));
+  return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), data };
+};
+const entry = (device_id: string, url: string, key = `key-${device_id}`): PairedEntry => ({ url, device_id, key, name: device_id });
+
+test("paired machines are kept per entry in localStorage and survive a reload; junk is ignored", () => {
+  const s = store();
+  const list = [entry("a", "http://100.88.12.4:7420"), entry("b", "http://100.71.3.90:7420")];
+  savePaired(s, list);
+  assert.deepEqual(loadPaired(s), list);
+  assert.deepEqual(loadPaired(store({ "hydro.machines": "not json" })), []);
+  assert.deepEqual(loadPaired(store({ "hydro.machines": JSON.stringify([{ url: "http://a:1" }, entry("ok", "http://b:2"), 7]) })), [entry("ok", "http://b:2")]);
+  assert.deepEqual(loadPaired(store()), []);
+});
+
+test("linking a machine again replaces its old entry (same address), others stay in order", () => {
+  const list = [entry("a", "http://100.88.12.4:7420"), entry("b", "http://100.71.3.90:7420")];
+  const again = entry("a2", "http://100.88.12.4:7420", "new-key");
+  assert.deepEqual(addPaired(list, again), [again, list[1]]);
+  const c = entry("c", "http://100.1.1.1:7420");
+  assert.deepEqual(addPaired(list, c), [...list, c]);
+});
+
+test("removing a machine forgets its entry and key", () => {
+  const s = store();
+  const list = [entry("a", "http://100.88.12.4:7420"), entry("b", "http://100.71.3.90:7420")];
+  const left = removePaired(list, "a");
+  assert.deepEqual(left, [list[1]]);
+  savePaired(s, left);
+  assert.ok(!s.data.get("hydro.machines")!.includes("key-a"));
+  assert.deepEqual(removePaired(list, "zzz"), list);
+});
+
+test("a paired machine is online when its /api/machine answers its key, revoked on 401/403, else offline", async () => {
+  const seen: { url: string; init: RequestInit }[] = [];
+  const info = { name: "home-server", os: "linux", version: "0.9.0", url: "http://100.88.12.4:7420" };
+  const ok = async (url: string, init: RequestInit) => {
+    seen.push({ url, init });
+    return new Response(JSON.stringify(info), { status: 200 });
+  };
+  const e = entry("a", "http://100.88.12.4:7420", "k-secret");
+  assert.deepEqual(await probeMachine(ok as typeof fetch, e), { state: "online", info });
+  assert.equal(seen[0].url, "http://100.88.12.4:7420/api/machine");
+  assert.equal(seen[0].url.includes("k-secret"), false);
+  assert.deepEqual(seen[0].init.headers, { Authorization: "Bearer k-secret" });
+  assert.equal(seen[0].init.credentials, "omit");
+  const status = (code: number) => (async () => new Response("{}", { status: code })) as typeof fetch;
+  assert.deepEqual(await probeMachine(status(401), e), { state: "revoked", info: null });
+  assert.deepEqual(await probeMachine(status(403), e), { state: "revoked", info: null });
+  assert.deepEqual(await probeMachine(status(500), e), { state: "offline", info: null });
+  const down = (async () => {
+    throw new TypeError("Failed to fetch");
+  }) as typeof fetch;
+  assert.deepEqual(await probeMachine(down, e), { state: "offline", info: null });
+});
+
+test("a paired machine's card: its saved name until it answers, then what it reports", () => {
+  const e = entry("a", "http://100.88.12.4:7420");
+  assert.deepEqual(pairedMachine(e, null), { id: "a", name: "a", os: null, version: null, url: e.url, current: false });
+  const m = pairedMachine(e, { name: "home-server", os: "linux", version: "0.9.0", url: e.url });
+  assert.deepEqual(m, { id: "a", name: "home-server", os: "Linux", version: "0.9.0", url: e.url, current: false });
+  assert.equal(machineDetail(m), "Linux · 100.88.12.4");
+  assert.equal(machineIcon(m), "i-cpu");
+  assert.deepEqual(machineState("online"), { text: "Online", dot: "done" });
+  assert.deepEqual(machineState("offline"), { text: "Offline", dot: "off" });
+  assert.deepEqual(machineState("revoked"), { text: "Key revoked", dot: "error" });
+  assert.deepEqual(machineState("checking"), { text: "Checking…", dot: "off" });
+});
+
+test("the OS hydrod reports reads as a product name", () => {
+  const me = (os: string) => currentMachine({ name: "fl-pc", os, version: "0.9.0", url: loc.origin }, loc).os;
+  assert.equal(me("windows"), "Windows");
+  assert.equal(me("macos"), "macOS");
+  assert.equal(me("linux"), "Linux");
+  assert.equal(me("Windows 11"), "Windows 11");
 });

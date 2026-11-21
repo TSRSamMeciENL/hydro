@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, Conflict, downloadUrl, formatSize, upload, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
+  import { api, Conflict, downloadClick, downloadUrl, formatSize, upload, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
   import { ignoredPaths, indexStatus, rowStatus, treeRows } from "./explorer";
   import { fileIcon } from "./icons";
   import { openFileRows, openFiles, type OpenFilesAction } from "./tabs";
@@ -230,7 +230,7 @@
     {/each}
     <div class="acts">
       {#if active}
-        <a href={downloadUrl(token, space.id, active)} download><span class="ci down"><Icon name="i-upload" /></span>Download</a>
+        <a href={downloadUrl(token, space.id, active)} onclick={(e) => downloadClick(e, token, space.id, active!)} download><span class="ci down"><Icon name="i-upload" /></span>Download</a>
         <button onclick={() => copyPath(active!)}><span class="ci"><Icon name="i-link" /></span>Copy path</button>
       {/if}
       <button onclick={() => apply({ type: "closeAll" })}><span class="ci"><Icon name="i-close" /></span>Close all</button>

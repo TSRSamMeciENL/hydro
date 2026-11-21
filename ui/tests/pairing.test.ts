@@ -1,0 +1,108 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { countdown, deviceLabel, isLoopback, normalizeCode, normalizeUrl, pairError, pairPayload, pairWith, parsePairing, withAddress } from "../src/lib/pairing.ts";
+
+test("the pairing QR content gives the machine's address and the code", () => {
+  assert.deepEqual(parsePairing("hydro://pair?url=http://100.88.12.4:7420&code=HYD-7K2P-91QX"), { url: "http://100.88.12.4:7420", code: "HYD-7K2P-91QX" });
+  assert.deepEqual(parsePairing("  hydro://pair?url=http%3A%2F%2Ffl-pc.tail1.ts.net%3A7420%2F&code=hyd-7k2p-91qx\n"), {
+    url: "http://fl-pc.tail1.ts.net:7420",
+    code: "HYD-7K2P-91QX",
+  });
+  assert.equal(parsePairing("https://example.com/?url=http://a:1&code=HYD-7K2P-91QX"), null);
+  assert.equal(parsePairing("hydro://pair?url=http://a:1"), null);
+  assert.equal(parsePairing("hydro://pair?url=ftp://a&code=HYD-7K2P-91QX"), null);
+  assert.equal(parsePairing("hydro://pair?url=http://a:1&code=nope"), null);
+});
+
+test("a typed address becomes the machine's origin; only http and https", () => {
+  assert.equal(normalizeUrl("100.88.12.4:7420"), "http://100.88.12.4:7420");
+  assert.equal(normalizeUrl(" https://fl-pc.tail1.ts.net/some/path "), "https://fl-pc.tail1.ts.net");
+  assert.equal(normalizeUrl("HTTP://Fl-PC:7420/"), "http://fl-pc:7420");
+  assert.equal(normalizeUrl("ftp://fl-pc"), null);
+  assert.equal(normalizeUrl(""), null);
+  assert.equal(normalizeUrl("http://"), null);
+});
+
+test("a typed code is uppercased and dashed; anything else is not a code", () => {
+  assert.equal(normalizeCode(" hyd-7k2p-91qx "), "HYD-7K2P-91QX");
+  assert.equal(normalizeCode("HYD 7K2P 91QX"), "HYD-7K2P-91QX");
+  assert.equal(normalizeCode("hyd7k2p91qx"), "HYD-7K2P-91QX");
+  assert.equal(normalizeCode("HYD-7K2P"), null);
+  assert.equal(normalizeCode("ABC-7K2P-91QX"), null);
+  assert.equal(normalizeCode(""), null);
+});
+
+test("daemon errors are recognised by their exact text", () => {
+  assert.equal(pairError("invalid or expired code"), "Invalid or expired code. A code works once and expires after 5 minutes: create a new one on the computer.");
+  assert.equal(pairError("name too long"), "Name too long: 64 characters at most.");
+  assert.equal(pairError("platform too long"), "Platform too long: 64 characters at most.");
+  assert.equal(pairError("too many attempts, try again later"), "Too many attempts, try again later (in 5 minutes).");
+  assert.equal(pairError("owner only"), "Only the computer's owner can do this.");
+  assert.equal(pairError("something new"), "something new");
+});
+
+test("linking calls the machine's POST /api/pair cross-origin, without credentials, and keeps its key", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const ok = async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    const body = { device_id: "d1", key: "secret-key", machine: { name: "home-server", os: "linux", version: "0.9.0", url: "http://100.88.12.4:7420" } };
+    return new Response(JSON.stringify(body), { status: 201 });
+  };
+  const entry = await pairWith(ok as typeof fetch, "http://100.88.12.4:7420", "HYD-7K2P-91QX", "Chrome on Android", "Android 14 · browser");
+  assert.deepEqual(entry, { url: "http://100.88.12.4:7420", device_id: "d1", key: "secret-key", name: "home-server" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "http://100.88.12.4:7420/api/pair");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.credentials, "omit");
+  assert.deepEqual(JSON.parse(calls[0].init.body as string), { code: "HYD-7K2P-91QX", name: "Chrome on Android", platform: "Android 14 · browser" });
+
+  const bad = async () => new Response(JSON.stringify({ error: "invalid or expired code" }), { status: 400 });
+  await assert.rejects(pairWith(bad as typeof fetch, "http://a:1", "HYD-7K2P-91QX", "n", "p"), { message: pairError("invalid or expired code") });
+  const locked = async () => new Response(JSON.stringify({ error: "too many attempts, try again later" }), { status: 429 });
+  await assert.rejects(pairWith(locked as typeof fetch, "http://a:1", "HYD-7K2P-91QX", "n", "p"), { message: pairError("too many attempts, try again later") });
+  const down = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  await assert.rejects(pairWith(down as typeof fetch, "http://a:1", "HYD-7K2P-91QX", "n", "p"), {
+    message: "Can't reach http://a:1. Check the address and that this phone is on the same network or tailnet.",
+  });
+});
+
+test("the phone names itself after its browser and system, 64 characters at most", () => {
+  const android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
+  assert.deepEqual(deviceLabel(android), { name: "Chrome on Android", platform: "Android 14 · browser" });
+  const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+  assert.deepEqual(deviceLabel(iphone), { name: "Safari on iPhone", platform: "iOS 18.1 · browser" });
+  const edge = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0";
+  assert.deepEqual(deviceLabel(edge), { name: "Edge on Windows", platform: "Windows · browser" });
+  const odd = deviceLabel("x".repeat(300));
+  assert.ok(odd.name.length <= 64 && odd.platform.length <= 64);
+  assert.deepEqual(odd, { name: "Browser", platform: "browser" });
+});
+
+test("a pairing address on loopback is one a phone cannot reach", () => {
+  assert.equal(isLoopback("http://127.0.0.1:7420"), true);
+  assert.equal(isLoopback("http://127.8.9.1:7420"), true);
+  assert.equal(isLoopback("http://localhost:7420"), true);
+  assert.equal(isLoopback("http://[::1]:7420"), true);
+  assert.equal(isLoopback("http://100.125.66.87:7420"), false);
+  assert.equal(isLoopback("http://fl-pc.tail1.ts.net:7420"), false);
+});
+
+test("the owner's reachable address replaces the daemon's, keeping its port unless one is given", () => {
+  assert.equal(withAddress("http://127.0.0.1:7420", "fl-pc.tail1.ts.net"), "http://fl-pc.tail1.ts.net:7420");
+  assert.equal(withAddress("http://127.0.0.1:7420", "100.125.66.87:9000"), "http://100.125.66.87:9000");
+  assert.equal(withAddress("http://127.0.0.1:7420", "https://fl-pc.tail1.ts.net"), "https://fl-pc.tail1.ts.net");
+  assert.equal(withAddress("http://127.0.0.1:7420", " "), null);
+  assert.equal(pairPayload("http://fl-pc.tail1.ts.net:7420", "HYD-7K2P-91QX"), "hydro://pair?url=http://fl-pc.tail1.ts.net:7420&code=HYD-7K2P-91QX");
+  assert.deepEqual(parsePairing(pairPayload("http://fl-pc.tail1.ts.net:7420", "HYD-7K2P-91QX")), { url: "http://fl-pc.tail1.ts.net:7420", code: "HYD-7K2P-91QX" });
+});
+
+test("the code's expiry counts down in m:ss and ends at null", () => {
+  const exp = "2026-11-21T10:05:00Z";
+  assert.equal(countdown(exp, Date.parse("2026-11-21T10:00:00Z")), "5:00");
+  assert.equal(countdown(exp, Date.parse("2026-11-21T10:00:28.4Z")), "4:32");
+  assert.equal(countdown(exp, Date.parse("2026-11-21T10:04:59.5Z")), "0:01");
+  assert.equal(countdown(exp, Date.parse("2026-11-21T10:05:00Z")), null);
+  assert.equal(countdown("garbage", 0), null);
+});

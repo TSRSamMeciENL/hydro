@@ -35,8 +35,8 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
 - [x] T2 (S3) Desktop shell: drawer, resizable persisted side panels, console tabs, waiting banner — gentle-ai-worker — done (b1eeb97)
 - [x] T3 (S4) Files explorer with git status, open-file tabs, viewer gutter marks and toggles — gentle-ai-worker — done (5d3f019)
 - [x] T4 (S5) Changes, History, PRs, Processes restyle — gentle-ai-worker — done (00b6b93)
-- [x] T5 (S6) Mobile flow: machines → projects → project, compact tree, chips and sheets — gentle-ai-worker — done (commit: see L9)
-- [ ] T6 (S6) Multi-machine pairing on phone + desktop Devices page (needs phase 7) — gentle-ai-worker — pending
+- [x] T5 (S6) Mobile flow: machines → projects → project, compact tree, chips and sheets — gentle-ai-worker — done (1a11b8c)
+- [x] T6 (S6) Multi-machine pairing on phone + desktop Devices page (needs phase 7) — gentle-ai-worker — done (commit: see L11)
 - [ ] T7 Browser e2e desktop/phone against the artboards + bundle-size check — inline — pending
 
 ## Log
@@ -91,3 +91,14 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
   mobile, y notificaciones de windows reales que diga que hace el agente 2. Dale unifica" — Processes stays in the
   phone bottom nav until the notifications phase adds Alerts (efficient mobile push + real Windows notifications
   saying what the agent does). Compact breakpoints unified at 760 px (container and media queries, terminal font).
+- L11 (evidence T6, on top of phase 7 merged at 19d7334): phone "Link a machine" (QR via BarcodeDetector when
+  available, else address + code or pasted `hydro://pair?...` text) → that machine's `POST /api/pair` cross-origin
+  with credentials omitted; entries `{url, device_id, key, name}` in localStorage `hydro.machines`, Online/Offline/Key
+  revoked via `/api/machine` every 10 s; `api.ts` origin map so every view talks to a paired machine with its own
+  key (key in a URL only for the WebSocket `?token=`; downloads via fetch + blob). Desktop Settings › Devices (shown
+  only when `GET /api/devices` succeeds): table, rename, revoke with confirm, "Link a phone" dialog with QR from
+  `qr.ts` (byte mode, M/L, v1-10), code and countdown; loopback url warns and requires a reachable address
+  (remembered in `hydro.pairAddress`). Daemon error strings mapped verbatim (`pairError`). Extra: sign-in screen
+  "Link with a pairing code". `npm test` 90/90 (was 64), `svelte-check` 0/0, first-load JS 117.96 KiB gzip (+12.69 of
+  +15); Devices and LinkMachine lazy. e2e with two throwaway daemons + headless Edge: 39/39. Unproven: scanning the
+  QR with a real phone (T7); camera needs a secure origin, so plain-http phones use manual entry/paste.

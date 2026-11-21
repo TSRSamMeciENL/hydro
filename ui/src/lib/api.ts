@@ -234,14 +234,30 @@ export function clearToken() {
 
 export class Unauthorized extends Error {}
 
+/** Where each paired machine's key is valid; the token of the machine serving the UI is not listed (same origin). */
+const origins = new Map<string, string>();
+
+/** Calls made with `key` go to the paired machine at `url` (cross-origin, Bearer header, no cookies). */
+export function useOrigin(key: string, url: string) {
+  origins.set(key, url);
+}
+
+export function forgetOrigin(key: string) {
+  origins.delete(key);
+}
+
+const remote = (token: string) => origins.get(token) ?? "";
+const credentials = (token: string): RequestCredentials => (origins.has(token) ? "omit" : "same-origin");
+
 export async function api<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${remote(token)}/api${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: credentials(token),
   });
   if (res.status === 401) throw new Unauthorized("unauthorized");
   if (!res.ok) {
@@ -251,14 +267,30 @@ export async function api<T>(token: string, method: string, path: string, body?:
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+/** Browsers cannot set headers on a WebSocket, so this is the one place a key travels in a URL. */
 export function consoleSocketUrl(token: string, id: string): string {
-  const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${location.host}/api/consoles/${id}/ws?token=${encodeURIComponent(token)}`;
+  const at = remote(token) ? new URL(remote(token)) : location;
+  const proto = at.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${at.host}/api/consoles/${id}/ws?token=${encodeURIComponent(token)}`;
 }
 
+/** A link to a file of this machine; a paired machine's key stays out of the URL (see `downloadClick`). */
 export function downloadUrl(token: string, spaceId: string, path: string): string {
-  const q = new URLSearchParams({ path, token });
-  return `/api/spaces/${spaceId}/file?${q}`;
+  const q = new URLSearchParams(origins.has(token) ? { path } : { path, token });
+  return `${remote(token)}/api/spaces/${spaceId}/file?${q}`;
+}
+
+/** Downloads from a paired machine go through fetch with its key in the header; this machine's links just work. */
+export async function downloadClick(e: MouseEvent, token: string, spaceId: string, path: string) {
+  if (!origins.has(token)) return;
+  e.preventDefault();
+  const res = await fetch(downloadUrl(token, spaceId, path), { headers: { Authorization: `Bearer ${token}` }, credentials: "omit" });
+  if (!res.ok) return;
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await res.blob());
+  link.download = path.split("/").pop() || "download";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 export class Conflict extends Error {}
@@ -269,10 +301,11 @@ export async function upload(token: string, spaceId: string, dir: string, files:
   for (const f of Array.from(files)) form.append("file", f, f.name);
   const q = new URLSearchParams({ path: dir });
   if (overwrite) q.set("overwrite", "1");
-  const res = await fetch(`/api/spaces/${spaceId}/upload?${q}`, {
+  const res = await fetch(`${remote(token)}/api/spaces/${spaceId}/upload?${q}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: form,
+    credentials: credentials(token),
   });
   if (res.status === 401) throw new Unauthorized("unauthorized");
   const body = await res.json().catch(() => ({ error: res.statusText }));

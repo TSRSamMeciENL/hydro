@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, downloadUrl, formatSize, type ChangeKind, type Diff, type FileDiff, type FileView } from "./api";
+  import { api, downloadClick, downloadUrl, formatSize, type ChangeKind, type Diff, type FileDiff, type FileView } from "./api";
   import { gutterMarks, indentLevels } from "./explorer";
   import { escapeHtml, HIGHLIGHT_LIMIT } from "./text";
   import Icon from "./Icon.svelte";
@@ -91,16 +91,16 @@
       <Icon name="i-diff" size={16} />Changes
     </button>
     <button class="tg" class:on={wrap} aria-pressed={wrap} title="Wrap long lines" onclick={() => (wrap = toggle("hydro.wrap", !wrap))}>Wrap</button>
-    <a class="icon-btn sm download" href={downloadUrl(token, spaceId, path)} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
+    <a class="icon-btn sm download" href={downloadUrl(token, spaceId, path)} onclick={(e) => downloadClick(e, token, spaceId, path)} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
   </header>
   {#if error}
     <div class="notice error">{error}</div>
   {:else if !view}
     <div class="notice">Loading…</div>
   {:else if view.content.kind === "binary"}
-    <div class="notice">Binary file. <a href={downloadUrl(token, spaceId, path)} download>Download it</a>.</div>
+    <div class="notice">Binary file. <a href={downloadUrl(token, spaceId, path)} onclick={(e) => downloadClick(e, token, spaceId, path)} download>Download it</a>.</div>
   {:else if view.content.kind === "too_large"}
-    <div class="notice">Too large to display ({formatSize(view.size)}). <a href={downloadUrl(token, spaceId, path)} download>Download it</a>.</div>
+    <div class="notice">Too large to display ({formatSize(view.size)}). <a href={downloadUrl(token, spaceId, path)} onclick={(e) => downloadClick(e, token, spaceId, path)} download>Download it</a>.</div>
   {:else}
     <div class="code" class:wrap aria-label="{path}, {lang}">
       <table style:--unit={guides.unit}>

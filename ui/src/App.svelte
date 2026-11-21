@@ -1,10 +1,31 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { api, clearToken, initToken, saveToken, Unauthorized, type GitStatus, type Space } from "./lib/api";
+  import { api, clearToken, forgetOrigin, initToken, saveToken, Unauthorized, useOrigin, type GitStatus, type Space } from "./lib/api";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadPanelTab, loadWidths, saveWidth, type Side, type View } from "./lib/panels";
   import { nextActive, pruneDismissed, waitingBanner, type Banner } from "./lib/tabs";
   import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
-  import { CURRENT, currentMachine, homeSubtitle, machineAgents, machineDetail, machineIcon, machineList, machineStatus, type AgentRef, type MachineInfo } from "./lib/machines";
+  import {
+    addPaired,
+    CURRENT,
+    currentMachine,
+    homeSubtitle,
+    loadPaired,
+    machineAgents,
+    machineDetail,
+    machineIcon,
+    machineList,
+    machineState,
+    machineStatus,
+    pairedMachine,
+    probeMachine,
+    removePaired,
+    savePaired,
+    type AgentRef,
+    type Machine,
+    type MachineInfo,
+    type MachineState,
+    type PairedEntry,
+  } from "./lib/machines";
   import Sheet from "./lib/Sheet.svelte";
   import Sprite from "./lib/Sprite.svelte";
   import Icon from "./lib/Icon.svelte";
@@ -23,6 +44,8 @@
   const loaders = { files: loadFiles, changes: loadChanges, history: loadHistory, prs: loadPulls };
   const loadProcesses = () => import("./lib/Processes.svelte");
   const loadNewSpace = () => import("./lib/NewSpace.svelte");
+  const loadLink = () => import("./lib/LinkMachine.svelte");
+  const loadDevices = () => import("./lib/Devices.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
@@ -57,11 +80,30 @@
   let machineInfo = $state<MachineInfo | null>(null);
   /** Whether the last spaces request reached this machine. */
   let reachable = $state(true);
-  let machines = $derived(machineList(currentMachine(machineInfo, location)));
+  /** Machines this phone linked to, each with its own key, kept only in this browser's localStorage. */
+  const saved = loadPaired(localStorage);
+  for (const e of saved) useOrigin(e.key, e.url);
+  let paired = $state<PairedEntry[]>(saved);
+  /** What each paired machine answered last, and its spaces while it is online. */
+  let probes = $state<Record<string, { state: MachineState; info: MachineInfo | null; spaces: Space[] | null }>>({});
+  /** The "Link a machine" screen; `here` links the machine serving the UI (from the sign-in screen). */
+  let linking = $state<{ url: string; here: boolean } | null>(null);
+  /** Whether the token is the owner's: only the owner sees the Devices page. */
+  let owner = $state(false);
+  let settingsTab = $state<"general" | "devices">("general");
+  let machines = $derived(machineList(currentMachine(machineInfo, location), paired.map((e) => pairedMachine(e, probes[e.device_id]?.info ?? null))));
   let navMachine = $derived.by(() => {
     const n = nav;
     return n.screen === "home" ? null : (machines.find((m) => m.id === n.machine) ?? null);
   });
+  /** On a paired machine's screens the phone talks to that machine with its key; everywhere else, to this one. */
+  let remoteKey = $derived.by(() => {
+    const n = nav;
+    if (!phone || n.screen === "home") return null;
+    for (const e of paired) if (e.device_id === n.machine) return e.key;
+    return null;
+  });
+  let session = $derived(remoteKey ?? token);
   let branches = $state<Record<string, string | null>>({});
   let menu = $state<"machine" | "project" | null>(null);
   let review = $state<"changes" | "prs">("changes");
@@ -99,11 +141,12 @@
   function onPopState(e: PopStateEvent) {
     menu = null;
     creating = false;
+    linking = null;
     nav = backTo(nav, e.state?.hydroDepth ?? 0);
   }
 
   function openAgent(a: AgentRef) {
-    go(project(CURRENT, a.space.id));
+    go(project(navMachine?.id ?? CURRENT, a.space.id));
     openConsole(a.space.id, a.console.id);
   }
 
@@ -116,15 +159,90 @@
   });
 
   async function loadBranches(ids: string[]) {
-    if (!token) return;
-    const t = token;
+    if (!session) return;
+    const t = session;
     const found = await Promise.all(ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => s.branch, () => null)));
     branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]])) };
   }
 
-  /** Name, OS and address of this machine; daemons without `GET /api/machine` fall back to the page's host. */
+  /** Name, OS and address of this machine from `GET /api/machine`; until it answers the card shows the page's host. */
   function loadMachine() {
     if (token) api<MachineInfo>(token, "GET", "/machine").then((m) => (machineInfo = m), () => {});
+  }
+
+  /** Only the owner may list devices; a device key gets 403 and the Devices page stays hidden. */
+  function loadOwner() {
+    if (token) api(token, "GET", "/devices").then(() => (owner = true), () => (owner = false));
+  }
+
+  // Switching machines starts from an empty list, so one machine's projects never show under another.
+  let shownSession = untrack(() => session);
+  $effect.pre(() => {
+    const s = session;
+    untrack(() => {
+      if (s === shownSession) return;
+      shownSession = s;
+      spaces = [];
+      branches = {};
+      activeSpaceId = null;
+      activeConsoleId = null;
+      error = null;
+      reachable = true;
+      if (s) refresh();
+    });
+  });
+
+  async function probeAll(list: PairedEntry[]) {
+    const found = await Promise.all(
+      list.map(async (e) => {
+        const p = await probeMachine((input, init) => fetch(input, init), e);
+        const spaces = p.state === "online" ? await api<Space[]>(e.key, "GET", "/spaces").catch(() => null) : null;
+        return [e.device_id, { ...p, spaces }] as const;
+      }),
+    );
+    probes = { ...probes, ...Object.fromEntries(found) };
+  }
+
+  // Paired machines are asked how they are while the machines screen shows, every 10 s.
+  let pairedIds = $derived(paired.map((e) => e.device_id).join("\n"));
+  $effect(() => {
+    if (!phone || nav.screen !== "home" || !pairedIds) return;
+    untrack(() => probeAll(paired));
+    const timer = setInterval(() => probeAll(paired), 10_000);
+    return () => clearInterval(timer);
+  });
+
+  function linked(entry: PairedEntry) {
+    const old = paired.find((e) => e.url === entry.url);
+    if (old) forgetOrigin(old.key);
+    useOrigin(entry.key, entry.url);
+    paired = addPaired(paired, entry);
+    savePaired(localStorage, paired);
+    linking = null;
+    probeAll([entry]);
+  }
+
+  /** The sign-in screen linked the machine serving the UI: its key becomes this browser's token. */
+  function linkedHere(entry: PairedEntry) {
+    saveToken(entry.key);
+    token = entry.key;
+    linking = null;
+    refresh();
+    loadMachine();
+    loadOwner();
+  }
+
+  function forget(m: Machine) {
+    const entry = paired.find((e) => e.device_id === m.id);
+    if (!entry) return;
+    if (!confirm(`Forget ${m.name}? This phone deletes its key for it; link it again with a new code to come back. To revoke the key on ${m.name} too, use Settings › Devices there.`)) return;
+    forgetOrigin(entry.key);
+    paired = removePaired(paired, entry.device_id);
+    savePaired(localStorage, paired);
+    const { [entry.device_id]: _, ...rest } = probes;
+    probes = rest;
+    menu = null;
+    goBack();
   }
 
   /** Widths as the user left them; what is shown is clamped to the current window. */
@@ -201,6 +319,10 @@
   /** Every agent in every space, the ones waiting for you first. */
   let allAgents = $derived(machineAgents(spaces));
   let waitingCount = $derived(spaces.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0));
+  /** Agents waiting on the paired machines, as their last answer said. */
+  let pairedWaiting = $derived(
+    Object.values(probes).reduce((n, p) => n + (p.spaces ? machineAgents(p.spaces).filter((a) => a.agent.state === "waiting").length : 0), 0),
+  );
 
   // Agents waiting for you show up in the browser tab title.
   $effect(() => {
@@ -208,14 +330,18 @@
   });
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T | undefined> {
-    if (!token) return;
+    const t = session;
+    if (!t) return;
     try {
       error = null;
-      return await api<T>(token, method, path, body);
+      return await api<T>(t, method, path, body);
     } catch (e) {
-      if (e instanceof Unauthorized) {
+      if (e instanceof Unauthorized && t === token) {
         clearToken();
         token = null;
+      } else if (e instanceof Unauthorized) {
+        error = `${navMachine?.name ?? "That machine"} no longer accepts this phone's key (revoked). Link it again or forget it.`;
+        if (navMachine) probes = { ...probes, [navMachine.id]: { state: "revoked", info: probes[navMachine.id]?.info ?? null, spaces: null } };
       } else {
         error = (e as Error).message;
       }
@@ -223,7 +349,9 @@
   }
 
   async function refresh() {
+    const s = session;
     const list = await call<Space[]>("GET", "/spaces");
+    if (s !== session) return;
     if (!list) {
       if (token) reachable = false;
       return;
@@ -292,6 +420,7 @@
     tokenInput = "";
     refresh();
     loadMachine();
+    loadOwner();
   }
 
   function disconnect() {
@@ -318,6 +447,7 @@
   onMount(() => {
     refresh();
     loadMachine();
+    loadOwner();
     const timer = setInterval(refresh, 2500);
     const onResize = () => (viewport = window.innerWidth);
     window.addEventListener("resize", onResize);
@@ -331,25 +461,36 @@
 </script>
 
 <Sprite />
-{#if !token}
+{#if !token && linking}
+  <div class="phone link">
+    {#await loadLink() then view}
+      <view.default url={linking.url} subtitle="Link this browser to {location.host}" onlinked={linkedHere} oncancel={() => (linking = null)} />
+    {/await}
+  </div>
+{:else if !token}
   <main class="login">
     <form onsubmit={login}>
       <h1 class="title-l"><span class="logo"><Icon name="i-terminal" size={18} /></span>Hydro</h1>
       <p>Open the URL printed by <code>hydrod</code>, or paste its token.</p>
       <input type="password" placeholder="token" bind:value={tokenInput} autocomplete="off" />
       <button class="btn filled" type="submit" disabled={!tokenInput.trim()}>Connect</button>
+      <button class="btn text" type="button" onclick={() => (linking = { url: location.origin, here: true })}>Link with a pairing code</button>
     </form>
   </main>
 {:else if phone}
   <div class="phone">
-    {#if creating}
+    {#if linking}
+      {#await loadLink() then view}
+        <view.default url={linking.url} onlinked={linked} oncancel={() => (linking = null)} />
+      {/await}
+    {:else if creating}
       <header class="ptop">
         <button class="icon-btn" aria-label="Back" onclick={() => (creating = false)}><Icon name="i-back" /></button>
         <span class="t"><b>Open project</b><span>{navMachine?.name ?? machines[0].name}</span></span>
       </header>
       <div class="pbody">
         {#await loadNewSpace() then view}
-          <view.default {token} oncreated={spaceCreated} oncancel={() => (creating = false)} />
+          <view.default token={session!} oncreated={spaceCreated} oncancel={() => (creating = false)} />
         {/await}
       </div>
     {:else if nav.screen === "project" && activeSpace}
@@ -394,7 +535,7 @@
             {#await loaders[tab === "review" ? review : tab]()}
               <div class="placeholder">Loading…</div>
             {:then view}
-              <div class="viewport"><view.default {token} space={here} compact={true} /></div>
+              <div class="viewport"><view.default token={session!} space={here} compact={true} /></div>
             {/await}
           {/key}
         {/if}
@@ -419,9 +560,10 @@
     {:else if nav.screen === "projects" && navMachine}
       {@const m = navMachine}
       {@const waitingAgent = allAgents.find((a) => a.agent.state === "waiting")}
+      {@const look = machineState(!m.current && probes[m.id]?.state === "revoked" ? "revoked" : reachable ? "online" : "offline")}
       <header class="ptop">
         <button class="icon-btn" aria-label="Back to machines" onclick={goBack}><Icon name="i-back" /></button>
-        <span class="t"><b>{m.name}</b><span><span class="dot {reachable ? 'done' : 'off'}"></span> {reachable ? "Online" : "Offline"}{m.os ? ` · ${m.os}` : ""}</span></span>
+        <span class="t"><b>{m.name}</b><span><span class="dot {look.dot}"></span> {look.text}{m.os ? ` · ${m.os}` : ""}</span></span>
         <button class="icon-btn" aria-label="Machine menu" onclick={() => (menu = "machine")}><Icon name="i-more" /></button>
       </header>
       {#if error}<div class="error">{error}</div>{/if}
@@ -454,38 +596,48 @@
       {#if menu === "machine"}
         <Sheet title={m.name} onclose={() => (menu = null)}>
           <p class="sheet-sub">{machineDetail(m)}{m.version ? ` · Hydro ${m.version}` : ""}</p>
-          <button class="opt" onclick={() => go(home("settings"))}><Icon name="i-tune" /><span class="tx"><b>Settings</b><span>Connection on this phone</span></span></button>
-          <button class="opt danger" onclick={disconnect}><Icon name="i-close" /><span class="tx"><b>Disconnect</b><span>Forget this machine's token</span></span></button>
+          {#if m.current}
+            <button class="opt" onclick={() => go(home("settings"))}><Icon name="i-tune" /><span class="tx"><b>Settings</b><span>Connection on this phone</span></span></button>
+            <button class="opt danger" onclick={disconnect}><Icon name="i-close" /><span class="tx"><b>Disconnect</b><span>Forget this machine's token</span></span></button>
+          {:else}
+            <button class="opt" onclick={() => { menu = null; linking = { url: m.url, here: false }; }}><Icon name="i-link" /><span class="tx"><b>Link again</b><span>With a new code from {m.name}</span></span></button>
+            <button class="opt danger" onclick={() => forget(m)}><Icon name="i-close" /><span class="tx"><b>Forget this machine</b><span>Deletes its key from this phone</span></span></button>
+          {/if}
         </Sheet>
       {/if}
     {:else}
       {@const section = nav.screen === "home" ? nav.section : "machines"}
       <header class="ptop">
         <span class="logo"><Icon name="i-terminal" size={18} /></span>
-        <span class="t gap"><b>Hydro</b><span>{homeSubtitle(machines.length, waitingCount)}</span></span>
+        <span class="t gap"><b>Hydro</b><span>{homeSubtitle(machines.length, waitingCount + pairedWaiting)}</span></span>
       </header>
       {#if error && section !== "settings"}<div class="error">{error}</div>{/if}
       <div class="pbody">
         {#if section === "machines"}
-          {@const status = machineStatus(spaces)}
           <div class="pscroll">
             <div class="ph label-s">MACHINES</div>
             {#each machines as m (m.id)}
-              <button class="mach" class:off={!reachable} onclick={() => go(machineProjects(m.id))}>
+              {@const probe = m.current ? null : probes[m.id]}
+              {@const st = m.current ? (reachable ? "online" : "offline") : (probe?.state ?? "checking")}
+              {@const look = machineState(st)}
+              {@const mine = m.current ? spaces : (probe?.spaces ?? [])}
+              {@const status = st === "online" ? machineStatus(mine) : null}
+              <button class="mach" class:off={st !== "online"} onclick={() => go(machineProjects(m.id))}>
                 <span class="hd">
                   <span class="os"><Icon name={machineIcon(m)} /></span>
                   <span class="tx"><b>{m.name}</b><span>{machineDetail(m)}</span></span>
-                  <span class="state" class:online={reachable}><span class="dot {reachable ? 'done' : 'off'}"></span>{reachable ? "Online" : "Offline"}</span>
+                  <span class="state" class:online={st === "online"} class:bad={st === "revoked"}><span class="dot {look.dot}"></span>{look.text}</span>
                 </span>
-                {#if reachable && status}
+                {#if status}
                   <span class="ft">
-                    <span class="stack">{#each allAgents.slice(0, 6) as a (a.console.id)}<AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} />{/each}</span>
+                    <span class="stack">{#each machineAgents(mine).slice(0, 6) as a (a.console.id)}<AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} />{/each}</span>
                     <span class="grow"></span>
                     <span class="chip status {status.tone}"><span class="dot {status.tone}"></span>{status.text}</span>
                   </span>
                 {/if}
               </button>
             {/each}
+            <button class="btn tonal linkbtn" onclick={() => (linking = { url: "", here: false })}><Icon name="i-add" size={18} />Link a machine</button>
           </div>
         {:else if section === "agents"}
           <div class="pscroll">
@@ -567,7 +719,7 @@
         </button>
         <button class="nav-item compact" class:active={page === "settings"} onclick={() => openPage("settings")}>
           <Icon name="i-tune" />
-          <span class="text"><b>Settings</b><span>Panels, connection</span></span>
+          <span class="text"><b>Settings</b><span>{owner ? "Panels, connection, devices" : "Panels, connection"}</span></span>
         </button>
       </div>
     </nav>
@@ -695,7 +847,7 @@
 
 {#snippet terminalView()}
   {#key activeConsoleId}
-    <Terminal bind:this={terminal} token={token!} consoleId={activeConsoleId!} />
+    <Terminal bind:this={terminal} token={session!} consoleId={activeConsoleId!} />
   {/key}
 {/snippet}
 
@@ -710,18 +862,32 @@
 {/snippet}
 
 {#snippet settingsPage()}
-  <div class="settings">
+  {@const devices = owner && !phone && settingsTab === "devices"}
+  <div class="settings" class:full={devices}>
     <h2 class="title-l">Settings</h2>
-    {#if !phone}
+    <!-- Devices is the owner's page; a device key never sees it (it would only get 403 "owner only"). -->
+    {#if owner && !phone}
+      <nav class="subtabs" aria-label="Settings sections">
+        <button class:on={!devices} aria-current={!devices ? "page" : undefined} onclick={() => (settingsTab = "general")}>General</button>
+        <button class:on={devices} aria-current={devices ? "page" : undefined} onclick={() => (settingsTab = "devices")}>Devices</button>
+      </nav>
+    {/if}
+    {#if devices}
+      {#await loadDevices() then view}
+        <view.default token={token!} machine={machineInfo} />
+      {/await}
+    {:else}
+      {#if !phone}
+        <div class="setting">
+          <span class="text"><b>Side panels</b><span>Spaces {leftWidth} px · review {rightWidth} px, saved on this device</span></span>
+          <button class="btn outlined sm" onclick={resetWidths}>Reset sizes</button>
+        </div>
+      {/if}
       <div class="setting">
-        <span class="text"><b>Side panels</b><span>Spaces {leftWidth} px · review {rightWidth} px, saved on this device</span></span>
-        <button class="btn outlined sm" onclick={resetWidths}>Reset sizes</button>
+        <span class="text"><b>Connection</b><span>{location.host}</span></span>
+        <button class="btn outlined sm" onclick={disconnect}>Disconnect</button>
       </div>
     {/if}
-    <div class="setting">
-      <span class="text"><b>Connection</b><span>{location.host}</span></span>
-      <button class="btn outlined sm" onclick={disconnect}>Disconnect</button>
-    </div>
   </div>
 {/snippet}
 
@@ -808,7 +974,7 @@
   .tab.active::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); pointer-events: none; }
   .tab.exited > button[role="tab"] { text-decoration: line-through; }
   .tab .x { width: 24px; height: 24px; padding: 0; margin-right: 8px; display: grid; place-items: center; border-radius: 50%; background: transparent; color: var(--on-surface-variant); }
-  .error { background: #3a1d26; color: var(--error); padding: 6px 12px; margin: 8px 16px 0; border-radius: var(--r-sm); }
+  div.error { background: #3a1d26; color: var(--error); padding: 6px 12px; margin: 8px 16px 0; border-radius: var(--r-sm); }
   .banner { display: flex; align-items: center; gap: 12px; margin: 12px 16px 0; padding: 8px 8px 8px 16px; border-radius: var(--r-md); background: var(--waiting-container); color: var(--on-waiting-container); flex: none; }
   .banner .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .banner .btn.text { color: var(--waiting); }
@@ -818,6 +984,15 @@
   .viewport.card { margin: 12px 16px 12px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
   .settings { max-width: 640px; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
   .settings h2 { margin: 0 0 8px; }
+  .settings.full { max-width: none; height: 100%; overflow: auto; }
+  .subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--outline-variant); margin-bottom: 4px; flex: none; }
+  .subtabs button { height: 44px; padding: 0 14px; background: transparent; border-radius: 0; color: var(--on-surface-variant); font-weight: 500; position: relative; }
+  .subtabs button:hover { box-shadow: none; color: var(--on-surface); }
+  .subtabs .on { color: var(--primary); }
+  .subtabs .on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); }
+  .linkbtn { width: 100%; margin-top: 4px; }
+  .phone.link { overflow: hidden; }
+  .mach .state.bad { color: var(--error); }
   .setting { display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-radius: var(--r-md); background: var(--surface-container); }
   .setting .text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .setting .text b { font-weight: 500; }
