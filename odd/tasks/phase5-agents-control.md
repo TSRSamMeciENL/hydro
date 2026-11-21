@@ -29,13 +29,13 @@ and type straight into the console on the phone.
 
 ## Tasks
 
-- [ ] T1 (S5) Code splitting + remove unused dependency — inline — pending
-- [ ] T2 (S4a, S4b) Console PIDs, process-tree kill, process monitor, /api/processes + Processes panel — inline — pending
-- [ ] T3 (S3) Agent detection and working/waiting state in tabs and sidebar — inline — pending
-- [ ] T4 (S4c) `hydrod start|stop|status|autostart` — inline — pending
-- [ ] T5 (S2) Directory browser endpoint + project name + new-space picker UI — inline — pending
-- [ ] T6 (S1) Direct mobile typing (diffing hidden input, keyboard toggle) — inline — pending
-- [ ] T7 Independent verify (process kill, autostart, filesystem browsing) + browser e2e — gentle-ai-verify — pending
+- [x] T1 (S5) Code splitting + remove unused dependency — inline — b77b9fc
+- [x] T2 (S4a, S4b) Console PIDs, process-tree kill, process monitor, /api/processes + Processes panel — inline — 3dabed5, 562e6d0
+- [x] T3 (S3) Agent detection and working/waiting state in tabs and sidebar — inline — e3538d4, 562e6d0
+- [x] T4 (S4c) `hydrod start|stop|status|autostart` — inline — bd7cad1, 562e6d0
+- [x] T5 (S2) Directory browser endpoint + project name + new-space picker UI — inline — 07d288d, 562e6d0
+- [x] T6 (S1) Direct mobile typing (diffing hidden input, keyboard toggle) — inline — 7425ea3, 562e6d0
+- [x] T7 Independent verify (process kill, autostart, filesystem browsing) + browser e2e — gentle-ai-verify — see L5
 
 ## Log
 
@@ -53,3 +53,20 @@ and type straight into the console on the phone.
   Claude as claude.exe; claude/opencode installed via npm. Closing a console today kills only the shell, so agents
   started inside can survive as orphans on Windows.
 - L3 (user decision): background mode = "Oculto + arranque con Windows (recomendado)".
+- L4 (evidence): RED observed before each unit (processes 6/6, agents 2/3 — the no-agent case passes by design,
+  service 3/3, browse 5/5 by removing the route, directInput 10/10). Bugs found while building: the --shell/--gh
+  options swallowed every later option (pre-existing); a detached daemon inherited the stdout pipe of `hydrod start`,
+  hanging callers (fixed by marking std handles non-inheritable); the test suite once hit its 330 s timeout from that
+  hang. Browser e2e: Processes panel (tree, kill, close exited), agent dots/tabs/title with the real Pi (gentle-shell)
+  detected and going to waiting when idle, folder picker on a phone viewport (home -> C:\ -> proyectos git ->
+  proyect-hydro, name pre-filled), direct typing through an echo TUI: tap = click + keyboard, HOLA IA typed, deleted,
+  retyped = sent once each, autocorrect hol->Hola = 4 DEL + "Hola ", Backspace on empty = DEL. Real registry:
+  autostart on/status/off round trip, left off. Initial phone load 136 -> 106 KB gzip.
+- L5 (verify, gentle-ai-verify): S2, S3, S4b, S5 met; blockers fixed in 562e6d0 with RED-first tests: autostart
+  command line mis-quoted paths ending in a backslash or containing quotes; closing a console missed children whose
+  launcher exited (re-parented); medium: daemon.json was trusted whenever its URL answered (now /api/health reports
+  x-hydrod-pid). Also: agent markers limited to install locations, remote without a repository path -> folder name,
+  orphan names from the live process, key-bar keys reset the typing field. 111 Rust tests + 10 UI tests pass. Open:
+  anyone able to write the state dir can make /api/orphans kill a same-user process (they can also read the token,
+  which already grants a shell); the 4 s working/waiting threshold is a heuristic; hidden windows for git/gh under
+  `hydrod start` and no console flash at login are reasoned, not observed; phone e2e on a real device pending.
