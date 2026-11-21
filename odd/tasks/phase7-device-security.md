@@ -45,7 +45,7 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
 - [x] T3 (S3) Devices API: list, rename, revoke (closes the device's WebSockets) — gentle-ai-worker — done (e36dad5)
 - [x] T4 (S5) Audit log: writer, events wired through the API, `/api/audit` + CSV, rotation — gentle-ai-worker — done (a74574d)
 - [x] T5 (S7) `/api/machine` and CORS — gentle-ai-worker — done (commit: see L9)
-- [ ] T6 Independent verify (security item 2) + RDD review — gentle-ai-verify — pending
+- [x] T6 Independent verify (security item 2) + RDD review — gentle-ai-verify — done (verified at e32b202, see L13)
 
 ## Log
 
@@ -107,3 +107,8 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
   to 1024 chars; owner token matched in constant time before the lockout (device keys, wrong keys and `/api/pair`
   still 429); audit read decodes lossily. Six existing tests that pinned the owner lockout were updated.
   `cargo test --workspace`: 172 passed, 0 failed (was 166).
+- L13 (T6 re-verify at e32b202): S4, S5, S6 met; both L10 blockers reproduced as fixed against a throwaway daemon
+  (2 MB pair bodies → 413 and no events; owner token 200 from a locked IP incl. `/api/shutdown` 202; device/wrong/
+  near-miss keys and `/api/pair` 429). 172 passed. Advisories only: per-IP lockout can be spread over 127.0.0.0/8 by
+  a local process (who could read `<state>/token` anyway); `Bearer` scheme is case-sensitive; length-only timing
+  leak of the owner token. Phase 7 complete (RDD off per L11).
