@@ -113,3 +113,15 @@ async fn browsing_requires_the_token() {
     let srv = common::start(&dir.join("state")).await;
     assert_eq!(srv.client().get(srv.url("/api/fs/dirs")).send().await.unwrap().status(), 401);
 }
+
+#[tokio::test]
+async fn a_remote_without_a_repository_path_falls_back_to_the_folder_name() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let repo = dir.join("odd-remote");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["remote", "add", "origin", "https://github.com/"]);
+    let l = listing(&srv, Some(&repo)).await;
+    assert_eq!((l.suggested_name.as_str(), l.name_source.as_str()), ("odd-remote", "folder"));
+}

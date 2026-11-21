@@ -22,6 +22,11 @@
   /** Sends raw input, used by the key bar. */
   export function sendKey(data: string) {
     send({ type: "input", data });
+    // The line changed outside the field: start over so a later correction does not delete the wrong text.
+    if (field && !composing) {
+      field.value = SENTINEL;
+      last = SENTINEL;
+    }
     // On phones the keyboard field keeps focus; focusing xterm would close the keyboard.
     if (!touch) term?.focus();
   }

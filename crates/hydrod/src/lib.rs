@@ -132,12 +132,24 @@ impl Daemon {
             store.spaces.iter().map(|s| (s.id, s.name.clone())).collect()
         };
         let consoles = self.inner.consoles.lock().unwrap().clone();
+        let previous = self.inner.trees.lock().unwrap().clone();
         let mut trees = HashMap::new();
         let mut found = HashMap::new();
         let mut tracked = Vec::new();
         for console in &consoles {
             let Some(pid) = console.pid else { continue };
-            let rows = table.tree(pid);
+            let mut rows = table.tree(pid);
+            // A child whose launcher exited is re-parented out of the shell's tree: keep following every process
+            // seen in this console before (same pid and start time), with whatever it started since.
+            for (p, start_time) in previous.get(&console.id).into_iter().flatten() {
+                if table.is_alive(p.pid, *start_time) && !rows.iter().any(|r| r.pid == p.pid) {
+                    for row in table.tree(p.pid) {
+                        if !rows.iter().any(|r| r.pid == row.pid) {
+                            rows.push(row);
+                        }
+                    }
+                }
+            }
             if let Some(agent) = agents::detect(&rows) {
                 found.insert(console.id, agent);
             }
@@ -160,6 +172,12 @@ impl Daemon {
         *self.inner.agents.lock().unwrap() = found;
         let mut orphans = self.inner.orphans.lock().unwrap();
         orphans.retain(|o| table.is_alive(o.pid, o.start_time));
+        // Report what the process is now, not what a (possibly edited) record says.
+        for o in orphans.iter_mut() {
+            if let Some(row) = table.0.get(&o.pid) {
+                o.name = row.name.clone();
+            }
+        }
         tracked.extend(orphans.iter().cloned());
         tracked
     }

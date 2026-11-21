@@ -137,3 +137,25 @@ fn start_reports_a_daemon_that_cannot_start() {
     assert!(err.starts_with("hydrod did not start; see "), "{err}");
     assert!(Path::new(err.trim_start_matches("hydrod did not start; see ").lines().next().unwrap()).is_file(), "{err}");
 }
+
+/// A run file whose pid is not a live hydrod must not be trusted, even if its URL answers (another daemon there).
+#[tokio::test]
+async fn a_run_file_pointing_at_another_daemon_is_not_trusted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    let b = tmp.path().join("b");
+    let (sa, sb) = (a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned());
+    let port = free_port().to_string();
+    let _guard = StopOnDrop(a.clone());
+    let o = hydrod(&["start", "--port", &port, "--state-dir", &sa]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let pid_a = serde_json::from_slice::<serde_json::Value>(&std::fs::read(a.join("daemon.json")).unwrap()).unwrap()["pid"].as_u64().unwrap() as u32;
+
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(b.join("daemon.json"), json!({ "pid": 4_000_000_u32, "url": format!("http://127.0.0.1:{port}/") }).to_string()).unwrap();
+    let o = hydrod(&["status", "--state-dir", &sb]);
+    assert_eq!((o.status.code(), stdout(&o)), (Some(3), "hydrod is not running\n".into()));
+    let o = hydrod(&["stop", "--state-dir", &sb]);
+    assert_eq!((o.status.code(), stdout(&o)), (Some(0), "hydrod is not running\n".into()));
+    assert!(alive(pid_a), "the other daemon is untouched");
+}

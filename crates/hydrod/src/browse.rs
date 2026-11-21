@@ -68,10 +68,39 @@ fn folder_name(dir: &Path) -> String {
 async fn repo_name(dir: &Path) -> Option<String> {
     let mut remotes = git::remotes(dir).await.ok()?;
     remotes.sort_by_key(|(name, _)| name != "origin");
-    let url = &remotes.first()?.1;
-    let last = url.trim_end_matches('/').rsplit(['/', ':', '\\']).next()?;
+    repo_name_from_url(&remotes.first()?.1)
+}
+
+/// `https://host/owner/name.git`, `git@host:owner/name`, `file:///srv/name.git`, `C:\\repos\\name` → `name`. A URL
+/// without a repository path (`https://github.com/`) has no name.
+fn repo_name_from_url(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches(['/', '\\']);
+    let path = if let Some((_, rest)) = url.split_once("://") {
+        rest.split_once('/')?.1
+    } else if let Some((host, rest)) = url.split_once(':').filter(|(h, _)| h.len() > 1 && !h.contains(['/', '\\'])) {
+        let _ = host;
+        rest
+    } else {
+        url
+    };
+    let last = path.rsplit(['/', '\\']).next()?;
     let name = last.strip_suffix(".git").unwrap_or(last);
     (!name.is_empty()).then(|| name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repo_name_from_url as name;
+
+    #[test]
+    fn repository_names_from_remote_urls() {
+        assert_eq!(name("https://github.com/octo/hello-world.git").as_deref(), Some("hello-world"));
+        assert_eq!(name("git@gitlab.com:team/billing-api.git").as_deref(), Some("billing-api"));
+        assert_eq!(name("ssh://git@host:2222/team/app/").as_deref(), Some("app"));
+        assert_eq!(name("file:///srv/git/tools.git").as_deref(), Some("tools"));
+        assert_eq!(name(r"C:\repos\local.git").as_deref(), Some("local"));
+        assert_eq!(name("https://github.com/"), None);
+    }
 }
 
 fn hidden(entry: &std::fs::DirEntry, name: &str) -> bool {

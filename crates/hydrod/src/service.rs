@@ -38,6 +38,11 @@ fn authority(url: &str) -> Option<&str> {
 
 /// A minimal HTTP/1.1 request without a body; returns the response status.
 pub fn request(url: &str, method: &str, path: &str, token: Option<&str>) -> Option<u16> {
+    exchange(url, method, path, token).map(|(status, _)| status)
+}
+
+/// Like [`request`], also returning the response head (status line and headers).
+fn exchange(url: &str, method: &str, path: &str, token: Option<&str>) -> Option<(u16, String)> {
     let host = authority(url)?;
     let addr = host.to_socket_addrs().ok()?.next()?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
@@ -48,24 +53,63 @@ pub fn request(url: &str, method: &str, path: &str, token: Option<&str>) -> Opti
     }
     req.push_str("\r\n");
     stream.write_all(req.as_bytes()).ok()?;
-    let mut head = [0u8; 32];
-    let n = stream.read(&mut head).ok()?;
-    std::str::from_utf8(&head[..n]).ok()?.split_whitespace().nth(1)?.parse().ok()
+    let mut response = Vec::new();
+    let _ = stream.take(64 * 1024).read_to_end(&mut response);
+    let text = String::from_utf8_lossy(&response);
+    let head = text.split("\r\n\r\n").next().unwrap_or_default().to_string();
+    let status = head.split_whitespace().nth(1)?.parse().ok()?;
+    Some((status, head))
 }
 
-/// The daemon serving this state directory, if its run file is current and it answers.
+/// Header with which /api/health names the daemon's process.
+pub const PID_HEADER: &str = "x-hydrod-pid";
+
+/// The daemon serving this state directory: its run file names a process, and the server at its URL is that
+/// process (another daemon answering on a reused port does not count).
 pub fn running(state: &Path) -> Option<RunInfo> {
     let info = read_run(state)?;
-    (request(&info.url, "GET", "/api/health", None) == Some(200)).then_some(info)
+    let (status, head) = exchange(&info.url, "GET", "/api/health", None)?;
+    let pid = head.lines().find_map(|l| {
+        let (name, value) = l.split_once(':')?;
+        name.trim().eq_ignore_ascii_case(PID_HEADER).then(|| value.trim().parse::<u32>().ok()).flatten()
+    });
+    (status == 200 && pid == Some(info.pid)).then_some(info)
 }
 
 pub const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 pub const RUN_VALUE: &str = "Hydro";
 
-/// The command line stored for start at login: the quoted executable, then arguments, quoted when needed.
+/// The command line stored for start at login: the quoted executable, then arguments quoted the way Windows programs
+/// split command lines (CommandLineToArgvW): backslashes before a quote are doubled and quotes escaped.
 pub fn command_line(exe: &Path, args: &[String]) -> String {
-    let quote = |s: &str| if s.is_empty() || s.contains([' ', '\t']) { format!("\"{s}\"") } else { s.to_string() };
-    std::iter::once(format!("\"{}\"", exe.display())).chain(args.iter().map(|a| quote(a))).collect::<Vec<_>>().join(" ")
+    std::iter::once(format!("\"{}\"", exe.display())).chain(args.iter().map(|a| quote_arg(a))).collect::<Vec<_>>().join(" ")
+}
+
+fn quote_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.push_str(&"\\".repeat(backslashes));
+                out.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    // Backslashes before the closing quote would escape it.
+    out.push_str(&"\\".repeat(backslashes * 2));
+    out.push('"');
+    out
 }
 
 /// The data of `Hydro` in `reg query` output.
@@ -122,6 +166,15 @@ mod tests {
     fn command_line_quotes_paths_with_spaces() {
         let line = command_line(Path::new(r"C:\proyectos git\hydro\hydrod.exe"), &["start".into(), "--tailscale".into(), "--ui-dir".into(), r"C:\a b\dist".into()]);
         assert_eq!(line, r#""C:\proyectos git\hydro\hydrod.exe" start --tailscale --ui-dir "C:\a b\dist""#);
+    }
+
+    #[test]
+    fn command_line_escapes_trailing_backslashes_and_quotes() {
+        let line = command_line(
+            Path::new(r"C:\a b\hydrod.exe"),
+            &["--state-dir".into(), r"C:\st 4\".into(), "-Command".into(), r#"echo "a b""#.into(), r"C:\plain\".into()],
+        );
+        assert_eq!(line, r#""C:\a b\hydrod.exe" --state-dir "C:\st 4\\" -Command "echo \"a b\"" C:\plain\"#);
     }
 
     #[test]

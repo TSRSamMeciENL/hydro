@@ -27,16 +27,16 @@ const BY_STEM: &[(&str, Kind)] = &[
     ("aider", AIDER),
 ];
 
-/// Package path fragments in an interpreter's arguments (separators normalized to `/`, lowercase).
+/// Installed-package path fragments in an interpreter's arguments (separators normalized to `/`, lowercase). Generic
+/// names only count inside an install location, so a project folder called `opencode` is not an agent.
 const BY_PACKAGE: &[(&str, Kind)] = &[
     ("pi-coding-agent", PI),
-    ("gentle-pi/", PI),
+    ("node_modules/gentle-pi/", PI),
     ("@anthropic-ai/claude-code", CLAUDE),
     ("@openai/codex", CODEX),
-    ("opencode-ai", OPENCODE),
-    ("/opencode/", OPENCODE),
+    ("node_modules/opencode-ai/", OPENCODE),
     ("@google/gemini-cli", GEMINI),
-    ("/aider/", AIDER),
+    ("site-packages/aider/", AIDER),
 ];
 
 const INTERPRETERS: &[&str] = &["node", "bun", "deno", "python", "python3", "pythonw", "py"];
@@ -94,6 +94,19 @@ mod tests {
             cpu: 0.0,
             memory: 0,
             start_time: 0,
+        }
+    }
+
+    #[test]
+    fn project_paths_named_like_agents_are_not_agents() {
+        let node = r"C:\node\node.exe";
+        for cmd in [
+            vec![node, r"C:\proyectos\opencode\tool.js"],
+            vec![node, r"C:\src\gentle-pi\scripts\build.mjs"],
+            vec![node, "server.js", "--root", "C:/x/opencode/"],
+            vec!["/usr/bin/python3", "/home/u/projects/aider/notes.py"],
+        ] {
+            assert_eq!(classify(&row(cmd[0], &cmd)).map(|k| k.id), None, "{cmd:?}");
         }
     }
 

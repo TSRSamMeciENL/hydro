@@ -73,7 +73,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/shutdown", post(request_shutdown))
         .route("/orphans/{pid}", delete(kill_orphan))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
-        .route("/health", get(|| async { "ok" }))
+        .route("/health", get(|| async { ([(crate::service::PID_HEADER, std::process::id().to_string())], "ok") }))
         .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) });
 
     let mut app = Router::new().nest("/api", api);

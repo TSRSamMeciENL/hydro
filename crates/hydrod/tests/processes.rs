@@ -158,3 +158,32 @@ async fn process_endpoints_require_the_token() {
     assert_eq!(srv.client().get(srv.url("/api/processes")).send().await.unwrap().status(), 401);
     assert_eq!(srv.client().delete(srv.url("/api/orphans/1")).send().await.unwrap().status(), 401);
 }
+
+/// A child whose launcher already exited is re-parented away from the console's tree; closing the console must still
+/// kill it.
+#[cfg(windows)]
+#[tokio::test]
+async fn closing_a_console_kills_children_whose_parent_already_exited() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("s", &dir).await;
+    let cmd = json!(["powershell.exe", "-NoProfile", "-Command", "Start-Process -WindowStyle Hidden ping.exe -ArgumentList '-n','90','127.0.0.1'; Start-Sleep 3"]);
+    let res = srv.post(&format!("/api/spaces/{}/consoles", space.id)).json(&json!({ "title": "w", "command": cmd })).send().await.unwrap();
+    let c: Console = res.json().await.unwrap();
+    let mut child = None;
+    for _ in 0..100 {
+        child = report(&srv).await.consoles.iter().flat_map(|e| &e.processes).find(|p| p.name.eq_ignore_ascii_case("ping.exe")).map(|p| p.pid);
+        if child.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let child = child.expect("ping seen in the console's tree");
+    // The launcher exits after 3 s; let several monitor ticks pass after that.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let r = report(&srv).await;
+    let entry = r.consoles.iter().find(|e| e.console_id == c.id).unwrap();
+    assert!(entry.processes.iter().any(|p| p.pid == child), "the detached child stays listed with its console");
+    assert_eq!(srv.delete(&format!("/api/consoles/{}", c.id)).send().await.unwrap().status(), 204);
+    wait_until("the re-parented child to die", || !alive(child)).await;
+}
