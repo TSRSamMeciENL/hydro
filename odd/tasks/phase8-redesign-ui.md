@@ -36,8 +36,8 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
 - [x] T3 (S4) Files explorer with git status, open-file tabs, viewer gutter marks and toggles — gentle-ai-worker — done (5d3f019)
 - [x] T4 (S5) Changes, History, PRs, Processes restyle — gentle-ai-worker — done (00b6b93)
 - [x] T5 (S6) Mobile flow: machines → projects → project, compact tree, chips and sheets — gentle-ai-worker — done (1a11b8c)
-- [x] T6 (S6) Multi-machine pairing on phone + desktop Devices page (needs phase 7) — gentle-ai-worker — done (commit: see L11)
-- [ ] T7 Browser e2e desktop/phone against the artboards + bundle-size check — inline — pending
+- [x] T6 (S6) Multi-machine pairing on phone + desktop Devices page (needs phase 7) — gentle-ai-worker — done (f564abb)
+- [x] T7 Browser e2e desktop/phone against the artboards + bundle-size check — inline — done (verified at 1e430a4, see L12)
 
 ## Log
 
@@ -102,3 +102,12 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
   "Link with a pairing code". `npm test` 90/90 (was 64), `svelte-check` 0/0, first-load JS 117.96 KiB gzip (+12.69 of
   +15); Devices and LinkMachine lazy. e2e with two throwaway daemons + headless Edge: 39/39. Unproven: scanning the
   QR with a real phone (T7); camera needs a secure origin, so plain-http phones use manual entry/paste.
+- L12 (T7, gentle-ai-verify at f564abb then 1e430a4): S1-S6 pass. First-load JS 117.51 KiB gzip (+13.04 over the
+  rebuilt 9a83476 at 104.47; budget +15), no new deps, no web fonts; 90/90 tests, svelte-check 0/0. Browser e2e
+  against throwaway daemons: panels resize/persist, explorer git marks, restyled views, phone flow, phone console
+  typing, linking a second machine, Devices rename/revoke, 760/761 breakpoint; pairing QR decoded independently
+  (v4-M, payload `hydro://pair?url=...&code=HYD-...`); keys only in WebSocket `?token=`. Two CSS blockers found
+  (narrow-desktop modes squeezed at 761-999 px; Changes list overflowed the page) and fixed in 1e430a4, rechecked.
+  Advisories: crossing 760 px on a paired machine's project returns to its Projects; "1 lines"; machines on the same
+  host look identical (no port shown); same-origin downloads still use `?token=` (pre-existing). Pending human
+  check: scan the pairing QR with a real phone. Phase 8 complete.
