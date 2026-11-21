@@ -19,10 +19,10 @@ import {
   type Machine,
   type PairedEntry,
 } from "../src/lib/machines.ts";
-import type { Console, Space } from "../src/lib/api.ts";
+import type { AgentState, Console, Space } from "../src/lib/api.ts";
 
 const loc = { hostname: "100.125.66.87", origin: "http://100.125.66.87:7420" };
-const con = (id: string, state?: "working" | "waiting"): Console => ({
+const con = (id: string, state?: AgentState): Console => ({
   id,
   space_id: "s",
   title: id,
@@ -62,6 +62,16 @@ test("a machine card says how many agents need you, else how many work, else not
   assert.deepEqual(machineStatus([space("a", con("1", "waiting")), space("b", con("2", "waiting"))]), { tone: "waiting", text: "2 need you" });
   assert.deepEqual(machineStatus([space("a", con("1", "working"), con("2", "working"))]), { tone: "working", text: "2 working" });
   assert.equal(machineStatus([space("a", con("1"))]), null);
+});
+
+test("a machine card counts only working agents: starting ones are not working yet", () => {
+  assert.deepEqual(machineStatus([space("a", con("1", "working"), con("2", "starting"))]), { tone: "working", text: "1 working" });
+  assert.equal(machineStatus([space("a", con("1", "starting"))]), null);
+});
+
+test("a machine card counts only working agents: idle ones do not work", () => {
+  assert.deepEqual(machineStatus([space("a", con("1", "working"), con("2", "idle"))]), { tone: "working", text: "1 working" });
+  assert.equal(machineStatus([space("a", con("1", "idle"))]), null);
 });
 
 test("the machines screen subtitle counts machines and what needs you", () => {

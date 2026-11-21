@@ -3,7 +3,7 @@
   import { api, formatSize, type ConsoleProcess, type ProcessReport } from "./api";
   import AgentIcon from "./AgentIcon.svelte";
   import Icon from "./Icon.svelte";
-  import { consoleStatus, idleLabel } from "./review";
+  import { consoleLabel, consoleStatus } from "./review";
 
   let {
     token,
@@ -69,7 +69,7 @@
     });
   }
 
-  const chip = { working: "working", waiting: "waiting", idle: "", exited: "" };
+  const chip = { working: "working", waiting: "waiting", starting: "starting", idle: "", exited: "" };
 </script>
 
 <div class="procs">
@@ -113,7 +113,7 @@
             <span class="title">{c.agent ? `${c.agent.label} · ${c.title}` : c.title} <span class="muted">· {c.space_name}</span></span>
             <span class="muted">PID {c.pid ?? "?"} · {c.processes.length} proc · CPU {c.cpu.toFixed(0)}% · {formatSize(c.memory)}</span>
           </div>
-          <span class="chip status {chip[status]}">{#if chip[status]}<span class="dot {chip[status]}"></span>{/if}{status === "waiting" ? "Needs you" : idleLabel(c)}</span>
+          <span class="chip status {chip[status]}">{#if chip[status]}<span class="dot {chip[status]}"></span>{/if}{consoleLabel(c)}</span>
           {#if !c.exited}<button class="btn text sm" onclick={() => onopen(c.space_id, c.console_id)}>Open</button>{/if}
           <button class="btn outlined sm danger" onclick={() => kill(c)} disabled={busy}>{c.exited ? "Close" : "Kill"}</button>
         </div>

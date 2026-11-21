@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { commitAgent, consoleStatus, idleLabel, splitPath } from "../src/lib/review.ts";
+import { commitAgent, consoleLabel, consoleStatus, idleLabel, splitPath } from "../src/lib/review.ts";
 import type { CommitInfo, ConsoleProcess } from "../src/lib/api.ts";
 
 const commit = (author: string, body = ""): CommitInfo => ({
@@ -51,6 +51,25 @@ test("console status chip: exited, the agent's own state, active output, or quie
   assert.equal(consoleStatus(proc({ idle_secs: 4 })), "working");
   assert.equal(consoleStatus(proc({ idle_secs: 5 })), "idle");
   assert.equal(consoleStatus(proc({ idle_secs: null })), "idle");
+});
+
+test("Processes chip of a starting agent reads Starting", () => {
+  const c = proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "starting" }, idle_secs: 0 });
+  assert.equal(consoleStatus(c), "starting");
+  assert.equal(consoleLabel(c), "Starting");
+});
+
+test("Processes chip of an idle agent reads Idle, with no working dot", () => {
+  const c = proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "idle" }, idle_secs: 0 });
+  assert.equal(consoleStatus(c), "idle");
+  assert.equal(consoleLabel(c), "Idle");
+});
+
+test("Processes chip keeps Needs you for waiting agents and the idle wording for the rest", () => {
+  assert.equal(consoleLabel(proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "waiting" } })), "Needs you");
+  assert.equal(consoleLabel(proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "working" }, idle_secs: 0 })), "active now");
+  assert.equal(consoleLabel(proc({ idle_secs: 59 })), "quiet 59s");
+  assert.equal(consoleLabel(proc({ exited: true, agent: { kind: "pi", label: "Pi", pid: 1, state: "starting" } })), "exited");
 });
 
 test("console idle label keeps the previous wording of the Processes page", () => {

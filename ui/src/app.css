@@ -89,16 +89,20 @@ a.button { background: var(--surface-high); color: var(--on-surface); border-rad
 .chip.working { background: rgba(158, 202, 255, 0.14); color: var(--working); }
 .chip.waiting { background: var(--waiting-container); color: var(--on-waiting-container); }
 .chip.done { background: var(--done-container); color: var(--done); }
+.chip.starting, .chip.idle { background: var(--surface-highest); color: var(--on-surface-variant); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .dot.working { background: var(--working); animation: pulse 1.4s ease-in-out infinite; }
 .dot.waiting { background: var(--waiting); }
 .dot.done { background: var(--done); }
+.dot.starting { background: var(--outline); }
+.dot.idle { background: var(--outline-variant); }
 .dot.error { background: var(--error); }
 .agent-ring { position: relative; display: inline-grid; flex: none; }
 .agent-ring::after { content: ""; position: absolute; inset: -3px; border-radius: 8px; border: 2px solid transparent; }
 .agent-ring.waiting::after { border-color: var(--waiting); }
 .agent-ring.working::after { border-color: var(--working); animation: pulse 1.4s ease-in-out infinite; }
 .agent-ring.done::after { border-color: var(--done); }
+.agent-ring.starting::after { border-color: var(--outline-variant); }
 .nav-item { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 12px 6px 16px; border-radius: var(--r-full); text-align: left; width: 100%; background: transparent; color: var(--on-surface); }
 .nav-item.compact { min-height: 48px; }
 .nav-item.active { background: var(--secondary-container); color: var(--on-secondary-container); }

@@ -30,6 +30,7 @@
   import Sprite from "./lib/Sprite.svelte";
   import Icon from "./lib/Icon.svelte";
   import AgentIcon from "./lib/AgentIcon.svelte";
+  import { agentLook } from "./lib/agentState";
   // Review modes load on first use, so opening a console only downloads the terminal.
   const loadFiles = () => import("./lib/Files.svelte");
   const loadChanges = () => import("./lib/Changes.svelte");
@@ -530,7 +531,7 @@
         {#if agent?.state === "waiting"}
           <button class="chip status waiting" onclick={() => terminal?.focus()}><span class="dot waiting"></span>Needs you</button>
         {:else if agent}
-          <span class="chip status working"><span class="dot working"></span>Working</span>
+          <span class="chip status {agent.state}"><span class="dot {agent.state}"></span>{agentLook(agent.state).label}</span>
         {/if}
         {#if tab === "review"}
           <div class="segmented">
@@ -669,7 +670,7 @@
               <button class="nav-item compact" onclick={() => openAgent(a)}>
                 <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
                 <span class="text"><b>{a.agent.label}</b><span>{a.space.name} · {a.console.title}</span></span>
-                <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{a.agent.state === "waiting" ? "Needs you" : "Working"}</span>
+                <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
               </button>
             {:else}
               <p class="hint">Agents you start in a Hydro console (gentle-shell, claude, codex…) show up here.</p>
@@ -729,7 +730,7 @@
           >
             <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
             <span class="text"><b>{a.agent.label}</b><span>{a.space.name} · {a.console.title}</span></span>
-            <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{a.agent.state === "waiting" ? "Needs you" : "Working"}</span>
+            <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
           </button>
         {:else}
           <p class="hint">Agents you start in a Hydro console (gentle-shell, claude, codex…) show up here.</p>
@@ -858,7 +859,7 @@
           role="tab"
           aria-selected={c.id === activeConsoleId}
           onclick={() => pickConsole(c.id)}
-          title={c.agent ? `${c.agent.label}: ${c.agent.state === "working" ? "working" : "waiting for you"}` : c.title}
+          title={c.agent ? `${c.agent.label}: ${agentLook(c.agent.state).words}` : c.title}
         >
           {#if c.agent}
             <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{c.agent.label}<span class="sub label-m">{c.title}</span>

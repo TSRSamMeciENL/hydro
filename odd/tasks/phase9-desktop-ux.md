@@ -21,9 +21,9 @@ agent is only loading. Branch `fix/phase9-desktop-ux`, merged back into `master`
 
 ## Tasks
 
-- [x] T1 (S1, S2, S3) Desktop typing, collapsible right panel, Open project sheet — gentle-ai-worker (ui/**) — done (commit: see L6)
+- [x] T1 (S1, S2, S3) Desktop typing, collapsible right panel, Open project sheet — gentle-ai-worker (ui/**) — done (d9ffac7)
 - [ ] T2 (S4) Agent state analysis and fix — gentle-ai-worker (crates/**) — pending
-- [ ] T4 (S1) Blank new console on WebGL: new console mounted after the first stays unpainted — gentle-ai-worker (ui/**) — pending
+- [~] T4 (S1) Blank new console on WebGL: new console mounted after the first stays unpainted — gentle-ai-worker (ui/**) — not reproducible, no change (see L9)
 - [ ] T3 Browser verify desktop/phone + full build and run commands — gentle-ai-verify — pending
 
 ## Log
@@ -57,3 +57,25 @@ agent is only loading. Branch `fix/phase9-desktop-ux`, merged back into `master`
   Found while reproducing S1 in ego lite and NOT fixed in T1: after "+" New console the new console stays blank
   (WebGL canvas never paints, no `.xterm-rows`) although input and output reach the PTY; a reload shows it. Per L5
   ("si logro replicarlo entonces que lo corrija") this becomes T4.
+- L7 (evidence T2, uncommitted): `crates/hydrod/src/activity.rs` — only visible text counts as work (titles, cursor,
+  modes, queries, kitty graphics and identical repaints do not); `starting` for 30 s after the agent process is
+  found, then `working`/`idle` until the user types; `waiting` only after user input + visible output + 4 s quiet
+  (8 s input grace); terminal auto-replies are not user input. `AgentState` adds `starting` and `idle`
+  (`"working" | "waiting" | "starting" | "idle"`). gentle-shell (powershell → cmd → node gentle-shell.mjs → pi) is
+  detected as Pi (new test). Live capture: old rule flipped working/waiting 8 times in 40 s; new rule
+  starting → working → idle, never waiting. Remaining: trust dialogs or questions without prior input show `idle`;
+  a changing status-line clock counts as work — agent hooks replace this (next phase). UI labels for the two new
+  states passed to the T4 writer. Blocking: tests/processes.rs `closing_a_console_kills_children_whose_parent_
+  already_exited` failed 3 of 4 runs with T2 applied (15 s limit) — differential run against d9ffac7 pending.
+- L8 (user): "Entonces hagamos los hooks y de una vez la app ahi testeo interfaz y funcionalidad" — answers: the user
+  installs Android Studio + Java 17 themselves; Android push via Firebase (FCM); order: agent hooks + Windows Tauri
+  app first, APK when the SDK is ready. Environment: no Android SDK/NDK, Java 1.8 only, no Tauri CLI, WebView2
+  157 present, Rust target x86_64-pc-windows-msvc only.
+- L9 (T4): the blank new console did not reproduce in 8 ego lite trials (new consoles 2-7, 24 tab switches, fresh tab
+  and window); every console painted. The L6 symptom is explained by ego lite painting ~1 frame/s when unfocused
+  and by PSReadLine overwriting wrapped input, not by WebGL (25 contexts, 0 lost). No Terminal.svelte change.
+  Side finding left open: Terminal.svelte:93-104 loads the WebGL addon after a dynamic import without checking
+  `disposed` (small leak on fast tab switches). Added the two new agent states to the UI: `agentState.ts`
+  (`agentLook`), Starting = grey static ring, Idle = neutral chip, no animation; counters, title badge and banner
+  stay on "waiting" only; machine cards count working agents only. `npm test` 101/101 (was 93), svelte-check 0/0,
+  first-load JS +0.10 KiB.

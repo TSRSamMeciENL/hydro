@@ -26,13 +26,22 @@ export function commitAgent(c: CommitInfo): string | null {
   return null;
 }
 
-export type ConsoleStatus = "working" | "waiting" | "idle" | "exited";
+export type ConsoleStatus = "working" | "waiting" | "starting" | "idle" | "exited";
 
 /** The chip of a console: an agent's own state wins over output activity (output in the last 5 s). */
 export function consoleStatus(c: ConsoleProcess): ConsoleStatus {
   if (c.exited) return "exited";
   if (c.agent) return c.agent.state;
   return c.idle_secs !== null && c.idle_secs < 5 ? "working" : "idle";
+}
+
+/** The text of a console's chip on the Processes page. */
+export function consoleLabel(c: ConsoleProcess): string {
+  const status = consoleStatus(c);
+  if (status === "waiting") return "Needs you";
+  if (status === "starting") return "Starting";
+  if (status === "idle" && c.agent) return "Idle";
+  return idleLabel(c);
 }
 
 export function idleLabel(c: ConsoleProcess): string {

@@ -88,7 +88,9 @@ export function machineStatus(spaces: readonly Space[]): { tone: "waiting" | "wo
   const agents = machineAgents(spaces);
   const waiting = agents.filter((a) => a.agent.state === "waiting").length;
   if (waiting) return { tone: "waiting", text: needYou(waiting) };
-  return agents.length ? { tone: "working", text: `${agents.length} working` } : null;
+  // Starting and idle agents are not working.
+  const working = agents.filter((a) => a.agent.state === "working").length;
+  return working ? { tone: "working", text: `${working} working` } : null;
 }
 
 export function homeSubtitle(machines: number, waiting: number): string {

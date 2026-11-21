@@ -7,12 +7,15 @@ export interface Console {
   agent: AgentInfo | null;
 }
 
+/** working: printing output; waiting: quiet, most likely waiting for you (the only state that alerts); starting:
+ * just started and loading; idle: quiet and nothing says it waits for you. */
+export type AgentState = "working" | "waiting" | "starting" | "idle";
+
 export interface AgentInfo {
   kind: string;
   label: string;
   pid: number;
-  /** working: printing output; waiting: quiet, most likely waiting for you. */
-  state: "working" | "waiting";
+  state: AgentState;
 }
 
 export interface Space {
