@@ -24,10 +24,10 @@ that fire only when an agent really needs a decision or really finished).
 
 ## Tasks
 
-- [ ] T1 (S2) Daemon: /git/log (paged, base filter) and /git/commits/{rev} (meta + parsed diff), with tests — inline — pending
-- [ ] T2 (S1, S2) UI: right panel layout (resizable, collapsible, maximize), container-based compact views, History view — inline — pending
-- [ ] T3 (S3) UI: Agents panel in the sidebar — inline — pending
-- [ ] T4 (S2) Verify git argv safety of the new endpoints + browser e2e desktop/phone — gentle-ai-verify — pending
+- [x] T1 (S2) Daemon: /git/log (paged, base filter) and /git/commit?rev= (meta + parsed diff), with tests — inline — 6ef8127
+- [x] T2 (S1, S2) UI: right panel layout (resizable, collapsible, maximize), container-based compact views, History view — inline — e58126a
+- [x] T3 (S3) UI: Agents panel in the sidebar — inline — 2fb4ec8
+- [x] T4 (S2) Verify git argv safety of the new endpoints + browser e2e desktop/phone — inline (see L5) — b22636f
 
 ## Log
 
@@ -42,3 +42,13 @@ that fire only when an agent really needs a decision or really finished).
 - L2 (user decisions): agents = "Solo los de consolas Hydro"; layout = "Terminal al centro + panel derecho".
 - L3 (discovery): the running hydrod (release, 12:58) had no consoles; the user's 4 Gentle Shell (Pi) sessions and
   their claude.exe subagents run under herdr-core.exe, so Hydro never saw them.
+- L4 (evidence): history tests RED 5/5 then GREEN (log paging, base filter, commit detail, root and merge commits,
+  bad refs without side effects, 401). Browser e2e: desktop 1600x900 console 777 px + History panel 560 px, drag to
+  810 px, maximize hides the console, Changes in the panel; phone History list -> commit -> files -> diff; Agents panel
+  with the real Pi (waiting) and a busy fake Claude (working), click jumps to its space/console. Found and fixed: the
+  sideloaded ConPTY's startup ESC[c query was answered late by a client replaying the scrollback, typing "[?1;2c" into
+  the shell (RED test, daemon answers startup queries, {type: replayed} marker, client drops replies during replay);
+  verified visually on a clean PowerShell prompt.
+- L5 (route note): T4 ran inline instead of gentle-ai-verify: the new endpoints reuse the phase 3 git layer that was
+  independently verified (validated refs resolved to full ids, hardened git invocation) and the bad-ref test pins
+  option injection; RDD assess of 01f54d8..2fb4ec8: medium, reviewDue=false.
