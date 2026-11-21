@@ -1,10 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, Conflict, formatSize, upload, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
+  import { api, Conflict, downloadUrl, formatSize, upload, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
   import { ignoredPaths, indexStatus, rowStatus, treeRows } from "./explorer";
   import { fileIcon } from "./icons";
-  import { closeTab, openTab } from "./tabs";
+  import { openFileRows, openFiles, type OpenFilesAction } from "./tabs";
   import Icon from "./Icon.svelte";
+  import Sheet from "./Sheet.svelte";
   import Viewer from "./Viewer.svelte";
 
   let { token, space, compact = false }: { token: string; space: Space; compact?: boolean } = $props();
@@ -20,6 +21,8 @@
   let active = $state<string | null>(null);
   /** Narrow layouts show the tree or the open file; this is the file. */
   let viewing = $state(false);
+  /** Phones: the bottom sheet listing the open files. */
+  let sheet = $state(false);
   let status = $state<GitStatus | null>(null);
   let error = $state<string | null>(null);
   let busy = $state(false);
@@ -81,6 +84,7 @@
       tabs = [];
       active = null;
       viewing = false;
+      sheet = false;
       filter = "";
       status = null;
     });
@@ -96,16 +100,22 @@
     if (expanded[entry.path] && !children[entry.path]) load(entry.path);
   }
 
+  function apply(action: OpenFilesAction) {
+    ({ tabs, active, viewing, sheet } = openFiles({ tabs, active, viewing, sheet }, action));
+  }
+
   function open(entry: TreeEntry) {
     currentDir = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
-    tabs = openTab(tabs, entry.path);
-    active = entry.path;
-    viewing = true;
+    apply({ type: "open", path: entry.path });
   }
 
   function close(path: string) {
-    ({ tabs, active } = closeTab(tabs, path, active));
-    if (!active) viewing = false;
+    apply({ type: "close", path });
+  }
+
+  function copyPath(path: string) {
+    navigator.clipboard?.writeText(path).catch(() => {});
+    apply({ type: "sheet", open: false });
   }
 
   function collapseAll() {
@@ -183,6 +193,7 @@
   </section>
   <section class="editor" aria-label="Open files">
     {#if tabs.length}
+      <div class="otabs-row">
       <div class="otabs" role="tablist" aria-label="Open files">
         {#each tabs as path (path)}
           {@const mark = git.files.get(path)}
@@ -194,6 +205,8 @@
           </div>
         {/each}
       </div>
+      <button class="icon-btn sm list" title="Open files" aria-label="Open files list" onclick={() => apply({ type: "sheet", open: true })}><Icon name="i-files" size={18} /></button>
+      </div>
     {/if}
     <div class="view">
       {#if active}
@@ -204,6 +217,26 @@
     </div>
   </section>
 </div>
+{#if sheet}
+  <Sheet title="Open files · {tabs.length}" onclose={() => apply({ type: "sheet", open: false })}>
+    {#each openFileRows(tabs, active, git) as f (f.path)}
+      <div class="of" class:on={f.active}>
+        <button class="pick" onclick={() => apply({ type: "open", path: f.path })}>
+          <Icon name={fileIcon(f.path)} size={24} />
+          <span class="tx"><b>{f.name}</b><span>{f.folder}{f.status ? ` · ${f.status}` : ""}</span></span>
+        </button>
+        <button class="icon-btn" aria-label="Close {f.name}" onclick={() => close(f.path)}><Icon name="i-close" size={18} /></button>
+      </div>
+    {/each}
+    <div class="acts">
+      {#if active}
+        <a href={downloadUrl(token, space.id, active)} download><span class="ci down"><Icon name="i-upload" /></span>Download</a>
+        <button onclick={() => copyPath(active!)}><span class="ci"><Icon name="i-link" /></span>Copy path</button>
+      {/if}
+      <button onclick={() => apply({ type: "closeAll" })}><span class="ci"><Icon name="i-close" /></span>Close all</button>
+    </div>
+  </Sheet>
+{/if}
 
 <style>
   .files { display: grid; grid-template-columns: minmax(220px, 290px) 1fr; height: 100%; min-height: 0; }
@@ -231,7 +264,9 @@
   .size { font-size: 11px; color: var(--on-surface-variant); flex: none; }
   .empty { padding: 8px 16px; font-size: 13px; color: var(--on-surface-variant); }
   .editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .otabs { display: flex; align-items: flex-end; gap: 2px; height: 40px; padding: 0 6px; background: var(--surface-container); overflow-x: auto; flex: none; }
+  .otabs-row { display: flex; align-items: flex-end; background: var(--surface-container); flex: none; min-width: 0; }
+  .otabs-row .list { display: none; }
+  .otabs { display: flex; align-items: flex-end; gap: 2px; height: 40px; padding: 0 6px; overflow-x: auto; flex: 1; min-width: 0; }
   .otab { display: flex; align-items: center; height: 34px; padding-right: 4px; border-radius: var(--r-sm) var(--r-sm) 0 0; color: var(--on-surface-variant); flex-shrink: 0; }
   .otab.active { background: var(--surface-lowest); color: var(--on-surface); }
   .otab > button[role="tab"] { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 4px 0 12px; background: transparent; color: inherit; font-size: 13px; white-space: nowrap; border-radius: var(--r-sm) 0 0 0; }
@@ -246,5 +281,23 @@
     .editor { display: none; }
     .viewing .explorer { display: none; }
     .viewing .editor { display: flex; }
+    /* Open files as chips, with the sheet listing them all (artboard 07). */
+    .otabs-row { align-items: center; background: transparent; padding: 6px 4px 6px 0; }
+    .otabs-row .list { display: inline-grid; }
+    .otabs { height: auto; align-items: center; gap: 8px; padding: 0 12px; scrollbar-width: none; }
+    .otab { height: 32px; padding-right: 2px; border-radius: var(--r-sm); border: 1px solid var(--outline-variant); }
+    .otab.active { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; }
+    .otab > button[role="tab"] { padding: 0 2px 0 8px; gap: 6px; font-size: 12px; border-radius: var(--r-sm) 0 0 var(--r-sm); }
+    .otab .x { width: 24px; height: 24px; color: inherit; }
   }
+  .of { display: flex; align-items: center; gap: 4px; height: 52px; padding: 0 12px 0 0; }
+  .of.on { background: rgba(158, 202, 255, 0.1); }
+  .of .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 100%; padding: 0 0 0 20px; background: transparent; border-radius: 0; text-align: left; }
+  .of .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 17px; }
+  .of .tx b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .of .tx span { font-size: 12px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 10px 12px 0; border-top: 1px solid var(--outline-variant); margin-top: 6px; }
+  .acts > * { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; border-radius: var(--r-md); font-size: 12px; color: var(--on-surface-variant); background: transparent; text-decoration: none; }
+  .ci { width: 48px; height: 48px; border-radius: 16px; background: var(--surface-high); display: grid; place-items: center; color: var(--on-surface); }
+  .ci.down :global(svg) { rotate: 180deg; }
 </style>

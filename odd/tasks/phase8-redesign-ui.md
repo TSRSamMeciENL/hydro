@@ -34,8 +34,8 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
 - [x] T1 (S1, S2) Design tokens, base components, icon sprite and `agentIcon`/`fileIcon` helpers — gentle-ai-worker — done (b1eeb97)
 - [x] T2 (S3) Desktop shell: drawer, resizable persisted side panels, console tabs, waiting banner — gentle-ai-worker — done (b1eeb97)
 - [x] T3 (S4) Files explorer with git status, open-file tabs, viewer gutter marks and toggles — gentle-ai-worker — done (5d3f019)
-- [x] T4 (S5) Changes, History, PRs, Processes restyle — gentle-ai-worker — done (commit: see L8)
-- [ ] T5 (S6) Mobile flow: machines → projects → project, compact tree, chips and sheets — gentle-ai-worker — pending
+- [x] T4 (S5) Changes, History, PRs, Processes restyle — gentle-ai-worker — done (00b6b93)
+- [x] T5 (S6) Mobile flow: machines → projects → project, compact tree, chips and sheets — gentle-ai-worker — done (commit: see L9)
 - [ ] T6 (S6) Multi-machine pairing on phone + desktop Devices page (needs phase 7) — gentle-ai-worker — pending
 - [ ] T7 Browser e2e desktop/phone against the artboards + bundle-size check — inline — pending
 
@@ -80,3 +80,10 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
   `svelte-check` 0/0, first-load JS ~110.7 KiB gzip. Not done: Changes count badge on the tab, refresh icon in the
   sprite, "Done" agent state (no API data). API gaps: commit agent inferred from author/`Co-Authored-By:`, no PR
   comment/check counts in the list.
+- L9 (evidence T5): phone (≤760 px) opens on Machines → Projects → Project; `ui/src/lib/mobile.ts` (navigation,
+  back gesture, saved screen with fallback), `machines.ts` (this machine first, ready for paired machines in T6),
+  `Sheet.svelte` (bottom sheets), open-file chips + sheet in Files, 34 px tree rows, 36 px key bar chips, bottom
+  nav hidden while the keyboard is up; Terminal.svelte and directInput.ts untouched. `npm test` 64/64 (was 43),
+  `svelte-check` 0/0, first-load JS 115.91 KiB gzip (+10.6 over 105.27). Open for the user: Processes replaces
+  Alerts in the bottom nav (no alerts API); phone breakpoint 760 px vs compact files at 700 px. Gaps: card uses the
+  page host until `/api/machine` (phase 7) is merged; one `/git/status` per project for branches; no "done" state.

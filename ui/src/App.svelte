@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { api, clearToken, initToken, saveToken, Unauthorized, type Space } from "./lib/api";
+  import { onMount, untrack } from "svelte";
+  import { api, clearToken, initToken, saveToken, Unauthorized, type GitStatus, type Space } from "./lib/api";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadPanelTab, loadWidths, saveWidth, type Side, type View } from "./lib/panels";
-  import { nextActive, pruneDismissed, waitingBanner } from "./lib/tabs";
+  import { nextActive, pruneDismissed, waitingBanner, type Banner } from "./lib/tabs";
+  import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
+  import { CURRENT, currentMachine, homeSubtitle, machineAgents, machineDetail, machineIcon, machineList, machineStatus, type AgentRef, type MachineInfo } from "./lib/machines";
+  import Sheet from "./lib/Sheet.svelte";
   import Sprite from "./lib/Sprite.svelte";
   import Icon from "./lib/Icon.svelte";
   import AgentIcon from "./lib/AgentIcon.svelte";
@@ -47,6 +50,82 @@
   narrowQuery.addEventListener("change", (e) => (narrowScreen = e.matches));
   let panel = $state<View>(loadPanelTab(localStorage));
   let panelMax = $state(false);
+
+  /** Phones: machines → projects → a project with its bottom navigation (artboards 03, 07). */
+  let phone = $derived(narrowScreen);
+  let nav = $state<Nav>(loadNav(localStorage));
+  let machineInfo = $state<MachineInfo | null>(null);
+  /** Whether the last spaces request reached this machine. */
+  let reachable = $state(true);
+  let machines = $derived(machineList(currentMachine(machineInfo, location)));
+  let navMachine = $derived.by(() => {
+    const n = nav;
+    return n.screen === "home" ? null : (machines.find((m) => m.id === n.machine) ?? null);
+  });
+  let branches = $state<Record<string, string | null>>({});
+  let menu = $state<"machine" | "project" | null>(null);
+  let review = $state<"changes" | "prs">("changes");
+  /** The phone keyboard is up while the console's keyboard field has focus; the bottom navigation steps aside. */
+  let typing = $state(false);
+  const sections: [Section, string, string][] = [
+    ["machines", "Machines", "i-home"],
+    ["agents", "Agents", "i-agent"],
+    ["processes", "Processes", "i-cpu"],
+    ["settings", "Settings", "i-tune"],
+  ];
+  const projectTabs: [ProjectTab, string, string][] = [
+    ["consoles", "Consoles", "i-terminal"],
+    ["review", "Review", "i-diff"],
+    ["files", "Files", "i-files"],
+    ["history", "History", "i-history"],
+  ];
+
+  $effect(() => saveNav(localStorage, nav));
+
+  /** Moves forward or sideways; every level gained is one browser history entry, so the back gesture walks up. */
+  function go(next: Nav) {
+    for (let d = depth(nav) + 1; d <= depth(next); d++) history.pushState({ hydroDepth: d }, "");
+    nav = next;
+    menu = null;
+    if (next.screen === "project" && next.space !== activeSpaceId) selectSpace(next.space);
+  }
+
+  function goBack() {
+    menu = null;
+    if (depth(nav) > 0 && history.state?.hydroDepth === depth(nav)) history.back();
+    else nav = back(nav);
+  }
+
+  function onPopState(e: PopStateEvent) {
+    menu = null;
+    creating = false;
+    nav = backTo(nav, e.state?.hydroDepth ?? 0);
+  }
+
+  function openAgent(a: AgentRef) {
+    go(project(CURRENT, a.space.id));
+    openConsole(a.space.id, a.console.id);
+  }
+
+  // Branch names for the project rows, fetched when the projects screen shows or the list of spaces changes.
+  let spaceKey = $derived(spaces.map((s) => s.id).join("\n"));
+  $effect(() => {
+    if (!phone || nav.screen !== "projects" || !spaceKey) return;
+    const ids = spaceKey.split("\n");
+    untrack(() => loadBranches(ids));
+  });
+
+  async function loadBranches(ids: string[]) {
+    if (!token) return;
+    const t = token;
+    const found = await Promise.all(ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => s.branch, () => null)));
+    branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]])) };
+  }
+
+  /** Name, OS and address of this machine; daemons without `GET /api/machine` fall back to the page's host. */
+  function loadMachine() {
+    if (token) api<MachineInfo>(token, "GET", "/machine").then((m) => (machineInfo = m), () => {});
+  }
 
   /** Widths as the user left them; what is shown is clamped to the current window. */
   let widths = $state(loadWidths(localStorage));
@@ -111,15 +190,16 @@
 
   let activeSpace = $derived(spaces.find((s) => s.id === activeSpaceId) ?? null);
   let onConsole = $derived(page === "console" && !creating);
-  let banner = $derived(onConsole && (wide || mode === "terminal") ? waitingBanner(activeSpace, activeConsoleId, dismissed) : null);
+  /** Whether the console of the active space is on screen. */
+  let consoleShown = $derived(
+    phone ? nav.screen === "project" && nav.tab === "consoles" && !creating : onConsole && (wide || mode === "terminal"),
+  );
+  let banner = $derived(consoleShown ? waitingBanner(activeSpace, activeConsoleId, dismissed) : null);
+  let activeAgent = $derived(activeSpace?.consoles.find((c) => c.id === activeConsoleId)?.agent ?? null);
   const agentsOf = (s: Space) => s.consoles.filter((c) => c.agent);
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   /** Every agent in every space, the ones waiting for you first. */
-  let allAgents = $derived(
-    spaces
-      .flatMap((s) => s.consoles.filter((c) => c.agent).map((c) => ({ space: s, console: c, agent: c.agent! })))
-      .sort((a, b) => (a.agent.state === b.agent.state ? 0 : a.agent.state === "waiting" ? -1 : 1)),
-  );
+  let allAgents = $derived(machineAgents(spaces));
   let waitingCount = $derived(spaces.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0));
 
   // Agents waiting for you show up in the browser tab title.
@@ -144,12 +224,19 @@
 
   async function refresh() {
     const list = await call<Space[]>("GET", "/spaces");
-    if (!list) return;
+    if (!list) {
+      if (token) reachable = false;
+      return;
+    }
+    reachable = true;
     spaces = list;
     dismissed = pruneDismissed(dismissed, list);
     if (!spaces.some((s) => s.id === activeSpaceId)) activeSpaceId = spaces[0]?.id ?? null;
     const consoles = activeSpace?.consoles ?? [];
     if (!consoles.some((c) => c.id === activeConsoleId)) activeConsoleId = consoles.at(-1)?.id ?? null;
+    const place = reconcile(nav, machines.map((m) => m.id), list.map((s) => s.id));
+    if (place !== nav) nav = place;
+    if (phone && nav.screen === "project" && nav.space !== activeSpaceId) selectSpace(nav.space);
   }
 
   function selectSpace(id: string) {
@@ -170,10 +257,12 @@
     creating = false;
     await refresh();
     selectSpace(space.id);
+    if (phone) go(project(navMachine?.id ?? CURRENT, space.id));
   }
 
   async function deleteSpace(space: Space) {
     if (!confirm(`Delete space "${space.name}" and close its ${space.consoles.length} console(s)?`)) return;
+    menu = null;
     await call("DELETE", `/spaces/${space.id}`);
     await refresh();
   }
@@ -202,6 +291,7 @@
     token = tokenInput.trim();
     tokenInput = "";
     refresh();
+    loadMachine();
   }
 
   function disconnect() {
@@ -209,6 +299,7 @@
     clearToken();
     token = null;
     page = "console";
+    menu = null;
   }
 
   const keys: [string, string][] = [
@@ -226,12 +317,15 @@
 
   onMount(() => {
     refresh();
+    loadMachine();
     const timer = setInterval(refresh, 2500);
     const onResize = () => (viewport = window.innerWidth);
     window.addEventListener("resize", onResize);
+    window.addEventListener("popstate", onPopState);
     return () => {
       clearInterval(timer);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("popstate", onPopState);
     };
   });
 </script>
@@ -246,6 +340,179 @@
       <button class="btn filled" type="submit" disabled={!tokenInput.trim()}>Connect</button>
     </form>
   </main>
+{:else if phone}
+  <div class="phone">
+    {#if creating}
+      <header class="ptop">
+        <button class="icon-btn" aria-label="Back" onclick={() => (creating = false)}><Icon name="i-back" /></button>
+        <span class="t"><b>Open project</b><span>{navMachine?.name ?? machines[0].name}</span></span>
+      </header>
+      <div class="pbody">
+        {#await loadNewSpace() then view}
+          <view.default {token} oncreated={spaceCreated} oncancel={() => (creating = false)} />
+        {/await}
+      </div>
+    {:else if nav.screen === "project" && activeSpace}
+      {@const tab = nav.tab}
+      {@const here = activeSpace}
+      {@const agent = tab === "consoles" ? activeAgent : null}
+      <header class="ptop">
+        <button class="icon-btn" aria-label="Back to projects" onclick={goBack}><Icon name="i-back" /></button>
+        {#if agent}<AgentIcon kind={agent.kind} label={agent.label} state={agent.state} size={24} />{/if}
+        <span class="t" class:gap={!!agent}>
+          <b>{agent ? agent.label : tab === "consoles" ? here.name : projectTabs.find(([t]) => t === tab)?.[1]}</b>
+          <span>{navMachine?.name} · {here.name}</span>
+        </span>
+        {#if agent?.state === "waiting"}
+          <button class="chip status waiting" onclick={() => terminal?.focus()}><span class="dot waiting"></span>Needs you</button>
+        {:else if agent}
+          <span class="chip status working"><span class="dot working"></span>Working</span>
+        {/if}
+        {#if tab === "review"}
+          <div class="segmented">
+            <button class:on={review === "changes"} onclick={() => (review = "changes")}>Changes</button>
+            <button class:on={review === "prs"} onclick={() => (review = "prs")}>PRs</button>
+          </div>
+        {/if}
+        <button class="icon-btn" aria-label="Project menu" onclick={() => (menu = "project")}><Icon name="i-more" /></button>
+      </header>
+      {#if error}<div class="error">{error}</div>{/if}
+      <div class="pbody">
+        {#if tab === "consoles"}
+          {#if here.consoles.length}{@render consoleTabs(here)}{/if}
+          {#if banner && !banner.active}{@render bannerBar(banner)}{/if}
+          <div class="viewport" onfocusin={(e) => (typing = touch && e.target instanceof HTMLTextAreaElement)} onfocusout={() => (typing = false)}>
+            {#if activeConsoleId}
+              {@render terminalView()}
+            {:else}
+              <div class="placeholder"><button class="btn tonal" onclick={newConsole}><Icon name="i-add" size={18} />Open a console in {here.name}</button></div>
+            {/if}
+          </div>
+          {#if activeConsoleId}{@render keyBar()}{/if}
+        {:else}
+          {#key `${tab}:${review}`}
+            {#await loaders[tab === "review" ? review : tab]()}
+              <div class="placeholder">Loading…</div>
+            {:then view}
+              <div class="viewport"><view.default {token} space={here} compact={true} /></div>
+            {/await}
+          {/key}
+        {/if}
+      </div>
+      {#if !typing}
+        <nav class="pnav" aria-label="Project">
+          {#each projectTabs as [t, label, icon]}
+            {@const waits = t === "consoles" ? here.consoles.filter((c) => c.agent?.state === "waiting").length : 0}
+            <button class:on={tab === t} aria-current={tab === t ? "page" : undefined} onclick={() => go(withTab(nav, t))}>
+              <span class="pill"><Icon name={icon} />{#if waits}<span class="app-badge waiting">{waits}</span>{/if}</span>{label}
+            </button>
+          {/each}
+        </nav>
+      {/if}
+      {#if menu === "project"}
+        <Sheet title={here.name} onclose={() => (menu = null)}>
+          <p class="sheet-sub">{here.cwd}</p>
+          <button class="opt" onclick={() => { go(withTab(nav, "consoles")); newConsole(); }}><Icon name="i-add" /><span class="tx"><b>New console</b><span>A shell in this project</span></span></button>
+          <button class="opt danger" onclick={() => deleteSpace(here)}><Icon name="i-close" /><span class="tx"><b>Delete project</b><span>Closes its {plural(here.consoles.length, "console")}</span></span></button>
+        </Sheet>
+      {/if}
+    {:else if nav.screen === "projects" && navMachine}
+      {@const m = navMachine}
+      {@const waitingAgent = allAgents.find((a) => a.agent.state === "waiting")}
+      <header class="ptop">
+        <button class="icon-btn" aria-label="Back to machines" onclick={goBack}><Icon name="i-back" /></button>
+        <span class="t"><b>{m.name}</b><span><span class="dot {reachable ? 'done' : 'off'}"></span> {reachable ? "Online" : "Offline"}{m.os ? ` · ${m.os}` : ""}</span></span>
+        <button class="icon-btn" aria-label="Machine menu" onclick={() => (menu = "machine")}><Icon name="i-more" /></button>
+      </header>
+      {#if error}<div class="error">{error}</div>{/if}
+      <div class="pbody">
+        <div class="pscroll">
+          {#if waitingAgent}
+            <div class="mini">
+              <AgentIcon kind={waitingAgent.agent.kind} label={waitingAgent.agent.label} size={24} />
+              <span class="tx"><b>{waitingAgent.agent.label} needs a decision</b><span>{waitingAgent.space.name} · {waitingAgent.console.title}</span></span>
+              <button class="btn filled sm reply" onclick={() => openAgent(waitingAgent)}>Reply</button>
+            </div>
+          {/if}
+          <div class="ph label-s">PROJECTS · {spaces.length}</div>
+          {#each spaces as s (s.id)}
+            {@const lead = leadAgent(s)}
+            {@const branch = branches[s.id] ?? null}
+            <button class="proj" onclick={() => go(project(m.id, s.id))} title={s.cwd}>
+              <Icon name={branch ? "f-git" : "f-folder"} size={24} />
+              <span class="tx"><b>{s.name}</b><span>{projectDetail(branch, s.consoles.length)}</span></span>
+              {#if lead}<AgentIcon kind={lead.kind} label={lead.label} state={lead.state} />{/if}
+              <Icon name="i-chev" size={18} />
+            </button>
+          {:else}
+            <p class="hint">No projects yet. Open a project folder to start.</p>
+          {/each}
+        </div>
+        <button class="fab" onclick={() => (creating = true)}><Icon name="i-add" />Project</button>
+      </div>
+      {@render homeNav("machines")}
+      {#if menu === "machine"}
+        <Sheet title={m.name} onclose={() => (menu = null)}>
+          <p class="sheet-sub">{machineDetail(m)}{m.version ? ` · Hydro ${m.version}` : ""}</p>
+          <button class="opt" onclick={() => go(home("settings"))}><Icon name="i-tune" /><span class="tx"><b>Settings</b><span>Connection on this phone</span></span></button>
+          <button class="opt danger" onclick={disconnect}><Icon name="i-close" /><span class="tx"><b>Disconnect</b><span>Forget this machine's token</span></span></button>
+        </Sheet>
+      {/if}
+    {:else}
+      {@const section = nav.screen === "home" ? nav.section : "machines"}
+      <header class="ptop">
+        <span class="logo"><Icon name="i-terminal" size={18} /></span>
+        <span class="t gap"><b>Hydro</b><span>{homeSubtitle(machines.length, waitingCount)}</span></span>
+      </header>
+      {#if error && section !== "settings"}<div class="error">{error}</div>{/if}
+      <div class="pbody">
+        {#if section === "machines"}
+          {@const status = machineStatus(spaces)}
+          <div class="pscroll">
+            <div class="ph label-s">MACHINES</div>
+            {#each machines as m (m.id)}
+              <button class="mach" class:off={!reachable} onclick={() => go(machineProjects(m.id))}>
+                <span class="hd">
+                  <span class="os"><Icon name={machineIcon(m)} /></span>
+                  <span class="tx"><b>{m.name}</b><span>{machineDetail(m)}</span></span>
+                  <span class="state" class:online={reachable}><span class="dot {reachable ? 'done' : 'off'}"></span>{reachable ? "Online" : "Offline"}</span>
+                </span>
+                {#if reachable && status}
+                  <span class="ft">
+                    <span class="stack">{#each allAgents.slice(0, 6) as a (a.console.id)}<AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} />{/each}</span>
+                    <span class="grow"></span>
+                    <span class="chip status {status.tone}"><span class="dot {status.tone}"></span>{status.text}</span>
+                  </span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        {:else if section === "agents"}
+          <div class="pscroll">
+            <div class="ph label-s">AGENTS{allAgents.length ? ` · ${allAgents.length}` : ""}</div>
+            {#each allAgents as a (a.console.id)}
+              <button class="nav-item compact" onclick={() => openAgent(a)}>
+                <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
+                <span class="text"><b>{a.agent.label}</b><span>{a.space.name} · {a.console.title}</span></span>
+                <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{a.agent.state === "waiting" ? "Needs you" : "Working"}</span>
+              </button>
+            {:else}
+              <p class="hint">Agents you start in a Hydro console (gentle-shell, claude, codex…) show up here.</p>
+            {/each}
+          </div>
+        {:else if section === "processes"}
+          <div class="viewport">
+            {#await loadProcesses() then view}
+              <view.default {token} onopen={(s: string, c: string) => { go(project(CURRENT, s)); openConsole(s, c); }} onchange={refresh} />
+            {/await}
+          </div>
+        {:else}
+          <div class="viewport scroll">{@render settingsPage()}</div>
+        {/if}
+      </div>
+      {@render homeNav(section)}
+    {/if}
+  </div>
 {:else}
   <div class="shell" class:wide class:drawer-open={drawerOpen} class:dragging={dragging !== null}>
     <nav class="drawer" aria-label="Spaces and agents" style:width={wide ? `${leftWidth}px` : null}>
@@ -328,42 +595,9 @@
           </div>
         {/if}
       </header>
-      {#if activeSpace && onConsole && (wide || mode === "terminal")}
-        <div class="tabs" role="tablist" aria-label="Consoles">
-          {#each activeSpace.consoles as c (c.id)}
-            <div class="tab" class:active={c.id === activeConsoleId} class:exited={c.exited}>
-              <button
-                role="tab"
-                aria-selected={c.id === activeConsoleId}
-                onclick={() => (activeConsoleId = c.id)}
-                title={c.agent ? `${c.agent.label}: ${c.agent.state === "working" ? "working" : "waiting for you"}` : c.title}
-              >
-                {#if c.agent}
-                  <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{c.agent.label}<span class="sub label-m">{c.title}</span>
-                {:else}
-                  <Icon name="i-terminal" size={18} />{c.title}
-                {/if}
-              </button>
-              <button class="x" title="Close console" aria-label="Close {c.title}" onclick={() => closeConsole(c.id)}><Icon name="i-close" size={16} /></button>
-            </div>
-          {/each}
-          <button class="icon-btn" title="New console" aria-label="New console" onclick={newConsole}><Icon name="i-add" /></button>
-        </div>
-      {/if}
+      {#if activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}
       {#if error}<div class="error">{error}</div>{/if}
-      {#if banner}
-        <div class="banner" role="status">
-          <AgentIcon kind={banner.agent.kind} label={banner.agent.label} size={24} />
-          <span class="msg"><b>{banner.agent.label} needs a decision</b> · {banner.active ? "it is waiting for your reply" : banner.console.title}</span>
-          {#if banner.active}
-            {#if wide}<button class="btn text sm" onclick={() => openView("changes")}>Show diff</button>{/if}
-            <button class="btn filled sm reply" onclick={() => terminal?.focus()}>Reply</button>
-          {:else}
-            <button class="btn filled sm reply" onclick={() => (activeConsoleId = banner!.console.id)}>Open</button>
-          {/if}
-          <button class="icon-btn sm" title="Dismiss" aria-label="Dismiss" onclick={() => dismissBanner(banner!.console.id)}><Icon name="i-close" size={16} /></button>
-        </div>
-      {/if}
+      {#if banner}{@render bannerBar(banner)}{/if}
       <div class="viewport" class:card={wide && onConsole && !!activeConsoleId}>
         {#if creating}
           {#await loadNewSpace() then view}
@@ -374,17 +608,7 @@
             <view.default {token} onopen={openConsole} onchange={refresh} />
           {/await}
         {:else if page === "settings"}
-          <div class="settings">
-            <h2 class="title-l">Settings</h2>
-            <div class="setting">
-              <span class="text"><b>Side panels</b><span>Spaces {leftWidth} px · review {rightWidth} px, saved on this device</span></span>
-              <button class="btn outlined sm" onclick={resetWidths}>Reset sizes</button>
-            </div>
-            <div class="setting">
-              <span class="text"><b>Connection</b><span>{location.host}</span></span>
-              <button class="btn outlined sm" onclick={disconnect}>Disconnect</button>
-            </div>
-          </div>
+          {@render settingsPage()}
         {:else if activeSpace && !wide && mode !== "terminal"}
           {#await loaders[mode]()}
             <div class="placeholder">Loading…</div>
@@ -392,24 +616,14 @@
             <view.default {token} space={activeSpace} compact={narrowScreen} />
           {/await}
         {:else if activeConsoleId}
-          {#key activeConsoleId}
-            <Terminal bind:this={terminal} {token} consoleId={activeConsoleId} />
-          {/key}
+          {@render terminalView()}
         {:else if activeSpace}
           <div class="placeholder"><button class="btn tonal" onclick={newConsole}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
         {:else}
           <div class="placeholder"><button class="btn tonal" onclick={() => (creating = true)}><Icon name="i-add" size={18} />Open a project folder</button></div>
         {/if}
       </div>
-      {#if activeConsoleId && onConsole && (wide || mode === "terminal")}
-        <div class="keys">
-          <!-- pointerdown default would move focus off the keyboard field and close the keyboard. -->
-          {#if touch}<button class="kbd" onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Keyboard" aria-label="Keyboard"><Icon name="i-keyboard" size={18} /></button>{/if}
-          {#each keys as [label, seq]}
-            <button onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.sendKey(seq)}>{label}</button>
-          {/each}
-        </div>
-      {/if}
+      {#if activeConsoleId && consoleShown}{@render keyBar()}{/if}
     </section>
 
     {#if wide}
@@ -441,6 +655,85 @@
     {/if}
   </div>
 {/if}
+
+{#snippet consoleTabs(space: Space)}
+  <div class="tabs" role="tablist" aria-label="Consoles">
+    {#each space.consoles as c (c.id)}
+      <div class="tab" class:active={c.id === activeConsoleId} class:exited={c.exited}>
+        <button
+          role="tab"
+          aria-selected={c.id === activeConsoleId}
+          onclick={() => (activeConsoleId = c.id)}
+          title={c.agent ? `${c.agent.label}: ${c.agent.state === "working" ? "working" : "waiting for you"}` : c.title}
+        >
+          {#if c.agent}
+            <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{c.agent.label}<span class="sub label-m">{c.title}</span>
+          {:else}
+            <Icon name="i-terminal" size={18} />{c.title}
+          {/if}
+        </button>
+        <button class="x" title="Close console" aria-label="Close {c.title}" onclick={() => closeConsole(c.id)}><Icon name="i-close" size={16} /></button>
+      </div>
+    {/each}
+    <button class="icon-btn" title="New console" aria-label="New console" onclick={newConsole}><Icon name="i-add" /></button>
+  </div>
+{/snippet}
+
+{#snippet bannerBar(b: Banner)}
+  <div class="banner" role="status">
+    <AgentIcon kind={b.agent.kind} label={b.agent.label} size={24} />
+    <span class="msg"><b>{b.agent.label} needs a decision</b> · {b.active ? "it is waiting for your reply" : b.console.title}</span>
+    {#if b.active}
+      {#if wide}<button class="btn text sm" onclick={() => openView("changes")}>Show diff</button>{/if}
+      <button class="btn filled sm reply" onclick={() => terminal?.focus()}>Reply</button>
+    {:else}
+      <button class="btn filled sm reply" onclick={() => (activeConsoleId = b.console.id)}>Open</button>
+    {/if}
+    <button class="icon-btn sm" title="Dismiss" aria-label="Dismiss" onclick={() => dismissBanner(b.console.id)}><Icon name="i-close" size={16} /></button>
+  </div>
+{/snippet}
+
+{#snippet terminalView()}
+  {#key activeConsoleId}
+    <Terminal bind:this={terminal} token={token!} consoleId={activeConsoleId!} />
+  {/key}
+{/snippet}
+
+{#snippet keyBar()}
+  <div class="keys">
+    <!-- pointerdown default would move focus off the keyboard field and close the keyboard. -->
+    {#if touch}<button class="kbd" onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Keyboard" aria-label="Keyboard"><Icon name="i-keyboard" size={18} /></button>{/if}
+    {#each keys as [label, seq]}
+      <button onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.sendKey(seq)}>{label}</button>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet settingsPage()}
+  <div class="settings">
+    <h2 class="title-l">Settings</h2>
+    {#if !phone}
+      <div class="setting">
+        <span class="text"><b>Side panels</b><span>Spaces {leftWidth} px · review {rightWidth} px, saved on this device</span></span>
+        <button class="btn outlined sm" onclick={resetWidths}>Reset sizes</button>
+      </div>
+    {/if}
+    <div class="setting">
+      <span class="text"><b>Connection</b><span>{location.host}</span></span>
+      <button class="btn outlined sm" onclick={disconnect}>Disconnect</button>
+    </div>
+  </div>
+{/snippet}
+
+{#snippet homeNav(on: Section)}
+  <nav class="pnav" aria-label="Main">
+    {#each sections as [s, label, icon]}
+      <button class:on={on === s} aria-current={on === s ? "page" : undefined} onclick={() => go(home(s))}>
+        <span class="pill"><Icon name={icon} />{#if s === "agents" && waitingCount}<span class="app-badge waiting">{waitingCount}</span>{/if}</span>{label}
+      </button>
+    {/each}
+  </nav>
+{/snippet}
 
 {#snippet handle(side: Side, label: string)}
   {@const b = boundsOf(side)}
@@ -529,9 +822,10 @@
   .setting .text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .setting .text b { font-weight: 500; }
   .setting .text span { font-size: 12px; color: var(--on-surface-variant); }
-  .keys { display: none; gap: 4px; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--outline-variant); overflow-x: auto; flex: none; }
-  .keys button { flex: 1 0 auto; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-container); }
-  .keys .kbd { color: var(--primary); display: grid; place-items: center; }
+  /* Key bar: 36 px Material chips over the keyboard (artboard 03). */
+  .keys { display: none; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--surface-container); overflow-x: auto; scrollbar-width: none; flex: none; }
+  .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 10px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--font); }
+  .keys .kbd { background: var(--primary-container); color: var(--on-primary-container); }
 
   /* Review panel */
   .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); border-left: 1px solid var(--outline-variant); }
@@ -550,19 +844,56 @@
     .drawer { width: 240px; padding: 8px; }
     .nav-item { min-height: 48px; }
   }
-  @media (max-width: 700px) {
-    .drawer { position: fixed; inset: 0 auto 0 0; width: 80vw; max-width: 300px; z-index: 20; transform: translateX(-100%); transition: transform 0.2s; }
-    .drawer-open .drawer { transform: none; }
-    .drawer-open .scrim { display: block; position: fixed; inset: 0; z-index: 10; background: #0008; border-radius: 0; }
-    .appbar { padding: 0 6px; gap: 4px; min-height: 48px; }
-    .appbar .menu { display: inline-grid; }
-    .appbar .path { display: none; }
-    .appbar .name { max-width: none; flex-shrink: 1; }
-    .tabs { padding: 0 4px; }
-    .tab > button[role="tab"] { height: 40px; padding-left: 10px; }
-    .tab .sub { display: none; }
-    .banner { margin: 8px 8px 0; }
-    .keys { display: flex; }
-  }
   @media (pointer: coarse) { .keys { display: flex; } }
+
+  /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboards 03, 07). */
+  .phone { display: flex; flex-direction: column; height: 100dvh; background: var(--surface); }
+  .ptop { display: flex; align-items: center; gap: 6px; min-height: 56px; padding: env(safe-area-inset-top) 4px 0 8px; flex: none; min-width: 0; }
+  .ptop > .logo { margin: 0 6px; }
+  .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .ptop .t.gap { margin-left: 6px; }
+  .ptop .t b { font-size: 16px; font-weight: 600; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .t > span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .chip { flex: none; }
+  .ptop .segmented button { padding: 0 10px; }
+  .dot.off { background: var(--outline); }
+  .pbody { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+  .pbody > .viewport { flex: 1; }
+  .viewport.scroll { overflow: auto; }
+  .pscroll { flex: 1; overflow: auto; padding: 0 16px 96px; }
+  .ph { color: var(--on-surface-variant); margin: 14px 4px 8px; }
+  .phone .hint { margin: 8px 4px; }
+  .mach { width: 100%; display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; padding: 14px; border-radius: var(--r-lg); background: var(--surface-high); text-align: left; }
+  .mach.off { background: var(--surface-low); opacity: 0.72; }
+  .mach .hd, .mach .ft { display: flex; align-items: center; gap: 12px; width: 100%; }
+  .mach .ft { gap: 8px; }
+  .mach .os { width: 40px; height: 40px; border-radius: 12px; background: var(--surface-highest); display: grid; place-items: center; color: var(--on-surface); flex: none; }
+  .mach .tx, .proj .tx, .mini .tx, .opt .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .mach .tx b { font-weight: 600; }
+  .mach .tx span, .proj .tx span, .mini .tx span, .opt .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mach .state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--on-surface-variant); flex: none; }
+  .mach .state.online { color: var(--done); }
+  .proj { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 4px; border-radius: 0; border-bottom: 1px solid var(--outline-variant); background: transparent; text-align: left; }
+  .proj .tx b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: 4px 0 6px; border-radius: var(--r-md); background: linear-gradient(rgba(255, 185, 81, 0.1), rgba(255, 185, 81, 0.1)), var(--surface-high); border: 1px solid rgba(255, 185, 81, 0.35); }
+  .mini .tx { font-size: 13px; line-height: 18px; }
+  .mini .reply { background: var(--waiting); color: #2a1800; }
+  .fab { position: absolute; right: 16px; bottom: 16px; height: 56px; padding: 0 20px; border-radius: 16px; background: var(--primary-container); color: var(--on-primary-container); display: flex; align-items: center; gap: 10px; font-weight: 500; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35); }
+  .pnav { display: grid; grid-template-columns: repeat(4, 1fr); padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); background: var(--surface-container); flex: none; }
+  .pnav button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; background: transparent; border-radius: 0; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); }
+  .pnav button:hover, .pnav button:active { box-shadow: none; }
+  .pnav .pill { position: relative; width: 64px; height: 32px; border-radius: 16px; display: grid; place-items: center; }
+  .pnav .app-badge { top: -4px; right: 8px; }
+  .pnav .on { color: var(--on-surface); }
+  .pnav .on .pill { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .phone .tabs { padding: 0 4px; scrollbar-width: none; }
+  .phone .tab > button[role="tab"] { height: 40px; padding-left: 10px; }
+  .phone .tab .sub { display: none; }
+  .phone .banner { margin: 8px 8px 0; }
+  .phone .keys { display: flex; }
+  .phone .settings { padding: 16px; }
+  .sheet-sub { margin: 0; padding: 0 20px 8px; font-size: 13px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  .opt { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 24px; border-radius: 0; background: transparent; text-align: left; }
+  .opt .tx b { font-weight: 500; }
+  .opt.danger:hover { color: var(--error); }
 </style>
