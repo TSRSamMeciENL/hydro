@@ -2,7 +2,9 @@
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -36,6 +38,10 @@ pub struct Console {
     pub id: Uuid,
     pub space_id: Uuid,
     pub title: String,
+    /// Process id of the shell or command; None if the platform did not report one.
+    pub pid: Option<u32>,
+    /// Unix time in milliseconds of the last output; 0 before any.
+    last_output: AtomicU64,
     shared: Mutex<Shared>,
     events: broadcast::Sender<Event>,
     writer: Mutex<Box<dyn Write + Send>>,
@@ -69,6 +75,7 @@ impl Console {
         cmd.cwd(&req.cwd);
         cmd.env("TERM", "xterm-256color");
         let mut child = pair.slave.spawn_command(cmd)?;
+        let pid = child.process_id();
         // The slave must close here so the reader sees EOF once the child exits.
         drop(pair.slave);
 
@@ -81,6 +88,8 @@ impl Console {
             id: Uuid::new_v4(),
             space_id: req.space_id,
             title: req.title,
+            pid,
+            last_output: AtomicU64::new(0),
             shared: Mutex::new(Shared { scrollback: VecDeque::new(), exit: None }),
             events,
             writer: Mutex::new(writer),
@@ -128,6 +137,7 @@ impl Console {
                     if data.is_empty() {
                         continue;
                     }
+                    self.last_output.store(now_ms(), Ordering::Relaxed);
                     let chunk = Bytes::copy_from_slice(data);
                     let mut shared = self.shared.lock().unwrap();
                     shared.scrollback.extend(chunk.iter());
@@ -150,6 +160,14 @@ impl Console {
             scrollback: shared.scrollback.iter().copied().collect(),
             exit: shared.exit,
             events: self.events.subscribe(),
+        }
+    }
+
+    /// Seconds since the console last printed anything; None before any output.
+    pub fn idle_secs(&self) -> Option<u64> {
+        match self.last_output.load(Ordering::Relaxed) {
+            0 => None,
+            at => Some(now_ms().saturating_sub(at) / 1000),
         }
     }
 
@@ -182,10 +200,15 @@ impl Console {
             space_id: self.space_id,
             title: self.title.clone(),
             exited: self.exited(),
+            pid: self.pid,
         }
     }
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }

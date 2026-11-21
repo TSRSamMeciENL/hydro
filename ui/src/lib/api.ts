@@ -3,6 +3,7 @@ export interface Console {
   space_id: string;
   title: string;
   exited: boolean;
+  pid: number | null;
 }
 
 export interface Space {
@@ -104,6 +105,38 @@ export interface PrComment {
   side: Side | null;
   in_reply_to: number | null;
   outdated: boolean;
+}
+
+export interface ProcInfo {
+  pid: number;
+  name: string;
+  cpu: number;
+  memory: number;
+}
+
+export interface ConsoleProcess {
+  console_id: string;
+  space_id: string;
+  space_name: string;
+  title: string;
+  pid: number | null;
+  exited: boolean;
+  idle_secs: number | null;
+  cpu: number;
+  memory: number;
+  processes: ProcInfo[];
+}
+
+export interface Orphan {
+  pid: number;
+  name: string;
+  console_title: string;
+  space_name: string;
+}
+
+export interface ProcessReport {
+  consoles: ConsoleProcess[];
+  orphans: Orphan[];
 }
 
 const TOKEN_KEY = "hydro.token";

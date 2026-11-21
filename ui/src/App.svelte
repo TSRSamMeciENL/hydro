@@ -5,6 +5,7 @@
   const loadFiles = () => import("./lib/Files.svelte");
   const loadChanges = () => import("./lib/Changes.svelte");
   const loadPulls = () => import("./lib/Pulls.svelte");
+  const loadProcesses = () => import("./lib/Processes.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
@@ -19,6 +20,14 @@
   let newCwd = $state("");
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);
   let mode = $state<"terminal" | "files" | "changes" | "prs">("terminal");
+  let showProcesses = $state(false);
+
+  function openConsole(spaceId: string, consoleId: string) {
+    activeSpaceId = spaceId;
+    activeConsoleId = consoleId;
+    mode = "terminal";
+    showProcesses = false;
+  }
   const touch = matchMedia("(pointer: coarse)").matches;
   let draft = $state("");
   let withEnter = $state(true);
@@ -69,6 +78,7 @@
   }
 
   function selectSpace(id: string) {
+    showProcesses = false;
     activeSpaceId = id;
     activeConsoleId = spaces.find((s) => s.id === id)?.consoles.at(-1)?.id ?? null;
     drawerOpen = false;
@@ -167,6 +177,9 @@
           <li class="empty">No spaces yet. Create one with +.</li>
         {/each}
       </ul>
+      <button class="procs-btn" class:on={showProcesses} onclick={() => { showProcesses = !showProcesses; drawerOpen = false; }}>
+        ⚙ Processes
+      </button>
     </aside>
     <button class="scrim" aria-label="Close menu" onclick={() => (drawerOpen = false)}></button>
 
@@ -193,7 +206,11 @@
       </nav>
       {#if error}<div class="error">{error}</div>{/if}
       <div class="viewport">
-        {#if activeSpace && mode !== "terminal"}
+        {#if showProcesses}
+          {#await loadProcesses() then view}
+            <view.default {token} onopen={openConsole} onchange={refresh} />
+          {/await}
+        {:else if activeSpace && mode !== "terminal"}
           {#await mode === "files" ? loadFiles() : mode === "changes" ? loadChanges() : loadPulls()}
             <div class="placeholder">Loading…</div>
           {:then view}
@@ -209,7 +226,7 @@
           <div class="placeholder">Create a space to start.</div>
         {/if}
       </div>
-      {#if activeConsoleId && mode === "terminal" && touch}
+      {#if activeConsoleId && mode === "terminal" && touch && !showProcesses}
         <form class="compose" onsubmit={sendDraft}>
           <input
             bind:this={composer}
@@ -223,7 +240,7 @@
           <button type="submit">Send</button>
         </form>
       {/if}
-      {#if activeConsoleId && mode === "terminal"}
+      {#if activeConsoleId && mode === "terminal" && !showProcesses}
         <div class="keys">
           {#each keys as [label, seq]}
             <button onclick={() => terminal?.sendKey(seq)}>{label}</button>

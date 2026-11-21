@@ -82,6 +82,7 @@ async fn main() -> anyhow::Result<()> {
     })
     .await?;
 
+    let shutdown = daemon.clone();
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("state in {}", state_dir.display());
     println!("hydro listening on http://{addr}/");
@@ -91,5 +92,7 @@ async fn main() -> anyhow::Result<()> {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await?;
+    // Consoles cannot outlive the daemon; close their whole process trees instead of leaving orphans.
+    tokio::task::spawn_blocking(move || shutdown.shutdown()).await?;
     Ok(())
 }

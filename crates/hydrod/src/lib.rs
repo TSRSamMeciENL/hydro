@@ -7,12 +7,15 @@ mod console;
 mod files;
 mod git;
 mod github;
+mod procs;
 mod store;
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use axum::Router;
+use hydro_proto::ProcInfo;
 use uuid::Uuid;
 
 use console::Console;
@@ -41,13 +44,19 @@ struct Inner {
     store: tokio::sync::Mutex<Store>,
     /// Live consoles in creation order.
     consoles: Mutex<Vec<Arc<Console>>>,
+    state_dir: PathBuf,
+    monitor: procs::Monitor,
+    /// Each console's process tree at the last monitor tick (shell first), with start times.
+    trees: Mutex<HashMap<Uuid, Vec<(ProcInfo, u64)>>>,
+    /// Processes from consoles of a previous run that are still alive.
+    orphans: Mutex<Vec<procs::Tracked>>,
 }
 
 impl Daemon {
     pub async fn open(config: Config) -> anyhow::Result<Self> {
         let store = Store::open(&config.state_dir)?;
         let token = store::load_or_create_token(&config.state_dir)?;
-        Ok(Self {
+        let daemon = Self {
             inner: Arc::new(Inner {
                 token,
                 ui_dir: config.ui_dir,
@@ -55,8 +64,89 @@ impl Daemon {
                 gh_command: config.gh_command,
                 store: tokio::sync::Mutex::new(store),
                 consoles: Mutex::new(Vec::new()),
+                state_dir: config.state_dir,
+                monitor: procs::Monitor::new(),
+                trees: Mutex::new(HashMap::new()),
+                orphans: Mutex::new(Vec::new()),
             }),
+        };
+        // Whatever the previous run's consoles left alive is reported as orphaned.
+        let d = daemon.clone();
+        let orphans = tokio::task::spawn_blocking(move || {
+            let table = d.inner.monitor.refresh();
+            let previous = procs::load_tracked(&d.tracked_path());
+            previous.into_iter().filter(|t| table.is_alive(t.pid, t.start_time)).collect::<Vec<_>>()
         })
+        .await?;
+        *daemon.inner.orphans.lock().unwrap() = orphans;
+        tokio::spawn(monitor_loop(Arc::downgrade(&daemon.inner)));
+        Ok(daemon)
+    }
+
+    fn tracked_path(&self) -> PathBuf {
+        self.inner.state_dir.join(procs::TRACKED_FILE)
+    }
+
+    /// One monitor pass: refresh process trees and orphans; returns what must be remembered. Blocking.
+    fn tick(&self) -> Vec<procs::Tracked> {
+        let table = self.inner.monitor.refresh();
+        let names: HashMap<Uuid, String> = {
+            let store = self.inner.store.blocking_lock();
+            store.spaces.iter().map(|s| (s.id, s.name.clone())).collect()
+        };
+        let consoles = self.inner.consoles.lock().unwrap().clone();
+        let mut trees = HashMap::new();
+        let mut tracked = Vec::new();
+        for console in &consoles {
+            let Some(pid) = console.pid else { continue };
+            let tree: Vec<(ProcInfo, u64)> = table
+                .tree(pid)
+                .into_iter()
+                .map(|r| (ProcInfo { pid: r.pid, name: r.name.clone(), cpu: r.cpu, memory: r.memory }, r.start_time))
+                .collect();
+            for (p, start_time) in &tree {
+                tracked.push(procs::Tracked {
+                    pid: p.pid,
+                    start_time: *start_time,
+                    name: p.name.clone(),
+                    console_title: console.title.clone(),
+                    space_name: names.get(&console.space_id).cloned().unwrap_or_default(),
+                });
+            }
+            trees.insert(console.id, tree);
+        }
+        *self.inner.trees.lock().unwrap() = trees;
+        let mut orphans = self.inner.orphans.lock().unwrap();
+        orphans.retain(|o| table.is_alive(o.pid, o.start_time));
+        tracked.extend(orphans.iter().cloned());
+        tracked
+    }
+
+    /// Kills a console's shell and everything it started, including children whose shell already exited. Blocking.
+    fn kill_console_tree(&self, console: &Console) {
+        let mut targets: Vec<(u32, u64)> = Vec::new();
+        if let Some(pid) = console.pid {
+            let table = self.inner.monitor.refresh();
+            targets.extend(table.tree(pid).iter().map(|r| (r.pid, r.start_time)));
+        }
+        if let Some(known) = self.inner.trees.lock().unwrap().remove(&console.id) {
+            for (p, start_time) in known {
+                if !targets.iter().any(|t| t.0 == p.pid) {
+                    targets.push((p.pid, start_time));
+                }
+            }
+        }
+        self.inner.monitor.kill(&targets);
+        console.kill();
+    }
+
+    /// Kills every console's process tree; for a clean daemon shutdown. Blocking.
+    pub fn shutdown(&self) {
+        let consoles = std::mem::take(&mut *self.inner.consoles.lock().unwrap());
+        for console in consoles {
+            self.kill_console_tree(&console);
+        }
+        let _ = procs::save_tracked(&self.tracked_path(), &self.inner.orphans.lock().unwrap());
     }
 
     pub fn token(&self) -> &str {
@@ -81,6 +171,25 @@ impl Daemon {
         let mut consoles = self.inner.consoles.lock().unwrap();
         let idx = consoles.iter().position(|c| c.id == id)?;
         Some(consoles.remove(idx))
+    }
+}
+
+async fn monitor_loop(inner: Weak<Inner>) {
+    let mut saved: HashSet<procs::Tracked> = HashSet::new();
+    loop {
+        tokio::time::sleep(procs::TICK).await;
+        // A dropped daemon ends the loop.
+        let Some(inner) = inner.upgrade() else { return };
+        let daemon = Daemon { inner };
+        let d = daemon.clone();
+        let Ok(tracked) = tokio::task::spawn_blocking(move || d.tick()).await else { return };
+        let now: HashSet<procs::Tracked> = tracked.iter().cloned().collect();
+        if now != saved {
+            if let Err(e) = procs::save_tracked(&daemon.tracked_path(), &tracked) {
+                tracing::warn!("cannot record console processes: {e}");
+            }
+            saved = now;
+        }
     }
 }
 

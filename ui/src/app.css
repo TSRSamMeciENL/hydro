@@ -44,6 +44,8 @@ aside li.empty { color: var(--muted); padding: 8px; }
 .space .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .space .count { color: var(--muted); font-size: 12px; }
 .scrim { display: none; }
+.procs-btn { margin: auto 8px 10px; background: transparent; color: var(--muted); text-align: left; border: 1px solid var(--line); }
+.procs-btn:hover, .procs-btn.on { color: var(--text); background: var(--line); }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .tabs { display: flex; align-items: center; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--line); overflow-x: auto; }

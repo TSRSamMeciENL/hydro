@@ -10,7 +10,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{middleware, Json, Router};
-use hydro_proto::{ApiError, ClientMsg, CreateConsole, CreateSpace, RenameSpace, ServerMsg, Space};
+use hydro_proto::{
+    ApiError, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Orphan, ProcInfo, ProcessReport, RenameSpace, ServerMsg,
+    Space,
+};
 use tokio::sync::broadcast::error::RecvError;
 use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
@@ -65,6 +68,8 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces/{id}/upload", post(files::upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)))
         .route("/consoles/{id}", delete(delete_console))
         .route("/consoles/{id}/ws", get(console_ws))
+        .route("/processes", get(processes))
+        .route("/orphans/{pid}", delete(kill_orphan))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/health", get(|| async { "ok" }))
         .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) });
@@ -141,10 +146,11 @@ async fn delete_space(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResul
         store.spaces.insert(idx, rec);
         return Err(ApiErr::internal(e));
     }
-    for console in d.consoles_of(id) {
-        console.kill();
-        d.remove_console(console.id);
-    }
+    let consoles: Vec<_> = d.consoles_of(id).into_iter().filter_map(|c| d.remove_console(c.id)).collect();
+    let d2 = d.clone();
+    tokio::task::spawn_blocking(move || consoles.iter().for_each(|c| d2.kill_console_tree(c)))
+        .await
+        .map_err(ApiErr::internal)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -183,7 +189,61 @@ async fn create_console(
 
 async fn delete_console(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let console = d.remove_console(id).ok_or_else(|| ApiErr::not_found("console"))?;
-    console.kill();
+    let d2 = d.clone();
+    tokio::task::spawn_blocking(move || d2.kill_console_tree(&console)).await.map_err(ApiErr::internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {
+    let names: std::collections::HashMap<Uuid, String> =
+        d.inner.store.lock().await.spaces.iter().map(|s| (s.id, s.name.clone())).collect();
+    let consoles = d.inner.consoles.lock().unwrap().clone();
+    let trees = d.inner.trees.lock().unwrap().clone();
+    let consoles = consoles
+        .iter()
+        .map(|c| {
+            let processes: Vec<ProcInfo> = trees.get(&c.id).map(|t| t.iter().map(|(p, _)| p.clone()).collect()).unwrap_or_default();
+            ConsoleProcess {
+                console_id: c.id,
+                space_id: c.space_id,
+                space_name: names.get(&c.space_id).cloned().unwrap_or_default(),
+                title: c.title.clone(),
+                pid: c.pid,
+                exited: c.exited(),
+                idle_secs: c.idle_secs(),
+                cpu: processes.iter().fold(0.0, |sum, p| sum + p.cpu),
+                memory: processes.iter().map(|p| p.memory).sum(),
+                processes,
+            }
+        })
+        .collect();
+    let orphans = d
+        .inner
+        .orphans
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|o| Orphan { pid: o.pid, name: o.name.clone(), console_title: o.console_title.clone(), space_name: o.space_name.clone() })
+        .collect();
+    Json(ProcessReport { consoles, orphans })
+}
+
+/// Kills a process left by a previous run, and everything it started. Only recorded orphans can be killed.
+async fn kill_orphan(State(d): State<Daemon>, Path(pid): Path<u32>) -> ApiResult<StatusCode> {
+    let orphan = d.inner.orphans.lock().unwrap().iter().find(|o| o.pid == pid).cloned();
+    let orphan = orphan.ok_or_else(|| ApiErr::not_found("process"))?;
+    let d2 = d.clone();
+    tokio::task::spawn_blocking(move || {
+        let table = d2.inner.monitor.refresh();
+        if !table.is_alive(orphan.pid, orphan.start_time) {
+            return;
+        }
+        let targets: Vec<(u32, u64)> = table.tree(orphan.pid).iter().map(|r| (r.pid, r.start_time)).collect();
+        d2.inner.monitor.kill(&targets);
+        d2.inner.orphans.lock().unwrap().retain(|o| !targets.iter().any(|t| t.0 == o.pid));
+    })
+    .await
+    .map_err(ApiErr::internal)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

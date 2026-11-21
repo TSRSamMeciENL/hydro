@@ -20,6 +20,9 @@ pub struct Console {
     pub space_id: Uuid,
     pub title: String,
     pub exited: bool,
+    /// Process id of the console's shell (or command).
+    #[serde(default)]
+    pub pid: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -228,6 +231,49 @@ pub struct NewComment {
     pub side: Option<String>,
     #[serde(default)]
     pub in_reply_to: Option<u64>,
+}
+
+/// One process in a console's process tree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcInfo {
+    pub pid: u32,
+    pub name: String,
+    /// Percent of one CPU core.
+    pub cpu: f32,
+    /// Resident memory in bytes.
+    pub memory: u64,
+}
+
+/// A console with the processes it runs, for the Processes panel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConsoleProcess {
+    pub console_id: Uuid,
+    pub space_id: Uuid,
+    pub space_name: String,
+    pub title: String,
+    pub pid: Option<u32>,
+    pub exited: bool,
+    /// Seconds since the console last printed anything; None before any output.
+    pub idle_secs: Option<u64>,
+    pub cpu: f32,
+    pub memory: u64,
+    /// The shell first, then its descendants.
+    pub processes: Vec<ProcInfo>,
+}
+
+/// A process from a console of a previous hydrod run that is still alive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Orphan {
+    pub pid: u32,
+    pub name: String,
+    pub console_title: String,
+    pub space_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessReport {
+    pub consoles: Vec<ConsoleProcess>,
+    pub orphans: Vec<Orphan>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
