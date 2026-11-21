@@ -9,7 +9,7 @@ const TAP_SLOP = 10;
  * notches, both dispatched to xterm so it encodes them for whatever mouse protocol the app enabled
  * (or scrolls its own buffer when the app asked for none).
  */
-export function bindTouch(host: HTMLElement): () => void {
+export function bindTouch(host: HTMLElement, ontap?: () => void): () => void {
   let start: { x: number; y: number } | null = null;
   let lastY = 0;
   let moved = false;
@@ -56,6 +56,7 @@ export function bindTouch(host: HTMLElement): () => void {
       const t = e.changedTouches[0];
       mouse("mousedown", t.clientX, t.clientY, 1);
       mouse("mouseup", t.clientX, t.clientY, 0);
+      ontap?.();
     }
     start = null;
   };

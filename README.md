@@ -38,5 +38,6 @@ hydrod autostart off | status
 The **Processes** panel (sidebar) lists every console of every space with its process tree, CPU, memory and idle
 time; closing a console kills its whole tree. Processes a crashed run left behind are listed there to be killed.
 
-On phones, typing goes through the input bar under the terminal (mobile keyboards duplicate text when typing
-directly into a terminal); taps reach the app as mouse clicks and vertical swipes as the mouse wheel.
+On phones you type straight into the console: tapping it opens the keyboard (and clicks the app, for TUIs
+like Pi), every keyboard change is sent as backspaces plus new text so autocorrect never duplicates words, and
+the key bar adds ⌨ (show/hide keyboard), Esc, Tab, Ctrl+C/D, ⌫, Enter and arrows. Vertical swipes scroll (mouse wheel).

@@ -4,6 +4,7 @@
   import { FitAddon } from "@xterm/addon-fit";
   import "@xterm/xterm/css/xterm.css";
   import { consoleSocketUrl } from "./api";
+  import { applyEdit, keyToSequence, SENTINEL } from "./directInput";
   import { bindTouch } from "./touch";
 
   let { token, consoleId }: { token: string; consoleId: string } = $props();
@@ -13,11 +14,53 @@
   let ws: WebSocket | null = null;
   const touch = matchMedia("(pointer: coarse)").matches;
 
-  /** Sends raw input, used by the key bar and the phone input bar. */
+  /** Invisible field that receives the phone keyboard (see directInput.ts). */
+  let field: HTMLTextAreaElement | undefined = $state();
+  let last = SENTINEL;
+  let composing = false;
+
+  /** Sends raw input, used by the key bar. */
   export function sendKey(data: string) {
     send({ type: "input", data });
-    // On phones focus stays in the input bar; focusing xterm would close the keyboard.
+    // On phones the keyboard field keeps focus; focusing xterm would close the keyboard.
     if (!touch) term?.focus();
+  }
+
+  /** Shows or hides the phone keyboard. */
+  export function toggleKeyboard() {
+    if (!field) return;
+    if (document.activeElement === field) field.blur();
+    else openKeyboard();
+  }
+
+  function openKeyboard() {
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    caretToEnd();
+  }
+
+  function caretToEnd() {
+    if (field && !composing) field.setSelectionRange(field.value.length, field.value.length);
+  }
+
+  function onFieldInput() {
+    if (!field) return;
+    const step = applyEdit(last, field.value, composing);
+    if (step.send) send({ type: "input", data: step.send });
+    if (field.value !== step.value) field.value = step.value;
+    last = step.value;
+    caretToEnd();
+  }
+
+  function onFieldKey(e: KeyboardEvent) {
+    const seq = keyToSequence(e);
+    if (seq === null || !field) return;
+    e.preventDefault();
+    send({ type: "input", data: seq });
+    if (e.key === "Enter") {
+      field.value = SENTINEL;
+      last = SENTINEL;
+    }
   }
 
   function send(msg: unknown) {
@@ -87,8 +130,11 @@
     // Phone keyboards compose words in xterm's textarea and resend them after edits (duplicated text), so on touch
     // devices typing goes through the input bar and the textarea never raises the keyboard.
     let unbindTouch = () => {};
-    if (touch) {
-      term.textarea?.setAttribute("inputmode", "none");
+    if (touch && term.textarea) {
+      term.textarea.setAttribute("inputmode", "none");
+      // xterm focuses its own textarea on clicks; on phones that path duplicates composed words, so every focus
+      // goes to the keyboard field instead (synchronously, inside the tap, as iOS requires to show the keyboard).
+      term.textarea.focus = () => openKeyboard();
       unbindTouch = bindTouch(host);
     }
 
@@ -112,8 +158,42 @@
 </script>
 
 <div class="term" bind:this={host}></div>
+{#if touch}
+  <textarea
+    class="direct"
+    bind:this={field}
+    value={SENTINEL}
+    oninput={onFieldInput}
+    onkeydown={onFieldKey}
+    oncompositionstart={() => (composing = true)}
+    oncompositionend={() => {
+      composing = false;
+      onFieldInput();
+    }}
+    autocomplete="off"
+    autocapitalize="off"
+    spellcheck="false"
+    enterkeyhint="enter"
+    aria-label="Terminal input"
+  ></textarea>
+{/if}
 
 <style>
+  .direct {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: 24px;
+    opacity: 0;
+    /* 16px stops iOS from zooming in on focus. */
+    font-size: 16px;
+    border: 0;
+    padding: 0;
+    resize: none;
+    pointer-events: none;
+    caret-color: transparent;
+  }
   .term {
     position: absolute;
     inset: 0;

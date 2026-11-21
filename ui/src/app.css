@@ -66,9 +66,7 @@ aside li.empty { color: var(--muted); padding: 8px; }
 .placeholder { display: grid; place-items: center; height: 100%; color: var(--muted); }
 .keys { display: none; gap: 4px; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); overflow-x: auto; }
 .keys button { flex: 1 0 auto; padding: 8px 10px; }
-.compose { display: flex; gap: 6px; padding: 6px 6px 0; border-top: 1px solid var(--line); }
-.compose input { flex: 1; min-width: 0; font-size: 16px; }
-.compose .on { color: var(--accent); }
+.keys .kbd { color: var(--accent); }
 
 @media (max-width: 700px) {
   .shell { grid-template-columns: 1fr; }

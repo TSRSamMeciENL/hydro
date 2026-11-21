@@ -28,27 +28,6 @@
     showProcesses = false;
   }
   const touch = matchMedia("(pointer: coarse)").matches;
-  let draft = $state("");
-  let withEnter = $state(true);
-  let composer: HTMLInputElement | undefined = $state();
-
-  function sendDraft(ev: SubmitEvent) {
-    ev.preventDefault();
-    const text = draft;
-    draft = "";
-    if (text) terminal?.sendKey(text);
-    // Enter as its own write, so TUIs do not read text and Enter as one pasted chunk.
-    if (withEnter || !text) setTimeout(() => terminal?.sendKey("\r"), 40);
-    composer?.focus();
-  }
-
-  function composerKey(ev: KeyboardEvent) {
-    // With nothing typed, Backspace edits the TUI's own line.
-    if (ev.key === "Backspace" && draft === "") {
-      ev.preventDefault();
-      terminal?.sendKey("\x7f");
-    }
-  }
 
   let activeSpace = $derived(spaces.find((s) => s.id === activeSpaceId) ?? null);
   const agentsOf = (s: Space) => s.consoles.filter((c) => c.agent);
@@ -233,24 +212,12 @@
           <div class="placeholder"><button onclick={() => (creating = true)}>Open a project folder</button></div>
         {/if}
       </div>
-      {#if activeConsoleId && mode === "terminal" && touch && !showProcesses && !creating}
-        <form class="compose" onsubmit={sendDraft}>
-          <input
-            bind:this={composer}
-            bind:value={draft}
-            onkeydown={composerKey}
-            placeholder="Type here, then send"
-            enterkeyhint="send"
-            autocomplete="off"
-          />
-          <button type="button" class="ghost" class:on={withEnter} title="Press Enter after sending" onclick={() => (withEnter = !withEnter)}>⏎</button>
-          <button type="submit">Send</button>
-        </form>
-      {/if}
       {#if activeConsoleId && mode === "terminal" && !showProcesses && !creating}
         <div class="keys">
+          <!-- pointerdown default would move focus off the keyboard field and close the keyboard. -->
+          {#if touch}<button class="kbd" onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Keyboard">⌨</button>{/if}
           {#each keys as [label, seq]}
-            <button onclick={() => terminal?.sendKey(seq)}>{label}</button>
+            <button onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.sendKey(seq)}>{label}</button>
           {/each}
         </div>
       {/if}
