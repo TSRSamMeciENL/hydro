@@ -8,6 +8,14 @@ export function nextActive(ids: string[], closing: string, active: string | null
   return ids[i + 1] ?? ids[i - 1] ?? null;
 }
 
+/**
+ * Whether picking a console (its tab, a space or an agent) puts the cursor in it. With a keyboard it does, so typing
+ * does not go to the button that was clicked; on touch screens and phones it would raise the on-screen keyboard.
+ */
+export function focusOnPick(touch: boolean, phone: boolean): boolean {
+  return !touch && !phone;
+}
+
 /** Open files as tabs: a new one goes to the end, an open one stays where it is. */
 export function openTab(tabs: string[], path: string): string[] {
   return tabs.includes(path) ? tabs : [...tabs, path];

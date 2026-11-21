@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { api, type DirListing, type Space } from "./api";
 
-  let { token, oncreated, oncancel }: { token: string; oncreated: (space: Space) => void; oncancel: () => void } = $props();
+  /** Shown in the "Open project" sheet, which gives it the title; `machine` names where the folder is. */
+  let { token, machine = "", oncreated, oncancel }: { token: string; machine?: string; oncreated: (space: Space) => void; oncancel: () => void } = $props();
 
   let listing = $state<DirListing | null>(null);
   let error = $state<string | null>(null);
@@ -51,8 +52,7 @@
 
 <div class="picker">
   <header>
-    <b>New space</b>
-    <span class="hint">Choose the project folder</span>
+    <span class="hint">Choose the project folder{machine ? ` on ${machine}` : ""}</span>
     <button class="ghost" onclick={oncancel} aria-label="Cancel">✕</button>
   </header>
   <div class="nav">

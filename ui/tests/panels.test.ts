@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bounds, CENTER_MIN, clampWidth, DEFAULTS, dragWidth, keyResize, loadPanelTab, loadWidths, saveWidth } from "../src/lib/panels.ts";
+import { bounds, CENTER_MIN, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, saveCollapsed, saveWidth, tabClick } from "../src/lib/panels.ts";
 
 /** An in-memory stand-in for localStorage. */
 function store(initial: Record<string, string> = {}) {
@@ -75,4 +75,22 @@ test("the right panel reopens on the last tab, Changes when none was saved", () 
   assert.equal(loadPanelTab(store({ "hydro.panel": "" })), "changes", "closed panel from before the redesign");
   assert.equal(loadPanelTab(store({ "hydro.panel": "bogus" })), "changes");
   assert.equal(loadPanelTab(store()), "changes");
+});
+
+test("clicking the open tab collapses the review panel; any tab expands it again on that tab", () => {
+  assert.deepEqual(tabClick({ panel: "changes", collapsed: false }, "changes"), { panel: "changes", collapsed: true });
+  assert.deepEqual(tabClick({ panel: "changes", collapsed: false }, "files"), { panel: "files", collapsed: false }, "another tab switches");
+  assert.deepEqual(tabClick({ panel: "changes", collapsed: true }, "changes"), { panel: "changes", collapsed: false });
+  assert.deepEqual(tabClick({ panel: "changes", collapsed: true }, "history"), { panel: "history", collapsed: false });
+});
+
+test("the collapsed state is saved beside the widths and restored, expanded when nothing was saved", () => {
+  const s = store({ "hydro.panelWidth": "700" });
+  assert.equal(loadCollapsed(s), false);
+  saveCollapsed(s, true);
+  assert.equal(loadCollapsed(s), true);
+  assert.deepEqual(loadWidths(s), { left: DEFAULTS.left, right: 700 }, "the saved width is kept for when it expands");
+  saveCollapsed(s, false);
+  assert.equal(loadCollapsed(s), false);
+  assert.equal(loadCollapsed(store({ "hydro.panelCollapsed": "bogus" })), false);
 });

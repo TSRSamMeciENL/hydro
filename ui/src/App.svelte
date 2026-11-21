@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { api, clearToken, forgetOrigin, initToken, saveToken, Unauthorized, useOrigin, type GitStatus, type Space } from "./lib/api";
-  import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadPanelTab, loadWidths, saveWidth, type Side, type View } from "./lib/panels";
-  import { nextActive, pruneDismissed, waitingBanner, type Banner } from "./lib/tabs";
+  import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
+  import { focusOnPick, nextActive, pruneDismissed, waitingBanner, type Banner } from "./lib/tabs";
   import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     addPaired,
@@ -73,6 +73,8 @@
   narrowQuery.addEventListener("change", (e) => (narrowScreen = e.matches));
   let panel = $state<View>(loadPanelTab(localStorage));
   let panelMax = $state(false);
+  /** The review panel folded to its tabs, so the console takes the space; saved like its width. */
+  let collapsed = $state(loadCollapsed(localStorage));
 
   /** Phones: machines → projects → a project with its bottom navigation (artboards 03, 07). */
   let phone = $derived(narrowScreen);
@@ -292,9 +294,30 @@
     if (wide) {
       panel = v;
       localStorage.setItem("hydro.panel", v);
+      setCollapsed(false);
     } else {
       mode = v;
     }
+  }
+
+  function setCollapsed(c: boolean) {
+    if (c === collapsed) return;
+    collapsed = c;
+    if (c) panelMax = false;
+    saveCollapsed(localStorage, c);
+  }
+
+  /** A click on a review tab: the open one collapses the panel, any tab expands it. */
+  function pickTab(v: View) {
+    const next = tabClick({ panel, collapsed }, v);
+    openView(next.panel);
+    setCollapsed(next.collapsed);
+  }
+
+  /** Puts the cursor in the console after a click on a console tab, a space or an agent (see `focusOnPick`). */
+  async function focusConsole() {
+    await tick();
+    if (focusOnPick(touch, phone)) terminal?.focus();
   }
 
   function openConsole(spaceId: string, consoleId: string) {
@@ -303,15 +326,24 @@
     mode = "terminal";
     page = "console";
     creating = false;
+    focusConsole();
+  }
+
+  function pickConsole(id: string) {
+    activeConsoleId = id;
+    focusConsole();
+  }
+
+  function closeCreating() {
+    creating = false;
+    focusConsole();
   }
   const touch = matchMedia("(pointer: coarse)").matches;
 
   let activeSpace = $derived(spaces.find((s) => s.id === activeSpaceId) ?? null);
-  let onConsole = $derived(page === "console" && !creating);
-  /** Whether the console of the active space is on screen. */
-  let consoleShown = $derived(
-    phone ? nav.screen === "project" && nav.tab === "consoles" && !creating : onConsole && (wide || mode === "terminal"),
-  );
+  let onConsole = $derived(page === "console");
+  /** Whether the console of the active space is on screen ("Open project" is a sheet over it). */
+  let consoleShown = $derived(phone ? nav.screen === "project" && nav.tab === "consoles" : onConsole && (wide || mode === "terminal"));
   let banner = $derived(consoleShown ? waitingBanner(activeSpace, activeConsoleId, dismissed) : null);
   let activeAgent = $derived(activeSpace?.consoles.find((c) => c.id === activeConsoleId)?.agent ?? null);
   const agentsOf = (s: Space) => s.consoles.filter((c) => c.agent);
@@ -373,6 +405,7 @@
     activeSpaceId = id;
     activeConsoleId = spaces.find((s) => s.id === id)?.consoles.at(-1)?.id ?? null;
     drawerOpen = false;
+    focusConsole();
   }
 
   function openPage(p: "processes" | "settings") {
@@ -483,16 +516,6 @@
       {#await loadLink() then view}
         <view.default url={linking.url} onlinked={linked} oncancel={() => (linking = null)} />
       {/await}
-    {:else if creating}
-      <header class="ptop">
-        <button class="icon-btn" aria-label="Back" onclick={() => (creating = false)}><Icon name="i-back" /></button>
-        <span class="t"><b>Open project</b><span>{navMachine?.name ?? machines[0].name}</span></span>
-      </header>
-      <div class="pbody">
-        {#await loadNewSpace() then view}
-          <view.default token={session!} oncreated={spaceCreated} oncancel={() => (creating = false)} />
-        {/await}
-      </div>
     {:else if nav.screen === "project" && activeSpace}
       {@const tab = nav.tab}
       {@const here = activeSpace}
@@ -664,6 +687,7 @@
       </div>
       {@render homeNav(section)}
     {/if}
+    {#if creating && !linking}{@render openProject(navMachine?.name ?? machines[0].name)}{/if}
   </div>
 {:else}
   <div class="shell" class:wide class:drawer-open={drawerOpen} class:dragging={dragging !== null}>
@@ -673,14 +697,14 @@
         <span class="title-m">Hydro</span>
         <span class="conn" title={error ? `Error: ${error}` : "Connected"}><span class="dot {error ? 'error' : 'done'}"></span>{location.hostname}</span>
       </div>
-      <button class="btn tonal new" onclick={() => { creating = true; page = "console"; drawerOpen = false; }}>
+      <button class="btn tonal new" onclick={() => { creating = true; drawerOpen = false; }}>
         <Icon name="i-add" size={18} />Open project
       </button>
       <div class="section label-s on-variant">SPACES</div>
       <ul class="spaces">
         {#each spaces as space (space.id)}
           <li>
-            <button class="nav-item" class:active={space.id === activeSpaceId && page === "console" && !creating} onclick={() => selectSpace(space.id)} title={space.cwd}>
+            <button class="nav-item" class:active={space.id === activeSpaceId && page === "console"} onclick={() => selectSpace(space.id)} title={space.cwd}>
               <Icon name="f-git" size={24} />
               <span class="text"><b>{space.name}</b><span>{plural(space.consoles.length, "console")}</span></span>
               <span class="stack">
@@ -751,11 +775,7 @@
       {#if error}<div class="error">{error}</div>{/if}
       {#if banner}{@render bannerBar(banner)}{/if}
       <div class="viewport" class:card={wide && onConsole && !!activeConsoleId}>
-        {#if creating}
-          {#await loadNewSpace() then view}
-            <view.default {token} oncreated={spaceCreated} oncancel={() => (creating = false)} />
-          {/await}
-        {:else if page === "processes"}
+        {#if page === "processes"}
           {#await loadProcesses() then view}
             <view.default {token} onopen={openConsole} onchange={refresh} />
           {/await}
@@ -779,34 +799,56 @@
     </section>
 
     {#if wide}
-      {#if !panelMax}{@render handle("right", "Resize review panel")}{/if}
-      <aside class="panel" class:max={panelMax} aria-label="Review" style:width={panelMax ? null : `${rightWidth}px`}>
-        <div class="ptabs" role="tablist" aria-label="Review">
+      {#if !panelMax && !collapsed}{@render handle("right", "Resize review panel")}{/if}
+      <aside class="panel" class:max={panelMax} class:collapsed aria-label="Review" style:width={panelMax || collapsed ? null : `${rightWidth}px`}>
+        <div class="ptabs" role="tablist" aria-label="Review" aria-orientation={collapsed ? "vertical" : "horizontal"}>
           {#each views as [v, label, icon]}
-            <button class="ptab" class:on={panel === v} role="tab" aria-selected={panel === v} onclick={() => openView(v)}>
+            {@const open = panel === v && !collapsed}
+            <button
+              class="ptab"
+              class:on={open}
+              role="tab"
+              aria-selected={panel === v}
+              aria-expanded={panel === v ? !collapsed : undefined}
+              title={open ? `Collapse panel (${label})` : collapsed ? `Show ${label}` : label}
+              onclick={() => pickTab(v)}
+            >
               <span class="pill"><Icon name={icon} /></span>{label}
             </button>
           {/each}
-          <span class="grow"></span>
-          <button class="icon-btn" title={panelMax ? "Restore" : "Maximize"} aria-label={panelMax ? "Restore panel" : "Maximize panel"} onclick={() => (panelMax = !panelMax)}><Icon name="i-expand" /></button>
-        </div>
-        <div class="panel-body">
-          {#if activeSpace}
-            {#key panel}
-              {#await loaders[panel]()}
-                <div class="placeholder">Loading…</div>
-              {:then view}
-                <view.default {token} space={activeSpace} compact={!panelMax && rightWidth < 760} />
-              {/await}
-            {/key}
-          {:else}
-            <div class="placeholder">Open a project to review its files and changes here.</div>
+          {#if !collapsed}
+            <span class="grow"></span>
+            <button class="icon-btn" title={panelMax ? "Restore" : "Maximize"} aria-label={panelMax ? "Restore panel" : "Maximize panel"} onclick={() => (panelMax = !panelMax)}><Icon name="i-expand" /></button>
           {/if}
         </div>
+        {#if !collapsed}
+          <div class="panel-body">
+            {#if activeSpace}
+              {#key panel}
+                {#await loaders[panel]()}
+                  <div class="placeholder">Loading…</div>
+                {:then view}
+                  <view.default {token} space={activeSpace} compact={!panelMax && rightWidth < 760} />
+                {/await}
+              {/key}
+            {:else}
+              <div class="placeholder">Open a project to review its files and changes here.</div>
+            {/if}
+          </div>
+        {/if}
       </aside>
     {/if}
+    {#if creating}{@render openProject(location.hostname)}{/if}
   </div>
 {/if}
+
+{#snippet openProject(machine: string)}
+  <Sheet title="Open project" dialog onclose={closeCreating}>
+    {#await loadNewSpace() then view}
+      <view.default token={session!} {machine} oncreated={spaceCreated} oncancel={closeCreating} />
+    {/await}
+  </Sheet>
+{/snippet}
 
 {#snippet consoleTabs(space: Space)}
   <div class="tabs" role="tablist" aria-label="Consoles">
@@ -815,7 +857,7 @@
         <button
           role="tab"
           aria-selected={c.id === activeConsoleId}
-          onclick={() => (activeConsoleId = c.id)}
+          onclick={() => pickConsole(c.id)}
           title={c.agent ? `${c.agent.label}: ${c.agent.state === "working" ? "working" : "waiting for you"}` : c.title}
         >
           {#if c.agent}
@@ -839,7 +881,7 @@
       {#if wide}<button class="btn text sm" onclick={() => openView("changes")}>Show diff</button>{/if}
       <button class="btn filled sm reply" onclick={() => terminal?.focus()}>Reply</button>
     {:else}
-      <button class="btn filled sm reply" onclick={() => (activeConsoleId = b.console.id)}>Open</button>
+      <button class="btn filled sm reply" onclick={() => pickConsole(b.console.id)}>Open</button>
     {/if}
     <button class="icon-btn sm" title="Dismiss" aria-label="Dismiss" onclick={() => dismissBanner(b.console.id)}><Icon name="i-close" size={16} /></button>
   </div>
@@ -1005,6 +1047,8 @@
   /* Review panel */
   .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); border-left: 1px solid var(--outline-variant); }
   .panel.max { flex: 1; border-left: 0; }
+  /* Collapsed: a rail of tabs; the border is the divider, so no handle and no gap. */
+  .panel.collapsed .ptabs { flex-direction: column; padding: 8px 4px; gap: 4px; }
   .ptabs { display: flex; align-items: center; gap: 2px; padding: 8px 8px 0; flex: none; }
   .ptab { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 72px; padding: 4px 0 8px; border-radius: var(--r-md); background: transparent; color: var(--on-surface-variant); font-size: 12px; font-weight: 500; }
   .ptab:hover { box-shadow: none; }

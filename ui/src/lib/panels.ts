@@ -61,3 +61,19 @@ export function loadPanelTab(store: Pick<Storage, "getItem">): View {
   const v = store.getItem("hydro.panel") as View | null;
   return v && VIEWS.includes(v) ? v : "changes";
 }
+
+const COLLAPSED = "hydro.panelCollapsed";
+
+/** Clicking the open tab collapses the review panel so the console takes the space; any tab expands it on that tab. */
+export function tabClick(state: { panel: View; collapsed: boolean }, tab: View): { panel: View; collapsed: boolean } {
+  return { panel: tab, collapsed: !state.collapsed && state.panel === tab };
+}
+
+export function loadCollapsed(store: Pick<Storage, "getItem">): boolean {
+  return store.getItem(COLLAPSED) === "1";
+}
+
+/** Saved beside the width, which stays as it was for when the panel expands. */
+export function saveCollapsed(store: Store, collapsed: boolean): void {
+  store.setItem(COLLAPSED, collapsed ? "1" : "0");
+}

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { nextActive, pruneDismissed, waitingBanner } from "../src/lib/tabs.ts";
+import { focusOnPick, nextActive, pruneDismissed, waitingBanner } from "../src/lib/tabs.ts";
 import type { Console, Space } from "../src/lib/api.ts";
 
 const con = (id: string, state?: "working" | "waiting"): Console => ({
@@ -44,4 +44,11 @@ test("a dismissed banner comes back once its agent has worked again", () => {
   const kept = pruneDismissed(dismissed, [space(con("a", "waiting"), con("b", "working"))]);
   assert.deepEqual([...kept], ["a"]);
   assert.deepEqual([...dismissed], ["a", "b", "gone"], "the input set is not changed");
+});
+
+test("picking a console puts the cursor in it with a keyboard layout, never on touch or phone layouts", () => {
+  assert.equal(focusOnPick(false, false), true, "desktop with a mouse: typing goes straight to the console");
+  assert.equal(focusOnPick(true, false), false, "touch screen: focusing would raise the on-screen keyboard");
+  assert.equal(focusOnPick(false, true), false, "phone layout");
+  assert.equal(focusOnPick(true, true), false);
 });
