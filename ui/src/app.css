@@ -50,7 +50,18 @@ aside li.empty { color: var(--muted); padding: 8px; }
 .dot.waiting { background: #e3b341; box-shadow: 0 0 0 2px rgba(227, 179, 65, 0.25); }
 .tab b.agent { font-weight: 600; margin-right: 6px; color: var(--text); }
 @keyframes pulse { 50% { opacity: 0.35; } }
-.procs-btn { margin: auto 8px 10px; background: transparent; color: var(--muted); text-align: left; border: 1px solid var(--line); }
+.agents-panel { margin-top: auto; border-top: 1px solid var(--line); padding: 8px 6px 4px; max-height: 45%; overflow: auto; }
+.agents-panel h3 { margin: 0 8px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.agents-panel h3 span { color: var(--text); margin-left: 4px; }
+.agent-row { display: flex; align-items: center; gap: 6px; width: 100%; background: transparent; text-align: left; padding: 6px 8px; }
+.agent-row:hover, .agent-row.active { background: var(--line); }
+.agent-row .dot { margin-right: 0; }
+.agent-row .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.agent-row .where { color: var(--muted); font-size: 12px; }
+.agent-row .st { font-size: 11px; color: var(--muted); }
+.agent-row .st.waiting { color: #e3b341; }
+.agents-panel .hint { margin: 0 8px 6px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+.procs-btn { margin: 6px 8px 10px; background: transparent; color: var(--muted); text-align: left; border: 1px solid var(--line); }
 .procs-btn:hover, .procs-btn.on { color: var(--text); background: var(--line); }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }

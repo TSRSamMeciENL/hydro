@@ -78,6 +78,12 @@
   let activeSpace = $derived(spaces.find((s) => s.id === activeSpaceId) ?? null);
   let showPanel = $derived(wide && panel !== null && activeSpace !== null && !creating && !showProcesses);
   const agentsOf = (s: Space) => s.consoles.filter((c) => c.agent);
+  /** Every agent in every space, the ones waiting for you first. */
+  let allAgents = $derived(
+    spaces
+      .flatMap((s) => s.consoles.filter((c) => c.agent).map((c) => ({ space: s, console: c, agent: c.agent! })))
+      .sort((a, b) => (a.agent.state === b.agent.state ? 0 : a.agent.state === "waiting" ? -1 : 1)),
+  );
   let waitingCount = $derived(spaces.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0));
 
   // Agents waiting for you show up in the browser tab title.
@@ -204,6 +210,23 @@
           <li class="empty">No spaces yet. Create one with +.</li>
         {/each}
       </ul>
+      <section class="agents-panel">
+        <h3>Agents <span>{allAgents.length || ""}</span></h3>
+        {#each allAgents as a (a.console.id)}
+          <button
+            class="agent-row"
+            class:active={a.console.id === activeConsoleId && !showProcesses}
+            onclick={() => { openConsole(a.space.id, a.console.id); drawerOpen = false; }}
+            title="{a.agent.label} in {a.space.name} / {a.console.title}"
+          >
+            <span class="dot {a.agent.state}"></span>
+            <span class="who"><b>{a.agent.label}</b> <span class="where">{a.space.name} · {a.console.title}</span></span>
+            <span class="st {a.agent.state}">{a.agent.state === "waiting" ? "waiting" : "working"}</span>
+          </button>
+        {:else}
+          <p class="hint">Agents you start in a Hydro console (gentle-shell, claude, codex…) show up here.</p>
+        {/each}
+      </section>
       <button class="procs-btn" class:on={showProcesses} onclick={() => { showProcesses = !showProcesses; drawerOpen = false; }}>
         ⚙ Processes
       </button>
