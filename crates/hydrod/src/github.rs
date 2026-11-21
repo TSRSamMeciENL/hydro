@@ -1,0 +1,381 @@
+//! GitHub pull requests through the `gh` CLI: hydrod uses the user's own gh login and stores no GitHub token.
+//!
+//! gh runs without a shell; owner, repository and PR number are validated before they become part of an endpoint,
+//! and comment text travels only through stdin (`--input -`), never through arguments.
+
+use std::process::Stdio;
+use std::time::Duration;
+
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+use hydro_proto::{Diff, NewComment, PrComment, PullDetail, PullList, PullRequest};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::io::AsyncWriteExt;
+use uuid::Uuid;
+
+use crate::api::ApiErr;
+use crate::{files, git, Daemon};
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+const DIFF_LIMIT: usize = 8 * 1024 * 1024;
+/// GitHub rejects longer comment bodies.
+const BODY_LIMIT: usize = 65_536;
+
+#[derive(Debug)]
+enum GhErr {
+    Missing,
+    NotLoggedIn,
+    NotFound,
+    Invalid(String),
+    Failed(String),
+}
+
+impl From<GhErr> for ApiErr {
+    fn from(e: GhErr) -> Self {
+        match e {
+            GhErr::Missing => {
+                ApiErr(StatusCode::BAD_GATEWAY, "gh CLI not found; install it from https://cli.github.com".into())
+            }
+            GhErr::NotLoggedIn => ApiErr(StatusCode::BAD_GATEWAY, "gh is not logged in; run `gh auth login`".into()),
+            GhErr::NotFound => ApiErr(StatusCode::NOT_FOUND, "not found on GitHub".into()),
+            GhErr::Invalid(msg) => ApiErr(StatusCode::BAD_REQUEST, msg),
+            GhErr::Failed(msg) => ApiErr(StatusCode::BAD_GATEWAY, msg),
+        }
+    }
+}
+
+fn bad(msg: &str) -> ApiErr {
+    ApiErr(StatusCode::BAD_REQUEST, msg.into())
+}
+
+/// Runs `gh` with `args`, feeding `input` to stdin; returns stdout.
+async fn gh(command: &[String], args: &[String], input: Option<Vec<u8>>) -> Result<Vec<u8>, GhErr> {
+    let (program, lead) = command.split_first().ok_or(GhErr::Missing)?;
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(lead)
+        .args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("NO_COLOR", "1")
+        .env("GH_HOST", "github.com")
+        .env_remove("GH_REPO")
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let run = async {
+        let mut child = cmd.spawn()?;
+        if let (Some(data), Some(mut stdin)) = (input, child.stdin.take()) {
+            stdin.write_all(&data).await?;
+        }
+        child.wait_with_output().await
+    };
+    let out = match tokio::time::timeout(TIMEOUT, run).await {
+        Err(_) => return Err(GhErr::Failed("GitHub request timed out".into())),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => return Err(GhErr::Missing),
+        Ok(Err(e)) => return Err(GhErr::Failed(format!("cannot run gh: {e}"))),
+        Ok(Ok(out)) => out,
+    };
+    if out.status.success() {
+        return Ok(out.stdout);
+    }
+    Err(classify(&out.stdout, &String::from_utf8_lossy(&out.stderr)))
+}
+
+/// gh prints "gh: <reason> (HTTP <status>)" on stderr and GitHub's JSON error body on stdout.
+fn classify(stdout: &[u8], stderr: &str) -> GhErr {
+    if stderr.contains("gh auth login") || stderr.contains("(HTTP 401)") {
+        return GhErr::NotLoggedIn;
+    }
+    if stderr.contains("(HTTP 404)") {
+        return GhErr::NotFound;
+    }
+    let first_line = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("gh failed");
+    let first_line = first_line.strip_prefix("gh: ").unwrap_or(first_line).to_string();
+    if stderr.contains("(HTTP 422)") || stderr.contains("(HTTP 400)") {
+        let body: Value = serde_json::from_slice(stdout).unwrap_or(Value::Null);
+        let detail = body["errors"][0]["message"].as_str().or(body["message"].as_str());
+        return GhErr::Invalid(detail.map(str::to_string).unwrap_or(first_line));
+    }
+    GhErr::Failed(first_line)
+}
+
+/// owner/name of a github.com repository.
+#[derive(Debug, PartialEq, Eq)]
+struct GhRepo {
+    owner: String,
+    name: String,
+}
+
+impl GhRepo {
+    fn endpoint(&self, rest: &str) -> String {
+        format!("repos/{}/{}/{rest}", self.owner, self.name)
+    }
+}
+
+fn valid_owner(s: &str) -> bool {
+    (1..=39).contains(&s.len()) && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn valid_name(s: &str) -> bool {
+    (1..=100).contains(&s.len())
+        && s != "."
+        && s != ".."
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// Parses https, `git@github.com:` and `ssh://` remote URLs of github.com repositories.
+fn parse_github_url(url: &str) -> Option<GhRepo> {
+    let path = if let Some(rest) = url.strip_prefix("git@github.com:") {
+        rest
+    } else {
+        let (scheme, rest) = url.split_once("://")?;
+        if !matches!(scheme, "https" | "http" | "ssh" | "git") {
+            return None;
+        }
+        let (authority, path) = rest.split_once('/')?;
+        let host = authority.rsplit('@').next()?.split(':').next()?;
+        if !host.eq_ignore_ascii_case("github.com") && !host.eq_ignore_ascii_case("www.github.com") {
+            return None;
+        }
+        path
+    };
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let (owner, name) = path.split_once('/')?;
+    (valid_owner(owner) && valid_name(name)).then(|| GhRepo { owner: owner.into(), name: name.into() })
+}
+
+/// The space's GitHub repository: `origin` if it points at github.com, else the first remote that does.
+async fn gh_repo(d: &Daemon, space: Uuid) -> Result<GhRepo, ApiErr> {
+    let sb = files::sandbox(d, space).await?;
+    let mut remotes = git::remotes(sb.root()).await?;
+    remotes.sort_by_key(|(name, _)| name != "origin");
+    remotes
+        .iter()
+        .find_map(|(_, url)| parse_github_url(url))
+        .ok_or_else(|| bad("no GitHub remote"))
+}
+
+async fn run(d: &Daemon, args: &[&str], input: Option<Value>) -> Result<Vec<u8>, ApiErr> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let input = input.map(|v| v.to_string().into_bytes());
+    Ok(gh(&d.inner.gh_command, &args, input).await?)
+}
+
+fn parse_json(bytes: &[u8]) -> Result<Value, ApiErr> {
+    serde_json::from_slice(bytes).map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, format!("unexpected gh output: {e}")))
+}
+
+fn text(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or_default().to_string()
+}
+
+fn pull(v: &Value) -> PullRequest {
+    let state = if v["merged_at"].is_string() { "merged".to_string() } else { text(v, "state") };
+    PullRequest {
+        number: v["number"].as_u64().unwrap_or(0),
+        title: text(v, "title"),
+        author: text(&v["user"], "login"),
+        state,
+        draft: v["draft"].as_bool().unwrap_or(false),
+        head: text(&v["head"], "ref"),
+        base: text(&v["base"], "ref"),
+        head_sha: text(&v["head"], "sha"),
+        updated_at: text(v, "updated_at"),
+        url: text(v, "html_url"),
+        body: text(v, "body"),
+    }
+}
+
+fn comment(v: &Value) -> PrComment {
+    let path = v["path"].as_str().map(str::to_string);
+    let line = v["line"].as_u64().map(|l| l as u32);
+    PrComment {
+        id: v["id"].as_u64().unwrap_or(0),
+        author: text(&v["user"], "login"),
+        body: text(v, "body"),
+        created_at: text(v, "created_at"),
+        url: text(v, "html_url"),
+        outdated: path.is_some() && line.is_none(),
+        line: line.or_else(|| v["original_line"].as_u64().map(|l| l as u32)),
+        path,
+        side: v["side"].as_str().map(str::to_string),
+        in_reply_to: v["in_reply_to_id"].as_u64(),
+    }
+}
+
+/// `--paginate --slurp` yields an array of pages; tolerate a plain array too.
+fn flatten_pages(v: Value) -> Vec<Value> {
+    match v {
+        Value::Array(items) if items.iter().all(Value::is_array) => {
+            items.into_iter().flat_map(|p| p.as_array().cloned().unwrap_or_default()).collect()
+        }
+        Value::Array(items) => items,
+        _ => Vec::new(),
+    }
+}
+
+fn pr_number(n: u64) -> Result<String, ApiErr> {
+    if n == 0 {
+        return Err(bad("invalid pull request number"));
+    }
+    Ok(n.to_string())
+}
+
+#[derive(Deserialize)]
+pub struct ListQuery {
+    state: Option<String>,
+}
+
+pub async fn list_prs(
+    State(d): State<Daemon>,
+    UrlPath(space): UrlPath<Uuid>,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<PullList>, ApiErr> {
+    let state = q.state.as_deref().unwrap_or("open");
+    if !matches!(state, "open" | "closed" | "all") {
+        return Err(bad("invalid state"));
+    }
+    let repo = gh_repo(&d, space).await?;
+    let state_field = format!("state={state}");
+    let endpoint = repo.endpoint("pulls");
+    let out = run(
+        &d,
+        &["api", "-X", "GET", &endpoint, "-f", &state_field, "-f", "sort=updated", "-f", "direction=desc", "-f", "per_page=50"],
+        None,
+    )
+    .await?;
+    let prs = parse_json(&out)?.as_array().map(|a| a.iter().map(pull).collect()).unwrap_or_default();
+    Ok(Json(PullList { repo: format!("{}/{}", repo.owner, repo.name), prs }))
+}
+
+async fn fetch_pr(d: &Daemon, repo: &GhRepo, number: &str) -> Result<PullRequest, ApiErr> {
+    let endpoint = repo.endpoint(&format!("pulls/{number}"));
+    Ok(pull(&parse_json(&run(d, &["api", "-X", "GET", &endpoint], None).await?)?))
+}
+
+pub async fn pr_detail(
+    State(d): State<Daemon>,
+    UrlPath((space, n)): UrlPath<(Uuid, u64)>,
+) -> Result<Json<PullDetail>, ApiErr> {
+    let number = pr_number(n)?;
+    let repo = gh_repo(&d, space).await?;
+    let endpoint = repo.endpoint(&format!("pulls/{number}"));
+    let diff_args = ["api", "-X", "GET", "-H", "Accept: application/vnd.github.diff", endpoint.as_str()];
+    let (pr, raw) = tokio::try_join!(fetch_pr(&d, &repo, &number), run(&d, &diff_args, None))?;
+    let (text, truncated) = git::cut_at_file_boundary(&raw, DIFF_LIMIT);
+    Ok(Json(PullDetail { pr, diff: Diff { files: git::parse_diff(&text), truncated } }))
+}
+
+pub async fn list_comments(
+    State(d): State<Daemon>,
+    UrlPath((space, n)): UrlPath<(Uuid, u64)>,
+) -> Result<Json<Vec<PrComment>>, ApiErr> {
+    let number = pr_number(n)?;
+    let repo = gh_repo(&d, space).await?;
+    let paged = |rest: String| {
+        let endpoint = repo.endpoint(&rest);
+        let d = d.clone();
+        async move {
+            let out = run(&d, &["api", "-X", "GET", "--paginate", "--slurp", &endpoint, "-f", "per_page=100"], None).await?;
+            Ok::<_, ApiErr>(flatten_pages(parse_json(&out)?))
+        }
+    };
+    let (review, conversation) =
+        tokio::try_join!(paged(format!("pulls/{number}/comments")), paged(format!("issues/{number}/comments")))?;
+    let mut comments: Vec<PrComment> = review.iter().chain(conversation.iter()).map(comment).collect();
+    comments.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    Ok(Json(comments))
+}
+
+/// A repository path as GitHub expects it: relative, `/`-separated, no `..`.
+fn valid_repo_path(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= 1000
+        && !p.starts_with(['/', '\\'])
+        && !p.chars().any(|c| c.is_control() || c == '\\')
+        && p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
+}
+
+pub async fn post_comment(
+    State(d): State<Daemon>,
+    UrlPath((space, n)): UrlPath<(Uuid, u64)>,
+    Json(req): Json<NewComment>,
+) -> Result<(StatusCode, Json<PrComment>), ApiErr> {
+    let number = pr_number(n)?;
+    if req.body.trim().is_empty() {
+        return Err(bad("comment must not be empty"));
+    }
+    if req.body.chars().count() > BODY_LIMIT {
+        return Err(bad("comment is too long"));
+    }
+    if req.in_reply_to.is_none() {
+        if let Some(path) = &req.path {
+            let (Some(line @ 1..), Some(side)) = (req.line, req.side.as_deref()) else {
+                return Err(bad("line and side are required for a line comment"));
+            };
+            if !matches!(side, "LEFT" | "RIGHT") {
+                return Err(bad("side must be LEFT or RIGHT"));
+            }
+            if !valid_repo_path(path) {
+                return Err(bad("invalid path"));
+            }
+            let repo = gh_repo(&d, space).await?;
+            // Anchor the comment on the PR's current head, as GitHub's own UI does.
+            let head = fetch_pr(&d, &repo, &number).await?.head_sha;
+            let input = json!({ "body": req.body, "commit_id": head, "path": path, "line": line, "side": side });
+            return create(&d, &repo.endpoint(&format!("pulls/{number}/comments")), input).await;
+        }
+    }
+    let repo = gh_repo(&d, space).await?;
+    let endpoint = match req.in_reply_to {
+        Some(id) => repo.endpoint(&format!("pulls/{number}/comments/{id}/replies")),
+        None => repo.endpoint(&format!("issues/{number}/comments")),
+    };
+    create(&d, &endpoint, json!({ "body": req.body })).await
+}
+
+async fn create(d: &Daemon, endpoint: &str, input: Value) -> Result<(StatusCode, Json<PrComment>), ApiErr> {
+    let out = run(d, &["api", "-X", "POST", endpoint, "--input", "-"], Some(input)).await?;
+    Ok((StatusCode::CREATED, Json(comment(&parse_json(&out)?))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo(owner: &str, name: &str) -> Option<GhRepo> {
+        Some(GhRepo { owner: owner.into(), name: name.into() })
+    }
+
+    #[test]
+    fn parses_github_remote_urls() {
+        assert_eq!(parse_github_url("https://github.com/octo/hello.git"), repo("octo", "hello"));
+        assert_eq!(parse_github_url("https://bob:tok@github.com/octo/hello/"), repo("octo", "hello"));
+        assert_eq!(parse_github_url("git@github.com:octo/hello.js.git"), repo("octo", "hello.js"));
+        assert_eq!(parse_github_url("ssh://git@github.com:22/octo/hello"), repo("octo", "hello"));
+        for bad in [
+            "https://gitlab.com/octo/hello",
+            "https://github.com.evil.com/octo/hello",
+            "https://github.com/octo/hello/extra",
+            "https://github.com/../hello",
+            "https://github.com/-octo/hello",
+            "https://github.com/octo/he llo",
+            "https://github.com/octo/..",
+            "file:///github.com/octo/hello",
+            "github.com/octo/hello",
+        ] {
+            assert_eq!(parse_github_url(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn classifies_gh_errors() {
+        assert!(matches!(classify(b"", "gh: Bad credentials (HTTP 401)"), GhErr::NotLoggedIn));
+        assert!(matches!(classify(b"", "gh: Server Error (HTTP 502)"), GhErr::Failed(m) if m == "Server Error (HTTP 502)"));
+        assert!(matches!(classify(b"{\"message\":\"m\"}", "gh: x (HTTP 422)"), GhErr::Invalid(m) if m == "m"));
+    }
+}

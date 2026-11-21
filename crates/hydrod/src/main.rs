@@ -24,6 +24,9 @@ struct Args {
     /// Built web UI to serve at / [default: ./ui/dist when present].
     #[arg(long)]
     ui_dir: Option<PathBuf>,
+    /// GitHub CLI program and leading arguments [default: gh].
+    #[arg(long, num_args = 1.., allow_hyphen_values = true)]
+    gh: Option<Vec<String>>,
     /// Default console program and arguments, e.g. --shell pwsh -NoLogo.
     #[arg(long, num_args = 1.., allow_hyphen_values = true)]
     shell: Option<Vec<String>>,
@@ -75,6 +78,7 @@ async fn main() -> anyhow::Result<()> {
         state_dir: state_dir.clone(),
         ui_dir,
         default_shell: args.shell.unwrap_or_else(hydrod::platform_shell),
+        gh_command: args.gh.unwrap_or_else(|| vec!["gh".into()]),
     })
     .await?;
 

@@ -171,6 +171,65 @@ pub struct Diff {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    /// open, closed or merged.
+    pub state: String,
+    pub draft: bool,
+    pub head: String,
+    pub base: String,
+    pub head_sha: String,
+    pub updated_at: String,
+    pub url: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullList {
+    /// owner/name of the GitHub repository.
+    pub repo: String,
+    pub prs: Vec<PullRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullDetail {
+    pub pr: PullRequest,
+    pub diff: Diff,
+}
+
+/// A pull request comment: a review comment on a line (path set) or a conversation comment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrComment {
+    pub id: u64,
+    pub author: String,
+    pub body: String,
+    pub created_at: String,
+    pub url: String,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    /// LEFT (old side) or RIGHT (new side).
+    pub side: Option<String>,
+    pub in_reply_to: Option<u64>,
+    /// The line no longer exists in the current diff.
+    pub outdated: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NewComment {
+    pub body: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub side: Option<String>,
+    #[serde(default)]
+    pub in_reply_to: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiError {
     pub error: String,

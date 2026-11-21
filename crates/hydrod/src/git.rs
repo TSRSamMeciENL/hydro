@@ -239,6 +239,20 @@ fn parse_status(text: &str) -> GitStatus {
     status
 }
 
+/// (remote name, fetch URL) pairs of the space's repository.
+pub(crate) async fn remotes(dir: &Path) -> Result<Vec<(String, String)>, ApiErr> {
+    let repo = Repo::open(dir).await?;
+    let out = repo.run(["remote", "-v"]).await?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .filter(|l| l.ends_with(" (fetch)"))
+        .filter_map(|l| {
+            let (name, rest) = l.split_once('\t')?;
+            Some((name.to_string(), rest.trim_end_matches(" (fetch)").to_string()))
+        })
+        .collect())
+}
+
 pub async fn branches(State(d): State<Daemon>, UrlPath(space): UrlPath<Uuid>) -> Result<Json<Branches>, ApiErr> {
     let dir = space_dir(&d, space).await?;
     let repo = Repo::open(&dir).await?;
@@ -327,7 +341,7 @@ pub async fn diff(
     Ok(Json(diff))
 }
 
-fn cut_at_file_boundary(out: &[u8], limit: usize) -> (String, bool) {
+pub(crate) fn cut_at_file_boundary(out: &[u8], limit: usize) -> (String, bool) {
     if out.len() <= limit {
         return (String::from_utf8_lossy(out).into_owned(), false);
     }

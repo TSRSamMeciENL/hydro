@@ -6,6 +6,7 @@ pub mod bind;
 mod console;
 mod files;
 mod git;
+mod github;
 mod store;
 
 use std::path::PathBuf;
@@ -23,6 +24,8 @@ pub struct Config {
     pub ui_dir: Option<PathBuf>,
     /// Program and arguments used when a console is created without a command.
     pub default_shell: Vec<String>,
+    /// Program and leading arguments that run the GitHub CLI (normally `gh`).
+    pub gh_command: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -34,6 +37,7 @@ struct Inner {
     token: String,
     ui_dir: Option<PathBuf>,
     default_shell: Vec<String>,
+    gh_command: Vec<String>,
     store: tokio::sync::Mutex<Store>,
     /// Live consoles in creation order.
     consoles: Mutex<Vec<Arc<Console>>>,
@@ -48,6 +52,7 @@ impl Daemon {
                 token,
                 ui_dir: config.ui_dir,
                 default_shell: config.default_shell,
+                gh_command: config.gh_command,
                 store: tokio::sync::Mutex::new(store),
                 consoles: Mutex::new(Vec::new()),
             }),

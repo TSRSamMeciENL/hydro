@@ -24,6 +24,7 @@ pub fn config(state_dir: &Path) -> Config {
         state_dir: state_dir.to_path_buf(),
         ui_dir: None,
         default_shell: default_shell(),
+        gh_command: vec!["gh".into()],
     }
 }
 
