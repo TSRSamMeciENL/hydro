@@ -27,6 +27,10 @@ use crate::{audit, auth, browse, files, git, github, pairing, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
+/// Largest accepted `/api/pair` request: it needs no auth, so anyone can send one.
+const PAIR_LIMIT: usize = 4096;
+/// Longest device name or platform, in characters after trimming.
+const DEVICE_FIELD_MAX: usize = 64;
 
 pub struct ApiErr(pub StatusCode, pub String);
 
@@ -90,7 +94,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/orphans/{pid}", delete(kill_orphan))
         .route("/machine", get(this_machine))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
-        .route("/pair", post(pair))
+        .route("/pair", post(pair).layer(DefaultBodyLimit::max(PAIR_LIMIT)))
         .route("/health", get(|| async { ([(crate::service::PID_HEADER, std::process::id().to_string())], "ok") }))
         .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(middleware::from_fn(crate::cors::cors));
@@ -122,6 +126,15 @@ fn valid_name(name: &str) -> ApiResult<String> {
         return Err(ApiErr::bad_request("name must not be empty"));
     }
     Ok(name.to_string())
+}
+
+/// A device's trimmed `what` (name or platform), at most `DEVICE_FIELD_MAX` characters.
+fn device_field<'a>(value: &'a str, what: &str) -> ApiResult<&'a str> {
+    let value = value.trim();
+    if value.chars().count() > DEVICE_FIELD_MAX {
+        return Err(ApiErr::bad_request(format!("{what} too long")));
+    }
+    Ok(value)
 }
 
 async fn create_space(
@@ -256,7 +269,7 @@ async fn rename_device(
     Path(id): Path<Uuid>,
     Json(req): Json<RenameDevice>,
 ) -> ApiResult<Json<Device>> {
-    let name = valid_name(&req.name)?;
+    let name = valid_name(device_field(&req.name, "name")?)?;
     let renamed = d.rename_device(id, &name).await.map_err(ApiErr::internal)?;
     let (old, device) = renamed.ok_or_else(|| ApiErr::not_found("device"))?;
     d.audit("device.renamed", who.actor, who.ip, json!({ "device_id": id, "from": old, "to": device.name }));
@@ -326,9 +339,10 @@ async fn pair(
         return Err(ApiErr::too_many_attempts());
     }
     let Json(req) = req.map_err(|e| ApiErr(e.status(), e.body_text()))?;
-    let name = valid_name(&req.name)?;
+    // Checked before the code, so a malformed request neither uses it nor counts as a failure.
+    let name = valid_name(device_field(&req.name, "name")?)?;
+    let platform = device_field(&req.platform, "platform")?;
     let url = base_url(&headers)?;
-    let platform = req.platform.trim();
     let Some(expires) = d.inner.pairing.lock().unwrap().take(&req.code, d.inner.clock.now()) else {
         d.audit("pairing.failed", AuditActor::Unknown, ip, json!({ "name": name, "platform": platform }));
         d.record_failure(ip);

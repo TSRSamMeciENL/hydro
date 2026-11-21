@@ -100,3 +100,10 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
   owner token in constant time before the lockout check; lockout stays for device keys and `/api/pair`. Advisory:
   QR `url` from Host header (phase 8), non-UTF-8 audit line → 500 (read leniently), in-flight HTTP of a revoked
   device completes (matches S3). CORS `*` without credentials accepted.
+- L11 (user): "Si yo desactive el RDD" — RDD review dropped from T6; T6 closes on the independent re-verify of the
+  L10 fixes.
+- L12 (evidence T6 fixes): `/api/pair` body limit 4 KiB (413), device `name`/`platform` max 64 chars (400 `name too
+  long` / `platform too long`) for pairing and rename, checked before the code is taken; audit `detail` strings cut
+  to 1024 chars; owner token matched in constant time before the lockout (device keys, wrong keys and `/api/pair`
+  still 429); audit read decodes lossily. Six existing tests that pinned the owner lockout were updated.
+  `cargo test --workspace`: 172 passed, 0 failed (was 166).

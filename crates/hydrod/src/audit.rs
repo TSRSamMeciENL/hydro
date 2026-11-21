@@ -24,6 +24,9 @@ const ROTATE_AT: u64 = 10 * 1024 * 1024;
 pub const SIGNIN_IDLE: Duration = Duration::from_secs(30 * 60);
 const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 1000;
+/// Longest string kept in an event's `detail`, in characters: callers control some of them (e.g. the path of a
+/// failed sign-in), and unbounded ones could flood the log.
+const MAX_DETAIL_CHARS: usize = 1024;
 
 pub struct Audit {
     path: PathBuf,
@@ -40,6 +43,8 @@ impl Audit {
     /// Appends an event at `now`, made later than the previous one if needed so `at` is strictly increasing.
     /// A failed write is logged and otherwise ignored: it never fails the request being audited.
     pub fn record(&self, now: SystemTime, kind: &str, actor: AuditActor, ip: Option<IpAddr>, detail: Value) {
+        let mut detail = detail;
+        bound_strings(&mut detail);
         let mut last = self.last_ms.lock().unwrap();
         let ms = now.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0).max(*last + 1);
         let event = AuditEvent {
@@ -73,8 +78,9 @@ impl Audit {
     pub fn read(&self, filter: &Filter) -> anyhow::Result<Vec<AuditEvent>> {
         let texts = {
             let _guard = self.last_ms.lock().unwrap();
-            [&self.previous, &self.path].map(|p| match std::fs::read_to_string(p) {
-                Ok(text) => Ok(text),
+            // Lossy: a damaged line (not UTF-8) is skipped below instead of failing the whole read.
+            [&self.previous, &self.path].map(|p| match std::fs::read(p) {
+                Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
                 Err(e) => Err(e).with_context(|| format!("reading {}", p.display())),
             })
@@ -90,6 +96,20 @@ impl Audit {
             .filter(|e| filter.before.as_ref().is_none_or(|b| &e.at < b))
             .take(filter.limit)
             .collect())
+    }
+}
+
+/// Cuts every string in `value` to `MAX_DETAIL_CHARS` characters.
+fn bound_strings(value: &mut Value) {
+    match value {
+        Value::String(s) => {
+            if let Some((end, _)) = s.char_indices().nth(MAX_DETAIL_CHARS) {
+                s.truncate(end);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(bound_strings),
+        Value::Object(fields) => fields.values_mut().for_each(bound_strings),
+        _ => {}
     }
 }
 
@@ -175,6 +195,15 @@ fn csv_field(s: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_strings_are_cut_to_the_limit() {
+        let long = "é".repeat(MAX_DETAIL_CHARS + 500);
+        let mut detail = serde_json::json!({ "path": long, "nested": [{ "x": long }], "short": "ok", "n": 3 });
+        bound_strings(&mut detail);
+        let cut = "é".repeat(MAX_DETAIL_CHARS);
+        assert_eq!(detail, serde_json::json!({ "path": cut, "nested": [{ "x": cut }], "short": "ok", "n": 3 }));
+    }
 
     #[test]
     fn accepts_only_millisecond_utc_times() {

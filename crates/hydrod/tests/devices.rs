@@ -374,3 +374,24 @@ async fn revoking_a_device_closes_its_open_websockets_only() {
     assert_open(&mut owner, 3333).await;
 }
 
+
+#[tokio::test]
+async fn renames_longer_than_64_characters_are_rejected_and_change_nothing() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let (phone, _) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    let before = (srv.daemon.devices().await, devices_file(&dir));
+
+    for name in ["x".repeat(65), format!(" {} ", "é".repeat(65))] {
+        let res = srv.patch(&format!("/api/devices/{}", phone.id)).json(&json!({ "name": name })).send().await.unwrap();
+        assert_eq!(res.status(), 400);
+        assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "name too long" }));
+    }
+    assert_eq!((srv.daemon.devices().await, devices_file(&dir)), before);
+
+    // 64 characters (after trimming) are fine, however many bytes they take.
+    let name = "é".repeat(64);
+    let res = srv.patch(&format!("/api/devices/{}", phone.id)).json(&json!({ "name": format!("  {name}  ") })).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.json::<Device>().await.unwrap().name, name);
+}

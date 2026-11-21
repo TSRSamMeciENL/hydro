@@ -160,7 +160,7 @@ async fn cors_never_bypasses_authentication_roles_or_the_lockout() {
         let res = cross(srv.client().get(srv.url("/api/spaces")).bearer_auth("not-a-key")).send().await.unwrap();
         assert_eq!(res.status(), 401);
     }
-    let res = cross(srv.get("/api/machine")).send().await.unwrap();
+    let res = cross(srv.client().get(srv.url("/api/machine")).bearer_auth(&key)).send().await.unwrap();
     assert_cors(&res);
     assert_error(res, 429, "too many attempts, try again later").await;
     let res = cross(srv.client().post(srv.url("/api/pair")))

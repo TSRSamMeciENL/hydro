@@ -253,7 +253,7 @@ async fn failed_authentications_are_audited_and_each_lockout_once() {
     // Locked out: further attempts are refused without new events.
     for _ in 0..3 {
         assert_eq!(wrong_key(&srv).await.status(), 429);
-        assert_eq!(srv.get("/api/spaces").send().await.unwrap().status(), 429);
+        assert_eq!(srv.get("/api/spaces").send().await.unwrap().status(), 200, "the owner is never locked out");
         assert_eq!(pair(&srv, "HYD-AAAA-AAAA", "x").await.status(), 429);
     }
     let events = audit(&srv, "").await;
@@ -573,4 +573,71 @@ async fn requests_still_succeed_when_the_log_cannot_be_written() {
     assert_eq!(wrong_key(&srv).await.status(), 401);
     assert_eq!(srv.delete(&format!("/api/spaces/{}", space.id)).send().await.unwrap().status(), 204);
     assert!(srv.spaces().await.is_empty());
+}
+
+#[tokio::test]
+async fn failed_pairings_cannot_rotate_the_log_away() {
+    let (_d, dir) = common::tempdir();
+    let state = dir.join("state");
+    let srv = common::start(&state).await;
+    let pc = new_code(&srv).await;
+
+    let huge = "x".repeat(1_500_000);
+    for code in ["HYD-AAAA-AAAA", pc.code.as_str()].repeat(5) {
+        let body = json!({ "code": code, "name": "Pixel", "platform": huge });
+        let (status, body) = post_without_waiting_to_upload(&srv, "/api/pair", &serde_json::to_vec(&body).unwrap()).await;
+        assert_eq!((status, body), (413, json!({ "error": "Failed to buffer the request body: length limit exceeded" })));
+    }
+    let size = std::fs::metadata(state.join("audit.jsonl")).unwrap().len();
+    assert!(size < 64 * 1024, "audit.jsonl grew to {size} bytes");
+    assert!(!state.join("audit.1.jsonl").exists(), "the log rotated");
+    let events = audit(&srv, "?kind=pairing.created").await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].detail, json!({ "expires_at": pc.expires_at }));
+    // Oversized requests neither used the code nor counted as failures.
+    assert_eq!(pair(&srv, &pc.code, "Pixel").await.status(), 201);
+}
+
+#[tokio::test]
+async fn a_line_that_is_not_utf8_does_not_break_reading_the_log() {
+    let (_d, dir) = common::tempdir();
+    let state = dir.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let line = |kind: &str| format!("{{\"at\":\"2000-01-01T00:00:00.000Z\",\"kind\":\"{kind}\",\"actor\":\"owner\",\"ip\":null,\"detail\":{{}}}}\n");
+    let mut bytes = line("test.before").into_bytes();
+    bytes.extend_from_slice(b"\xff\xfe not utf-8 \xc3\n");
+    bytes.extend_from_slice(line("test.after").as_bytes());
+    std::fs::write(state.join("audit.jsonl"), &bytes).unwrap();
+    std::fs::write(state.join("audit.1.jsonl"), b"\x80\x81\n").unwrap();
+    let srv = common::start(&state).await;
+    new_code(&srv).await;
+
+    assert_eq!(kinds(&audit(&srv, "").await), ["pairing.created", "test.after", "test.before"]);
+    let res = srv.get("/api/audit.csv").send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.text().await.unwrap().matches("\r\n").count(), 4);
+}
+
+/// POSTs a JSON `body` announcing its full length but sending only its first 8 KiB (past the 4 KiB limit), then reads the response: a server
+/// that refuses an oversized body answers at once (a full upload would race its closing the connection), one that
+/// waits for the rest times out. Returns the status and the JSON body.
+async fn post_without_waiting_to_upload(srv: &common::TestServer, path: &str, body: &[u8]) -> (u16, Value) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(srv.addr).await.unwrap();
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        srv.addr,
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(&body[..8 * 1024]).await.unwrap();
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut response))
+        .await
+        .expect("the server answers without waiting for the whole body")
+        .unwrap();
+    let response = String::from_utf8(response).unwrap();
+    let (head, body) = response.split_once("\r\n\r\n").expect("a complete response");
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, serde_json::from_str(body).unwrap_or(Value::String(body.into())))
 }

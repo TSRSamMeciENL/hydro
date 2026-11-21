@@ -58,12 +58,10 @@ pub fn client_ip(extensions: &axum::http::Extensions) -> Option<IpAddr> {
 }
 
 /// Accepts `Authorization: Bearer <key>` or `?token=<key>` (browsers cannot set headers on WebSockets).
-/// A wrong key counts toward the IP's lockout; a request without a key (or with an empty one) does not.
+/// A wrong key counts toward the IP's lockout; a request without a key (or with an empty one) does not. A locked
+/// IP still passes with the exact owner token, so no one can lock the desktop out.
 pub async fn require_token(State(daemon): State<Daemon>, mut req: Request, next: Next) -> Result<Response, ApiErr> {
     let ip = client_ip(req.extensions());
-    if daemon.locked_out(ip) {
-        return Err(ApiErr::too_many_attempts());
-    }
     let header = req
         .headers()
         .get(AUTHORIZATION)
@@ -73,8 +71,13 @@ pub async fn require_token(State(daemon): State<Daemon>, mut req: Request, next:
         .uri()
         .query()
         .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token=")));
-    let Some(given) = header.or(query).filter(|k| !k.is_empty()) else { return Err(ApiErr::unauthorized()) };
-    let (principal, session) = if constant_time_eq(given.as_bytes(), daemon.token().as_bytes()) {
+    let given = header.or(query).filter(|k| !k.is_empty());
+    let owner = given.is_some_and(|k| constant_time_eq(k.as_bytes(), daemon.token().as_bytes()));
+    if !owner && daemon.locked_out(ip) {
+        return Err(ApiErr::too_many_attempts());
+    }
+    let Some(given) = given else { return Err(ApiErr::unauthorized()) };
+    let (principal, session) = if owner {
         (Principal::Owner, CancellationToken::new())
     } else {
         let given = given.to_string();

@@ -51,6 +51,11 @@ async fn owner_status(srv: &common::TestServer) -> u16 {
     srv.get("/api/spaces").send().await.unwrap().status().as_u16()
 }
 
+/// A request without credentials: 401, or 429 when the IP is locked; it never counts as a failure.
+async fn anonymous_status(srv: &common::TestServer) -> u16 {
+    srv.client().get(srv.url("/api/spaces")).send().await.unwrap().status().as_u16()
+}
+
 #[tokio::test]
 async fn owner_creates_hyd_codes_valid_five_minutes_with_url_and_qr_text() {
     let (_d, dir) = common::tempdir();
@@ -184,21 +189,22 @@ async fn ten_failed_authentications_lock_the_ip_out_for_five_minutes() {
     for _ in 0..10 {
         assert_error(wrong_key(&srv).await, 401, "unauthorized").await;
     }
-    // Locked: valid credentials, wrong ones, the query token and /api/pair all get 429.
-    assert_error(srv.get("/api/spaces").send().await.unwrap(), 429, LOCKED).await;
+    // Locked: device keys, wrong keys, no key and /api/pair all get 429; only the owner token passes.
     let res = srv.client().get(srv.url("/api/spaces")).bearer_auth(&key).send().await.unwrap();
     assert_error(res, 429, LOCKED).await;
-    let res = srv.client().get(srv.url(&format!("/api/spaces?token={}", srv.token))).send().await.unwrap();
-    assert_error(res, 429, LOCKED).await;
+    assert_error(srv.client().get(srv.url("/api/spaces")).send().await.unwrap(), 429, LOCKED).await;
+    assert_eq!(owner_status(&srv).await, 200);
     assert_error(wrong_key(&srv).await, 429, LOCKED).await;
     assert_pair_rejected(&srv, &dir, &pc.code, 429, LOCKED).await;
     let res = srv.client().get(srv.url("/api/health")).send().await.unwrap();
     assert_eq!(res.status(), 200, "unauthenticated health stays up");
 
     srv.daemon.advance_clock(5 * MINUTE - Duration::from_secs(1));
-    assert_error(srv.get("/api/spaces").send().await.unwrap(), 429, LOCKED).await;
+    let res = srv.client().get(srv.url("/api/spaces")).bearer_auth(&key).send().await.unwrap();
+    assert_error(res, 429, LOCKED).await;
     srv.daemon.advance_clock(Duration::from_secs(1));
-    assert_eq!(owner_status(&srv).await, 200, "unlocked after five minutes");
+    let res = srv.client().get(srv.url("/api/spaces")).bearer_auth(&key).send().await.unwrap();
+    assert_eq!(res.status(), 200, "unlocked after five minutes");
     let pc = new_code(&srv).await;
     assert_eq!(pair(&srv, &pc.code).await.status(), 201);
 }
@@ -215,11 +221,11 @@ async fn failed_pairing_attempts_count_toward_the_same_lockout() {
     for _ in 0..4 {
         assert_error(wrong_key(&srv).await, 401, "unauthorized").await;
     }
-    assert_eq!(owner_status(&srv).await, 200, "nine failures are not enough");
+    assert_eq!(anonymous_status(&srv).await, 401, "nine failures are not enough");
     assert_pair_rejected(&srv, &dir, "HYD-AAAA-AAAA", 400, INVALID_CODE).await;
 
     assert_pair_rejected(&srv, &dir, &pc.code, 429, LOCKED).await;
-    assert_error(srv.get("/api/spaces").send().await.unwrap(), 429, LOCKED).await;
+    assert_error(wrong_key(&srv).await, 429, LOCKED).await;
 }
 
 #[tokio::test]
@@ -232,14 +238,14 @@ async fn only_failures_within_five_minutes_count() {
     }
     srv.daemon.advance_clock(5 * MINUTE);
     assert_error(wrong_key(&srv).await, 401, "unauthorized").await;
-    assert_eq!(owner_status(&srv).await, 200, "the nine older failures fell out of the window");
+    assert_eq!(anonymous_status(&srv).await, 401, "the nine older failures fell out of the window");
 
     for _ in 0..8 {
         wrong_key(&srv).await;
     }
     srv.daemon.advance_clock(5 * MINUTE - Duration::from_secs(1));
     wrong_key(&srv).await;
-    assert_error(srv.get("/api/spaces").send().await.unwrap(), 429, LOCKED).await;
+    assert_error(wrong_key(&srv).await, 429, LOCKED).await;
 }
 
 #[tokio::test]
@@ -249,11 +255,11 @@ async fn the_lockout_is_per_ip() {
     for _ in 0..10 {
         wrong_key(&srv).await;
     }
-    assert_eq!(owner_status(&srv).await, 429);
+    assert_eq!(anonymous_status(&srv).await, 429);
 
     let other = reqwest::Client::builder().local_address(Some("127.0.0.2".parse().unwrap())).build().unwrap();
-    let res = other.get(srv.url("/api/spaces")).bearer_auth(&srv.token).send().await.unwrap();
-    assert_eq!(res.status(), 200, "another address is not locked");
+    let res = other.get(srv.url("/api/spaces")).bearer_auth("not-a-key").send().await.unwrap();
+    assert_eq!(res.status(), 401, "another address is not locked");
 }
 
 #[tokio::test]
@@ -276,9 +282,69 @@ async fn successful_and_credential_less_requests_do_not_count_and_valid_keys_sti
     }
     let pc = new_code(&srv).await;
     assert_eq!(pair(&srv, &pc.code).await.status(), 201, "a successful pairing does not count either");
-    assert_eq!(owner_status(&srv).await, 200);
+    assert_eq!(anonymous_status(&srv).await, 401);
 
     // The tenth failure locks.
     wrong_key(&srv).await;
-    assert_eq!(owner_status(&srv).await, 429);
+    assert_eq!(anonymous_status(&srv).await, 429);
+}
+
+#[tokio::test]
+async fn the_owner_token_is_not_locked_out() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let (_, key) = srv.daemon.register_device("iPad", "ios").await.unwrap();
+    let pc = new_code(&srv).await;
+
+    for _ in 0..10 {
+        assert_error(wrong_key(&srv).await, 401, "unauthorized").await;
+    }
+    // The exact owner token, by header or query, still works, owner-only routes included.
+    assert_eq!(owner_status(&srv).await, 200);
+    let res = srv.client().get(srv.url(&format!("/api/spaces?token={}", srv.token))).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(srv.get("/api/audit").send().await.unwrap().status(), 200);
+    // Everything else from the locked IP is refused.
+    let res = srv.client().get(srv.url("/api/spaces")).bearer_auth(&key).send().await.unwrap();
+    assert_error(res, 429, LOCKED).await;
+    assert_error(wrong_key(&srv).await, 429, LOCKED).await;
+    let near = format!("{}x", srv.token);
+    let res = srv.client().get(srv.url("/api/spaces")).bearer_auth(&near).send().await.unwrap();
+    assert_error(res, 429, LOCKED).await;
+    assert_pair_rejected(&srv, &dir, &pc.code, 429, LOCKED).await;
+    assert_eq!(srv.post("/api/shutdown").send().await.unwrap().status(), 202);
+}
+
+async fn pair_as(srv: &common::TestServer, code: &str, name: &str, platform: &str) -> reqwest::Response {
+    let body = json!({ "code": code, "name": name, "platform": platform });
+    srv.client().post(srv.url("/api/pair")).json(&body).send().await.unwrap()
+}
+
+#[tokio::test]
+async fn pairing_names_and_platforms_longer_than_64_characters_are_rejected() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let pc = new_code(&srv).await;
+    let long = "y".repeat(65);
+
+    // Rejected before the code is checked: nothing stored, the code stays open, no failure counted.
+    for _ in 0..6 {
+        for (code, name, platform, error) in [
+            (pc.code.as_str(), long.as_str(), "android", "name too long"),
+            ("HYD-AAAA-AAAA", long.as_str(), "android", "name too long"),
+            (pc.code.as_str(), "Pixel", long.as_str(), "platform too long"),
+        ] {
+            let before = (srv.daemon.devices().await, devices_file(&dir));
+            assert_error(pair_as(&srv, code, name, platform).await, 400, error).await;
+            assert_eq!((srv.daemon.devices().await, devices_file(&dir)), before);
+        }
+    }
+    let res = srv.client().get(srv.url("/api/spaces")).bearer_auth("not-a-key").send().await.unwrap();
+    assert_eq!(res.status(), 401, "eighteen oversized attempts did not lock the IP");
+
+    let (name, platform) = ("n".repeat(64), format!(" {} ", "p".repeat(64)));
+    let res = pair_as(&srv, &pc.code, &name, &platform).await;
+    assert_eq!(res.status(), 201);
+    let devices = srv.daemon.devices().await;
+    assert_eq!((devices[0].name.as_str(), devices[0].platform.len()), (name.as_str(), 64));
 }
