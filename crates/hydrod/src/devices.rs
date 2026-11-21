@@ -95,6 +95,31 @@ impl Devices {
         Ok((device, key))
     }
 
+    /// Renames a device; `None` when there is no such device. A failed save leaves the old name.
+    pub fn rename(&mut self, id: Uuid, name: &str) -> anyhow::Result<Option<Device>> {
+        let Some(idx) = self.records.iter().position(|r| r.device.id == id) else { return Ok(None) };
+        let old = std::mem::replace(&mut self.records[idx].device.name, name.to_string());
+        if let Err(e) = self.save() {
+            self.records[idx].device.name = old;
+            return Err(e);
+        }
+        Ok(Some(self.records[idx].device.clone()))
+    }
+
+    /// Revokes a device at `now`; its key stops authenticating. Revoking it again keeps the first time.
+    /// `None` when there is no such device. A failed save leaves it unrevoked.
+    pub fn revoke(&mut self, id: Uuid, now: SystemTime) -> anyhow::Result<Option<Device>> {
+        let Some(idx) = self.records.iter().position(|r| r.device.id == id) else { return Ok(None) };
+        if self.records[idx].device.revoked_at.is_none() {
+            self.records[idx].device.revoked_at = Some(rfc3339(now));
+            if let Err(e) = self.save() {
+                self.records[idx].device.revoked_at = None;
+                return Err(e);
+            }
+        }
+        Ok(Some(self.records[idx].device.clone()))
+    }
+
     /// The unrevoked device holding `key`, with its use recorded; `None` leaves the registry untouched.
     pub fn authenticate(&mut self, key: &str, ip: Option<String>) -> Option<Device> {
         let hash = hash_key(key);

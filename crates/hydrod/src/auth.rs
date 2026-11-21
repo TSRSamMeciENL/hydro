@@ -7,6 +7,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::Response;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::api::ApiErr;
@@ -19,6 +20,11 @@ pub enum Principal {
     Owner,
     Device { id: Uuid, name: String },
 }
+
+/// Cancelled when the request's principal loses access (its device is revoked); long-lived connections such as
+/// WebSockets end with it. Handlers read it from the request extensions.
+#[derive(Clone)]
+pub struct Session(pub CancellationToken);
 
 /// The client's address, when the server was started with connect info.
 pub fn client_ip(extensions: &axum::http::Extensions) -> Option<IpAddr> {
@@ -42,18 +48,23 @@ pub async fn require_token(State(daemon): State<Daemon>, mut req: Request, next:
         .query()
         .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token=")));
     let Some(given) = header.or(query).filter(|k| !k.is_empty()) else { return Err(ApiErr::unauthorized()) };
-    let principal = if constant_time_eq(given.as_bytes(), daemon.token().as_bytes()) {
-        Principal::Owner
+    let (principal, session) = if constant_time_eq(given.as_bytes(), daemon.token().as_bytes()) {
+        (Principal::Owner, CancellationToken::new())
     } else {
         let given = given.to_string();
-        let device = daemon.inner.devices.lock().await.authenticate(&given, ip.map(|ip| ip.to_string()));
-        let Some(device) = device else {
+        // The session is taken under the registry lock so a concurrent revoke cannot miss it.
+        let mut devices = daemon.inner.devices.lock().await;
+        let Some(device) = devices.authenticate(&given, ip.map(|ip| ip.to_string())) else {
+            drop(devices);
             daemon.record_failure(ip);
             return Err(ApiErr::unauthorized());
         };
-        Principal::Device { id: device.id, name: device.name }
+        let session = daemon.inner.sessions.lock().unwrap().entry(device.id).or_default().clone();
+        drop(devices);
+        (Principal::Device { id: device.id, name: device.name }, session)
     };
     req.extensions_mut().insert(principal);
+    req.extensions_mut().insert(Session(session));
     Ok(next.run(req).await)
 }
 

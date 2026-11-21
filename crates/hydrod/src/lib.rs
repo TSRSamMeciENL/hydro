@@ -52,6 +52,8 @@ struct Inner {
     gh_command: Vec<String>,
     store: tokio::sync::Mutex<Store>,
     devices: tokio::sync::Mutex<devices::Devices>,
+    /// Each device's session, cancelled when it is revoked; taken and cancelled under the `devices` lock.
+    sessions: Mutex<HashMap<Uuid, tokio_util::sync::CancellationToken>>,
     /// Live consoles in creation order.
     consoles: Mutex<Vec<Arc<Console>>>,
     state_dir: PathBuf,
@@ -86,6 +88,7 @@ impl Daemon {
                 gh_command: config.gh_command,
                 store: tokio::sync::Mutex::new(store),
                 devices: tokio::sync::Mutex::new(devices),
+                sessions: Mutex::new(HashMap::new()),
                 consoles: Mutex::new(Vec::new()),
                 state_dir: config.state_dir,
                 monitor: procs::Monitor::new(),
@@ -236,6 +239,24 @@ impl Daemon {
     /// Every registered device, revoked ones included, in pairing order.
     pub async fn devices(&self) -> Vec<hydro_proto::Device> {
         self.inner.devices.lock().await.list()
+    }
+
+    /// Renames a device; `None` when there is no such device.
+    async fn rename_device(&self, id: Uuid, name: &str) -> anyhow::Result<Option<hydro_proto::Device>> {
+        self.inner.devices.lock().await.rename(id, name)
+    }
+
+    /// Revokes a device: its key stops working and its open connections (WebSockets) are closed.
+    /// `None` when there is no such device.
+    async fn revoke_device(&self, id: Uuid) -> anyhow::Result<Option<hydro_proto::Device>> {
+        let mut devices = self.inner.devices.lock().await;
+        let device = devices.revoke(id, self.inner.clock.wall())?;
+        if device.is_some() {
+            if let Some(session) = self.inner.sessions.lock().unwrap().remove(&id) {
+                session.cancel();
+            }
+        }
+        Ok(device)
     }
 
     /// Whether `ip` is locked out after too many failed attempts.

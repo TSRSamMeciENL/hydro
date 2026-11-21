@@ -41,8 +41,8 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
 ## Tasks
 
 - [x] T1 (S2, S3, S4) Device registry (hashed keys), principal-aware auth middleware, roles, first/last seen — gentle-ai-worker — done (8c1e5c8)
-- [x] T2 (S1, S2, S6) Pairing codes, `/api/pair`, rate limiting of failed auth and pairing — gentle-ai-worker — done (commit: see L6)
-- [ ] T3 (S3) Devices API: list, rename, revoke (closes the device's WebSockets) — gentle-ai-worker — pending
+- [x] T2 (S1, S2, S6) Pairing codes, `/api/pair`, rate limiting of failed auth and pairing — gentle-ai-worker — done (326a0c7)
+- [x] T3 (S3) Devices API: list, rename, revoke (closes the device's WebSockets) — gentle-ai-worker — done (commit: see L7)
 - [ ] T4 (S5) Audit log: writer, events wired through the API, `/api/audit` + CSV, rotation — gentle-ai-worker — pending
 - [ ] T5 (S7) `/api/machine` and CORS — gentle-ai-worker — pending
 - [ ] T6 Independent verify (security item 2) + RDD review — gentle-ai-verify — pending
@@ -72,3 +72,8 @@ written to an audit log, and failed logins are rate-limited. Daemon only (`crate
   or empty keys do not count; `fail` reports the lockout once for T4's `auth.locked`. Injected test clock
   (`clock.rs`). `cargo test --workspace`: 137 passed, 0 failed (was 124). For T6 verify: a locked IP also blocks the
   owner token from that IP (a local process could lock out the desktop for 5 min); `url` comes from the Host header.
+- L7 (evidence T3): `GET /api/devices` (all devices incl. revoked, never key hashes), `PATCH /api/devices/{id}`
+  (trimmed name, 400 `name must not be empty`), `DELETE /api/devices/{id}` (204, sets `revoked_at` once, key then 401
+  on HTTP and WS upgrade), 404 `device not found`; all owner only. Per-device `auth::Session` cancellation token,
+  taken and cancelled under the devices lock; `console_ws` closes with 1008 `device revoked`. Future WS routes must
+  watch `Extension<auth::Session>`. `cargo test --workspace`: 143 passed, 0 failed (was 137).

@@ -3,18 +3,18 @@
 use std::path::Path as FsPath;
 use std::sync::Arc;
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Extension, Path, State};
 use axum::http::header::HOST;
 use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{middleware, Json, Router};
 use hydro_proto::{
-    ApiError, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Machine, Orphan, PairRequest, Paired, PairingCode, ProcInfo,
-    ProcessReport, RenameSpace, ServerMsg, Space,
+    ApiError, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Orphan, PairRequest, Paired, PairingCode,
+    ProcInfo, ProcessReport, RenameDevice, RenameSpace, ServerMsg, Space,
 };
 use tokio::sync::broadcast::error::RecvError;
 use tower_http::services::{ServeDir, ServeFile};
@@ -81,6 +81,8 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/processes", get(processes))
         .route("/fs/dirs", get(browse::dirs))
         .route("/shutdown", post(request_shutdown))
+        .route("/devices", get(list_devices))
+        .route("/devices/{id}", patch(rename_device).delete(revoke_device))
         .route("/devices/pairing", post(create_pairing))
         .route("/orphans/{pid}", delete(kill_orphan))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
@@ -214,6 +216,28 @@ async fn request_shutdown(_: auth::Owner, State(d): State<Daemon>) -> StatusCode
     StatusCode::ACCEPTED
 }
 
+/// Every paired device, revoked ones included, in pairing order.
+async fn list_devices(_: auth::Owner, State(d): State<Daemon>) -> Json<Vec<Device>> {
+    Json(d.devices().await)
+}
+
+async fn rename_device(
+    _: auth::Owner,
+    State(d): State<Daemon>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<RenameDevice>,
+) -> ApiResult<Json<Device>> {
+    let name = valid_name(&req.name)?;
+    let device = d.rename_device(id, &name).await.map_err(ApiErr::internal)?;
+    Ok(Json(device.ok_or_else(|| ApiErr::not_found("device"))?))
+}
+
+/// Revokes a device: its key stops working and its open WebSockets are closed. It stays listed.
+async fn revoke_device(_: auth::Owner, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    d.revoke_device(id).await.map_err(ApiErr::internal)?.ok_or_else(|| ApiErr::not_found("device"))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// This daemon as the client reached it, from the `Host` header: `http://<host>`.
 fn base_url(headers: &HeaderMap) -> ApiResult<String> {
     let host = headers.get(HOST).and_then(|h| h.to_str().ok()).filter(|h| !h.is_empty());
@@ -327,19 +351,34 @@ async fn kill_orphan(State(d): State<Daemon>, Path(pid): Path<u32>) -> ApiResult
 
 async fn console_ws(
     State(d): State<Daemon>,
+    Extension(session): Extension<auth::Session>,
     Path(id): Path<Uuid>,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> ApiResult<Response> {
     let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
     let ws = ws.map_err(|e| ApiErr::bad_request(e.body_text()))?;
-    Ok(ws.on_upgrade(move |socket| stream_console(socket, console)))
+    Ok(ws.on_upgrade(move |mut socket| async move {
+        let revoked = tokio::select! {
+            _ = stream_console(&mut socket, console) => false,
+            _ = session.0.cancelled() => true,
+        };
+        if revoked {
+            close_revoked(&mut socket).await;
+        }
+    }))
+}
+
+/// Ends a WebSocket whose principal lost access.
+async fn close_revoked(socket: &mut WebSocket) {
+    let frame = CloseFrame { code: close_code::POLICY, reason: "device revoked".into() };
+    let _ = socket.send(Message::Close(Some(frame))).await;
 }
 
 fn exit_frame(code: Option<u32>) -> Message {
     Message::Text(serde_json::to_string(&ServerMsg::Exit { code }).unwrap().into())
 }
 
-async fn stream_console(mut socket: WebSocket, console: Arc<Console>) {
+async fn stream_console(socket: &mut WebSocket, console: Arc<Console>) {
     let mut attach = console.attach();
     if !attach.scrollback.is_empty()
         && socket.send(Message::Binary(attach.scrollback.into())).await.is_err()

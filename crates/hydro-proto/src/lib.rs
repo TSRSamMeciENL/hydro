@@ -372,6 +372,12 @@ pub struct Device {
     pub revoked_at: Option<String>,
 }
 
+/// Body of `PATCH /api/devices/{id}` (owner only).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameDevice {
+    pub name: String,
+}
+
 /// A single-use code a new device pairs with (`POST /api/devices/pairing`, owner only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingCode {
