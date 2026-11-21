@@ -196,7 +196,7 @@
   .diffhead .path { flex: 1; min-width: 0; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .back { display: none; margin-left: -8px; }
   .body { flex: 1; min-height: 0; margin: 0 8px 8px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
-  @container (max-width: 700px) {
+  @container (max-width: 760px) {
     .changes { grid-template-columns: 1fr; }
     .list { border-right: 0; }
     .row { height: 44px; }

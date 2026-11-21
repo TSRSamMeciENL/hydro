@@ -274,7 +274,7 @@
   .otab .x { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: transparent; color: var(--on-surface-variant); }
   .view { flex: 1; min-width: 0; min-height: 0; }
   .error { background: #3a1d26; color: var(--error); padding: 6px 10px; font-size: 13px; }
-  @container (max-width: 700px) {
+  @container (max-width: 760px) {
     .files { grid-template-columns: 1fr; }
     .explorer { border-right: 0; }
     .row { height: 34px; gap: 7px; font-size: 13.5px; }

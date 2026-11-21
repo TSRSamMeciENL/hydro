@@ -143,7 +143,7 @@
   .src { background-image: repeating-linear-gradient(to right, #262b34 0 1px, transparent 1px calc(var(--unit) * 1ch)); background-size: calc(var(--ig, 0) * var(--unit) * 1ch) 100%; background-repeat: no-repeat; }
   .wrap .src { white-space: pre-wrap; word-break: break-all; }
   tr:hover .src, tr:hover .ln { background-color: #161b22; }
-  @container (max-width: 700px) {
+  @container (max-width: 760px) {
     .back { display: inline-grid; }
     .crumbbar { padding-left: 2px; }
     .crumbs .dir, .crumbs :global(svg), .ro, .tg :global(svg) { display: none; }

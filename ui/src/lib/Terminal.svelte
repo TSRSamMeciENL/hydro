@@ -79,7 +79,7 @@
   }
 
   onMount(() => {
-    const narrow = matchMedia("(max-width: 700px)").matches;
+    const narrow = matchMedia("(max-width: 760px)").matches;
     term = new Terminal({
       cursorBlink: true,
       fontSize: narrow ? 12 : 13,

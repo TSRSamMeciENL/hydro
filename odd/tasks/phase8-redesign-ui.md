@@ -87,3 +87,7 @@ and the polished mobile flow. UI only (`ui/**`); daemon features it needs come f
   `svelte-check` 0/0, first-load JS 115.91 KiB gzip (+10.6 over 105.27). Open for the user: Processes replaces
   Alerts in the bottom nav (no alerts API); phone breakpoint 760 px vs compact files at 700 px. Gaps: card uses the
   page host until `/api/machine` (phase 7) is merged; one `/git/status` per project for branches; no "done" state.
+- L10 (user): "Con las decioones que me dices 1. Me espero a la fase de notificaciones, debe ser eficiente, push para
+  mobile, y notificaciones de windows reales que diga que hace el agente 2. Dale unifica" — Processes stays in the
+  phone bottom nav until the notifications phase adds Alerts (efficient mobile push + real Windows notifications
+  saying what the agent does). Compact breakpoints unified at 760 px (container and media queries, terminal font).

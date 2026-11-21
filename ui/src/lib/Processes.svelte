@@ -160,7 +160,7 @@
   .orow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .orow .muted { flex: 1; color: var(--on-waiting-container); }
   .pad { padding: 16px; }
-  @media (max-width: 700px) {
+  @media (max-width: 760px) {
     .head { padding: 12px 12px 8px; }
     .list { padding: 0 8px 8px; }
     .orphans { margin: 0 8px 8px; }

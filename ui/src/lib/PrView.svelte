@@ -311,7 +311,7 @@
   .compose textarea:focus { border-color: var(--primary); outline: none; }
   .actions { display: flex; justify-content: flex-end; gap: 6px; }
   .placeholder { display: grid; place-items: center; height: 100%; color: var(--on-surface-variant); }
-  @container (max-width: 700px) {
+  @container (max-width: 760px) {
     .top .meta, .gh, .hint { display: none; }
     .cols { grid-template-columns: 1fr; }
     .files { border-right: 0; }

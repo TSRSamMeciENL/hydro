@@ -181,5 +181,5 @@
   .lnbtn { background: transparent; color: inherit; padding: 0; border-radius: var(--r-xs); font: inherit; min-width: 3ch; text-align: right; }
   .lnbtn:hover { background: var(--primary); color: var(--on-primary); box-shadow: none; }
   .extra td { padding: 0; background: var(--surface-low); white-space: normal; font-family: var(--font); }
-  @container (max-width: 700px) { .diff { font-size: 12px; } }
+  @container (max-width: 760px) { .diff { font-size: 12px; } }
 </style>
