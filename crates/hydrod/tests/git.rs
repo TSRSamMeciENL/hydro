@@ -3,7 +3,7 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
-use hydro_proto::{ApiError, Branches, ChangeKind, ChangedFile, Diff, DiffLine, GitStatus, LineKind, Space};
+use hydro_proto::{ApiError, Branches, ChangeKind, ChangedFile, CommitDetail, CommitLog, Diff, DiffLine, GitStatus, LineKind, Space};
 use reqwest::StatusCode;
 
 fn git(dir: &Path, args: &[&str]) {
@@ -295,4 +295,113 @@ async fn partial_clones_never_fetch_lazily() {
         .await
         .unwrap();
     assert!(!marker.exists(), "a lazy fetch ran the remote's command");
+}
+
+fn commit_file(dir: &Path, name: &str, content: &str, message: &str) {
+    std::fs::write(dir.join(name), content).unwrap();
+    git(dir, &["add", name]);
+    git(dir, &["commit", "-q", "-m", message]);
+}
+
+async fn log(srv: &common::TestServer, space: &Space, query: &[(&str, &str)]) -> CommitLog {
+    let res = srv.get(&format!("/api/spaces/{}/git/log", space.id)).query(query).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    res.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn log_lists_the_branch_newest_first_with_paging() {
+    let (_d, srv, space, root) = repo().await;
+    git(&root, &["stash", "-u", "-q"]);
+    commit_file(&root, "a.txt", "one\ntwo\nthree\nfour\n", "Add four\n\nLonger explanation.");
+    commit_file(&root, "c.txt", "c\n", "Add c");
+
+    let l = log(&srv, &space, &[]).await;
+    assert_eq!(l.commits.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), vec!["Add c", "Add four", "init"]);
+    assert!(!l.has_more);
+    let c = &l.commits[0];
+    assert_eq!((c.sha.len(), c.author.as_str(), c.body.as_str()), (40, "Test", ""));
+    assert!(c.sha.starts_with(&c.short));
+    assert_eq!(c.parents, vec![l.commits[1].sha.clone()]);
+    assert!(c.date.contains('T'), "ISO date: {}", c.date);
+    assert!(l.commits[2].parents.is_empty());
+
+    let page = log(&srv, &space, &[("limit", "1"), ("skip", "1")]).await;
+    assert_eq!(page.commits.len(), 1);
+    assert_eq!(page.commits[0].subject, "Add four");
+    assert!(page.has_more);
+}
+
+#[tokio::test]
+async fn log_with_a_base_shows_only_the_branch_own_commits() {
+    let (_d, srv, space, root) = repo().await;
+    git(&root, &["stash", "-u", "-q"]);
+    git(&root, &["checkout", "-q", "-b", "feature/login"]);
+    commit_file(&root, "login.rs", "fn login() {}\n", "Add login");
+    commit_file(&root, "login.rs", "fn login() -> bool { true }\n", "Return a result");
+    let l = log(&srv, &space, &[("base", "main")]).await;
+    assert_eq!(l.commits.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), vec!["Return a result", "Add login"]);
+    let other = log(&srv, &space, &[("ref", "main")]).await;
+    assert_eq!(other.commits.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), vec!["init"]);
+}
+
+#[tokio::test]
+async fn commit_detail_has_message_files_and_diff() {
+    let (_d, srv, space, root) = repo().await;
+    git(&root, &["stash", "-u", "-q"]);
+    commit_file(&root, "a.txt", "one\nTWO\nthree\n", "Shout two\n\nBecause reasons.");
+    let head = log(&srv, &space, &[]).await.commits[0].sha.clone();
+
+    let res = srv.get(&format!("/api/spaces/{}/git/commit", space.id)).query(&[("rev", head.as_str())]).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    let d: CommitDetail = res.json().await.unwrap();
+    assert_eq!((d.commit.subject.as_str(), d.commit.body.as_str()), ("Shout two", "Because reasons."));
+    assert_eq!(d.diff.files.len(), 1);
+    let f = &d.diff.files[0];
+    assert_eq!((f.path.as_str(), f.additions, f.deletions), ("a.txt", 1, 1));
+    assert_eq!(f.hunks[0].lines[1], DiffLine { kind: LineKind::Del, old: Some(2), new: None, text: "two".into() });
+
+    // The root commit shows everything it added; a short ref works too.
+    let init = log(&srv, &space, &[]).await.commits[1].short.clone();
+    let d: CommitDetail = srv.get(&format!("/api/spaces/{}/git/commit", space.id)).query(&[("rev", init.as_str())]).send().await.unwrap().json().await.unwrap();
+    let mut paths: Vec<_> = d.diff.files.iter().map(|f| (f.path.as_str(), f.kind)).collect();
+    paths.sort_by_key(|(p, _)| *p);
+    assert_eq!(paths, vec![("a.txt", ChangeKind::Added), ("logo.bin", ChangeKind::Added), ("src/lib.rs", ChangeKind::Added)]);
+}
+
+#[tokio::test]
+async fn merge_commits_show_changes_against_their_first_parent() {
+    let (_d, srv, space, root) = repo().await;
+    git(&root, &["stash", "-u", "-q"]);
+    git(&root, &["checkout", "-q", "-b", "topic"]);
+    commit_file(&root, "topic.txt", "t\n", "Topic work");
+    git(&root, &["checkout", "-q", "main"]);
+    commit_file(&root, "main.txt", "m\n", "Main work");
+    git(&root, &["merge", "-q", "--no-ff", "-m", "Merge topic", "topic"]);
+    let d: CommitDetail = srv.get(&format!("/api/spaces/{}/git/commit", space.id)).query(&[("rev", "HEAD")]).send().await.unwrap().json().await.unwrap();
+    assert_eq!(d.commit.parents.len(), 2);
+    assert_eq!(d.diff.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["topic.txt"]);
+}
+
+#[tokio::test]
+async fn history_rejects_bad_refs_without_side_effects() {
+    let (_d, srv, space, root) = repo().await;
+    for (path, query) in [
+        ("log", vec![("ref", "--output=pwned.txt")]),
+        ("log", vec![("base", "-p")]),
+        ("commit", vec![("rev", "--output=pwned.txt")]),
+        ("commit", vec![("rev", "")]),
+    ] {
+        let res = srv.get(&format!("/api/spaces/{}/git/{path}", space.id)).query(&query).send().await.unwrap();
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid ref".into()), "{path} {query:?}");
+    }
+    let res = srv.get(&format!("/api/spaces/{}/git/commit?rev=nope", space.id)).send().await.unwrap();
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "unknown ref: nope".into()));
+    let res = srv.get(&format!("/api/spaces/{}/git/log?limit=0", space.id)).send().await.unwrap();
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "limit must be between 1 and 200".into()));
+    assert!(!root.join("pwned.txt").exists());
+    for path in ["log", "commit?rev=HEAD"] {
+        let res = srv.client().get(srv.url(&format!("/api/spaces/{}/git/{path}", space.id))).send().await.unwrap();
+        assert_eq!(res.status(), 401);
+    }
 }

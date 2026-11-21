@@ -11,7 +11,9 @@ use std::time::Duration;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use hydro_proto::{Branches, ChangeKind, ChangedFile, Diff, DiffLine, FileDiff, GitStatus, Hunk, LineKind};
+use hydro_proto::{
+    Branches, ChangeKind, ChangedFile, CommitDetail, CommitInfo, CommitLog, Diff, DiffLine, FileDiff, GitStatus, Hunk, LineKind,
+};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -122,6 +124,11 @@ impl<'a> Repo<'a> {
 
     /// Verifies that `r` is a safe ref expression naming a commit.
     async fn commit_ref(&self, r: &str) -> Result<(), GitErr> {
+        self.resolve_commit(r).await.map(|_| ())
+    }
+
+    /// The full commit id a safe ref expression names.
+    async fn resolve_commit(&self, r: &str) -> Result<String, GitErr> {
         let valid = !r.is_empty()
             && r.len() <= 200
             && !r.starts_with('-')
@@ -131,7 +138,7 @@ impl<'a> Repo<'a> {
             return Err(GitErr::InvalidRef);
         }
         match self.run(["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{r}^{{commit}}")]).await {
-            Ok(_) => Ok(()),
+            Ok(out) => Ok(String::from_utf8_lossy(&out).trim().to_string()),
             Err(GitErr::Failed(_)) => Err(GitErr::UnknownRef(r.to_string())),
             Err(e) => Err(e),
         }
@@ -339,6 +346,112 @@ pub async fn diff(
     truncated |= total > 200_000;
     diff.truncated = truncated;
     Ok(Json(diff))
+}
+
+/// Fields separated by 0x1f, records ended by 0x1e: commit messages may contain anything else.
+const LOG_FORMAT: &str = "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%P%x1f%s%x1f%b%x1e";
+
+fn parse_log(text: &str, with_body: bool) -> Vec<CommitInfo> {
+    text.split('\x1e')
+        .map(|r| r.trim_start_matches(['\n', '\r']))
+        .filter(|r| !r.is_empty())
+        .filter_map(|r| {
+            let f: Vec<&str> = r.splitn(7, '\x1f').collect();
+            (f.len() == 7).then(|| CommitInfo {
+                sha: f[0].into(),
+                short: f[1].into(),
+                author: f[2].into(),
+                date: f[3].into(),
+                parents: f[4].split_whitespace().map(str::to_string).collect(),
+                subject: f[5].into(),
+                body: if with_body { f[6].trim().to_string() } else { String::new() },
+            })
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+pub struct LogQuery {
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+    base: Option<String>,
+    limit: Option<u32>,
+    skip: Option<u32>,
+}
+
+/// Commits reachable from `ref` (default HEAD), newest first; with `base`, only those not reachable from it.
+pub async fn log(
+    State(d): State<Daemon>,
+    UrlPath(space): UrlPath<Uuid>,
+    Query(q): Query<LogQuery>,
+) -> Result<Json<CommitLog>, ApiErr> {
+    let limit = q.limit.unwrap_or(50);
+    if !(1..=200).contains(&limit) {
+        return Err(ApiErr(StatusCode::BAD_REQUEST, "limit must be between 1 and 200".into()));
+    }
+    let dir = space_dir(&d, space).await?;
+    let repo = Repo::open(&dir).await?;
+    let head = match q.reference.filter(|r| !r.is_empty()) {
+        Some(r) => repo.resolve_commit(&r).await?,
+        // A repository without commits has no history yet.
+        None if !repo.has_head().await => return Ok(Json(CommitLog { commits: Vec::new(), has_more: false })),
+        None => repo.resolve_commit("HEAD").await?,
+    };
+    let range = match q.base.filter(|b| !b.is_empty()) {
+        Some(b) => format!("{}..{head}", repo.resolve_commit(&b).await?),
+        None => head,
+    };
+    let args = [
+        "log".to_string(),
+        "--no-color".into(),
+        LOG_FORMAT.into(),
+        format!("--max-count={}", limit + 1),
+        format!("--skip={}", q.skip.unwrap_or(0)),
+        range,
+        "--".into(),
+    ];
+    let mut commits = parse_log(&String::from_utf8_lossy(&repo.run(&args).await?), false);
+    let has_more = commits.len() > limit as usize;
+    commits.truncate(limit as usize);
+    Ok(Json(CommitLog { commits, has_more }))
+}
+
+#[derive(Deserialize)]
+pub struct CommitQuery {
+    rev: Option<String>,
+}
+
+/// A commit's message and its changes against the first parent (all of it for a root commit).
+pub async fn commit(
+    State(d): State<Daemon>,
+    UrlPath(space): UrlPath<Uuid>,
+    Query(q): Query<CommitQuery>,
+) -> Result<Json<CommitDetail>, ApiErr> {
+    let dir = space_dir(&d, space).await?;
+    let repo = Repo::open(&dir).await?;
+    let sha = repo.resolve_commit(q.rev.as_deref().unwrap_or_default()).await?;
+    let meta = repo.run(["log", "-1", "--no-color", LOG_FORMAT, sha.as_str(), "--"]).await?;
+    let commit = parse_log(&String::from_utf8_lossy(&meta), true)
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiErr::internal("git log printed no commit"))?;
+    let out = repo
+        .run([
+            "show",
+            "--no-color",
+            "--format=",
+            "--diff-merges=first-parent",
+            "-M",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            sha.as_str(),
+            "--",
+        ])
+        .await?;
+    let (text, truncated) = cut_at_file_boundary(&out, DIFF_LIMIT);
+    Ok(Json(CommitDetail { commit, diff: Diff { files: parse_diff(&text), truncated } }))
 }
 
 pub(crate) fn cut_at_file_boundary(out: &[u8], limit: usize) -> (String, bool) {

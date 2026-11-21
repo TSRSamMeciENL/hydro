@@ -324,6 +324,34 @@ pub struct DirListing {
     pub entries: Vec<DirEntry>,
 }
 
+/// One commit in a branch's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitInfo {
+    pub sha: String,
+    pub short: String,
+    pub author: String,
+    /// Author date, ISO 8601.
+    pub date: String,
+    pub parents: Vec<String>,
+    pub subject: String,
+    /// Message after the subject; empty in listings.
+    #[serde(default)]
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitLog {
+    pub commits: Vec<CommitInfo>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitDetail {
+    pub commit: CommitInfo,
+    /// Changes against the first parent (everything, for a root commit).
+    pub diff: Diff,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiError {
     pub error: String,

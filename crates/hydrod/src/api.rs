@@ -62,6 +62,8 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces/{id}/git/status", get(git::status))
         .route("/spaces/{id}/git/branches", get(git::branches))
         .route("/spaces/{id}/git/diff", get(git::diff))
+        .route("/spaces/{id}/git/log", get(git::log))
+        .route("/spaces/{id}/git/commit", get(git::commit))
         .route("/spaces/{id}/github/prs", get(github::list_prs))
         .route("/spaces/{id}/github/prs/{number}", get(github::pr_detail))
         .route("/spaces/{id}/github/prs/{number}/comments", get(github::list_comments).post(github::post_comment))
