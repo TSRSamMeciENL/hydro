@@ -67,6 +67,45 @@ export interface Branches {
   remote: string[];
 }
 
+export interface PullRequest {
+  number: number;
+  title: string;
+  author: string;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  head: string;
+  base: string;
+  head_sha: string;
+  updated_at: string;
+  url: string;
+  body: string;
+}
+
+export interface PullList {
+  repo: string;
+  prs: PullRequest[];
+}
+
+export interface PullDetail {
+  pr: PullRequest;
+  diff: Diff;
+}
+
+export type Side = "LEFT" | "RIGHT";
+
+export interface PrComment {
+  id: number;
+  author: string;
+  body: string;
+  created_at: string;
+  url: string;
+  path: string | null;
+  line: number | null;
+  side: Side | null;
+  in_reply_to: number | null;
+  outdated: boolean;
+}
+
 const TOKEN_KEY = "hydro.token";
 
 /** Takes `?token=` from the URL once, keeps it in localStorage and removes it from the address bar. */

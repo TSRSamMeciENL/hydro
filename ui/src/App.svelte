@@ -3,6 +3,7 @@
   import { api, clearToken, initToken, saveToken, Unauthorized, type Space } from "./lib/api";
   import Changes from "./lib/Changes.svelte";
   import Files from "./lib/Files.svelte";
+  import Pulls from "./lib/Pulls.svelte";
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
@@ -16,7 +17,7 @@
   let newName = $state("");
   let newCwd = $state("");
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);
-  let mode = $state<"terminal" | "files" | "changes">("terminal");
+  let mode = $state<"terminal" | "files" | "changes" | "prs">("terminal");
   const touch = matchMedia("(pointer: coarse)").matches;
   let draft = $state("");
   let withEnter = $state(true);
@@ -176,6 +177,7 @@
             <button class:on={mode === "terminal"} onclick={() => (mode = "terminal")}>Terminal</button>
             <button class:on={mode === "files"} onclick={() => (mode = "files")}>Files</button>
             <button class:on={mode === "changes"} onclick={() => (mode = "changes")}>Changes</button>
+            <button class:on={mode === "prs"} onclick={() => (mode = "prs")}>PRs</button>
           </div>
         {/if}
         {#if activeSpace && mode === "terminal"}
@@ -194,6 +196,8 @@
           <Files {token} space={activeSpace} />
         {:else if activeSpace && mode === "changes"}
           <Changes {token} space={activeSpace} />
+        {:else if activeSpace && mode === "prs"}
+          <Pulls {token} space={activeSpace} />
         {:else if activeConsoleId}
           {#key activeConsoleId}
             <Terminal bind:this={terminal} {token} consoleId={activeConsoleId} />

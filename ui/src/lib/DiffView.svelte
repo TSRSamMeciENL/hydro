@@ -1,8 +1,27 @@
 <script lang="ts">
-  import type { DiffLine, FileDiff } from "./api";
+  import type { Snippet } from "svelte";
+  import type { DiffLine, FileDiff, Side } from "./api";
   import { escapeHtml, HIGHLIGHT_LIMIT } from "./text";
 
-  let { file, split }: { file: FileDiff; split: boolean } = $props();
+  let {
+    file,
+    split,
+    onpick,
+    hasExtra,
+    extra,
+  }: {
+    file: FileDiff;
+    split: boolean;
+    /** Called when a line number is clicked (to comment on that line). */
+    onpick?: (line: DiffLine, side: Side) => void;
+    /** Whether a line has content (comment threads, a form) to show below it. */
+    hasExtra?: (line: DiffLine, side: Side) => boolean;
+    extra?: Snippet<[DiffLine, Side]>;
+  } = $props();
+
+  /** Deleted lines live on the old side; context and additions are commented on the new side, as on GitHub. */
+  const sideOf = (line: DiffLine): Side => (line.kind === "del" ? "LEFT" : "RIGHT");
+  const showExtra = (line: DiffLine, side: Side) => !!extra && line.kind !== "no_newline" && !!hasExtra?.(line, side);
 
   /** HTML per line: the old side (context + deletions) and new side (context + additions), each highlighted as one text. */
   let oldHtml = $state<string[]>([]);
@@ -83,6 +102,12 @@
   const sign = (kind: string) => (kind === "add" ? "+" : kind === "del" ? "-" : " ");
 </script>
 
+{#snippet num(line: DiffLine, value: number | null)}
+  {#if onpick && value != null && line.kind !== "no_newline"}
+    <button class="lnbtn" title="Comment on this line" onclick={() => onpick(line, sideOf(line))}>{value}</button>
+  {:else}{value ?? ""}{/if}
+{/snippet}
+
 {#if file.binary}
   <div class="notice">Binary file changed.</div>
 {:else if file.hunks.length === 0}
@@ -100,20 +125,29 @@
           {#if split}
             {#each pairs(hunk.rows) as p}
               <tr>
-                <td class="ln {p.left?.line.kind}">{p.left?.line.old ?? ""}</td>
+                <td class="ln {p.left?.line.kind}">{#if p.left}{@render num(p.left.line, p.left.line.old)}{/if}</td>
                 <td class="code {p.left ? p.left.line.kind : 'empty'}">{@html p.left ? p.left.html : ""}</td>
-                <td class="ln {p.right?.line.kind}">{p.right?.line.new ?? ""}</td>
+                <td class="ln {p.right?.line.kind}">{#if p.right}{@render num(p.right.line, p.right.line.new)}{/if}</td>
                 <td class="code {p.right ? p.right.line.kind : 'empty'}">{@html p.right ? p.right.html : ""}</td>
               </tr>
+              {#if p.left && p.left.line.kind === "del" && showExtra(p.left.line, "LEFT")}
+                <tr class="extra"><td colspan="4">{@render extra?.(p.left.line, "LEFT")}</td></tr>
+              {/if}
+              {#if p.right && p.right.line.kind !== "del" && showExtra(p.right.line, "RIGHT")}
+                <tr class="extra"><td colspan="4">{@render extra?.(p.right.line, "RIGHT")}</td></tr>
+              {/if}
             {/each}
           {:else}
             {#each hunk.rows as r}
               <tr>
-                <td class="ln {r.line.kind}">{r.line.old ?? ""}</td>
-                <td class="ln {r.line.kind}">{r.line.new ?? ""}</td>
+                <td class="ln {r.line.kind}">{@render num(r.line, r.line.old)}</td>
+                <td class="ln {r.line.kind}">{@render num(r.line, r.line.new)}</td>
                 <td class="sign {r.line.kind}">{sign(r.line.kind)}</td>
                 <td class="code {r.line.kind}">{@html r.html}</td>
               </tr>
+              {#if showExtra(r.line, sideOf(r.line))}
+                <tr class="extra"><td colspan="4">{@render extra?.(r.line, sideOf(r.line))}</td></tr>
+              {/if}
             {/each}
           {/if}
         {/each}
@@ -140,5 +174,8 @@
   .ln.del, .sign.del { color: #f85149; background: rgba(248, 81, 73, 0.25); }
   .no_newline { color: var(--muted); font-style: italic; }
   .empty { background: #11141b; }
+  .lnbtn { background: transparent; color: inherit; padding: 0; border-radius: 3px; font: inherit; min-width: 3ch; text-align: right; }
+  .lnbtn:hover { background: var(--accent); color: var(--bg); }
+  .extra td { padding: 0; background: var(--panel); white-space: normal; }
   @media (max-width: 700px) { .diff { font-size: 12px; } }
 </style>
