@@ -64,24 +64,43 @@
   const lineKey = (path: string, line: DiffLine, side: Side) =>
     threadKey(path, side, (side === "LEFT" ? line.old : line.new) ?? 0);
 
-  /** Current line threads; outdated ones and PR comments go to the conversation. */
+  /** Every (file, side, line) the diff shows, so a thread is only placed where it can be seen. */
+  let anchors = $derived.by(() => {
+    const s = new Set<string>();
+    for (const f of detail?.diff.files ?? []) {
+      for (const h of f.hunks) {
+        for (const l of h.lines) {
+          if (l.kind !== "add" && l.old !== null) s.add(threadKey(f.path, "LEFT", l.old));
+          if (l.kind !== "del" && l.new !== null) s.add(threadKey(f.path, "RIGHT", l.new));
+        }
+      }
+    }
+    return s;
+  });
+
+  /** The diff position of a comment's thread, or null when it belongs in the conversation. */
+  function anchorOf(c: PrComment): string | null {
+    const root = rootOf(c);
+    if (!root.path || root.outdated || root.line === null) return null;
+    const k = threadKey(root.path, root.side ?? "RIGHT", root.line);
+    return anchors.has(k) ? k : null;
+  }
+
+  /** Line threads; PR comments, outdated ones and those outside the shown diff go to the conversation. */
   let threads = $derived.by(() => {
     const m = new Map<string, PrComment[]>();
     for (const c of comments) {
-      const root = rootOf(c);
-      if (!root.path || root.outdated || root.line === null) continue;
-      const k = threadKey(root.path, root.side ?? "RIGHT", root.line);
+      const k = anchorOf(c);
+      if (k === null) continue;
       if (!m.has(k)) m.set(k, []);
       m.get(k)!.push(c);
     }
     return m;
   });
-  let conversation = $derived(
-    comments.filter((c) => {
-      const root = rootOf(c);
-      return !root.path || root.outdated || root.line === null;
-    }),
-  );
+  let conversation = $derived(comments.filter((c) => anchorOf(c) === null));
+
+  /** Links come from GitHub data; only github.com pages are linked. */
+  const safeUrl = (u: string) => (u.startsWith("https://github.com/") ? u : null);
   let perFile = $derived.by(() => {
     const m = new Map<string, number>();
     for (const c of comments) if (c.path) m.set(c.path, (m.get(c.path) ?? 0) + 1);
@@ -138,14 +157,15 @@
   };
 </script>
 
-{#snippet bubble(c: PrComment)}
+{#snippet bubble(c: PrComment, located: boolean)}
+  {@const link = safeUrl(c.url)}
   <div class="comment">
     <div class="head">
       <b>{c.author}</b>
       <span>{when(c.created_at)}</span>
       {#if c.outdated}<span class="tag">outdated</span>{/if}
-      {#if c.path && (c.outdated || c.line === null)}<span class="where">{c.path}:{c.line ?? "?"}</span>{/if}
-      <a href={c.url} target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      {#if located && c.path}<span class="where">{c.path}{c.line === null ? "" : `:${c.line}`}</span>{/if}
+      {#if link}<a href={link} target="_blank" rel="noopener noreferrer">GitHub ↗</a>{/if}
     </div>
     <div class="body">{c.body}</div>
   </div>
@@ -166,7 +186,7 @@
   {@const k = file ? lineKey(file.path, line, side) : ""}
   {@const thread = threads.get(k) ?? []}
   <div class="thread">
-    {#each thread as c (c.id)}{@render bubble(c)}{/each}
+    {#each thread as c (c.id)}{@render bubble(c, false)}{/each}
     {#if compose?.key === k}
       {@render form(compose.mode === "reply" ? "Reply…" : `Comment on line ${(side === "LEFT" ? line.old : line.new) ?? ""}…`)}
     {:else if thread.length}
@@ -181,7 +201,7 @@
     {#if detail}
       <span class="title">{detail.pr.title} <span class="num">#{detail.pr.number}</span></span>
       <span class="meta">{detail.pr.author} · {detail.pr.head} → {detail.pr.base}</span>
-      <a class="gh" href={detail.pr.url} target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      {#if safeUrl(detail.pr.url)}<a class="gh" href={safeUrl(detail.pr.url)} target="_blank" rel="noopener noreferrer">GitHub ↗</a>{/if}
     {:else}
       <span class="title">#{number}</span>
     {/if}
@@ -206,7 +226,7 @@
         {#if selected === CONVERSATION}
           <div class="conversation">
             {#if detail.pr.body.trim()}<div class="comment"><div class="head"><b>{detail.pr.author}</b></div><div class="body">{detail.pr.body}</div></div>{/if}
-            {#each conversation as c (c.id)}{@render bubble(c)}{/each}
+            {#each conversation as c (c.id)}{@render bubble(c, true)}{/each}
             {#if compose?.mode === "pr"}
               {@render form("Comment on this pull request…")}
             {:else}

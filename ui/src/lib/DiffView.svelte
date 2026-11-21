@@ -130,7 +130,7 @@
                 <td class="ln {p.right?.line.kind}">{#if p.right}{@render num(p.right.line, p.right.line.new)}{/if}</td>
                 <td class="code {p.right ? p.right.line.kind : 'empty'}">{@html p.right ? p.right.html : ""}</td>
               </tr>
-              {#if p.left && p.left.line.kind === "del" && showExtra(p.left.line, "LEFT")}
+              {#if p.left && (p.left.line.kind === "del" || p.left.line.kind === "context") && showExtra(p.left.line, "LEFT")}
                 <tr class="extra"><td colspan="4">{@render extra?.(p.left.line, "LEFT")}</td></tr>
               {/if}
               {#if p.right && p.right.line.kind !== "del" && showExtra(p.right.line, "RIGHT")}
@@ -145,6 +145,10 @@
                 <td class="sign {r.line.kind}">{sign(r.line.kind)}</td>
                 <td class="code {r.line.kind}">{@html r.html}</td>
               </tr>
+              <!-- Context lines exist on both sides; GitHub lets reviewers comment on either. -->
+              {#if r.line.kind === "context" && showExtra(r.line, "LEFT")}
+                <tr class="extra"><td colspan="4">{@render extra?.(r.line, "LEFT")}</td></tr>
+              {/if}
               {#if showExtra(r.line, sideOf(r.line))}
                 <tr class="extra"><td colspan="4">{@render extra?.(r.line, sideOf(r.line))}</td></tr>
               {/if}

@@ -6,6 +6,7 @@
 use std::process::Stdio;
 use std::time::Duration;
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -61,6 +62,8 @@ async fn gh(command: &[String], args: &[String], input: Option<Vec<u8>>) -> Resu
         .env("NO_COLOR", "1")
         .env("GH_HOST", "github.com")
         .env_remove("GH_REPO")
+        // Debug output would put request details (and possibly credentials) into error messages.
+        .env_remove("GH_DEBUG")
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -93,13 +96,31 @@ fn classify(stdout: &[u8], stderr: &str) -> GhErr {
         return GhErr::NotFound;
     }
     let first_line = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("gh failed");
-    let first_line = first_line.strip_prefix("gh: ").unwrap_or(first_line).to_string();
+    let first_line = redact(first_line.strip_prefix("gh: ").unwrap_or(first_line));
     if stderr.contains("(HTTP 422)") || stderr.contains("(HTTP 400)") {
         let body: Value = serde_json::from_slice(stdout).unwrap_or(Value::Null);
         let detail = body["errors"][0]["message"].as_str().or(body["message"].as_str());
-        return GhErr::Invalid(detail.map(str::to_string).unwrap_or(first_line));
+        return GhErr::Invalid(detail.map(redact).unwrap_or(first_line));
     }
     GhErr::Failed(first_line)
+}
+
+/// Replaces GitHub token-looking words (ghp_…, github_pat_…) so error messages never carry credentials.
+fn redact(s: &str) -> String {
+    const PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        if PREFIXES.iter().any(|p| rest.starts_with(p)) {
+            let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+            out.push_str("[redacted]");
+            rest = &rest[end..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
 }
 
 /// owner/name of a github.com repository.
@@ -121,8 +142,7 @@ fn valid_owner(s: &str) -> bool {
 
 fn valid_name(s: &str) -> bool {
     (1..=100).contains(&s.len())
-        && s != "."
-        && s != ".."
+        && !s.chars().all(|c| c == '.')
         && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
@@ -132,7 +152,7 @@ fn parse_github_url(url: &str) -> Option<GhRepo> {
         rest
     } else {
         let (scheme, rest) = url.split_once("://")?;
-        if !matches!(scheme, "https" | "http" | "ssh" | "git") {
+        if !matches!(scheme.to_ascii_lowercase().as_str(), "https" | "http" | "ssh" | "git") {
             return None;
         }
         let (authority, path) = rest.split_once('/')?;
@@ -199,7 +219,8 @@ fn comment(v: &Value) -> PrComment {
         body: text(v, "body"),
         created_at: text(v, "created_at"),
         url: text(v, "html_url"),
-        outdated: path.is_some() && line.is_none(),
+        // File-level comments have no line by design; a line comment without one no longer matches the diff.
+        outdated: path.is_some() && line.is_none() && v["subject_type"].as_str() != Some("file"),
         line: line.or_else(|| v["original_line"].as_u64().map(|l| l as u32)),
         path,
         side: v["side"].as_str().map(str::to_string),
@@ -248,7 +269,10 @@ pub async fn list_prs(
         None,
     )
     .await?;
-    let prs = parse_json(&out)?.as_array().map(|a| a.iter().map(pull).collect()).unwrap_or_default();
+    let mut prs: Vec<PullRequest> =
+        parse_json(&out)?.as_array().map(|a| a.iter().map(pull).collect()).unwrap_or_default();
+    // GitHub's sort=updated is not strictly ordered; ISO timestamps sort as text.
+    prs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     Ok(Json(PullList { repo: format!("{}/{}", repo.owner, repo.name), prs }))
 }
 
@@ -303,39 +327,50 @@ fn valid_repo_path(p: &str) -> bool {
 pub async fn post_comment(
     State(d): State<Daemon>,
     UrlPath((space, n)): UrlPath<(Uuid, u64)>,
-    Json(req): Json<NewComment>,
+    body: Result<Json<NewComment>, JsonRejection>,
 ) -> Result<(StatusCode, Json<PrComment>), ApiErr> {
     let number = pr_number(n)?;
+    let Json(req) = body.map_err(|_| bad("invalid request body"))?;
     if req.body.trim().is_empty() {
         return Err(bad("comment must not be empty"));
     }
     if req.body.chars().count() > BODY_LIMIT {
         return Err(bad("comment is too long"));
     }
-    if req.in_reply_to.is_none() {
-        if let Some(path) = &req.path {
-            let (Some(line @ 1..), Some(side)) = (req.line, req.side.as_deref()) else {
-                return Err(bad("line and side are required for a line comment"));
-            };
-            if !matches!(side, "LEFT" | "RIGHT") {
-                return Err(bad("side must be LEFT or RIGHT"));
-            }
-            if !valid_repo_path(path) {
-                return Err(bad("invalid path"));
-            }
-            let repo = gh_repo(&d, space).await?;
-            // Anchor the comment on the PR's current head, as GitHub's own UI does.
-            let head = fetch_pr(&d, &repo, &number).await?.head_sha;
-            let input = json!({ "body": req.body, "commit_id": head, "path": path, "line": line, "side": side });
-            return create(&d, &repo.endpoint(&format!("pulls/{number}/comments")), input).await;
+    // Exactly one kind of comment per request: a reply, a line comment, or a PR comment.
+    let line_fields = req.path.is_some() || req.line.is_some() || req.side.is_some();
+    if let Some(id) = req.in_reply_to {
+        if line_fields {
+            return Err(bad("a reply takes no path, line or side"));
         }
+        if id == 0 {
+            return Err(bad("invalid comment id"));
+        }
+        let repo = gh_repo(&d, space).await?;
+        let endpoint = repo.endpoint(&format!("pulls/{number}/comments/{id}/replies"));
+        return create(&d, &endpoint, json!({ "body": req.body })).await;
+    }
+    if line_fields {
+        let Some(path) = &req.path else {
+            return Err(bad("path is required for a line comment"));
+        };
+        let (Some(line @ 1..), Some(side)) = (req.line, req.side.as_deref()) else {
+            return Err(bad("line and side are required for a line comment"));
+        };
+        if !matches!(side, "LEFT" | "RIGHT") {
+            return Err(bad("side must be LEFT or RIGHT"));
+        }
+        if !valid_repo_path(path) {
+            return Err(bad("invalid path"));
+        }
+        let repo = gh_repo(&d, space).await?;
+        // Anchor the comment on the PR's current head, as GitHub's own UI does.
+        let head = fetch_pr(&d, &repo, &number).await?.head_sha;
+        let input = json!({ "body": req.body, "commit_id": head, "path": path, "line": line, "side": side });
+        return create(&d, &repo.endpoint(&format!("pulls/{number}/comments")), input).await;
     }
     let repo = gh_repo(&d, space).await?;
-    let endpoint = match req.in_reply_to {
-        Some(id) => repo.endpoint(&format!("pulls/{number}/comments/{id}/replies")),
-        None => repo.endpoint(&format!("issues/{number}/comments")),
-    };
-    create(&d, &endpoint, json!({ "body": req.body })).await
+    create(&d, &repo.endpoint(&format!("issues/{number}/comments")), json!({ "body": req.body })).await
 }
 
 async fn create(d: &Daemon, endpoint: &str, input: Value) -> Result<(StatusCode, Json<PrComment>), ApiErr> {
@@ -357,6 +392,7 @@ mod tests {
         assert_eq!(parse_github_url("https://bob:tok@github.com/octo/hello/"), repo("octo", "hello"));
         assert_eq!(parse_github_url("git@github.com:octo/hello.js.git"), repo("octo", "hello.js"));
         assert_eq!(parse_github_url("ssh://git@github.com:22/octo/hello"), repo("octo", "hello"));
+        assert_eq!(parse_github_url("HTTPS://GitHub.com/octo/hello"), repo("octo", "hello"));
         for bad in [
             "https://gitlab.com/octo/hello",
             "https://github.com.evil.com/octo/hello",
@@ -367,9 +403,24 @@ mod tests {
             "https://github.com/octo/..",
             "file:///github.com/octo/hello",
             "github.com/octo/hello",
+            "https://github.com@evil.com/octo/hello",
+            "https://evil.com/github.com/octo/hello",
+            "https://github.com/octo/hello?x=1",
+            "https://github.com/octo/hello#f",
+            "https://github.com/octo/%2e%2e",
+            "https://[::1]/octo/hello",
+            "https://github.com/octo/{repo}",
+            "git@evil.com:octo/hello",
+            "https://github.com/octo/...",
         ] {
             assert_eq!(parse_github_url(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn redacts_tokens() {
+        assert_eq!(redact("bad ghp_abc123 and github_pat_11A_b-c ok"), "bad [redacted] and [redacted]-c ok");
+        assert_eq!(redact("año ghs_x"), "año [redacted]");
     }
 
     #[test]

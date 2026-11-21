@@ -321,3 +321,67 @@ async fn github_endpoints_require_the_token() {
     assert_eq!(res.status(), 401);
     assert!(gh.calls().is_empty());
 }
+
+#[tokio::test]
+async fn ambiguous_or_malformed_comment_requests_are_rejected() {
+    let gh = setup().await;
+    for (body, message) in [
+        (json!({ "body": "x", "line": 3, "side": "RIGHT" }), "path is required for a line comment"),
+        (json!({ "body": "x", "side": "LEFT" }), "path is required for a line comment"),
+        (json!({ "body": "x", "in_reply_to": 5, "path": "a.rs", "line": 1, "side": "LEFT" }), "a reply takes no path, line or side"),
+        (json!({ "body": "x", "in_reply_to": 0 }), "invalid comment id"),
+    ] {
+        let res = gh.srv.post(&gh.url("/prs/7/comments")).json(&body).send().await.unwrap();
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, message.into()), "{body}");
+    }
+    for raw in [r#"{"body":"x","path":"a.rs","line":-1,"side":"RIGHT"}"#, r#"{"nobody":1}"#, "not json"] {
+        let res = gh
+            .srv
+            .post(&gh.url("/prs/7/comments"))
+            .header("content-type", "application/json")
+            .body(raw)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid request body".into()), "{raw}");
+    }
+    let res = gh.srv.post(&gh.url("/prs/7/comments")).body(r#"{"body":"x"}"#).send().await.unwrap();
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid request body".into()));
+    assert!(gh.calls().is_empty());
+}
+
+#[tokio::test]
+async fn prs_are_listed_newest_update_first_even_if_github_is_not() {
+    let gh = setup().await;
+    let mut old = pr_json(1, false);
+    old["updated_at"] = json!("2026-10-22T00:00:00Z");
+    let mut new = pr_json(2, false);
+    new["updated_at"] = json!("2026-10-27T00:00:00Z");
+    gh.respond(json!({ "GET repos/octo/hello/pulls": { "body": [old, new] } }));
+    let list: PullList = gh.srv.get(&gh.url("/prs")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(list.prs.iter().map(|p| p.number).collect::<Vec<_>>(), vec![2, 1]);
+}
+
+#[tokio::test]
+async fn file_level_comments_are_not_outdated() {
+    let gh = setup().await;
+    gh.respond(json!({
+        "GET repos/octo/hello/pulls/7/comments": { "body": [
+            { "id": 31, "user": { "login": "bob" }, "body": "whole file", "created_at": "t", "html_url": "u",
+              "path": "src/auth.rs", "line": null, "original_line": null, "side": null, "subject_type": "file" }
+        ] },
+        "GET repos/octo/hello/issues/7/comments": { "body": [] },
+    }));
+    let comments: Vec<PrComment> = gh.srv.get(&gh.url("/prs/7/comments")).send().await.unwrap().json().await.unwrap();
+    assert_eq!((comments[0].path.as_deref(), comments[0].line, comments[0].outdated), (Some("src/auth.rs"), None, false));
+}
+
+#[tokio::test]
+async fn gh_errors_never_echo_tokens() {
+    let gh = setup().await;
+    gh.respond(json!({ "__fail": { "stderr": "Post \"https://api.github.com/graphql\": token ghp_SECRETsecret123 invalid; github_pat_11ABC_xyz expired\n" } }));
+    let (status, message) = error(gh.srv.get(&gh.url("/prs")).send().await.unwrap()).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(!message.contains("SECRET") && !message.contains("11ABC"), "{message}");
+    assert!(message.contains("[redacted]"), "{message}");
+}
