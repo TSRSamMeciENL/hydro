@@ -15,18 +15,19 @@ mod devices;
 mod files;
 mod git;
 mod github;
+pub mod hooks;
 mod limit;
 mod pairing;
 mod procs;
 mod store;
 
 use std::collections::{HashMap, HashSet};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
 use axum::Router;
-use hydro_proto::{AgentInfo, AuditActor, ProcInfo};
+use hydro_proto::{AgentActivity, AgentInfo, AgentSource, AgentState, AuditActor, DaemonEvent, ProcInfo};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -78,6 +79,14 @@ struct Inner {
     audit: audit::Audit,
     /// Each device's last authenticated request (time and address) in this run, for `auth.signin`.
     activity: Mutex<HashMap<Uuid, (std::time::Instant, Option<IpAddr>)>>,
+    /// The address the daemon listens on: consoles' agent hooks reach it there, or through loopback.
+    listen: Mutex<Option<SocketAddr>>,
+    /// What each console's agent last reported through its hooks.
+    reported: Mutex<HashMap<Uuid, hooks::Reported>>,
+    /// Each console's agent as last streamed to `/api/events`.
+    streamed: Mutex<HashMap<Uuid, Option<AgentInfo>>>,
+    /// Agent changes and notifications for `/api/events`.
+    events: tokio::sync::broadcast::Sender<DaemonEvent>,
 }
 
 impl Daemon {
@@ -107,6 +116,10 @@ impl Daemon {
                 limiter: Mutex::new(limit::Limiter::default()),
                 audit,
                 activity: Mutex::new(HashMap::new()),
+                listen: Mutex::new(None),
+                reported: Mutex::new(HashMap::new()),
+                streamed: Mutex::new(HashMap::new()),
+                events: tokio::sync::broadcast::channel(256).0,
             }),
         };
         // Whatever the previous run's consoles left alive is reported as orphaned.
@@ -122,13 +135,84 @@ impl Daemon {
         Ok(daemon)
     }
 
-    /// The console's agent and its state, from the last tick and the console's output and input.
+    /// The console's agent and its state: what its hooks reported while fresh, else the guess from the console's
+    /// output and input.
     fn agent_of(&self, console: &Console) -> Option<AgentInfo> {
         if console.exited() {
             return None;
         }
         let (kind, pid, since) = *self.inner.agents.lock().unwrap().get(&console.id)?;
-        Some(AgentInfo { kind: kind.id.into(), label: kind.label.into(), pid, state: console.agent_state(since) })
+        let now = self.inner.clock.now();
+        let reported = self.inner.reported.lock().unwrap().get(&console.id).filter(|r| r.fresh(kind.id, since, now)).cloned();
+        let (state, activity, source) = match reported {
+            Some(r) => (r.state, r.text.map(|text| AgentActivity { text, since: r.since }), AgentSource::Hook),
+            None => (console.agent_state(since), None, AgentSource::Terminal),
+        };
+        Some(AgentInfo { kind: kind.id.into(), label: kind.label.into(), pid, state, activity, source })
+    }
+
+    /// Streams the console's agent to `/api/events` when it changed since it was last streamed.
+    fn publish_agent(&self, console: &Console) {
+        let mut streamed = self.inner.streamed.lock().unwrap();
+        let agent = self.agent_of(console);
+        if streamed.get(&console.id).cloned().flatten() == agent {
+            return;
+        }
+        streamed.insert(console.id, agent.clone());
+        let event = DaemonEvent::Agent {
+            console_id: console.id,
+            space_id: console.space_id,
+            kind: agent.as_ref().map(|a| a.kind.clone()),
+            label: agent.as_ref().map(|a| a.label.clone()),
+            state: agent.as_ref().map(|a| a.state),
+            source: agent.as_ref().map(|a| a.source),
+            activity: agent.and_then(|a| a.activity),
+        };
+        let _ = self.inner.events.send(event);
+    }
+
+    /// Applies what `kind`'s agent in `console` reported through a hook. The change is streamed; becoming waiting
+    /// or finishing a turn also notifies, once: a repeat of the same state does not.
+    async fn apply_hook(&self, console: &Console, kind: agents::Kind, signal: hooks::Signal) {
+        let now = self.inner.clock.now();
+        let notify = {
+            let mut reported = self.inner.reported.lock().unwrap();
+            let previous = reported
+                .get(&console.id)
+                .filter(|r| r.kind == kind.id && now.saturating_duration_since(r.at) < hooks::FRESH)
+                .map(|r| r.state);
+            match signal {
+                hooks::Signal::Ignore => return,
+                hooks::Signal::Clear => {
+                    reported.remove(&console.id);
+                    None
+                }
+                hooks::Signal::Set { state, text, notify } => {
+                    let notice = (notify && previous != Some(state)).then(|| (state, text.clone()));
+                    let since = rfc3339(self.inner.clock.wall());
+                    reported.insert(console.id, hooks::Reported { kind: kind.id, state, text, since, at: now });
+                    notice
+                }
+            }
+        };
+        self.publish_agent(console);
+        let Some((state, text)) = notify else { return };
+        let space = {
+            let store = self.inner.store.lock().await;
+            store.spaces.iter().find(|s| s.id == console.space_id).map(|s| s.name.clone())
+        };
+        let (what, fallback) = if state == AgentState::Waiting {
+            ("is waiting", "Waiting for your input")
+        } else {
+            ("finished", "Finished its turn")
+        };
+        let title = match space {
+            Some(name) => format!("{} {what} in {name}", kind.label),
+            None => format!("{} {what}", kind.label),
+        };
+        let body = text.unwrap_or_else(|| fallback.into());
+        let event = DaemonEvent::Notify { console_id: console.id, space_id: console.space_id, kind: kind.id.into(), title, body };
+        let _ = self.inner.events.send(event);
     }
 
     /// Console info for clients, with its agent.
@@ -197,6 +281,13 @@ impl Daemon {
         }
         *self.inner.trees.lock().unwrap() = trees;
         *self.inner.agents.lock().unwrap() = found;
+        let live: HashSet<Uuid> = consoles.iter().map(|c| c.id).collect();
+        self.inner.reported.lock().unwrap().retain(|id, _| live.contains(id));
+        self.inner.streamed.lock().unwrap().retain(|id, _| live.contains(id));
+        // Agents found, gone, or changing state with time (the terminal guess, a hook going stale).
+        for console in &consoles {
+            self.publish_agent(console);
+        }
         let mut orphans = self.inner.orphans.lock().unwrap();
         orphans.retain(|o| table.is_alive(o.pid, o.start_time));
         // Report what the process is now, not what a (possibly edited) record says.
@@ -316,6 +407,27 @@ impl Daemon {
     #[doc(hidden)]
     pub fn advance_clock(&self, by: std::time::Duration) {
         self.inner.clock.advance(by);
+    }
+
+    /// Where the daemon listens, for its consoles' `HYDRO_URL` and for telling local hook clients apart.
+    pub fn set_listen(&self, addr: SocketAddr) {
+        *self.inner.listen.lock().unwrap() = Some(addr);
+    }
+
+    /// The base URL a console's agent hooks reach this daemon at (`HYDRO_URL`): the listen address, through
+    /// loopback when it listens on all interfaces. `None` before the daemon listens.
+    fn hook_url(&self) -> Option<String> {
+        let addr = (*self.inner.listen.lock().unwrap())?;
+        let local = if addr.ip().is_unspecified() { SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), addr.port()) } else { addr };
+        Some(format!("http://{local}"))
+    }
+
+    /// Whether a hook from `ip` comes from this machine: loopback, or the daemon's own listen address (a process here
+    /// connecting to this machine's Tailscale IP).
+    fn local_client(&self, ip: Option<IpAddr>) -> bool {
+        let Some(ip) = ip.map(|ip| ip.to_canonical()) else { return false };
+        let own = self.inner.listen.lock().unwrap().map(|a| a.ip().to_canonical()).filter(|a| !a.is_unspecified());
+        ip.is_loopback() || own == Some(ip)
     }
 
     pub fn token(&self) -> &str {

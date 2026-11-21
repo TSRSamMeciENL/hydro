@@ -45,6 +45,8 @@ pub struct Console {
     pub title: String,
     /// Process id of the shell or command; None if the platform did not report one.
     pub pid: Option<u32>,
+    /// What the console's agents authenticate their hooks with (`HYDRO_HOOK_SECRET`); random, never an API key.
+    pub hook_secret: String,
     /// Unix time in milliseconds of the last output; 0 before any.
     last_output: AtomicU64,
     /// What the console printed and the user typed, for its agent's state; timed by the daemon's clock.
@@ -65,6 +67,8 @@ pub struct Spawn {
     pub cols: u16,
     pub rows: u16,
     pub clock: Arc<Clock>,
+    /// The daemon's loopback base URL, for the console's agent hooks (`HYDRO_URL`); hooks are off without it.
+    pub hook_url: Option<String>,
 }
 
 impl Console {
@@ -83,6 +87,17 @@ impl Console {
         cmd.args(args);
         cmd.cwd(&req.cwd);
         cmd.env("TERM", "xterm-256color");
+        let id = Uuid::new_v4();
+        let hook_secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        match &req.hook_url {
+            Some(url) => {
+                cmd.env("HYDRO_URL", url);
+                cmd.env("HYDRO_CONSOLE_ID", id.to_string());
+                cmd.env("HYDRO_HOOK_SECRET", &hook_secret);
+            }
+            // Not the values of a Hydro console this daemon may run in.
+            None => ["HYDRO_URL", "HYDRO_CONSOLE_ID", "HYDRO_HOOK_SECRET"].iter().for_each(|k| cmd.env_remove(k)),
+        }
         let mut child = pair.slave.spawn_command(cmd)?;
         let pid = child.process_id();
         // The slave must close here so the reader sees EOF once the child exits.
@@ -94,10 +109,11 @@ impl Console {
         let (events, _) = broadcast::channel(1024);
 
         let console = Arc::new(Self {
-            id: Uuid::new_v4(),
+            id,
             space_id: req.space_id,
             title: req.title,
             pid,
+            hook_secret,
             last_output: AtomicU64::new(0),
             activity: Mutex::new(Activity::default()),
             clock: req.clock,

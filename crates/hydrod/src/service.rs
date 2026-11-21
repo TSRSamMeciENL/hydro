@@ -36,23 +36,57 @@ fn authority(url: &str) -> Option<&str> {
     url.strip_prefix("http://")?.split('/').next()
 }
 
-/// A minimal HTTP/1.1 request without a body; returns the response status.
-pub fn request(url: &str, method: &str, path: &str, token: Option<&str>) -> Option<u16> {
-    exchange(url, method, path, token).map(|(status, _)| status)
+/// A minimal HTTP/1.1 request to a daemon.
+pub struct Call<'a> {
+    pub method: &'a str,
+    pub path: &'a str,
+    pub token: Option<&'a str>,
+    /// Extra request headers.
+    pub headers: &'a [(&'a str, &'a str)],
+    /// Sent as `application/json` when not empty.
+    pub body: &'a [u8],
+    pub connect_timeout: Duration,
+    pub read_timeout: Duration,
 }
 
-/// Like [`request`], also returning the response head (status line and headers).
-fn exchange(url: &str, method: &str, path: &str, token: Option<&str>) -> Option<(u16, String)> {
+impl<'a> Call<'a> {
+    pub fn new(method: &'a str, path: &'a str, token: Option<&'a str>) -> Self {
+        Self { method, path, token, headers: &[], body: &[], connect_timeout: Duration::from_secs(2), read_timeout: Duration::from_secs(10) }
+    }
+}
+
+/// A minimal HTTP/1.1 request without a body; returns the response status.
+pub fn request(url: &str, method: &str, path: &str, token: Option<&str>) -> Option<u16> {
+    send(url, &Call::new(method, path, token))
+}
+
+/// Sends `call`; returns the response status.
+pub fn send(url: &str, call: &Call) -> Option<u16> {
+    exchange(url, call).map(|(status, _)| status)
+}
+
+/// Like [`send`], also returning the response head (status line and headers).
+fn exchange(url: &str, call: &Call) -> Option<(u16, String)> {
     let host = authority(url)?;
     let addr = host.to_socket_addrs().ok()?.next()?;
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: 0\r\n");
-    if let Some(t) = token {
+    let mut stream = TcpStream::connect_timeout(&addr, call.connect_timeout).ok()?;
+    stream.set_read_timeout(Some(call.read_timeout)).ok()?;
+    stream.set_write_timeout(Some(call.read_timeout)).ok()?;
+    let (method, path, length) = (call.method, call.path, call.body.len());
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {length}\r\n");
+    if !call.body.is_empty() {
+        req.push_str("Content-Type: application/json\r\n");
+    }
+    if let Some(t) = call.token {
         req.push_str(&format!("Authorization: Bearer {t}\r\n"));
     }
+    for (name, value) in call.headers {
+        req.push_str(&format!("{name}: {value}\r\n"));
+    }
     req.push_str("\r\n");
-    stream.write_all(req.as_bytes()).ok()?;
+    let mut req = req.into_bytes();
+    req.extend_from_slice(call.body);
+    stream.write_all(&req).ok()?;
     let mut response = Vec::new();
     let _ = stream.take(64 * 1024).read_to_end(&mut response);
     let text = String::from_utf8_lossy(&response);
@@ -68,7 +102,7 @@ pub const PID_HEADER: &str = "x-hydrod-pid";
 /// process (another daemon answering on a reused port does not count).
 pub fn running(state: &Path) -> Option<RunInfo> {
     let info = read_run(state)?;
-    let (status, head) = exchange(&info.url, "GET", "/api/health", None)?;
+    let (status, head) = exchange(&info.url, &Call::new("GET", "/api/health", None))?;
     let pid = head.lines().find_map(|l| {
         let (name, value) = l.split_once(':')?;
         name.trim().eq_ignore_ascii_case(PID_HEADER).then(|| value.trim().parse::<u32>().ok()).flatten()

@@ -27,6 +27,11 @@ const BY_STEM: &[(&str, Kind)] = &[
     ("aider", AIDER),
 ];
 
+/// The agent with this stable id.
+pub fn by_id(id: &str) -> Option<Kind> {
+    BY_STEM.iter().find(|(_, k)| k.id == id).map(|(_, k)| *k)
+}
+
 /// Installed-package path fragments in an interpreter's arguments (separators normalized to `/`, lowercase). Generic
 /// names only count inside an install location, so a project folder called `opencode` is not an agent.
 const BY_PACKAGE: &[(&str, Kind)] = &[

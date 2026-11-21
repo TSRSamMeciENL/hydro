@@ -1,4 +1,4 @@
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Read};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -33,6 +33,16 @@ enum Cmd {
     Autostart {
         #[command(subcommand)]
         action: AutostartCmd,
+    },
+    /// Report an agent's hook event to the hydrod running this console (installed as a Claude Code or Codex hook).
+    ///
+    /// Reads HYDRO_URL, HYDRO_CONSOLE_ID and HYDRO_HOOK_SECRET, which hydrod sets in its consoles. Prints nothing and
+    /// always exits 0, quickly: outside a Hydro console, or when hydrod cannot be reached, it does nothing.
+    Hook {
+        /// The agent: claude, codex or pi.
+        agent: String,
+        /// The event as JSON (Codex `notify` passes it as an argument); read from stdin when absent.
+        json: Option<String>,
     },
 }
 
@@ -169,6 +179,10 @@ fn main() -> ExitCode {
         Some(Cmd::Stop(s)) => stop(&s),
         Some(Cmd::Status(s)) => status(&s),
         Some(Cmd::Autostart { action }) => autostart(action),
+        Some(Cmd::Hook { agent, json }) => {
+            hook(&agent, json);
+            return ExitCode::SUCCESS;
+        }
     };
     match result {
         Ok(code) => code,
@@ -227,6 +241,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     // Local clients (hydrod stop/status) reach an all-interfaces listener through loopback.
     let local = if addr.ip().is_unspecified() { SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), addr.port()) } else { addr };
     service::write_run(&state_dir, &RunInfo { pid: std::process::id(), url: format!("http://{local}/") })?;
+    daemon.set_listen(addr);
     tracing::info!("state in {}", state_dir.display());
     println!("hydro listening on http://{addr}/");
     println!("open: http://{addr}/?token={}", daemon.token());
@@ -367,6 +382,51 @@ fn status(arg: &StateArg) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::from(3))
         }
     }
+}
+
+/// Largest hook event read from stdin; larger ones are not reported.
+const HOOK_INPUT_MAX: u64 = 16 * 1024 * 1024;
+
+/// `hydrod hook`: posts the event to `$HYDRO_URL/api/hooks/<agent>`. Never fails and never waits long, so it
+/// cannot hold up or break the agent that runs it.
+fn hook(agent: &str, json: Option<String>) {
+    let var = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    let (Some(url), Some(console), Some(secret)) = (var("HYDRO_URL"), var("HYDRO_CONSOLE_ID"), var("HYDRO_HOOK_SECRET")) else {
+        return;
+    };
+    // Both end up in the request head.
+    let Ok(console) = uuid::Uuid::parse_str(console.trim()) else { return };
+    if agent.is_empty() || !agent.bytes().all(|b| b.is_ascii_alphanumeric()) || !secret.trim().bytes().all(|b| b.is_ascii_graphic()) {
+        return;
+    }
+    let input = match json {
+        Some(json) => json,
+        None if std::io::stdin().is_terminal() => return,
+        None => {
+            let mut input = String::new();
+            if std::io::stdin().take(HOOK_INPUT_MAX).read_to_string(&mut input).is_err() {
+                return;
+            }
+            input
+        }
+    };
+    let Ok(mut event) = serde_json::from_str::<serde_json::Value>(&input) else { return };
+    hydrod::hooks::shrink(&mut event);
+    let Ok(body) = serde_json::to_vec(&event) else { return };
+    if body.len() > hydrod::hooks::BODY_LIMIT {
+        return;
+    }
+    let path = format!("/api/hooks/{agent}");
+    let console = console.to_string();
+    let headers = [(hydrod::hooks::CONSOLE_HEADER, console.as_str())];
+    let call = service::Call {
+        headers: &headers,
+        body: &body,
+        connect_timeout: Duration::from_millis(500),
+        read_timeout: Duration::from_secs(2),
+        ..service::Call::new("POST", &path, Some(secret.trim()))
+    };
+    let _ = service::send(url.trim(), &call);
 }
 
 fn autostart(action: AutostartCmd) -> anyhow::Result<ExitCode> {

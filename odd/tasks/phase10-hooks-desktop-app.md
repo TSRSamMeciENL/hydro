@@ -23,7 +23,7 @@ merged into `master` at the end.
 
 ## Tasks
 
-- [ ] T1 (S1, S2) hydrod: console hook env, `POST /api/hooks/{agent}`, `hydrod hook` CLI, hook state + activity, event bus and `/api/events` — gentle-ai-worker (crates/**) — pending
+- [x] T1 (S1, S2) hydrod: console hook env, `POST /api/hooks/{agent}`, `hydrod hook` CLI, hook state + activity, event bus and `/api/events` — gentle-ai-worker (crates/**) — done (commit: see L6)
 - [ ] T2 (S3) Automatic hook installation for Claude Code, Codex and Pi (backup, idempotent, no-op outside Hydro) — gentle-ai-worker (crates/**, hooks assets) — pending
 - [ ] T3 (S1, S2) UI: live updates from `/api/events`, show what the agent is doing — gentle-ai-worker (ui/**) — pending
 - [ ] T4 (S2, S4, S5, S6) Tauri app: hydrod sidecar, tray (close hides, right-click quit ends all), autostart, single instance, native notifications, NSIS — gentle-ai-worker (apps/desktop/**) — pending
@@ -59,3 +59,21 @@ merged into `master` at the end.
     conpty.dll/OpenConsole.exe beside it; attaches to an already running hydrod for the same state dir; tray menu
     "Show Hydro" / "Quit Hydro (closes consoles)"; quit runs the daemon shutdown. Notifications tested only from the
     installed build (AppUserModelID).
+- L5 (T1 evidence, pending commit): per-console `HYDRO_URL`/`HYDRO_CONSOLE_ID`/`HYDRO_HOOK_SECRET` (64 hex, not an
+  API key); `POST /api/hooks/{claude|codex|pi}` with `Authorization: Bearer <secret>` + `X-Hydro-Console`, checks in
+  order: non-local 403 `hooks are local only`, >64 KiB 413, bad secret 401 (counted + audited; correct secret passes a
+  lockout), unknown agent 404 `unknown agent`, bad JSON 400 `invalid JSON`, else 204. Mapping: Claude/Codex
+  UserPromptSubmit/PreToolUse/PostToolUse → working, PermissionRequest/Notification → waiting (notify), Stop → idle
+  (notify), SessionEnd clears; Codex notify agent-turn-complete/approval-requested; Pi body
+  `{event, mode?, child?, toolName?, args?, message?, last_message?, prompt?}` (child or mode≠tui dropped). Text one
+  line ≤200 chars. Hook state applies to the same detected kind for <10 min. `AgentInfo` + `activity {text, since}`
+  and `source hook|terminal`. `GET /api/events` WS: `{"type":"agent",...}` on every change and
+  `{"type":"notify",console_id,space_id,kind,title,body}` with title "<Label> is waiting in <space>" / "<Label>
+  finished in <space>", only on notifying hook transitions. `hydrod hook <AGENT> [JSON]`: silent, exit 0, no-op
+  outside Hydro, 500 ms connect / 2 s read timeouts. 194 tests. Parent decisions: correct secret bypasses lockout;
+  no notify on Claude idle_prompt; terminal guesses never notify; hooks of another kind ignored; no agent shown
+  before detection. Change requested: accept hooks from the daemon's own listen address (user runs `--tailscale`).
+  Unverified until T5: exact Codex PermissionRequest/approval-requested and Claude last_assistant_message fields.
+- L6 (T1 done): hooks also accepted from the daemon's own listen address (Tailscale-only bind); `HYDRO_URL` is the
+  listen address, or `127.0.0.1:<port>` when listening on 0.0.0.0. Parent run: 194/195, the only failure the
+  pre-existing flaky processes test.

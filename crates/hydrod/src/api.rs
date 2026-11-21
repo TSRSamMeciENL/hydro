@@ -6,8 +6,8 @@ use std::sync::Arc;
 use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
-use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, HOST};
+use axum::extract::{DefaultBodyLimit, Extension, OriginalUri, Path, Query, State};
+use axum::http::header::{AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE, HOST};
 use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::console::{Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{audit, auth, browse, files, git, github, pairing, Daemon};
+use crate::{agents, audit, auth, browse, files, git, github, hooks, pairing, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -93,8 +93,10 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/audit.csv", get(export_audit))
         .route("/orphans/{pid}", delete(kill_orphan))
         .route("/machine", get(this_machine))
+        .route("/events", get(events_ws))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/pair", post(pair).layer(DefaultBodyLimit::max(PAIR_LIMIT)))
+        .route("/hooks/{agent}", post(agent_hook).layer(DefaultBodyLimit::max(hooks::BODY_LIMIT)))
         .route("/health", get(|| async { ([(crate::service::PID_HEADER, std::process::id().to_string())], "ok") }))
         .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(middleware::from_fn(crate::cors::cors));
@@ -232,6 +234,7 @@ async fn create_console(
         cols: req.cols.unwrap_or(80).max(1),
         rows: req.rows.unwrap_or(24).max(1),
         clock: Arc::clone(&d.inner.clock),
+        hook_url: d.hook_url(),
     };
     let console = tokio::task::spawn_blocking(move || Console::spawn(spawn))
         .await
@@ -453,6 +456,81 @@ async fn console_ws(
             close_revoked(&mut socket).await;
         }
     }))
+}
+
+/// An agent's hook event (`hydrod hook`), authenticated by its console's hook secret, from this machine only. A
+/// wrong secret counts toward the address's lockout and is audited; accepted hooks are not.
+async fn agent_hook(
+    State(d): State<Daemon>,
+    Path(agent): Path<String>,
+    extensions: Extensions,
+    headers: HeaderMap,
+    body: bytes::Bytes,
+) -> ApiResult<StatusCode> {
+    let ip = auth::client_ip(&extensions);
+    if !d.local_client(ip) {
+        return Err(ApiErr::forbidden("hooks are local only"));
+    }
+    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    let secret = header(AUTHORIZATION.as_str()).and_then(|v| v.strip_prefix("Bearer ")).filter(|s| !s.is_empty());
+    let console = header(hooks::CONSOLE_HEADER).and_then(|v| Uuid::parse_str(v.trim()).ok()).and_then(|id| d.console(id));
+    let console = match (secret, console) {
+        (Some(s), Some(c)) if auth::constant_time_eq(s.as_bytes(), c.hook_secret.as_bytes()) => c,
+        _ if d.locked_out(ip) => return Err(ApiErr::too_many_attempts()),
+        (None, _) => return Err(ApiErr::unauthorized()),
+        _ => {
+            let path = extensions.get::<OriginalUri>().map_or_else(|| format!("/api/hooks/{agent}"), |u| u.0.path().to_string());
+            d.audit("auth.failed", AuditActor::Unknown, ip, json!({ "path": path }));
+            d.record_failure(ip);
+            return Err(ApiErr::unauthorized());
+        }
+    };
+    let unknown = || ApiErr(StatusCode::NOT_FOUND, "unknown agent".into());
+    let kind = hooks::AGENTS.contains(&agent.as_str()).then(|| agents::by_id(&agent)).flatten().ok_or_else(unknown)?;
+    let event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("invalid JSON"))?;
+    let signal = hooks::signal(&agent, &event).ok_or_else(unknown)?;
+    d.apply_hook(&console, kind, signal).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Live agent changes and notifications as JSON text frames, for the UI and the desktop app.
+async fn events_ws(
+    State(d): State<Daemon>,
+    Extension(session): Extension<auth::Session>,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> ApiResult<Response> {
+    let ws = ws.map_err(|e| ApiErr::bad_request(e.body_text()))?;
+    // Subscribed now, so nothing between the upgrade and the first read is missed.
+    let mut events = d.inner.events.subscribe();
+    Ok(ws.on_upgrade(move |mut socket| async move {
+        let revoked = tokio::select! {
+            _ = stream_events(&mut socket, &mut events) => false,
+            _ = session.0.cancelled() => true,
+        };
+        if revoked {
+            close_revoked(&mut socket).await;
+        }
+    }))
+}
+
+async fn stream_events(socket: &mut WebSocket, events: &mut tokio::sync::broadcast::Receiver<hydro_proto::DaemonEvent>) {
+    loop {
+        tokio::select! {
+            event = events.recv() => match event {
+                Ok(event) => {
+                    let text = serde_json::to_string(&event).unwrap();
+                    if socket.send(Message::Text(text.into())).await.is_err() { return; }
+                }
+                // A slow client skips events it could not keep up with.
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return,
+            },
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
 }
 
 /// Ends a WebSocket whose principal lost access.

@@ -49,6 +49,49 @@ pub struct AgentInfo {
     pub label: String,
     pub pid: u32,
     pub state: AgentState,
+    /// What the agent reported doing through its hooks; `None` from the terminal guess.
+    #[serde(default)]
+    pub activity: Option<AgentActivity>,
+    #[serde(default)]
+    pub source: AgentSource,
+}
+
+/// What an agent is doing, as its hooks reported it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentActivity {
+    /// e.g. `Bash: npm test`, a permission or notification message, or a summary of the agent's last answer.
+    pub text: String,
+    /// RFC 3339 UTC: when the agent reported it.
+    pub since: String,
+}
+
+/// Where an agent's state comes from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentSource {
+    /// The agent's own hooks (`POST /api/hooks/{agent}`), while fresh.
+    Hook,
+    /// Guessed from the console's output and input.
+    #[default]
+    Terminal,
+}
+
+/// Text frames of `GET /api/events`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum DaemonEvent {
+    /// A console's agent changed; every field but the ids is `null` when the console has no agent any more.
+    Agent {
+        console_id: Uuid,
+        space_id: Uuid,
+        kind: Option<String>,
+        label: Option<String>,
+        state: Option<AgentState>,
+        activity: Option<AgentActivity>,
+        source: Option<AgentSource>,
+    },
+    /// A main agent started waiting for the user or finished a turn.
+    Notify { console_id: Uuid, space_id: Uuid, kind: String, title: String, body: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -472,5 +515,20 @@ impl TryFrom<ActorRepr> for AuditActor {
             ActorRepr::Named(n) => Err(format!("unknown actor {n:?}")),
             ActorRepr::Device { id, name } => Ok(Self::Device { id, name }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_info_without_activity_or_source_is_a_terminal_guess() {
+        let old = r#"{"kind":"claude","label":"Claude","pid":7,"state":"waiting"}"#;
+        let info: AgentInfo = serde_json::from_str(old).unwrap();
+        assert_eq!((info.state, info.activity.clone(), info.source), (AgentState::Waiting, None, AgentSource::Terminal));
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["state"], "waiting");
+        assert_eq!((json["source"].as_str(), json["activity"].is_null()), (Some("terminal"), true));
     }
 }
