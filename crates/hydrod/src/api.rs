@@ -231,6 +231,7 @@ async fn create_console(
         cwd,
         cols: req.cols.unwrap_or(80).max(1),
         rows: req.rows.unwrap_or(24).max(1),
+        clock: Arc::clone(&d.inner.clock),
     };
     let console = tokio::task::spawn_blocking(move || Console::spawn(spawn))
         .await
@@ -496,7 +497,7 @@ async fn stream_console(socket: &mut WebSocket, console: Arc<Console>) {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientMsg>(&text) {
                     Ok(ClientMsg::Input { data }) => {
                         let console = Arc::clone(&console);
-                        let _ = tokio::task::spawn_blocking(move || console.write(data.as_bytes())).await;
+                        let _ = tokio::task::spawn_blocking(move || console.input(data.as_bytes())).await;
                     }
                     Ok(ClientMsg::Resize { cols, rows }) => {
                         let _ = console.resize(cols.max(1), rows.max(1));

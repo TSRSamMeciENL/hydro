@@ -33,8 +33,13 @@ pub struct Console {
 pub enum AgentState {
     /// The agent is printing: thinking, running tools, streaming.
     Working,
-    /// The agent went quiet: it most likely waits for the user.
+    /// The agent worked on what the user typed, then went quiet: it most likely waits for the user.
     Waiting,
+    /// The agent was just started and is loading.
+    Starting,
+    /// The agent is quiet and nothing says it waits for the user: loaded and nobody asked it anything yet, or the
+    /// user's last keys got no answer.
+    Idle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

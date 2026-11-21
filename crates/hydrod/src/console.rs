@@ -11,6 +11,9 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+use crate::activity::Activity;
+use crate::clock::Clock;
+
 const SCROLLBACK_BYTES: usize = 512 * 1024;
 const READ_CHUNK: usize = 16 * 1024;
 /// Queries ConPTY sends while a console starts, with the replies a fresh terminal would give: the cursor position
@@ -44,6 +47,9 @@ pub struct Console {
     pub pid: Option<u32>,
     /// Unix time in milliseconds of the last output; 0 before any.
     last_output: AtomicU64,
+    /// What the console printed and the user typed, for its agent's state; timed by the daemon's clock.
+    activity: Mutex<Activity>,
+    clock: Arc<Clock>,
     shared: Mutex<Shared>,
     events: broadcast::Sender<Event>,
     writer: Mutex<Box<dyn Write + Send>>,
@@ -58,6 +64,7 @@ pub struct Spawn {
     pub cwd: String,
     pub cols: u16,
     pub rows: u16,
+    pub clock: Arc<Clock>,
 }
 
 impl Console {
@@ -92,6 +99,8 @@ impl Console {
             title: req.title,
             pid,
             last_output: AtomicU64::new(0),
+            activity: Mutex::new(Activity::default()),
+            clock: req.clock,
             shared: Mutex::new(Shared { scrollback: VecDeque::new(), exit: None }),
             events,
             writer: Mutex::new(writer),
@@ -140,6 +149,7 @@ impl Console {
                         continue;
                     }
                     self.last_output.store(now_ms(), Ordering::Relaxed);
+                    self.activity.lock().unwrap().output(self.clock.now(), &data);
                     let chunk = Bytes::from(data);
                     let mut shared = self.shared.lock().unwrap();
                     shared.scrollback.extend(chunk.iter());
@@ -173,8 +183,19 @@ impl Console {
         }
     }
 
+    /// The state of an agent running in this console since `since` (daemon clock).
+    pub fn agent_state(&self, since: std::time::Instant) -> hydro_proto::AgentState {
+        self.activity.lock().unwrap().state(since, self.clock.now())
+    }
+
     pub fn exited(&self) -> bool {
         self.shared.lock().unwrap().exit.is_some()
+    }
+
+    /// Writes what a client typed (or its terminal answered), noting it for the agent's state.
+    pub fn input(&self, data: &[u8]) -> std::io::Result<()> {
+        self.activity.lock().unwrap().input(self.clock.now(), data);
+        self.write(data)
     }
 
     pub fn write(&self, data: &[u8]) -> std::io::Result<()> {

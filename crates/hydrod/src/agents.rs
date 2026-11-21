@@ -98,6 +98,20 @@ mod tests {
     }
 
     #[test]
+    fn gentle_shell_started_by_its_command_is_pi() {
+        // `gentle-shell` typed in a shell runs its .cmd launcher, which runs the bundled node on gentle-pi.
+        let gs = r"C:\Users\u\AppData\Local\gentle-shell";
+        let node = format!(r"{gs}\runtime\node-24.21.0\node.exe");
+        let script = format!(r"{gs}\versions\4.9.0-1.5.2\node_modules\gentle-pi\bin\gentle-shell.mjs");
+        let shell = row(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", &["powershell.exe", "-NoLogo"]);
+        let launcher = Row { pid: 2, ..row(r"C:\Windows\System32\cmd.exe", &["cmd.exe", "/c", &format!(r"{gs}\bin\gentle-shell.cmd")]) };
+        let pi = Row { pid: 3, ..row(&node, &[&node, &script]) };
+        let npm = Row { pid: 4, ..row(&node, &[&node, r"C:\npm\node_modules\npm\bin\npm-cli.js", "view", "gentle-pi"]) };
+        let found = detect(&[&shell, &launcher, &pi, &npm]).map(|(k, pid)| (k.id, pid));
+        assert_eq!(found, Some(("pi", 3)));
+    }
+
+    #[test]
     fn project_paths_named_like_agents_are_not_agents() {
         let node = r"C:\node\node.exe";
         for cmd in [

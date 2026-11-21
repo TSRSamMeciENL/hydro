@@ -22,9 +22,9 @@ agent is only loading. Branch `fix/phase9-desktop-ux`, merged back into `master`
 ## Tasks
 
 - [x] T1 (S1, S2, S3) Desktop typing, collapsible right panel, Open project sheet — gentle-ai-worker (ui/**) — done (d9ffac7)
-- [ ] T2 (S4) Agent state analysis and fix — gentle-ai-worker (crates/**) — pending
+- [x] T2 (S4) Agent state analysis and fix — gentle-ai-worker (crates/**) — done (commit: see L10)
 - [~] T4 (S1) Blank new console on WebGL: new console mounted after the first stays unpainted — gentle-ai-worker (ui/**) — not reproducible, no change (see L9)
-- [ ] T3 Browser verify desktop/phone + full build and run commands — gentle-ai-verify — pending
+- [~] T3 Browser verify desktop/phone + full build and run commands — gentle-ai-verify — moved to the app phase (user tests in the Tauri app, L8)
 
 ## Log
 
@@ -79,3 +79,7 @@ agent is only loading. Branch `fix/phase9-desktop-ux`, merged back into `master`
   (`agentLook`), Starting = grey static ring, Idle = neutral chip, no animation; counters, title badge and banner
   stay on "waiting" only; machine cards count working agents only. `npm test` 101/101 (was 93), svelte-check 0/0,
   first-load JS +0.10 KiB.
+- L10 (T2 verification): workspace 176/177 with T2; the only failure is tests/processes.rs
+  `closing_a_console_kills_children_whose_parent_already_exited` (15 s poll at processes.rs:31-37). Differential at
+  the same time: d9ffac7 without T2 failed 2 of 3, with T2 passed 3 of 3 → pre-existing flaky test, not a T2
+  regression; left as a known issue for the next phase (widen the wait or make the re-parent check event-based).

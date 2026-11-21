@@ -1,5 +1,6 @@
 //! hydrod: the Hydro daemon. Owns spaces, consoles (PTYs), paired devices, and the HTTP/WebSocket API.
 
+mod activity;
 mod agents;
 mod api;
 mod audit;
@@ -25,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
 use axum::Router;
-use hydro_proto::{AgentInfo, AgentState, AuditActor, ProcInfo};
+use hydro_proto::{AgentInfo, AuditActor, ProcInfo};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -66,21 +67,18 @@ struct Inner {
     trees: Mutex<HashMap<Uuid, Vec<(ProcInfo, u64)>>>,
     /// Processes from consoles of a previous run that are still alive.
     orphans: Mutex<Vec<procs::Tracked>>,
-    /// The agent found in each console at the last monitor tick.
-    agents: Mutex<HashMap<Uuid, (agents::Kind, u32)>>,
+    /// The agent found in each console at the last monitor tick, with when it was first found.
+    agents: Mutex<HashMap<Uuid, (agents::Kind, u32, std::time::Instant)>>,
     /// Signalled by POST /api/shutdown (`hydrod stop`).
     shutdown: tokio::sync::Notify,
-    /// Time for pairing codes and lockouts.
-    clock: clock::Clock,
+    /// Time for pairing codes, lockouts and agent states.
+    clock: Arc<clock::Clock>,
     pairing: Mutex<pairing::Pairing>,
     limiter: Mutex<limit::Limiter>,
     audit: audit::Audit,
     /// Each device's last authenticated request (time and address) in this run, for `auth.signin`.
     activity: Mutex<HashMap<Uuid, (std::time::Instant, Option<IpAddr>)>>,
 }
-
-/// An agent that printed nothing for this long is taken to be waiting for the user.
-const WAITING_AFTER_SECS: u64 = 4;
 
 impl Daemon {
     pub async fn open(config: Config) -> anyhow::Result<Self> {
@@ -104,7 +102,7 @@ impl Daemon {
                 orphans: Mutex::new(Vec::new()),
                 agents: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
-                clock: clock::Clock::default(),
+                clock: Arc::new(clock::Clock::default()),
                 pairing: Mutex::new(pairing::Pairing::default()),
                 limiter: Mutex::new(limit::Limiter::default()),
                 audit,
@@ -124,19 +122,13 @@ impl Daemon {
         Ok(daemon)
     }
 
-    /// The console's agent and whether it is working or waiting, from the last tick and the console's output.
+    /// The console's agent and its state, from the last tick and the console's output and input.
     fn agent_of(&self, console: &Console) -> Option<AgentInfo> {
         if console.exited() {
             return None;
         }
-        let (kind, pid) = *self.inner.agents.lock().unwrap().get(&console.id)?;
-        let quiet = console.idle_secs().is_none_or(|s| s >= WAITING_AFTER_SECS);
-        Some(AgentInfo {
-            kind: kind.id.into(),
-            label: kind.label.into(),
-            pid,
-            state: if quiet { AgentState::Waiting } else { AgentState::Working },
-        })
+        let (kind, pid, since) = *self.inner.agents.lock().unwrap().get(&console.id)?;
+        Some(AgentInfo { kind: kind.id.into(), label: kind.label.into(), pid, state: console.agent_state(since) })
     }
 
     /// Console info for clients, with its agent.
@@ -162,6 +154,7 @@ impl Daemon {
         };
         let consoles = self.inner.consoles.lock().unwrap().clone();
         let previous = self.inner.trees.lock().unwrap().clone();
+        let known_agents = self.inner.agents.lock().unwrap().clone();
         let mut trees = HashMap::new();
         let mut found = HashMap::new();
         let mut tracked = Vec::new();
@@ -179,8 +172,13 @@ impl Daemon {
                     }
                 }
             }
-            if let Some(agent) = agents::detect(&rows) {
-                found.insert(console.id, agent);
+            if let Some((kind, pid)) = agents::detect(&rows) {
+                // The same process keeps the time it was first found; a new one starts again.
+                let since = match known_agents.get(&console.id) {
+                    Some(&(_, known, since)) if known == pid => since,
+                    _ => self.inner.clock.now(),
+                };
+                found.insert(console.id, (kind, pid, since));
             }
             let tree: Vec<(ProcInfo, u64)> = rows
                 .into_iter()
