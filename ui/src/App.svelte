@@ -960,11 +960,11 @@
   .main.hidden { display: none; }
   .appbar { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 8px 0 20px; min-width: 0; }
   .appbar .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 40%; }
-  .appbar .path { overflow: hidden; flex-shrink: 1; }
+  .appbar .path { overflow: hidden; flex-shrink: 1; min-width: 0; }
   .appbar .path span { overflow: hidden; text-overflow: ellipsis; }
   .appbar .menu { display: none; }
   .grow { flex: 1; }
-  .modes { flex-shrink: 1; min-width: 0; overflow-x: auto; }
+  .modes { flex-shrink: 0; }
   .modes button { padding: 0 10px; white-space: nowrap; }
   .tabs { display: flex; align-items: flex-end; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--outline-variant); overflow-x: auto; flex: none; }
   .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; }

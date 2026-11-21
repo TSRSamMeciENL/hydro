@@ -176,8 +176,8 @@
 </div>
 
 <style>
-  .changes { display: grid; grid-template-columns: minmax(240px, 340px) 1fr; height: 100%; min-height: 0; }
-  .list { display: flex; flex-direction: column; border-right: 1px solid var(--outline-variant); min-height: 0; }
+  .changes { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); height: 100%; min-height: 0; }
+  .list { display: flex; flex-direction: column; border-right: 1px solid var(--outline-variant); min-width: 0; min-height: 0; }
   .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; }
   .toolbar .segmented { min-width: 0; overflow-x: auto; }
   .segmented button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -197,7 +197,7 @@
   .back { display: none; margin-left: -8px; }
   .body { flex: 1; min-height: 0; margin: 0 8px 8px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
   @container (max-width: 760px) {
-    .changes { grid-template-columns: 1fr; }
+    .changes { grid-template-columns: minmax(0, 1fr); }
     .list { border-right: 0; }
     .row { height: 44px; }
     .view { display: none; }
