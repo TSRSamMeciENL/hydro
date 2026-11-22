@@ -54,3 +54,9 @@ mobile app and design standard. Written in English from the real code (path:line
   lib.rs:46-47 says otherwise) — known gap, recorded as a pitfall; (b) `drawerOpen` is never true on desktop, the
   drawer is always visible. Unverified: the `--config` identifier override command for scratch runs. Budget
   measurement method belongs to hydro-architecture/build-and-test.md (gzip of the JS in ui/dist/index.html).
+- L7 (T4 hydro-mobile): SKILL.md 883 words + references/android-app.md 859 words; the Firebase and signing files were
+  never opened (only their gitignore status is documented). Unverified: exact APK commands (phase 13 used `npm run
+  tauri android build -- --apk --target aarch64`, plus `--debug` for debug), the apksigner expected DN (phase13 L10),
+  and app-mode emulation in ego lite, which needs the `tauri.localhost` hostname (events.ts:146-150) — the skill gives
+  browser-mode checks only. Fragile invariant noted: the app shows no in-app toasts only because it never has a
+  sign-in token (App.svelte:1011), not because of an explicit `!app` check. Shared L5 rules live in AGENTS.md (T6).
