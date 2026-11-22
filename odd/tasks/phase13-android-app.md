@@ -219,3 +219,8 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   deje referencia a que es otra maquina, quizas algo con eso se pueda jugar sencillo entendible y con identidad" —
   none of 05-08; new artboards 09+ : a fluid H built from the console prompt `>_` plus a simple cue for "another
   machine" (remote), simple, understandable, with identity.
+- L28 (prompt-H variants): 09-travesano-prompt.html (crossbar into a curved `>`, `_` as the far stem's foot, the far
+  stem cut where `>` points = network), 10-cursor-alla.html (`_` cursor blinking on the far stem = typing on the other
+  machine), 11-consola-remota.html (terminal window sides as stems, `>_` inside, signal dot+arc corner, monospace
+  wordmark), 12-pantalla-remota.html (far stem is a second screen with `_` inside). Stroke-based marks (convert to
+  outlines on export); each with a tuned 16 px master. Manifest: 12 artboards.
