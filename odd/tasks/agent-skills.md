@@ -82,3 +82,10 @@ mobile app and design standard. Written in English from the real code (path:line
   (processes.rs:166, hooks.rs:840). Trim pass: architecture 1035→875, daemon 1240→948, design 1178→950 words; pitfalls
   moved verbatim to each skill's references/pitfalls.md (top ones kept in SKILL.md); design now cites the canonical
   budget method. Independent accuracy verification running.
+- L11 (T6 independent verification, ~140 claims checked at HEAD 7494fcf): S1-S4 met except M1 — hydro-daemon
+  testing.md named the wrong flaky hooks test (should be hooks.rs:840, not :854). Low: `node --test
+  crates/hydrod/assets` (use the file path), mobile throwaway advice missing HYDRO_HOOKS_HOME, unit-test file list 13
+  of 19, Devices tab wording (`owner && !phone`), 1-2 line drifts. Gaps for a fresh agent: Svelte 5 runes rules,
+  where/how UI tests live (plain TS modules, node --test), and an end-to-end checklist for changing a wire type with
+  backward compatibility. Safety: no secrets, no env printing; consistency: budget/breakpoints/routes agree. Fix
+  writer launched for all items plus a doc consistency test `ui/tests/agentSkills.test.ts`.
