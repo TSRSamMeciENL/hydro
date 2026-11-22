@@ -3,3 +3,9 @@ node_modules/
 /ui/dist
 /vendor
 *.log
+
+# Signing and Firebase secrets never go into git, wherever they are copied.
+google-services.json
+keystore.properties
+*.jks
+*.keystore

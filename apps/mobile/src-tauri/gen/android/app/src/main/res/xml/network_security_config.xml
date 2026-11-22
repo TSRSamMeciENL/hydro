@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The UI talks to each paired hydrod over Tailscale with plain http/ws (WireGuard already encrypts the link):
+     MagicDNS names under ts.net and raw 100.64.0.0/10 addresses, in debug and release.
+
+     The narrow rule is the ts.net domain-config. Raw 100.x addresses need the base-config: network security config
+     matches IP literals only exactly (no CIDR ranges), and the WebView honours only the app-wide cleartext policy,
+     not per-domain rules, so without it every fetch/WebSocket to a paired machine would be blocked. Trade-off:
+     cleartext is permitted to any host; https stays verified against system CAs only (no user-added CAs). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">ts.net</domain>
+    </domain-config>
+</network-security-config>

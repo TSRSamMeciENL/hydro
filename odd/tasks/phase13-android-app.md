@@ -22,8 +22,8 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 
 ## Tasks
 
-- [x] T1 (S1, S4) hydrod push: FCM HTTP v1 sender (service-account JWT RS256, token cache), `<state>/fcm-service-account.json` + `hydrod push setup <file>`, device push tokens (`PUT/DELETE /api/devices/self/push`), Notify → FCM worker — gentle-ai-worker (crates/**, Cargo.lock) — done (commit: see L6)
-- [ ] T2 (S2, S3) `apps/mobile` Tauri Android project: bundled ui/dist, barcode scanner, push plugin, cleartext for Tailscale, signing from an external keystore.properties, debug APK build — gentle-ai-worker (apps/mobile/**) — pending
+- [x] T1 (S1, S4) hydrod push: FCM HTTP v1 sender (service-account JWT RS256, token cache), `<state>/fcm-service-account.json` + `hydrod push setup <file>`, device push tokens (`PUT/DELETE /api/devices/self/push`), Notify → FCM worker — gentle-ai-worker (crates/**, Cargo.lock) — done (ca517c1)
+- [x] T2 (S2, S3) `apps/mobile` Tauri Android project: bundled ui/dist, barcode scanner, push plugin, cleartext for Tailscale, signing from an external keystore.properties, debug APK build — gentle-ai-worker (apps/mobile/**) — done (commit: see L7)
 - [ ] T3 (S2, S4) UI standalone mobile mode: no login, paired machines only, native QR scan, push registration per machine, Alerts in the bottom nav, no in-app toasts in the app — gentle-ai-worker (ui/**) — pending
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
@@ -66,3 +66,20 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   cleared on revoke; audits `push.registered`/`push.removed` without values. Worker pushes every `Notify` to unrevoked
   devices with tokens (≤4 concurrent, 15 s timeout). Deps: reqwest 0.12 (json, rustls-tls), ring 0.17, base64; dev
   rsa 0.9 + rand_core (RUSTSEC-2023-0071, dev-only). 13 integration + 2 unit tests; parent run 271/271.
+- L7 (T2 evidence): `apps/mobile` Tauri v2 Android app (own workspace/npm, bundles ui/dist, http://tauri.localhost),
+  tauri-plugin-barcode-scanner 2.5.3 + Choochmeque tauri-plugin-notifications 0.4.6 (push-notifications; token via
+  `register_for_push_notifications`, `push-token` refresh event, `notificationClicked` with data incl. cold start,
+  foreground pushes only as the JS `notification` event). Capability `mobile.json`: local only, android, 12
+  permissions (scanner scan/cancel/check/request; notifications is/request permission, register/unregister push,
+  register/remove listener, set_click_listener_active, notify), pinned by tests/capabilities.rs (3 passed; mutation
+  check). Manifest: networkSecurityConfig (base cleartext — 100.64/10 cannot be expressed — plus ts.net), POST_
+  NOTIFICATIONS, FCM default channel "agents" (created in MainActivity). google-services.json and keystore.properties
+  gitignored; `scripts/prepare-firebase.mjs` validates the package; release fails at checkReleaseInputs when either
+  is missing; signing from `HYDRO_KEYSTORE_PROPERTIES` or `%USERPROFILE%\.hydro-signing\keystore.properties`. Debug
+  aarch64 APK built (ec.perseo.hydro, targetSdk 37, 135 MiB unstripped). Invoke API for T3: scan
+  `plugin:barcode-scanner|scan {formats:["QR_CODE"],windowed:false}`; token `plugin:notifications|register_for_push_
+  notifications` (asks POST_NOTIFICATIONS itself; avoid `request_permission`, it never resolves when already
+  granted); listeners via `transformCallback` + `plugin:notifications|register_listener {event, handler:
+  "__CHANNEL__:"+id}` for `push-token`, `notificationClicked` (then `set_click_listener_active {active:true}`),
+  `notification`; foreground system notification via `plugin:notifications|notify {options:{title, body,
+  channelId:"agents", extra}}`.

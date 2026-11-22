@@ -1,0 +1,32 @@
+[package]
+name = "hydro-mobile"
+version = "0.1.0"
+description = "Hydro for Android: the bundled UI linked to paired hydrod machines over Tailscale, with QR pairing and FCM push"
+edition = "2021"
+publish = false
+
+# Its own workspace: the Android app is built by the Tauri CLI, apart from the root crates.
+[workspace]
+
+[lib]
+name = "hydro_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+# Both are mobile-only at runtime (registered under `cfg(mobile)`); kept unconditional so the host build that runs
+# tests/capabilities.rs knows their permissions.
+tauri-plugin-barcode-scanner = "2"
+tauri-plugin-notifications = { version = "0.4", features = ["push-notifications"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

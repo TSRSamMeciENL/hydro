@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">"Hydro"</string>
+    <string name="main_activity_title">"Hydro"</string>
+    <!-- The channel hydrod pushes land on (FCM default channel, created in MainActivity). -->
+    <string name="agents_channel_id" translatable="false">agents</string>
+    <string name="agents_channel_name">Agentes</string>
+    <string name="agents_channel_description">Cuando un agente te necesita o termina</string>
+</resources>

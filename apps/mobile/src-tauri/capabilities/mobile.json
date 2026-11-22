@@ -1,0 +1,22 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "description": "The bundled UI (http://tauri.localhost) scans pairing QRs and registers for FCM push: only those plugin commands, nothing else. Pages from a paired hydrod never get IPC.",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "local": true,
+  "permissions": [
+    "barcode-scanner:allow-scan",
+    "barcode-scanner:allow-cancel",
+    "barcode-scanner:allow-check-permissions",
+    "barcode-scanner:allow-request-permissions",
+    "notifications:allow-is-permission-granted",
+    "notifications:allow-request-permission",
+    "notifications:allow-register-for-push-notifications",
+    "notifications:allow-unregister-for-push-notifications",
+    "notifications:allow-register-listener",
+    "notifications:allow-remove-listener",
+    "notifications:allow-set-click-listener-active",
+    "notifications:allow-notify"
+  ]
+}
