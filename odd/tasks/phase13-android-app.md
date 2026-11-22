@@ -185,3 +185,9 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   fit — ↓ ← → were off-screen in a key bar with a hidden horizontal scrollbar, and ↑ from "Not now" goes to "Update
   now"; (b) a dialog drawn while another client set a wider PTY wraps and redraws on the wrong rows (fixed by T8).
   Fix (a): key order now ↑ ↓ ← → ↵ Esc Tab ^C ^D ⌫ (App.svelte); UI 206/206, svelte-check 0/0.
+- L21 (T8 first pass): per-console `Sizes` (clients by most recent use, last size each, client in use); PTY follows the
+  client that last typed/pasted/clicked (SGR mouse counts; terminal replies and focus reports never do); passive
+  resizes stored only; on drop the most recent remaining client takes over. RED (phone 40×20 typed, desktop resize
+  160×45 → shell saw 160×45) → GREEN; consoles 16/16. Parent change requested: per S9 "debe ser la resolucion del
+  dispositivo", opening/reconnecting on a device must make it the client in use (its first resize), so the phone shows
+  its own size on open without needing a tap; later passive refits still cannot take over.
