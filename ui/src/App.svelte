@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { api, clearToken, errorMessage, eventsSocketUrl, forgetOrigin, initToken, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
-  import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
+  import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, RAIL_ICON, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterTab, focusOnPick, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
   import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
@@ -42,9 +42,12 @@
   ];
   const loaders = { files: loadFiles, changes: loadChanges, history: loadHistory, prs: loadPulls };
   const loadProcesses = () => import("./lib/Processes.svelte");
+  const loadMachineMenu = () => import("./lib/MachineMenu.svelte");
   const loadNewSpace = () => import("./lib/NewSpace.svelte");
   const loadLink = () => import("./lib/LinkMachine.svelte");
   const loadSettings = () => import("./lib/Settings.svelte");
+  const loadAlerts = () => import("./lib/Alerts.svelte");
+  const loadSignIn = () => import("./lib/SignIn.svelte");
   type Dialog = typeof import("./lib/dialog");
   /** In-app decisions instead of `confirm()`; the dialog and its questions load on first use. */
   const ask = async (pick: (d: Dialog) => Parameters<Dialog["ask"]>[0]) => {
@@ -60,10 +63,17 @@
   /** Inside the desktop app (`?client=desktop`, kept for the session), which shows agent notifications natively. */
   const client = desktopClient(new URL(location.href), sessionStorage);
   if (client.clean) history.replaceState(null, "", client.clean);
+  /** The Android app: no machine serves it, so no sign-in and only paired machines; the phone layout always. */
+  const app = mobileClient(location, window, sessionStorage);
+  /** Its native side (push tokens, notifications and their taps), loaded only there. */
+  let native: ReturnType<typeof import("./lib/native").start> | null = null;
+  /** Whether Android lets the app notify; null until it answers. */
+  let push = $state<boolean | null>(null);
+  /** The Alerts screen's list once something arrived this session (it reads the saved one until then). */
+  let alerts = $state<import("./lib/alerts").Alert[] | null>(null);
   /** The desktop app's frameless window: the page draws its title bar, `--bar` tall (app.css). */
   const chrome = desktopChrome(client.desktop, window);
   if (chrome) document.documentElement.classList.add("chrome");
-  let tokenInput = $state("");
   let spaces = $state<Space[]>([]);
   let activeSpaceId = $state<string | null>(null);
   let activeConsoleId = $state<string | null>(null);
@@ -107,7 +117,7 @@
   let collapsed = $state(loadCollapsed(localStorage));
 
   /** Phones: machines → projects → a project with its bottom navigation (artboards 03, 07). */
-  let phone = $derived(narrowScreen);
+  let phone = $derived(narrowScreen || app);
   let nav = $state<Nav>(loadNav(localStorage));
   let machineInfo = $state<MachineInfo | null>(null);
   /** Whether the last spaces request reached this machine. */
@@ -118,11 +128,11 @@
   let paired = $state<PairedEntry[]>(saved);
   /** What each paired machine answered last, and its spaces while it is online. */
   let probes = $state<Record<string, { state: MachineState; info: MachineInfo | null; spaces: Space[] | null }>>({});
-  /** The "Link a machine" screen; `here` links the machine serving the UI (from the sign-in screen). */
-  let linking = $state<{ url: string; here: boolean } | null>(null);
+  /** The "Link a machine" screen, with the address to link again when known. */
+  let linking = $state<{ url: string } | null>(null);
   /** Whether the token is the owner's: only the owner sees the Devices page. */
   let owner = $state(false);
-  let machines = $derived(machineList(currentMachine(machineInfo, location), paired.map((e) => pairedMachine(e, probes[e.device_id]?.info ?? null))));
+  let machines = $derived(machineList(app ? null : currentMachine(machineInfo, location), paired.map((e) => pairedMachine(e, probes[e.device_id]?.info ?? null))));
   let navMachine = $derived.by(() => {
     const n = nav;
     return n.screen === "home" ? null : (machines.find((m) => m.id === n.machine) ?? null);
@@ -143,7 +153,7 @@
   const sections: [Section, string, string][] = [
     ["machines", "Machines", "i-home"],
     ["agents", "Agents", "i-agent"],
-    ["processes", "Processes", "i-cpu"],
+    ["alerts", "Alerts", "i-bell"],
     ["settings", "Settings", "i-tune"],
   ];
   const projectTabs: [ProjectTab, string, string][] = [
@@ -245,22 +255,14 @@
     savePaired(localStorage, paired);
     linking = null;
     probeAll([entry]);
-  }
-
-  /** The sign-in screen linked the machine serving the UI: its key becomes this browser's token. */
-  function linkedHere(entry: PairedEntry) {
-    saveToken(entry.key);
-    token = entry.key;
-    linking = null;
-    refresh();
-    loadMachine();
-    loadOwner();
+    native?.register();
   }
 
   async function forget(m: Machine) {
     const entry = paired.find((e) => e.device_id === m.id);
     if (!entry) return;
     if (!(await ask((d) => d.forgetMachine(m.name)))) return;
+    await native?.forget(entry);
     forgetOrigin(entry.key);
     paired = (await import("./lib/probe")).removePaired(paired, entry.device_id);
     savePaired(localStorage, paired);
@@ -491,6 +493,7 @@
     const machine = k === token ? CURRENT : paired.find((p) => p.key === k)?.device_id;
     if (!machine) return;
     if (e.type === "notify") {
+      import("./lib/alerts").then((a) => (alerts = a.recordAlert(localStorage, { ...e, machine, at: Date.now() })));
       if (showsToast({ desktop: client.desktop, visible: document.visibilityState === "visible", phone, current: machine === CURRENT })) showToast({ ...e, id: ++toastId, machine });
       return;
     }
@@ -601,11 +604,10 @@
     dismissed = new Set([...dismissed, id]);
   }
 
-  function login(ev: SubmitEvent) {
-    ev.preventDefault();
-    saveToken(tokenInput.trim());
-    token = tokenInput.trim();
-    tokenInput = "";
+  /** A token from the sign-in screen: typed, or the key of a pairing with the machine serving the UI. */
+  function signIn(t: string) {
+    saveToken(t);
+    token = t;
     refresh();
     loadMachine();
     loadOwner();
@@ -638,6 +640,8 @@
     loadMachine();
     loadOwner();
     openFromHash();
+    if (app)
+      import("./lib/native").then((n) => (native = n.start(window, localStorage, { paired: () => paired, open: reveal, push: (on) => (push = on), api })));
     const clock = setInterval(() => (now = Date.now()), 15_000);
     const onResize = () => (viewport = window.innerWidth);
     window.addEventListener("resize", onResize);
@@ -658,27 +662,13 @@
     <bar.default {error}>{#if token && !phone && activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}</bar.default>
   {/await}
 {/if}
-{#if !token && linking}
-  <div class="phone link">
-    {#await loadLink() then view}
-      <view.default url={linking.url} subtitle="Link this browser to {location.host}" onlinked={linkedHere} oncancel={() => (linking = null)} />
-    {/await}
-  </div>
-{:else if !token}
-  <main class="login">
-    <form onsubmit={login}>
-      <h1 class="title-l"><span class="logo"><Icon name="i-terminal" size={18} /></span>Hydro</h1>
-      <p>Open the URL printed by <code>hydrod</code>, or paste its token.</p>
-      <input type="password" placeholder="token" bind:value={tokenInput} autocomplete="off" />
-      <button class="btn filled" type="submit" disabled={!tokenInput.trim()}>Connect</button>
-      <button class="btn text" type="button" onclick={() => (linking = { url: location.origin, here: true })}>Link with a pairing code</button>
-    </form>
-  </main>
+{#if !token && !app}
+  {#await loadSignIn() then view}<view.default onsignin={signIn} />{/await}
 {:else if phone}
   <div class="phone">
     {#if linking}
       {#await loadLink() then view}
-        <view.default url={linking.url} onlinked={linked} oncancel={() => (linking = null)} />
+        <view.default url={linking.url} {app} onlinked={linked} oncancel={() => (linking = null)} />
       {/await}
     {:else if nav.screen === "project" && activeSpace}
       {@const tab = nav.tab}
@@ -783,16 +773,21 @@
       </div>
       {@render homeNav("machines")}
       {#if menu === "machine"}
-        <Sheet title={m.name} onclose={() => (menu = null)}>
-          <p class="sheet-sub">{machineDetail(m)}{m.version ? ` · Hydro ${m.version}` : ""}</p>
-          {#if m.current}
-            <button class="opt" onclick={() => go(home("settings"))}><Icon name="i-tune" /><span class="tx"><b>Settings</b><span>Connection on this phone</span></span></button>
-            <button class="opt danger" onclick={disconnect}><Icon name="i-close" /><span class="tx"><b>Disconnect</b><span>Forget this machine's token</span></span></button>
-          {:else}
-            <button class="opt" onclick={() => { menu = null; linking = { url: m.url, here: false }; }}><Icon name="i-link" /><span class="tx"><b>Link again</b><span>With a new code from {m.name}</span></span></button>
-            <button class="opt danger" onclick={() => forget(m)}><Icon name="i-close" /><span class="tx"><b>Forget this machine</b><span>Deletes its key from this phone</span></span></button>
-          {/if}
-        </Sheet>
+        {#await loadMachineMenu() then view}
+          <view.default
+            machine={m}
+            token={session!}
+            {spaces}
+            live={liveSession}
+            onclose={() => (menu = null)}
+            onsettings={() => go(home("settings"))}
+            ondisconnect={disconnect}
+            onlink={() => { menu = null; linking = { url: m.url }; }}
+            onforget={() => forget(m)}
+            onopen={(s: string, c: string) => { go(project(m.id, s)); openConsole(s, c); }}
+            onchange={refresh}
+          />
+        {/await}
       {/if}
     {:else}
       {@const section = nav.screen === "home" ? nav.section : "machines"}
@@ -827,7 +822,7 @@
                 {/if}
               </button>
             {/each}
-            <button class="btn tonal linkbtn" onclick={() => (linking = { url: "", here: false })}><Icon name="i-add" size={18} />Link a machine</button>
+            <button class="btn tonal linkbtn" onclick={() => (linking = { url: "" })}><Icon name="i-add" size={18} />{machines.length ? "Link a machine" : "Link your first machine"}</button>
           </div>
         {:else if section === "agents"}
           <div class="pscroll">
@@ -842,10 +837,10 @@
               <p class="hint">Agents you start in a Hydro console (gentle-shell, claude, codex…) show up here.</p>
             {/each}
           </div>
-        {:else if section === "processes"}
+        {:else if section === "alerts"}
           <div class="viewport">
-            {#await loadProcesses() then view}
-              <view.default {token} onopen={(s: string, c: string) => { go(project(CURRENT, s)); openConsole(s, c); }} onchange={refresh} {spaces} live={!!token && !!live[token]} />
+            {#await loadAlerts() then view}
+              <view.default {alerts} {machines} {now} onopen={reveal} oncleared={() => (alerts = [])} />
             {/await}
           </div>
         {:else}
@@ -938,13 +933,13 @@
       <div class="viewport" class:card={wide && onConsole && !!(activeConsoleId || fileOn)}>
         {#if page === "processes"}
           {#await loadProcesses() then view}
-            <view.default {token} onopen={openConsole} onchange={refresh} {spaces} live={!!token && !!live[token]} />
+            <view.default token={token!} onopen={openConsole} onchange={refresh} {spaces} live={!!token && !!live[token]} />
           {/await}
         {:else if activeSpace && !wide && mode !== "terminal"}
           {#await loaders[mode]()}
             <div class="placeholder">Loading…</div>
           {:then view}
-            <view.default {token} space={activeSpace} compact={narrowScreen} onopen={openFile} opened={strip} />
+            <view.default token={token!} space={activeSpace} compact={narrowScreen} onopen={openFile} opened={strip} />
           {:catch e}
             <div class="alert">{errorMessage(e)}</div>
           {/await}
@@ -993,7 +988,7 @@
                 {#await loaders[panel]()}
                   <div class="placeholder">Loading…</div>
                 {:then view}
-                  <view.default {token} space={activeSpace} compact={rightWidth < 760} onopen={openFile} opened={strip} />
+                  <view.default token={token!} space={activeSpace} compact={rightWidth < 760} onopen={openFile} opened={strip} />
                 {:catch e}
                   <div class="alert">{errorMessage(e)}</div>
                 {/await}
@@ -1091,7 +1086,7 @@
 
 {#snippet settings()}
   {#await loadSettings() then view}
-    <view.default token={token!} {owner} {phone} {spaces} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
+    <view.default token={token!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
   {/await}
 {/snippet}
 
@@ -1198,7 +1193,6 @@
   .viewport.card { margin: 12px 16px 12px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
   .layer { position: absolute; inset: 0; }
   .linkbtn { width: 100%; margin-top: 4px; }
-  .phone.link { overflow: hidden; }
   .mach .state.bad { color: var(--error); }
   /* Key bar: 36 px Material chips over the keyboard (artboard 03). */
   .keys { display: none; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--surface-container); overflow-x: auto; scrollbar-width: none; flex: none; }

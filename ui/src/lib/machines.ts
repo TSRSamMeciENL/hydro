@@ -56,9 +56,12 @@ export function currentMachine(info: MachineInfo | null, loc: { hostname: string
   };
 }
 
-/** This machine first, then paired ones in their order; a paired entry for this machine's address is dropped. */
-export function machineList(current: Machine, paired: readonly Machine[] = []): Machine[] {
-  return [current, ...paired.filter((m) => m.url !== current.url && m.id !== current.id)];
+/**
+ * This machine first, then paired ones in their order; a paired entry for this machine's address is dropped. The
+ * Android app serves no machine (`current` null): only the paired ones.
+ */
+export function machineList(current: Machine | null, paired: readonly Machine[] = []): Machine[] {
+  return current ? [current, ...paired.filter((m) => m.url !== current.url && m.id !== current.id)] : [...paired];
 }
 
 /** "Windows 11 · 100.125.66.87": the OS when known and the address. */

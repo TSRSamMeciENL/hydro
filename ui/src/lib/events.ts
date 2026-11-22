@@ -134,12 +134,19 @@ export function desktopClient(url: URL, session: Pick<Storage, "getItem" | "setI
   return { desktop: session.getItem(CLIENT_KEY) === "desktop", clean };
 }
 
-export type Invoke = (cmd: string) => Promise<unknown>;
+export type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
-/** The IPC Tauri injects into the desktop app's window; null in a browser or on the phone. */
+/** The IPC Tauri injects into the desktop and Android apps' windows; null in a browser. */
 export function tauriInvoke(w: unknown): Invoke | null {
   const t = (w as { __TAURI_INTERNALS__?: { invoke?: unknown } } | undefined)?.__TAURI_INTERNALS__;
-  return typeof t?.invoke === "function" ? (cmd) => (t.invoke as Invoke)(cmd) : null;
+  return typeof t?.invoke === "function" ? (cmd, args) => (t.invoke as Invoke)(cmd, args) : null;
+}
+
+/** Whether the page runs in the Android app, which serves the bundled UI from tauri.localhost; kept for the session. */
+export function mobileClient(loc: { hostname: string }, w: unknown, session: Pick<Storage, "getItem" | "setItem">): boolean {
+  const here = loc.hostname === "tauri.localhost";
+  if (here && tauriInvoke(w)) session.setItem(CLIENT_KEY, "mobile");
+  return here && session.getItem(CLIENT_KEY) === "mobile";
 }
 
 /** Whether the page draws the window's title bar: the desktop app's window is frameless, a browser keeps its own. */

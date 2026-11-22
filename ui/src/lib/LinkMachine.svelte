@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { deviceLabel, normalizeCode, normalizeUrl, pairWith, parsePairing } from "./pairing";
+  import { appLabel, deviceLabel, normalizeCode, normalizeUrl, pairWith, parsePairing } from "./pairing";
+  import { errorMessage } from "./api";
+  import { tauriInvoke } from "./events";
   import type { PairedEntry } from "./machines";
   import Icon from "./Icon.svelte";
 
@@ -8,11 +10,22 @@
   let {
     url = "",
     subtitle = "Scan the code on your computer",
+    app = false,
     onlinked,
     oncancel,
-  }: { url?: string; subtitle?: string; onlinked: (entry: PairedEntry) => void; oncancel: () => void } = $props();
+  }: {
+    url?: string;
+    subtitle?: string;
+    /** The Android app: its native scanner reads the QR, and it links as "Hydro app". */
+    app?: boolean;
+    onlinked: (entry: PairedEntry) => void;
+    oncancel: () => void;
+  } = $props();
 
-  const label = deviceLabel(navigator.userAgent);
+  // svelte-ignore state_referenced_locally
+  const label = app ? appLabel(navigator.userAgent) : deviceLabel(navigator.userAgent);
+  // svelte-ignore state_referenced_locally
+  const invoke = app ? tauriInvoke(window) : null;
   // svelte-ignore state_referenced_locally
   let address = $state(url);
   let code = $state("");
@@ -23,7 +36,7 @@
   type Detector = { detect(source: HTMLVideoElement): Promise<{ rawValue: string }[]> };
   const Barcode = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => Detector }).BarcodeDetector;
   // The camera needs BarcodeDetector and a secure page (https or localhost); otherwise the code is typed.
-  const canScan = typeof Barcode === "function" && !!navigator.mediaDevices?.getUserMedia;
+  const canScan = !!invoke || (typeof Barcode === "function" && !!navigator.mediaDevices?.getUserMedia);
   let scanning = $state(false);
   let video = $state<HTMLVideoElement | null>(null);
   let stream: MediaStream | null = null;
@@ -45,7 +58,38 @@
     scanning = false;
   }
 
+  /** The app's scanner draws the camera under the page, which turns transparent but for a frame and Cancel. */
+  let native = $state(false);
+  $effect(() => {
+    document.documentElement.classList.toggle("scanning", native);
+    return () => document.documentElement.classList.remove("scanning");
+  });
+
+  async function scanNative(call: NonNullable<typeof invoke>) {
+    error = null;
+    try {
+      let p = (await call("plugin:barcode-scanner|check_permissions")) as { camera?: string } | null;
+      if (p?.camera !== "granted") p = (await call("plugin:barcode-scanner|request_permissions")) as { camera?: string } | null;
+      if (p?.camera !== "granted") return void (error = "Hydro may not use the camera. Allow it in Android settings, or type the address and code.");
+      native = true;
+      const hit = (await call("plugin:barcode-scanner|scan", { formats: ["QR_CODE"], windowed: true })) as { content?: string } | null;
+      native = false;
+      if (take(hit?.content ?? "")) link();
+      else error = "That QR code is not a Hydro pairing code. Scan the one in Settings › Devices › Link a phone.";
+    } catch (e) {
+      native = false;
+      // Cancel (the button or leaving the screen) rejects the scan with "cancelled".
+      if (!/cancel/i.test(errorMessage(e))) error = `The camera could not scan (${errorMessage(e)}). Type the address and code instead.`;
+    }
+  }
+
+  function cancelNative() {
+    if (native) invoke?.("plugin:barcode-scanner|cancel").catch(() => {});
+    native = false;
+  }
+
   async function scan() {
+    if (invoke) return scanNative(invoke);
     error = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
@@ -73,7 +117,10 @@
     look();
   }
 
-  onDestroy(stop);
+  onDestroy(() => {
+    stop();
+    cancelNative();
+  });
 
   async function link(ev?: SubmitEvent) {
     ev?.preventDefault();
@@ -95,6 +142,13 @@
   }
 </script>
 
+{#if native}
+  <div class="native">
+    <span class="frame"></span>
+    <span class="hint">Point the camera at the QR code on your computer</span>
+    <button class="btn filled stopcam" onclick={cancelNative}>Cancel</button>
+  </div>
+{:else}
 <header class="ptop">
   <button class="icon-btn" aria-label="Back" onclick={oncancel}><Icon name="i-back" /></button>
   <span class="t"><b>Link a machine</b><span>{subtitle}</span></span>
@@ -133,6 +187,7 @@
     <button class="btn filled" type="submit" disabled={busy}>{busy ? "Linking…" : "Link"}</button>
   </form>
 </div>
+{/if}
 
 <style>
   .ptop { display: flex; align-items: center; gap: 6px; min-height: 56px; padding: env(safe-area-inset-top) 4px 0 8px; flex: none; }
@@ -147,6 +202,10 @@
   .scanline { position: absolute; left: 50%; width: 208px; margin-left: -104px; top: 50%; height: 2px; background: var(--primary); box-shadow: 0 0 12px var(--primary); animation: scan 2.4s ease-in-out infinite; }
   @keyframes scan { 0%, 100% { transform: translateY(-100px); } 50% { transform: translateY(100px); } }
   .stopcam { position: absolute; bottom: 16px; }
+  :global(html.scanning), :global(html.scanning body), :global(html.scanning #app), :global(html.scanning .phone) { background: transparent !important; }
+  .native { position: fixed; inset: 0; display: grid; place-items: center; }
+  .native .stopcam { bottom: calc(32px + env(safe-area-inset-bottom)); left: 50%; translate: -50% 0; }
+  .native .hint { position: absolute; top: calc(48px + env(safe-area-inset-top)); left: 24px; right: 24px; text-align: center; padding: 8px 12px; border-radius: var(--r-sm); background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 13px; }
   .noscan { max-width: 340px; margin: 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; font-size: 13px; line-height: 19px; color: var(--on-surface-variant); }
   .pairsheet { background: var(--surface-low); border-radius: 28px 28px 0 0; padding: 16px 20px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
   .muted { font-size: 12px; line-height: 17px; color: var(--on-surface-variant); }

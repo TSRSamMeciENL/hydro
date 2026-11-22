@@ -119,6 +119,12 @@ export function deviceLabel(ua: string): { name: string; platform: string } {
   return { name: name.slice(0, MAX), platform: (os ? `${os} · browser` : "browser").slice(0, MAX) };
 }
 
+/** The Android app links as "Hydro app" on "Android 14 · app". */
+export function appLabel(ua: string): { name: string; platform: string } {
+  const v = /Android ([\d.]+)/.exec(ua)?.[1];
+  return { name: "Hydro app", platform: `Android${v ? ` ${v}` : ""} · app` };
+}
+
 /** "4:32" until the code expires, then null. */
 export function countdown(expiresAt: string, now: number): string | null {
   const left = Math.ceil((Date.parse(expiresAt) - now) / 1000);

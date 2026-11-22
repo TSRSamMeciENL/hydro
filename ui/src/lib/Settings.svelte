@@ -11,6 +11,8 @@
     machine,
     spaces = [],
     panels,
+    app = false,
+    push = null,
     onreset,
     ondisconnect,
   }: {
@@ -22,6 +24,10 @@
     spaces?: Space[];
     /** "Spaces 272 px · review 816 px": the side panel widths, desktop only. */
     panels: string;
+    /** The Android app: no machine serves it, so there is no connection to drop; push notifications instead. */
+    app?: boolean;
+    /** Whether Android lets the app notify; null until it answers. */
+    push?: boolean | null;
     onreset: () => void;
     ondisconnect: () => void;
   } = $props();
@@ -51,10 +57,19 @@
         <button class="btn outlined sm" onclick={onreset}>Reset sizes</button>
       </div>
     {/if}
-    <div class="setting">
-      <span class="text"><b>Connection</b><span>{location.host}</span></span>
-      <button class="btn outlined sm" onclick={ondisconnect}>Disconnect</button>
-    </div>
+    {#if app}
+      <div class="setting">
+        <span class="text">
+          <b>Notifications</b>
+          <span class:off={push === false}>{push === false ? "Notifications off — allow them in Android settings" : push ? "On: agents that wait for you or finish notify this phone" : "Checking…"}</span>
+        </span>
+      </div>
+    {:else}
+      <div class="setting">
+        <span class="text"><b>Connection</b><span>{location.host}</span></span>
+        <button class="btn outlined sm" onclick={ondisconnect}>Disconnect</button>
+      </div>
+    {/if}
     <div class="setting hooks">
       <span class="text">
         <b>Agent hooks</b>
@@ -85,5 +100,5 @@
   .setting .text span { font-size: 12px; color: var(--on-surface-variant); }
   .setting.hooks .text { gap: 4px; }
   .setting .agent b { color: var(--on-surface); }
-  .setting .agent.silent { color: var(--waiting); }
+  .setting .agent.silent, .setting .off { color: var(--waiting); }
 </style>

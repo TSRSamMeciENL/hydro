@@ -75,9 +75,9 @@ test("the place on the phone is saved and restored; anything unreadable starts o
   const s = store();
   saveNav(s, project("local", "s1", "review"));
   assert.deepEqual(loadNav(s), project("local", "s1", "review"));
-  saveNav(s, home("processes"));
-  assert.deepEqual(loadNav(s), home("processes"));
-  for (const bad of ["{", "null", '{"screen":"project","machine":"m"}', '{"screen":"home","section":"alerts"}', '{"screen":"project","machine":"m","space":"s","tab":"x"}']) {
+  saveNav(s, home("settings"));
+  assert.deepEqual(loadNav(s), home("settings"));
+  for (const bad of ["{", "null", '{"screen":"project","machine":"m"}', '{"screen":"home","section":"files"}', '{"screen":"project","machine":"m","space":"s","tab":"x"}']) {
     const key = [...s.data.keys()][0];
     assert.deepEqual(loadNav(store({ [key]: bad })), home(), bad);
   }

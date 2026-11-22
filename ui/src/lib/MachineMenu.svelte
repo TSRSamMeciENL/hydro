@@ -1,0 +1,66 @@
+<script lang="ts">
+  import { machineDetail, type Machine } from "./machines";
+  import type { Space } from "./api";
+  import Sheet from "./Sheet.svelte";
+  import Icon from "./Icon.svelte";
+
+  /** Phone: a machine's menu (artboard 03) and its Processes, which left the bottom navigation for Alerts. */
+  let {
+    machine: m,
+    token,
+    spaces,
+    live,
+    onclose,
+    onsettings,
+    ondisconnect,
+    onlink,
+    onforget,
+    onopen,
+    onchange,
+  }: {
+    machine: Machine;
+    /** That machine's token or key. */
+    token: string;
+    spaces: Space[];
+    live: boolean;
+    onclose: () => void;
+    onsettings: () => void;
+    ondisconnect: () => void;
+    onlink: () => void;
+    onforget: () => void;
+    onopen: (spaceId: string, consoleId: string) => void;
+    onchange: () => void;
+  } = $props();
+  const loadProcesses = () => import("./Processes.svelte");
+  let processes = $state(false);
+</script>
+
+{#if processes}
+  <!-- Processes has its own heading; the sheet says whose they are. -->
+  <Sheet title={m.name} dialog {onclose}>
+    {#await loadProcesses() then view}
+      <view.default {token} {onopen} {onchange} {spaces} {live} />
+    {/await}
+  </Sheet>
+{:else}
+  <Sheet title={m.name} {onclose}>
+    <p class="sheet-sub">{machineDetail(m)}{m.version ? ` · Hydro ${m.version}` : ""}</p>
+    <button class="opt" onclick={() => (processes = true)}><Icon name="i-cpu" /><span class="tx"><b>Processes</b><span>Its consoles, CPU and memory</span></span></button>
+    {#if m.current}
+      <button class="opt" onclick={onsettings}><Icon name="i-tune" /><span class="tx"><b>Settings</b><span>Connection on this phone</span></span></button>
+      <button class="opt danger" onclick={ondisconnect}><Icon name="i-close" /><span class="tx"><b>Disconnect</b><span>Forget this machine's token</span></span></button>
+    {:else}
+      <button class="opt" onclick={onlink}><Icon name="i-link" /><span class="tx"><b>Link again</b><span>With a new code from {m.name}</span></span></button>
+      <button class="opt danger" onclick={onforget}><Icon name="i-close" /><span class="tx"><b>Forget this machine</b><span>Deletes its key from this phone</span></span></button>
+    {/if}
+  </Sheet>
+{/if}
+
+<style>
+  .sheet-sub { margin: 0; padding: 0 20px 8px; font-size: 13px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  .opt { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 24px; border-radius: 0; background: transparent; text-align: left; }
+  .opt .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .opt .tx b { font-weight: 500; }
+  .opt .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .opt.danger:hover { color: var(--error); }
+</style>

@@ -23,8 +23,8 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 ## Tasks
 
 - [x] T1 (S1, S4) hydrod push: FCM HTTP v1 sender (service-account JWT RS256, token cache), `<state>/fcm-service-account.json` + `hydrod push setup <file>`, device push tokens (`PUT/DELETE /api/devices/self/push`), Notify → FCM worker — gentle-ai-worker (crates/**, Cargo.lock) — done (ca517c1)
-- [x] T2 (S2, S3) `apps/mobile` Tauri Android project: bundled ui/dist, barcode scanner, push plugin, cleartext for Tailscale, signing from an external keystore.properties, debug APK build — gentle-ai-worker (apps/mobile/**) — done (commit: see L7)
-- [ ] T3 (S2, S4) UI standalone mobile mode: no login, paired machines only, native QR scan, push registration per machine, Alerts in the bottom nav, no in-app toasts in the app — gentle-ai-worker (ui/**) — pending
+- [x] T2 (S2, S3) `apps/mobile` Tauri Android project: bundled ui/dist, barcode scanner, push plugin, cleartext for Tailscale, signing from an external keystore.properties, debug APK build — gentle-ai-worker (apps/mobile/**) — done (see L7)
+- [x] T3 (S2, S4) UI standalone mobile mode: no login, paired machines only, native QR scan, push registration per machine, Alerts in the bottom nav, no in-app toasts in the app — gentle-ai-worker (ui/**) — done (commit: see L9)
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
 ## Log
@@ -86,3 +86,16 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - L8 (fix found by the T3 writer): CORS allowed only `GET, POST, PATCH, DELETE` (crates/hydrod/src/cors.rs:14), so the
   app's cross-origin `PUT /api/devices/self/push` (origin http://tauri.localhost) failed the preflight. Added PUT;
   tests/machine.rs pins `GET, POST, PUT, PATCH, DELETE` (RED → GREEN; machine 8/8, push 13/13).
+- L9 (T3 evidence): app detected by tauri.localhost + Tauri IPC (`hydro.client`="mobile"); no sign-in, paired-only
+  machines, phone layout always, "Link your first machine" empty state; native QR via the scanner plugin (camera
+  permission check/request, `windowed:true` with a transparent page and Cancel — deviation from L7 because a
+  non-windowed preview covers the WebView with no way to cancel), pairing name "Hydro app" / "Android <ver> · app";
+  lazy `native.ts`: token on start and after every link, `PUT` per machine with its key when not yet sent
+  (`hydro.push`, never shown), re-sent on `push-token`, `DELETE` before forgetting; foreground pushes → system
+  notification on "agents" (own local echo ignored), socket notify only feeds Alerts; `notificationClicked` incl.
+  cold start → machine by device_id + console by console_id; no in-app toasts in the app. Alerts replaces Processes
+  in the phone bottom nav (last 50 notify events, newest first, Clear, tap opens the console); Processes moved to the
+  machine menu. Sign-in and machine menu moved to lazy chunks: first-load 120.180 KiB. UI 171/171 (was 152),
+  svelte-check 0/0, debug APK builds. Browser simulation (ego lite, fake Tauri internals) confirmed the flows; PUT
+  failed only on CORS, fixed in L8. Not testable without a device: camera, permission prompts, real FCM token,
+  system notifications, cold-start tap, Tailscale reachability.

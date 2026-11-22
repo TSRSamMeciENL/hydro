@@ -2,8 +2,8 @@
 // then a machine's projects, then a project with its bottom navigation. The place is saved per device.
 import type { AgentInfo, Space } from "./api";
 
-/** The phone's top level: its bottom navigation on the machines and projects screens. */
-export type Section = "machines" | "agents" | "processes" | "settings";
+/** The phone's top level: its bottom navigation on the machines and projects screens (Processes is in a machine's menu). */
+export type Section = "machines" | "agents" | "alerts" | "settings";
 /** A project's bottom navigation. */
 export type ProjectTab = "consoles" | "review" | "files" | "history";
 export type Nav =
@@ -13,7 +13,7 @@ export type Nav =
 type Store = Pick<Storage, "getItem" | "setItem">;
 
 const KEY = "hydro.mobile";
-const SECTIONS: Section[] = ["machines", "agents", "processes", "settings"];
+const SECTIONS: Section[] = ["machines", "agents", "alerts", "settings"];
 const TABS: ProjectTab[] = ["consoles", "review", "files", "history"];
 
 export function home(section: Section = "machines"): Nav {
