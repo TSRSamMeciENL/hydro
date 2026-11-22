@@ -111,9 +111,26 @@ pub fn toast(message: &str) -> Option<Toast> {
     Some(Toast { title, body, console_id: Some(text("console_id")).filter(|c| !c.is_empty()) })
 }
 
+/// Script that opens a console in the UI through its `#console=<id>` hash; only UUID-shaped ids, so nothing from an
+/// event can inject code.
+pub fn focus_console_script(console_id: &str) -> Option<String> {
+    let groups: Vec<&str> = console_id.split('-').collect();
+    let shaped = groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()));
+    shaped.then(|| format!("location.hash='console={console_id}'"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_clicks_open_their_console_by_hash() {
+        let id = "0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
+        assert_eq!(focus_console_script(id).as_deref(), Some("location.hash='console=0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21'"));
+        assert_eq!(focus_console_script(""), None);
+        assert_eq!(focus_console_script("x';alert(1);'"), None);
+        assert_eq!(focus_console_script("0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a2"), None);
+    }
 
     #[test]
     fn state_dir_prefers_the_environment_then_hydrods_default() {

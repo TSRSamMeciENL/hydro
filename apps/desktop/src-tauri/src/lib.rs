@@ -8,6 +8,7 @@ pub mod daemon;
 pub mod plan;
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem};
@@ -26,6 +27,9 @@ const AUTOSTART_MARKER: &str = "autostart-configured";
 
 struct Quitting(AtomicBool);
 
+/// Console of the last toast shown; a click on a toast carries no data, so it opens this one.
+struct LastToast(Mutex<Option<String>>);
+
 pub fn run() {
     let minimized = std::env::args().any(|a| a == "--minimized");
     tauri::Builder::default()
@@ -34,12 +38,13 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::Builder::new().app_name(AUTOSTART_NAME).arg("--minimized").build())
         .plugin(tauri_plugin_notification::init())
         .manage(Quitting(AtomicBool::new(false)))
+        .manage(LastToast(Mutex::new(None)))
         .setup(move |app| {
             build_tray(app)?;
             let handle = app.handle().clone();
             // A click on a toast still on screen; one in the Action Center relaunches the app, which lands in the
             // single-instance handler.
-            app.notification().on_action(move |_| show_main(&handle))?;
+            app.notification().on_action(move |_| open_last_toast(&handle))?;
             if !minimized {
                 show_main(app.handle());
             }
@@ -97,6 +102,15 @@ fn show_main(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+}
+
+/// Shows the window on the console of the last toast, through the UI's `#console=<id>` hash.
+fn open_last_toast(app: &AppHandle) {
+    show_main(app);
+    let console = app.state::<LastToast>().0.lock().ok().and_then(|c| c.clone());
+    if let (Some(script), Some(window)) = (console.as_deref().and_then(plan::focus_console_script), app.get_webview_window("main")) {
+        let _ = window.eval(script);
     }
 }
 
@@ -169,6 +183,9 @@ fn listen(app: &AppHandle, url: &str) {
                 match message {
                     tungstenite::Message::Text(text) => {
                         if let Some(toast) = plan::toast(text.as_str()) {
+                            if let Ok(mut last) = app.state::<LastToast>().0.lock() {
+                                *last = toast.console_id.clone();
+                            }
                             let _ = app.notification().builder().title(toast.title).body(toast.body).show();
                         }
                     }
