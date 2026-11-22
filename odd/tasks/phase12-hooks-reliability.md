@@ -17,10 +17,20 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
   gentle-shell consoles doing nothing show Starting → Idle with `source: "hook"`, no subagents, no "Needs you".
 - S4. "El vincular si funciona realmente" — keep phone linking (Tailscale QR) working as is.
 
+- S5. "Hay como hacer que la app ocupe toda la ventana y se vea con este estilo ? mas que todo la parte de arriba de la
+  barra donde esta el minimizar cerrar y agrandar ventana, quiero aprovechas mas los espacios" — the desktop app uses a
+  frameless window with Hydro's own compact title bar (Herdr style): brand, tabs and window controls in one top row.
+- S6. "tambien quiero hacer mas compacto donde señalo quiero que se aproveche mejor el espacio en el centro [...] una
+  fuente bien pequeña o ubicar en otro lado la ruta y nombre de proyecto con la misma finalidad" — the project name
+  and path stop taking a header row in the center (small font, moved into the top bar or the tab row).
+- S7. "el panel lateral derecho al estar colapsado que se vea mas chico los iconos en modo desktop" — the collapsed
+  right rail is narrower with smaller icons and small labels on desktop.
+
 ## Tasks
 
 - [ ] T1 (S1, S2, S3) hydrod + Pi extension: main agent = innermost process of a launcher chain; subagents only real ones; session_start events; "waiting" only from explicit signals; hook diagnostics; live e2e with real gentle-shell and Claude — gentle-ai-worker (crates/**) — pending
 - [ ] T2 (S2) UI: show hook health per agent (reporting / not reporting) — gentle-ai-worker (ui/**) — pending
+- [ ] T4 (S5, S6, S7) Frameless desktop window with Hydro title bar, compact center header, slimmer right rail — gentle-ai-worker (ui/**, apps/desktop/**) — pending
 - [ ] T3 Rebuild installer, independent verify, merge into master — parent + gentle-ai-verify — pending
 
 ## Log
@@ -51,3 +61,18 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
   pointing at a scratch copy of the real agent config dirs (or the real gentle-shell install with the extension in a
   scratch agent dir via GENTLE_SHELL_HOME/PI_CODING_AGENT_DIR), start real `gentle-shell` and `claude` in consoles
   WITHOUT sending prompts, and assert idle + source hook + 0 subagents + never waiting after 60 s.
+- L5 (user, verbatim): "Hay como hacer que la app ocupe toda la ventana y se vea con este estilo ? [Image#7] mas que
+  todo la parte de arriba de la barra donde esta el minimizar cerrar y agrandar ventana, quiero aprovechas mas los
+  espacios tambien quiero hacer mas compacto donde señalo quiero que se aproveche mejor el espacio en el centro
+  [Image#8] el panel lateral derecho al estar colapsado que se vea mas chico los iconos en modo desktop y una fuente
+  bien pequeña o ubicar en otro lado la ruta y nombre de proyecto con la misma finalidad". Image7: Herdr — no OS title
+  bar; one 36 px top row with the brand, open tabs ("π - proyect-hydro", "pwsh") and on the right "+", "Files",
+  "Changes" and min/max/close; a small 11 px "gentle-shell C:\proyectos git\proyect-hydro" line above the terminal;
+  dense sidebar. Image8: Hydro — red marks on the center header (project name + path chip row) and on the collapsed
+  right rail (large icons + labels).
+- L6 (parent design for T4): Tauri `decorations: false`; the UI (served from http://127.0.0.1) draws the title bar
+  only when `hydro.client === "desktop"`; window actions (minimize, toggle maximize, close → hide to tray as today,
+  start dragging / double-click maximize) through a Tauri capability scoped to the remote origin
+  `http://127.0.0.1:*` with only those window permissions (no shell, fs or other plugins); Windows snap keeps
+  working; resize borders stay usable. Browser/phone layouts unchanged. First-load budget 120.27 KiB (now 120.21):
+  keep the title bar tiny and lazy-load anything else.
