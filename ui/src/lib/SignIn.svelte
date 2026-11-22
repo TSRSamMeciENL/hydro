@@ -24,7 +24,7 @@
 {:else}
   <main class="login">
     <form onsubmit={login}>
-      <h1 class="title-l"><span class="logo"><Icon name="i-terminal" size={18} /></span>Hydro</h1>
+      <h1 class="title-l"><span class="logo"><Icon name="i-hydro" size={18} /></span>Hydro</h1>
       <p>Open the URL printed by <code>hydrod</code>, or paste its token.</p>
       <input type="password" placeholder="token" bind:value={tokenInput} autocomplete="off" />
       <button class="btn filled" type="submit" disabled={!tokenInput.trim()}>Connect</button>
@@ -35,5 +35,5 @@
 
 <style>
   .link { display: flex; flex-direction: column; height: calc(100dvh - var(--bar, 0px)); overflow: hidden; background: var(--surface); }
-  .logo { width: 32px; height: 32px; border-radius: 10px; background: var(--primary-container); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  .logo { width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(135deg, var(--primary-container), #003258); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
 </style>

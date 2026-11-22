@@ -5,7 +5,7 @@
   "scripts": {
     "ui": "npm run build -w ui --prefix ../..",
     "firebase": "node scripts/prepare-firebase.mjs",
-    "icons": "tauri icon ../desktop/icons-src/hydro.svg -o src-tauri/icons",
+    "icons": "node ../desktop/scripts/icons.mjs",
     "tauri": "tauri"
   },
   "devDependencies": {

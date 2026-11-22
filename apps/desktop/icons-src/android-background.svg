@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="432" viewBox="0 0 108 108">
+  <!-- Android adaptive icon background: the app tile gradient, full bleed. -->
+  <defs><linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00497d"/><stop offset="1" stop-color="#003258"/></linearGradient></defs>
+  <rect width="108" height="108" fill="url(#tile)"/>
+</svg>

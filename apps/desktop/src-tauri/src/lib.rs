@@ -91,11 +91,29 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 show_main(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+    if let Some(icon) = tray_icon().or_else(|| app.default_window_icon().cloned()) {
+        tray = tray.icon(icon);
     }
     tray.build(app)?;
     Ok(())
+}
+
+/// The exe icon's small entry at the tray's size (16 px at 100 %), so Windows uses the hand-tuned small mark instead
+/// of shrinking the 32 px window icon; `None` falls back to the window icon.
+#[cfg(windows)]
+fn tray_icon() -> Option<tauri::image::Image<'static>> {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetSystemMetrics(index: i32) -> i32;
+    }
+    const SM_CXSMICON: i32 = 49;
+    let size = u32::try_from(unsafe { GetSystemMetrics(SM_CXSMICON) }).ok().filter(|s| *s > 0).unwrap_or(16);
+    tauri::image::Image::from_icon_resource(1, size, size).ok()
+}
+
+#[cfg(not(windows))]
+fn tray_icon() -> Option<tauri::image::Image<'static>> {
+    None
 }
 
 fn show_main(app: &AppHandle) {

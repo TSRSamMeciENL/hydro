@@ -644,6 +644,8 @@
     loadMachine();
     loadOwner();
     openFromHash();
+    // Sprite symbols only lazy views use (public/sprite-lazy.svg), kept out of the first load like fileIcons.ts.
+    fetch("sprite-lazy.svg").then((r) => (r.ok ? r.text() : "")).then((svg) => svg && document.body.insertAdjacentHTML("beforeend", svg), () => {});
     // The shell follows what the phone keyboard leaves visible.
     if (touch || app) import("./lib/keyboard").then((k) => k.followViewport(window, document.documentElement));
     if (app)
@@ -798,7 +800,7 @@
     {:else}
       {@const section = nav.screen === "home" ? nav.section : "machines"}
       <header class="ptop">
-        <span class="logo"><Icon name="i-terminal" size={18} /></span>
+        <span class="logo"><Icon name="i-hydro" size={18} /></span>
         <span class="t gap"><b>Hydro</b><span>{homeSubtitle(machines.length, everyWaiting)}</span></span>
       </header>
       {#if error && section !== "settings"}<div class="error">{error}</div>{/if}
@@ -854,7 +856,7 @@
   <div class="shell" class:wide class:drawer-open={drawerOpen} class:dragging={dragging !== null}>
     <nav class="drawer" aria-label="Spaces and agents" style:width={wide ? `${leftWidth}px` : null}>
       <div class="brand">
-        <span class="logo"><Icon name="i-terminal" size={18} /></span>
+        <span class="logo"><Icon name="i-hydro" size={18} /></span>
         <span class="title-m">Hydro</span>
         <span class="conn" title={error ? `Error: ${error}` : "Connected"}><span class="dot {error ? 'error' : 'done'}"></span>{location.hostname}</span>
       </div>
@@ -1123,7 +1125,7 @@
 <style>
   .shell { display: flex; height: calc(100dvh - var(--bar, 0px)); background: var(--surface); }
   .shell.dragging { cursor: col-resize; user-select: none; }
-  .logo { width: 32px; height: 32px; border-radius: 10px; background: var(--primary-container); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  .logo { width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(135deg, var(--primary-container), #003258); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
 
   /* Navigation drawer */
   .drawer { width: 260px; flex-shrink: 0; background: var(--surface-low); display: flex; flex-direction: column; gap: 4px; padding: 12px; min-height: 0; overflow: hidden; }

@@ -1,7 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 32 32">
-  <!-- The UI's Hydro mark: the terminal glyph on the primary-container tile (ui/src/App.svelte .logo). -->
-  <rect width="32" height="32" rx="10" fill="#00497d"/>
-  <g transform="translate(4 4)">
-    <path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM7 10l3 2-3 2M12.5 15H17" fill="none" stroke="#d1e4ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <!-- Brand mark 14 "Chorro de salida" (design/hydro-brand/14-chorro-de-salida.html): the app tile with the 512 master
+       in the light glyph gradient. Used from 48 px up; hydro-24.svg and hydro-16.svg are the small-size masters. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00497d"/><stop offset="1" stop-color="#003258"/></linearGradient>
+    <linearGradient id="glyph" gradientUnits="userSpaceOnUse" x1="80" y1="64" x2="432" y2="448"><stop offset="0" stop-color="#d1e4ff"/><stop offset="1" stop-color="#9ecaff"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tile)"/>
+  <path transform="translate(80 80) scale(.6875)" fill="url(#glyph)" d="M160 56H196A10 10 0 0 1 206 66V90A10 10 0 0 1 196 100H160A10 10 0 0 1 150 90V66A10 10 0 0 1 160 56ZM98 192V180A80 80 0 0 1 258 180V192H98ZM98 172H258A20 20 0 0 1 278 192V192A20 20 0 0 1 258 212H98A20 20 0 0 1 78 192V192A20 20 0 0 1 98 172ZM120 204H236A14 14 0 0 1 250 218V390A14 14 0 0 1 236 404H120A14 14 0 0 1 106 390V218A14 14 0 0 1 120 204ZM68 264H100A10 10 0 0 1 110 274V314A10 10 0 0 1 100 324H68A10 10 0 0 1 58 314V274A10 10 0 0 1 68 264ZM50 252H58A12 12 0 0 1 70 264V324A12 12 0 0 1 58 336H50A12 12 0 0 1 38 324V264A12 12 0 0 1 50 252ZM256 264H286A10 10 0 0 1 296 274V314A10 10 0 0 1 286 324H256A10 10 0 0 1 246 314V274A10 10 0 0 1 256 264ZM102 396H254A20 20 0 0 1 274 416V428A20 20 0 0 1 254 448H102A20 20 0 0 1 82 428V416A20 20 0 0 1 102 396ZM145.25 272.93L171.59 294L145.25 315.07A14 14 0 0 0 162.75 336.93L202.75 304.93A14 14 0 0 0 202.75 283.07L162.75 251.07A14 14 0 0 0 145.25 272.93ZM334 258A14 14 0 0 1 334 230L436 230A14 14 0 0 1 436 258ZM334 308A14 14 0 0 1 334 280L470 280A14 14 0 0 1 470 308ZM334 358A14 14 0 0 1 334 330L380 330A14 14 0 0 1 380 358Z"/>
 </svg>

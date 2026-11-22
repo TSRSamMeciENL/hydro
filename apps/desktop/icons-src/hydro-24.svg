@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <!-- Brand mark 14, app tile with the 24 master (taskbar 32 px, 24 px). -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00497d"/><stop offset="1" stop-color="#003258"/></linearGradient>
+    <linearGradient id="glyph" gradientUnits="userSpaceOnUse" x1="3.75" y1="3" x2="20.25" y2="21"><stop offset="0" stop-color="#d1e4ff"/><stop offset="1" stop-color="#9ecaff"/></linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="5" fill="url(#tile)"/>
+  <path transform="translate(3 3) scale(.75)" fill="url(#glyph)" d="M8 2.5H9A0.5 0.5 0 0 1 9.5 3V4.5A0.5 0.5 0 0 1 9 5H8A0.5 0.5 0 0 1 7.5 4.5V3A0.5 0.5 0 0 1 8 2.5ZM5 9V8A3.5 3.5 0 0 1 12 8V9H5ZM5 7.5H12A1 1 0 0 1 13 8.5V9A1 1 0 0 1 12 10H5A1 1 0 0 1 4 9V8.5A1 1 0 0 1 5 7.5ZM6 9.5H11A0.5 0.5 0 0 1 11.5 10V19A0.5 0.5 0 0 1 11 19.5H6A0.5 0.5 0 0 1 5.5 19V10A0.5 0.5 0 0 1 6 9.5ZM2.5 12H5.5A0.5 0.5 0 0 1 6 12.5V14.5A0.5 0.5 0 0 1 5.5 15H2.5A0.5 0.5 0 0 1 2 14.5V12.5A0.5 0.5 0 0 1 2.5 12ZM11.5 12H13.5A0.5 0.5 0 0 1 14 12.5V14.5A0.5 0.5 0 0 1 13.5 15H11.5A0.5 0.5 0 0 1 11 14.5V12.5A0.5 0.5 0 0 1 11.5 12ZM5 19H12A1 1 0 0 1 13 20V20.5A1 1 0 0 1 12 21.5H5A1 1 0 0 1 4 20.5V20A1 1 0 0 1 5 19ZM6.85 12.89L7.83 13.5L6.85 14.11A0.75 0.75 0 0 0 7.65 15.39L9.65 14.14A0.75 0.75 0 0 0 9.65 12.86L7.65 11.61A0.75 0.75 0 0 0 6.85 12.89ZM16 11A1 1 0 0 1 16 9L20 9A1 1 0 0 1 20 11ZM16 14.5A1 1 0 0 1 16 12.5L22 12.5A1 1 0 0 1 22 14.5ZM16 18A1 1 0 0 1 16 16L18 16A1 1 0 0 1 18 18Z"/>
+</svg>

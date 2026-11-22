@@ -48,7 +48,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - [x] T6 (S7) File viewer keeps scroll; Markdown preview with a safe in-house renderer — gentle-ai-worker (ui viewer) — done (commit: see L14)
 - [x] T7 (S8) Phone key-bar arrows work in TUIs (application cursor mode) — gentle-ai-worker (ui terminal/keys) — done (commit: see L20)
 - [x] T8 (S9) Console size follows the active client (multi-client PTY sizing) — gentle-ai-worker (crates/**) — done (commit: see L22)
-- [ ] T9 (L23-L31) Apply the chosen brand mark 14 "Chorro de salida" to every app icon and the in-app logo — gentle-ai-worker (icons, ui mark) — pending
+- [x] T9 (L23-L31) Apply the chosen brand mark 14 "Chorro de salida" to every app icon and the in-app logo — gentle-ai-worker (icons, ui mark) — done (commit: see L32)
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
 ## Log
@@ -237,3 +237,12 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   15-16 stay as alternatives. T9 applies it: Windows .ico/app icons and tray (apps/desktop), Android launcher adaptive
   icon + round + notification small icon (apps/mobile, gen/android res), favicon and the in-app brand mark (UI title
   bar/drawer/sign-in), using the artboard's 512/24/16 masters (the 16 px master for tray/title bar/favicon 16).
+- L32 (T9 evidence): mark 14 applied from the artboard's 512/24/16 sources — apps/desktop/icons-src (tile, 24/16
+  masters, Android 108 dp foreground/background, legacy square/round, icons.json) + `scripts/icons.mjs` (`npm run
+  icons` in both apps: `tauri icon`, then icon.ico rebuilt from per-size PNGs: 16 from the 16 master first, 24/32 from
+  the 24 master, 48/64/256 from the 512; no new dependency); desktop and mobile icon sets and Android mipmaps
+  (adaptive with background mipmap) regenerated; ic_stat_hydro VectorDrawable = 24 px silhouette; UI `i-hydro` symbol
+  in the drawer/phone header/sign-in, 16 px shape inline in the lazy TitleBar; favicon.svg; 7 lazy-only sprite symbols
+  moved to `ui/public/sprite-lazy.svg` (fetched once, silent on failure) and 2 dead symbols removed → first-load
+  120.234 KiB. Tray: lib.rs loads the exe icon at the system small-icon size (GetSystemMetrics SM_CXSMICON) instead of
+  shrinking the 32 px window icon. UI 206/206, svelte-check 0/0, desktop crate 12 + 2, debug APK builds.

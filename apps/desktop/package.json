@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "scripts": {
     "sidecar": "node scripts/prepare-sidecar.mjs",
-    "icons": "tauri icon icons-src/hydro.svg -o src-tauri/icons",
+    "icons": "node scripts/icons.mjs",
     "tauri": "tauri"
   },
   "devDependencies": {
