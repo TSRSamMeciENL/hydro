@@ -207,3 +207,6 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   gradient on dark/light, flat 48/32/24/16 px, pixel-honest 16 px zoom, Android adaptive (circle/squircle, safe zone)
   and 24 dp notification silhouette, Windows taskbar/tray, horizontal and stacked "Hydro" lockups, SVG sources.
   Awaiting the user's pick; the chosen artboard will be recorded here and the others kept as alternatives.
+- L25 (user): "Me quedaria con la opcion 3 puetne liquido, pero quiero darle un toque de identidad para que se sepa que
+  es de control de agentes de IA armame propuestas con ese diseño en el canva mismo" — base chosen: 03-puente-liquido;
+  new artboards 05+ in the same canvas add an "AI agent control" identity to it; 01, 02, 04 stay as alternatives.
