@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, type Branches, type Diff, type FileDiff, type Space } from "./api";
+  import { api, errorMessage, type Branches, type Diff, type FileDiff, type Space } from "./api";
   import DiffView from "./DiffView.svelte";
   import Icon from "./Icon.svelte";
   import { gitMark } from "./explorer";
@@ -17,6 +17,7 @@
   let diff = $state<Diff | null>(null);
   let selected = $state<string | null>(null);
   let error = $state<string | null>(null);
+  let branchError = $state<string | null>(null);
   let loading = $state(false);
   let split = $state(localStorage.getItem("hydro.split") === "1");
   let narrow = $derived(compact);
@@ -48,7 +49,7 @@
     } catch (e) {
       if (mine !== requestSeq) return;
       diff = null;
-      error = (e as Error).message;
+      error = errorMessage(e);
     } finally {
       if (mine === requestSeq) loading = false;
     }
@@ -57,12 +58,14 @@
   async function loadBranches() {
     try {
       branches = await api<Branches>(token, "GET", `/spaces/${spaceId}/git/branches`);
+      branchError = null;
       const all = [...branches.local, ...branches.remote];
       if (!base) base = ["main", "master", "origin/main", "origin/master"].find((b) => all.includes(b)) ?? all[0] ?? "";
       // Comparing a branch with itself shows nothing; prefer the current branch, else the first other one.
       if (!head) head = (branches.current !== base ? branches.current : null) ?? all.find((b) => b !== base) ?? base;
-    } catch {
+    } catch (e) {
       branches = null;
+      branchError = errorMessage(e);
     }
   }
 
@@ -134,6 +137,7 @@
           {#each [...(branches?.local ?? []), ...(branches?.remote ?? [])] as b}<option value={b}>{b}</option>{/each}
         </select>
       </div>
+      {#if branchError}<div class="alert">Cannot list branches: {branchError}</div>{/if}
     {/if}
     {#if error}
       <div class="alert">{error}</div>

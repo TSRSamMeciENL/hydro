@@ -26,13 +26,18 @@ merged into `master` at the end.
 - S8. "cuando trate de ver el diff o los changes de un proyecto dio error no decia cual error solo dio error" — the
   Changes/diff view of a project (seen on perseo-ads) must work, and any error must say what failed.
 
+- S9. "todas las confirmaciones en un modal tambiend e desicion porque me sale el del navgeador y se ve feo" — every
+  confirmation uses an in-app decision modal, never the browser's confirm/alert/prompt.
+- S10. "que por defecto salga colapsado el panel derecho" — the right panel starts collapsed when the user has no
+  saved preference.
+
 ## Tasks
 
 - [x] T1 (S1, S2) hydrod: console hook env, `POST /api/hooks/{agent}`, `hydrod hook` CLI, hook state + activity, event bus and `/api/events` — gentle-ai-worker (crates/**) — done (7830162)
 - [x] T2 (S3) Automatic hook installation for Claude Code, Codex and Pi (backup, idempotent, no-op outside Hydro) — gentle-ai-worker (crates/**, hooks assets) — done (commit: see L9)
 - [x] T3 (S1, S2) UI: live updates from `/api/events`, show what the agent is doing — gentle-ai-worker (ui/**) — done (cb72cdf)
 - [x] T4 (S2, S4, S5, S6) Tauri app: hydrod sidecar, tray (close hides, right-click quit ends all), autostart, single instance, native notifications, NSIS — gentle-ai-worker (apps/desktop/**) — done (see L7)
-- [ ] T6 (S7, S8) Settings as a large modal; reproduce and fix the Changes/diff error and show the real error text — gentle-ai-worker (ui/**, crates/hydrod/**) — pending
+- [x] T6 (S7, S8, S9, S10) Settings as a large modal; reproduce and fix the Changes/diff error and show the real error text — gentle-ai-worker (ui/**, crates/hydrod/**) — done (commit: see L13)
 - [ ] T5 Build and install the NSIS app, verify hooks, notifications and tray end to end; full build/run commands — gentle-ai-verify — pending
 
 ## Log
@@ -127,3 +132,21 @@ merged into `master` at the end.
   hooks when Hydro had created the file — now backups are made only on install and a Hydro-created file that
   becomes empty is deleted (tests `uninstall_deletes_files_hydro_created_and_never_backs_up_hydros_own_entries`,
   `uninstall_restores_a_users_codex_config_byte_for_byte`; RED 2 failed, GREEN 17/17).
+- L12 (user): "Cierto y todas las confirmaciones en un modal tambiend e desicion porque me sale el del navgeador y se
+  ve feo, tambien que por defecto salga colapsado el panel derecho" — added to the running T6 writer.
+- L13 (T6 evidence): S8 — every git failure was mapped to `ApiErr::internal` → `{"error":"internal error"}`, the bare
+  "error" the user saw; now git's own `fatal:`/`error:` text is returned as `git failed: <msg>` (≤500 chars) and
+  timeouts as `timed out after 30 s`; the UI shows the daemon's `error`, else `HTTP <status> <reason>`, `Cannot reach
+  hydrod: …` or `Invalid answer from hydrod …`, never empty; Changes shows branch-list failures, History shows
+  commit-detail errors, lazy views show load failures. perseo-ads endpoints all answer 200 today (working-tree diff
+  13.5 MB because of 346 stray files, see L14); the user's exact failure was not reproduced. S7 — Settings is a large
+  Sheet dialog (`large`: min(960px, 92vw) × min(720px, 88dvh)) on desktop, lazy `Settings.svelte`, Esc/✕/scrim
+  close, focus back to the console; phone keeps the page. S9 — promise-based `ask()` + lazy `Ask.svelte` replace all
+  7 `confirm()` calls (forget machine, delete space, disconnect, revoke device, overwrite on upload, kill console,
+  kill orphans); danger style for destructive, Esc/scrim cancel, Enter confirm. S10 — right panel collapsed when
+  `hydro.panelCollapsed` is absent. UI 119/119 (was 112), svelte-check 0/0, git tests 19/19, workspace 218 (writer),
+  first-load JS 120.26 KiB (limit 120.27).
+- L14 (finding): perseo-ads got 346 untracked files under a literal `%USERPROFILE%\AppData\Local\Temp\jiti\…` folder
+  from gentle-shell run in the verifier's app console: portable-pty rebuilds the console env from the registry and
+  expands REG_EXPAND_SZ TEMP with the hydrod process env, which lacked USERPROFILE when launched from a stripped
+  environment. T7 writer hardens hydrod. The stray folder in perseo-ads awaits the user's decision.

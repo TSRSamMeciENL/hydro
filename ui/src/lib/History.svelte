@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { ago } from "./transfer";
-  import { api, type Branches, type CommitDetail, type CommitInfo, type CommitLog, type FileDiff, type Space } from "./api";
+  import { api, errorMessage, type Branches, type CommitDetail, type CommitInfo, type CommitLog, type FileDiff, type Space } from "./api";
   import DiffView from "./DiffView.svelte";
   import Icon from "./Icon.svelte";
   import { gitMark } from "./explorer";
@@ -20,6 +20,7 @@
   let loading = $state(false);
   let selected = $state<string | null>(null);
   let detail = $state<CommitDetail | null>(null);
+  let detailError = $state<string | null>(null);
   let file = $state<string | null>(null);
   let spaceId = $derived(space.id);
   let seq = 0;
@@ -41,7 +42,7 @@
       hasMore = l.has_more;
       error = null;
     } catch (e) {
-      if (mine === seq) error = (e as Error).message;
+      if (mine === seq) error = errorMessage(e);
     } finally {
       if (mine === seq) loading = false;
     }
@@ -50,6 +51,7 @@
   async function open(c: CommitInfo) {
     selected = c.sha;
     detail = null;
+    detailError = null;
     file = null;
     try {
       const d = await api<CommitDetail>(token, "GET", `/spaces/${spaceId}/git/commit?${new URLSearchParams({ rev: c.sha })}`);
@@ -57,7 +59,7 @@
       detail = d;
       if (!compact) file = d.diff.files[0]?.path ?? null;
     } catch (e) {
-      error = (e as Error).message;
+      if (selected === c.sha) detailError = errorMessage(e);
     }
   }
 
@@ -88,6 +90,7 @@
     else {
       selected = null;
       detail = null;
+      detailError = null;
     }
   }
 
@@ -163,6 +166,9 @@
           {/if}
         </div>
       </div>
+    {:else if detailError}
+      <header class="dhead"><button class="icon-btn sm back" onclick={back} aria-label="Back"><Icon name="i-back" size={18} /></button></header>
+      <div class="alert">{detailError}</div>
     {:else if selected}
       <div class="empty">Loading…</div>
     {:else}

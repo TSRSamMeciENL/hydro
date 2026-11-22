@@ -46,7 +46,11 @@ impl From<GitErr> for ApiErr {
             ),
             GitErr::InvalidRef => ApiErr(StatusCode::BAD_REQUEST, "invalid ref".into()),
             GitErr::UnknownRef(r) => ApiErr(StatusCode::BAD_REQUEST, format!("unknown ref: {r}")),
-            GitErr::Failed(msg) => ApiErr::internal(format!("git failed: {msg}")),
+            // What git said is the only useful answer here (a corrupt index, a locked file...): pass it on.
+            GitErr::Failed(msg) => {
+                tracing::error!("git failed: {msg}");
+                ApiErr(StatusCode::INTERNAL_SERVER_ERROR, format!("git failed: {msg}"))
+            }
         }
     }
 }
@@ -88,7 +92,7 @@ where
         .kill_on_drop(true);
     let out = tokio::time::timeout(TIMEOUT, cmd.output())
         .await
-        .map_err(|_| GitErr::Failed("timed out".into()))?
+        .map_err(|_| GitErr::Failed(format!("timed out after {} s", TIMEOUT.as_secs())))?
         .map_err(|e| GitErr::Failed(format!("cannot run git: {e}")))?;
     if out.status.success() {
         return Ok(out.stdout);
@@ -99,7 +103,19 @@ where
     } else if stderr.contains("dubious ownership") {
         Err(GitErr::Untrusted)
     } else {
-        Err(GitErr::Failed(stderr.trim().to_string()))
+        Err(GitErr::Failed(failure(&stderr)))
+    }
+}
+
+/// git's `fatal:`/`error:` lines without the prefix (warnings such as CRLF notices only add noise), at most 500 chars.
+fn failure(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let errors: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix("fatal: ").or_else(|| l.strip_prefix("error: "))).collect();
+    let msg = if errors.is_empty() { lines.join("; ") } else { errors.join("; ") };
+    match msg.char_indices().nth(500) {
+        Some((i, _)) => format!("{}…", &msg[..i]),
+        None if msg.is_empty() => "no error message".into(),
+        None => msg,
     }
 }
 

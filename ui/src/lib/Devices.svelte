@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { api } from "./api";
+  import { ask } from "./dialog";
   import { activeCount, deviceRows, type Device } from "./devices";
   import type { MachineInfo } from "./machines";
   import { countdown, isLoopback, pairError, pairPayload, withAddress } from "./pairing";
@@ -135,7 +136,8 @@
   }
 
   async function revoke(id: string, name: string) {
-    if (!confirm(`Revoke "${name}"? Its key stops working at once and its open consoles are closed. It stays listed as revoked.`)) return;
+    const message = "Its key stops working at once and its open consoles are closed. It stays listed as revoked.";
+    if (!(await ask({ title: `Revoke "${name}"?`, message, confirm: "Revoke", danger: true }))) return;
     let failure: string | null = null;
     try {
       await api(token, "DELETE", `/devices/${id}`);

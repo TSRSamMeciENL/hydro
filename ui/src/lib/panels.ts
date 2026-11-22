@@ -69,8 +69,9 @@ export function tabClick(state: { panel: View; collapsed: boolean }, tab: View):
   return { panel: tab, collapsed: !state.collapsed && state.panel === tab };
 }
 
+/** Collapsed unless the user expanded it: the console takes the space until a review tab is wanted. */
 export function loadCollapsed(store: Pick<Storage, "getItem">): boolean {
-  return store.getItem(COLLAPSED) === "1";
+  return store.getItem(COLLAPSED) !== "0";
 }
 
 /** Saved beside the width, which stays as it was for when the panel expands. */

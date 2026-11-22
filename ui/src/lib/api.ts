@@ -254,22 +254,44 @@ export const isRemote = (token: string) => origins.has(token);
 export const remote = (token: string) => origins.get(token) ?? "";
 export const credentials = (token: string): RequestCredentials => (isRemote(token) ? "omit" : "same-origin");
 
+/** What a failed answer says: the daemon's `{"error"}`, else its HTTP status and a short plain-text body. */
+export function errorText(status: number, statusText: string, body: string): string {
+  let text = body.trim();
+  try {
+    const msg = JSON.parse(body)?.error;
+    if (typeof msg === "string" && msg.trim()) return msg.trim();
+    // An empty `error` says nothing more than the status does.
+    if (typeof msg === "string") text = "";
+  } catch {}
+  const head = `HTTP ${status}${statusText ? ` ${statusText}` : ""}`;
+  return text && text.length <= 300 && !text.startsWith("<") ? `${head}: ${text}` : head;
+}
+
+/** Never empty, so an error is never shown as a blank or a bare "error". */
+export const errorMessage = (e: unknown): string =>
+  (e instanceof Error ? e.message || e.name : e == null ? "" : String(e)) || "Unknown error";
+
 export async function api<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${remote(token)}/api${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: credentials(token),
-  });
-  if (res.status === 401) throw new Unauthorized("unauthorized");
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error ?? res.statusText);
+  let res: Response;
+  try {
+    res = await fetch(`${remote(token)}/api${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: credentials(token),
+    });
+  } catch (e) {
+    throw new Error(`Cannot reach hydrod: ${errorMessage(e)}`);
   }
-  return res.status === 204 ? (undefined as T) : res.json();
+  if (res.status === 401) throw new Unauthorized("unauthorized");
+  if (!res.ok) throw new Error(errorText(res.status, res.statusText, await res.text().catch(() => "")));
+  if (res.status === 204) return undefined as T;
+  return res.json().catch((e) => {
+    throw new Error(`Invalid answer from hydrod (HTTP ${res.status}): ${errorMessage(e)}`);
+  });
 }
 
 /** Browsers cannot set headers on a WebSocket, so this is the one place a key travels in a URL. */

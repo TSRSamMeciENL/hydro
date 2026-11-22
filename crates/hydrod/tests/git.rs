@@ -405,3 +405,19 @@ async fn history_rejects_bad_refs_without_side_effects() {
         assert_eq!(res.status(), 401);
     }
 }
+
+#[tokio::test]
+async fn git_failures_say_what_git_reported() {
+    let (_d, srv, space, root) = repo().await;
+    std::fs::write(root.join(".git/index"), "garbage").unwrap();
+    for query in ["status", "diff?source=worktree", "diff?source=staged"] {
+        let res = srv.get(&format!("/api/spaces/{}/git/{query}", space.id)).send().await.unwrap();
+        assert_eq!(
+            error(res).await,
+            (StatusCode::INTERNAL_SERVER_ERROR, "git failed: .git/index: index file smaller than expected".into()),
+            "{query}"
+        );
+    }
+    // Reading never repairs or rewrites the repository.
+    assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), b"garbage");
+}

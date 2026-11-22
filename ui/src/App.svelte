@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { api, clearToken, eventsSocketUrl, forgetOrigin, initToken, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
+  import { api, clearToken, errorMessage, eventsSocketUrl, forgetOrigin, initToken, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, pollEvery, pushToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { focusOnPick, nextActive, pruneDismissed, waitingBanner, type Banner } from "./lib/tabs";
@@ -47,7 +47,9 @@
   const loadProcesses = () => import("./lib/Processes.svelte");
   const loadNewSpace = () => import("./lib/NewSpace.svelte");
   const loadLink = () => import("./lib/LinkMachine.svelte");
-  const loadDevices = () => import("./lib/Devices.svelte");
+  const loadSettings = () => import("./lib/Settings.svelte");
+  /** In-app decisions instead of `confirm()`; the dialog loads on first use. */
+  const ask = async (q: Parameters<typeof import("./lib/dialog").ask>[0]) => (await import("./lib/dialog")).ask(q);
   const loadToasts = () => import("./lib/Toasts.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
@@ -63,7 +65,10 @@
   /** Phones and narrow windows: one view at a time. */
   let mode = $state<"terminal" | View>("terminal");
   /** What the center shows instead of the console. */
-  let page = $state<"console" | "processes" | "settings">("console");
+  let page = $state<"console" | "processes">("console");
+  /** Desktop: Settings is a large modal over whatever is on screen. */
+  let settingsOpen = $state(false);
+
   /** Consoles whose "needs a decision" banner was closed; it comes back once the agent works again. */
   let dismissed = $state(new Set<string>());
   /** Which keys (this machine's token, paired machines' keys) have their `/api/events` socket up. */
@@ -105,7 +110,6 @@
   let linking = $state<{ url: string; here: boolean } | null>(null);
   /** Whether the token is the owner's: only the owner sees the Devices page. */
   let owner = $state(false);
-  let settingsTab = $state<"general" | "devices">("general");
   let machines = $derived(machineList(currentMachine(machineInfo, location), paired.map((e) => pairedMachine(e, probes[e.device_id]?.info ?? null))));
   let navMachine = $derived.by(() => {
     const n = nav;
@@ -247,10 +251,11 @@
     loadOwner();
   }
 
-  function forget(m: Machine) {
+  async function forget(m: Machine) {
     const entry = paired.find((e) => e.device_id === m.id);
     if (!entry) return;
-    if (!confirm(`Forget ${m.name}? This phone deletes its key for it; link it again with a new code to come back. To revoke the key on ${m.name} too, use Settings › Devices there.`)) return;
+    const message = `This phone deletes its key for it; link it again with a new code to come back. To revoke the key on ${m.name} too, use Settings › Devices there.`;
+    if (!(await ask({ title: `Forget ${m.name}?`, message, confirm: "Forget", danger: true }))) return;
     forgetOrigin(entry.key);
     paired = removePaired(paired, entry.device_id);
     savePaired(localStorage, paired);
@@ -391,7 +396,7 @@
         error = `${navMachine?.name ?? "That machine"} no longer accepts this phone's key (revoked). Link it again or forget it.`;
         if (navMachine) probes = { ...probes, [navMachine.id]: { state: "revoked", info: probes[navMachine.id]?.info ?? null, spaces: null } };
       } else {
-        error = (e as Error).message;
+        error = errorMessage(e);
       }
     }
   }
@@ -498,10 +503,21 @@
     focusConsole();
   }
 
-  function openPage(p: "processes" | "settings") {
+  function openPage(p: "processes") {
     page = page === p ? "console" : p;
     creating = false;
     drawerOpen = false;
+  }
+
+  function openSettings() {
+    settingsOpen = true;
+    creating = false;
+    drawerOpen = false;
+  }
+
+  function closeSettings() {
+    settingsOpen = false;
+    focusConsole();
   }
 
   async function spaceCreated(space: Space) {
@@ -512,7 +528,7 @@
   }
 
   async function deleteSpace(space: Space) {
-    if (!confirm(`Delete space "${space.name}" and close its ${space.consoles.length} console(s)?`)) return;
+    if (!(await ask({ title: `Delete space "${space.name}"?`, message: `Closes its ${plural(space.consoles.length, "console")}.`, confirm: "Delete", danger: true }))) return;
     menu = null;
     await call("DELETE", `/spaces/${space.id}`);
     await refresh();
@@ -546,11 +562,12 @@
     loadOwner();
   }
 
-  function disconnect() {
-    if (!confirm("Forget the token on this device? You will need the URL printed by hydrod to connect again.")) return;
+  async function disconnect() {
+    if (!(await ask({ title: "Disconnect?", message: "Forgets the token on this device. You will need the URL printed by hydrod to connect again.", confirm: "Disconnect", danger: true }))) return;
     clearToken();
     token = null;
     page = "console";
+    settingsOpen = false;
     menu = null;
   }
 
@@ -652,6 +669,8 @@
               <div class="placeholder">Loading…</div>
             {:then view}
               <div class="viewport"><view.default token={session!} space={here} compact={true} /></div>
+            {:catch e}
+              <div class="alert">{errorMessage(e)}</div>
             {/await}
           {/key}
         {/if}
@@ -776,7 +795,7 @@
             {/await}
           </div>
         {:else}
-          <div class="viewport scroll">{@render settingsPage()}</div>
+          <div class="viewport scroll">{@render settings()}</div>
         {/if}
       </div>
       {@render homeNav(section)}
@@ -836,7 +855,7 @@
           <Icon name="i-cpu" />
           <span class="text"><b>Processes</b><span>{plural(spaces.reduce((n, s) => n + s.consoles.length, 0), "console")}</span></span>
         </button>
-        <button class="nav-item compact" class:active={page === "settings"} onclick={() => openPage("settings")}>
+        <button class="nav-item compact" class:active={settingsOpen} onclick={openSettings}>
           <Icon name="i-tune" />
           <span class="text"><b>Settings</b><span>{owner ? "Panels, connection, devices" : "Panels, connection"}</span></span>
         </button>
@@ -874,13 +893,13 @@
           {#await loadProcesses() then view}
             <view.default {token} onopen={openConsole} onchange={refresh} {spaces} live={!!token && !!live[token]} />
           {/await}
-        {:else if page === "settings"}
-          {@render settingsPage()}
         {:else if activeSpace && !wide && mode !== "terminal"}
           {#await loaders[mode]()}
             <div class="placeholder">Loading…</div>
           {:then view}
             <view.default {token} space={activeSpace} compact={narrowScreen} />
+          {:catch e}
+            <div class="alert">{errorMessage(e)}</div>
           {/await}
         {:else if activeConsoleId}
           {@render terminalView()}
@@ -924,6 +943,8 @@
                   <div class="placeholder">Loading…</div>
                 {:then view}
                   <view.default {token} space={activeSpace} compact={!panelMax && rightWidth < 760} />
+                {:catch e}
+                  <div class="alert">{errorMessage(e)}</div>
                 {/await}
               {/key}
             {:else}
@@ -934,8 +955,12 @@
       </aside>
     {/if}
     {#if creating}{@render openProject(location.hostname)}{/if}
+    {#if settingsOpen}
+      <Sheet title="Settings" dialog large onclose={closeSettings}>{@render settings()}</Sheet>
+    {/if}
   </div>
 {/if}
+
 {#if token && toasts.length}
   {#await loadToasts() then view}
     <view.default {toasts} {phone} onopen={(t: Toast) => { dropToast(t.id); reveal(t.machine, t.console_id); }} ondismiss={dropToast} />
@@ -1003,34 +1028,10 @@
   </div>
 {/snippet}
 
-{#snippet settingsPage()}
-  {@const devices = owner && !phone && settingsTab === "devices"}
-  <div class="settings" class:full={devices}>
-    <h2 class="title-l">Settings</h2>
-    <!-- Devices is the owner's page; a device key never sees it (it would only get 403 "owner only"). -->
-    {#if owner && !phone}
-      <nav class="subtabs" aria-label="Settings sections">
-        <button class:on={!devices} aria-current={!devices ? "page" : undefined} onclick={() => (settingsTab = "general")}>General</button>
-        <button class:on={devices} aria-current={devices ? "page" : undefined} onclick={() => (settingsTab = "devices")}>Devices</button>
-      </nav>
-    {/if}
-    {#if devices}
-      {#await loadDevices() then view}
-        <view.default token={token!} machine={machineInfo} />
-      {/await}
-    {:else}
-      {#if !phone}
-        <div class="setting">
-          <span class="text"><b>Side panels</b><span>Spaces {leftWidth} px · review {rightWidth} px, saved on this device</span></span>
-          <button class="btn outlined sm" onclick={resetWidths}>Reset sizes</button>
-        </div>
-      {/if}
-      <div class="setting">
-        <span class="text"><b>Connection</b><span>{location.host}</span></span>
-        <button class="btn outlined sm" onclick={disconnect}>Disconnect</button>
-      </div>
-    {/if}
-  </div>
+{#snippet settings()}
+  {#await loadSettings() then view}
+    <view.default token={token!} {owner} {phone} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
+  {/await}
 {/snippet}
 
 {#snippet homeNav(on: Section)}
@@ -1124,21 +1125,9 @@
   .banner .icon-btn { color: var(--on-waiting-container); }
   .viewport { position: relative; flex: 1; min-height: 0; container-type: inline-size; }
   .viewport.card { margin: 12px 16px 12px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
-  .settings { max-width: 640px; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
-  .settings h2 { margin: 0 0 8px; }
-  .settings.full { max-width: none; height: 100%; overflow: auto; }
-  .subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--outline-variant); margin-bottom: 4px; flex: none; }
-  .subtabs button { height: 44px; padding: 0 14px; background: transparent; border-radius: 0; color: var(--on-surface-variant); font-weight: 500; position: relative; }
-  .subtabs button:hover { box-shadow: none; color: var(--on-surface); }
-  .subtabs .on { color: var(--primary); }
-  .subtabs .on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); }
   .linkbtn { width: 100%; margin-top: 4px; }
   .phone.link { overflow: hidden; }
   .mach .state.bad { color: var(--error); }
-  .setting { display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-radius: var(--r-md); background: var(--surface-container); }
-  .setting .text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  .setting .text b { font-weight: 500; }
-  .setting .text span { font-size: 12px; color: var(--on-surface-variant); }
   /* Key bar: 36 px Material chips over the keyboard (artboard 03). */
   .keys { display: none; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--surface-container); overflow-x: auto; scrollbar-width: none; flex: none; }
   .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 10px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--font); }
@@ -1211,7 +1200,6 @@
   .phone .tab .sub { display: none; }
   .phone .banner { margin: 8px 8px 0; }
   .phone .keys { display: flex; }
-  .phone .settings { padding: 16px; }
   .sheet-sub { margin: 0; padding: 0 20px 8px; font-size: 13px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
   .opt { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 24px; border-radius: 0; background: transparent; text-align: left; }
   .opt .tx b { font-weight: 500; }

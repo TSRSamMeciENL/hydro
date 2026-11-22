@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { api, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
   import { Conflict, downloadClick, downloadUrl, formatSize, upload } from "./transfer";
+  import { ask } from "./dialog";
   import { ignoredPaths, indexStatus, rowStatus, treeRows } from "./explorer";
   import { fileIcon } from "./icons";
   import { openFileRows, openFiles, type OpenFilesAction } from "./tabs";
@@ -132,7 +133,7 @@
       try {
         await upload(token, space.id, currentDir, files, false);
       } catch (e) {
-        if (!(e instanceof Conflict) || !confirm(`${e.message}. Overwrite?`)) throw e;
+        if (!(e instanceof Conflict) || !(await ask({ title: "Overwrite?", message: `${e.message}.`, confirm: "Overwrite", danger: true }))) throw e;
         await upload(token, space.id, currentDir, files, true);
       }
       await load(currentDir);

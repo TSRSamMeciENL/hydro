@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { formatSize } from "./transfer";
   import { api, type ConsoleProcess, type ProcessReport, type Space } from "./api";
+  import { ask } from "./dialog";
   import AgentIcon from "./AgentIcon.svelte";
   import Icon from "./Icon.svelte";
   import { consoleLabel, consoleStatus } from "./review";
@@ -62,9 +63,9 @@
     }
   }
 
-  function kill(c: ConsoleProcess) {
+  async function kill(c: ConsoleProcess) {
     const what = c.processes.length > 1 ? ` and its ${c.processes.length - 1} child process(es)` : "";
-    if (!c.exited && !confirm(`Kill "${c.title}" (${c.space_name})${what}?`)) return;
+    if (!c.exited && !(await ask({ title: `Kill "${c.title}"?`, message: `Ends the console in ${c.space_name}${what}.`, confirm: "Kill", danger: true }))) return;
     run(() => api(token, "DELETE", `/consoles/${c.console_id}`));
   }
 
@@ -74,9 +75,9 @@
     });
   }
 
-  function killOrphans() {
-    if (!report?.orphans.length || !confirm(`Kill ${report.orphans.length} process(es) left by a previous run?`)) return;
-    const pids = report.orphans.map((o) => o.pid);
+  async function killOrphans() {
+    const pids = report?.orphans.map((o) => o.pid) ?? [];
+    if (!pids.length || !(await ask({ title: `Kill ${pids.length} process(es)?`, message: "They were left by a previous run of hydrod.", confirm: "Kill", danger: true }))) return;
     run(async () => {
       for (const pid of pids) await api(token, "DELETE", `/orphans/${pid}`).catch(() => {});
     });

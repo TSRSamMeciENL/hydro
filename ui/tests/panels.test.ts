@@ -84,13 +84,14 @@ test("clicking the open tab collapses the review panel; any tab expands it again
   assert.deepEqual(tabClick({ panel: "changes", collapsed: true }, "history"), { panel: "history", collapsed: false });
 });
 
-test("the collapsed state is saved beside the widths and restored, expanded when nothing was saved", () => {
+test("the collapsed state is saved beside the widths and restored, collapsed when nothing was saved", () => {
   const s = store({ "hydro.panelWidth": "700" });
-  assert.equal(loadCollapsed(s), false);
+  assert.equal(loadCollapsed(s), true, "no saved choice: the console takes the space");
+  saveCollapsed(s, false);
+  assert.equal(loadCollapsed(s), false, "an expanded panel stays expanded");
+  assert.deepEqual(loadWidths(s), { left: DEFAULTS.left, right: 700 }, "the saved width is kept for when it expands");
   saveCollapsed(s, true);
   assert.equal(loadCollapsed(s), true);
-  assert.deepEqual(loadWidths(s), { left: DEFAULTS.left, right: 700 }, "the saved width is kept for when it expands");
-  saveCollapsed(s, false);
-  assert.equal(loadCollapsed(s), false);
-  assert.equal(loadCollapsed(store({ "hydro.panelCollapsed": "bogus" })), false);
+  assert.equal(s.data.get("hydro.panelCollapsed"), "1");
+  assert.equal(loadCollapsed(store({ "hydro.panelCollapsed": "bogus" })), true, "an unreadable value counts as no choice");
 });
