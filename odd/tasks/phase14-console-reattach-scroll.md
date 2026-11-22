@@ -29,3 +29,7 @@ into `master`.
   the app as mouse events; or the `replaying` flag never clears so input (incl. mouse reports) is dropped; or a
   stale `inert`/overlay layer (center file tab, sheet, title bar) stays over the console after the window is
   hidden/restored. Platform to confirm with the user (desktop app vs phone app).
+- L3 (user): "me paso en la app mobile y parece que es cuando intercambio entre consolas en un mismo proyecto" — the
+  Android app; trigger appears to be switching between consoles of the same project (the Terminal is remounted per
+  console via `{#key activeConsoleId}` and re-attaches; touch scroll/tap handling in touch.ts and the scroll/claim
+  state may not be rebound or may be bound to the old xterm).
