@@ -224,3 +224,5 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   machine), 11-consola-remota.html (terminal window sides as stems, `>_` inside, signal dot+arc corner, monospace
   wordmark), 12-pantalla-remota.html (far stem is a second screen with `_` inside). Stroke-based marks (convert to
   outlines on export); each with a tuned 16 px master. Manifest: 12 artboards.
+- L29 (user): "creamo propuesta con el hidrante y la consola a ver que se puede hallar no me convencio nonguno con la
+  H" — none of 09-12; drop the H; new artboards 13+ combine a fire hydrant ("Hydro" ~ hydrant) with the console.
