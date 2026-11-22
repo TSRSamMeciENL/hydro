@@ -869,3 +869,15 @@ fn help_lists_the_hook_command() {
     let help = String::from_utf8_lossy(&out.stdout);
     assert!(help.contains("<AGENT>") && help.contains("[JSON]") && help.contains("claude, codex or pi"), "{help}");
 }
+
+#[tokio::test]
+async fn a_session_start_never_hides_a_prompt_the_user_still_has_to_answer() {
+    let (_d, srv, h) = setup("pi").await;
+    // gentle-pi asks during session start, before Hydro's extension reports the session.
+    hook(&srv, &h, "pi", json!({ "event": "ui_prompt_start", "mode": "tui", "title": "Silence Pi's builtin codemode warning?" })).await;
+    hook(&srv, &h, "pi", json!({ "event": "session_start", "mode": "tui" })).await;
+    assert_eq!(seen(&srv, &h).await, (AgentState::Waiting, some("Silence Pi's builtin codemode warning?"), AgentSource::Hook));
+    // Answered: the prompt ends and the agent is no longer waiting.
+    hook(&srv, &h, "pi", json!({ "event": "ui_prompt_end", "mode": "tui" })).await;
+    assert_ne!(seen(&srv, &h).await.0, AgentState::Waiting);
+}

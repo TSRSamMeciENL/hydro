@@ -101,7 +101,8 @@ fn claude_or_codex(e: &Value) -> Signal {
     }
     let event = str_of(e, "hook_event_name").unwrap_or_default();
     match event {
-        "SessionStart" => set(AgentState::Idle, None, false),
+        // Idle, but never over a question the user still has to answer (startup dialogs race the session start).
+        "SessionStart" => Signal::Remind,
         "UserPromptSubmit" => set(AgentState::Working, text(str_of(e, "prompt")), false),
         "PreToolUse" | "PostToolUse" => set(AgentState::Working, tool(e, "tool_name", "tool_input"), false),
         "PermissionRequest" => {
@@ -143,7 +144,8 @@ fn pi(e: &Value) -> Signal {
     }
     let message = || text(str_of(e, "message").or_else(|| str_of(e, "title")));
     match str_of(e, "event").or_else(|| str_of(e, "type")).unwrap_or_default() {
-        "session_start" => set(AgentState::Idle, None, false),
+        // Idle, but never over a question the user still has to answer (startup dialogs race the session start).
+        "session_start" => Signal::Remind,
         "agent_start" => set(AgentState::Working, text(str_of(e, "prompt")), false),
         "tool_execution_start" => {
             let name = if e.get("toolName").is_some() { "toolName" } else { "tool_name" };
@@ -241,7 +243,7 @@ mod tests {
 
     #[test]
     fn a_starting_session_is_idle_and_does_not_notify() {
-        let idle = Some(set(AgentState::Idle, None, false));
+        let idle = Some(Signal::Remind);
         assert_eq!(signal("pi", &json!({ "event": "session_start", "mode": "tui" })), idle);
         assert_eq!(signal("pi", &json!({ "event": "session_start", "mode": "rpc" })), Some(Signal::Ignore));
         assert_eq!(signal("claude", &json!({ "hook_event_name": "SessionStart", "source": "startup" })), idle);

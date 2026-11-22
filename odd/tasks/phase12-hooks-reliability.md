@@ -31,7 +31,8 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
 - [x] T1 (S1, S2, S3) hydrod + Pi extension: main agent = innermost process of a launcher chain; subagents only real ones; session_start events; "waiting" only from explicit signals; hook diagnostics; live e2e with real gentle-shell and Claude — gentle-ai-worker (crates/**) — done (3d2d4b9)
 - [x] T2 (S2) UI: show hook health per agent (reporting / not reporting) — gentle-ai-worker (ui/**) — done (commit: see L9)
 - [x] T4 (S5, S6, S7) Frameless desktop window with Hydro title bar, compact center header, slimmer right rail — gentle-ai-worker (ui/**, apps/desktop/**) — done (842a80b)
-- [ ] T3 Rebuild installer, independent verify, merge into master — parent + gentle-ai-verify — pending
+- [ ] T5 (S2) `hydrod hook` latency: measure, make the pid walk cheap, keep the test reliable — gentle-ai-worker (crates/**) — pending
+T3 Rebuild installer, independent verify, merge into master — parent + gentle-ai-verify — pending
 
 ## Log
 
@@ -101,3 +102,15 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
   tooltips; Processes chip "hooks: reporting / not reporting"; Settings › General "Agent hooks" with the restart
   hint. Phone-only paired-machine helpers moved to lazy `probe.ts` to fit the budget: first-load 120.254 KiB (limit
   120.27). UI 152/152 (was 147), svelte-check 0/0; ego lite with reporting and silent fake Pi consoles.
+- L10 (T3 verify, gentle-ai-verify at 0eafc89): S3, S5, S6, S7 and the hooks-install upgrade met (249 Rust, 152 UI,
+  12+2 desktop, 6 pi-hooks; live gentle-shell ×2 inner Pi, idle/hook/reporting ~10 s, 0 waiting/notify/subagents;
+  only the 6 window commands from http://127.0.0.1:*, everything else "not allowed by ACL", localhost/127.0.0.1.2
+  refused; user files and running app unchanged). F1 (blocker): gentle-pi's first-launch dialog sent ui_prompt_start
+  (waiting + notify) and 0.2 s later session_start set idle while the dialog stayed open. Fixed: Pi `session_start`
+  and Claude `SessionStart` map to `Signal::Remind` (idle unless a question is open); regression test
+  `a_session_start_never_hides_a_prompt_the_user_still_has_to_answer` RED (Idle) → GREEN. Advisories: browser wide
+  layout also lost the header row (matches L8); any 127.0.0.1 port in the main window gets the 6 window commands.
+  The verifier again printed HKCU\Environment (ENGRAM_CLOUD_TOKEN) — verifiers must never dump env.
+- L11: `the_hook_command_posts_stdin_to_the_consoles_daemon` failed in 3 of 4 full runs (fake agent did not finish
+  `hydrod hook` within 15 s, tests/hooks.rs:65) even without parallel writers; suspected cost of the ancestor-pid walk
+  in `hydrod hook` (Claude kills hooks after 5 s) → T5.
