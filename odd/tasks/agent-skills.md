@@ -76,3 +76,9 @@ mobile app and design standard. Written in English from the real code (path:line
   GENTLE_SHELL_NO_AUTO_SETUP, ENGRAM_STARTUP_POLICY (from phase 12 L7 practice, flagged in testing.md). Code nits:
   hooks/install.rs:31 says 2.5 s while main.rs:524-525 uses 500 ms connect / 2 s read; a misplaced doc comment in
   lib.rs on log_hook_outcomes.
+- L10 (T1 + T6 progress): hydro-architecture written (SKILL.md + repo-map, api-contract, build-and-test; the node
+  gzip-level-6 one-liner reproduces 120.372 KiB; `npm run ui:dev` proxies to 127.0.0.1:7420 — forbidden for checks).
+  AGENTS.md (index + 9 critical rules) and CLAUDE.md (pointer) written by the parent; flaky test names checked
+  (processes.rs:166, hooks.rs:840). Trim pass: architecture 1035→875, daemon 1240→948, design 1178→950 words; pitfalls
+  moved verbatim to each skill's references/pitfalls.md (top ones kept in SKILL.md); design now cites the canonical
+  budget method. Independent accuracy verification running.
