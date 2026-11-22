@@ -254,3 +254,6 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   the installed %LOCALAPPDATA%\Hydro\hydrod.exe (11 307 008 B, built 13:58) is the same binary as the T8 build, so
   the active-client rule is present — the PTY still ends up wider than the phone. The desktop app probably has the
   same console open ("dentro de la app funciona bien").
+- L34 (user): "al inico estaba abierta pero use desde el movil luego la cerre y se manturo, en resumen tEnia la app de
+  escritorio, luego abri en movil bvi el buig, cerre la de PC pero se mantuvo" — sequence: desktop app had the console
+  open; the phone opened it and typed `gentle-shell` → broken dialog; closing the desktop app did not fix it.
