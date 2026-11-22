@@ -34,6 +34,11 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   actualizar ahora mira si te deja porque no me sale" — on the phone, the key-bar arrow buttons (and Enter) must move
   and confirm selections in TUIs such as gentle-shell's update dialog ("Not now").
 
+- S9. "cuando das clic en PAnel en gentle shell y luego esc del teclado en movil, se coloca la resolucion de pc pero
+  eso esta mal debe ser la resolucion del dispositivo la consola no la debe perder, ahi lo soluciono abriendo el
+  teclado" — a console open on several devices keeps the size of the device the user is using; another client's
+  resize never takes over the phone's console size while the phone is the one in use.
+
 ## Tasks
 
 - [x] T1 (S1, S4) hydrod push: FCM HTTP v1 sender (service-account JWT RS256, token cache), `<state>/fcm-service-account.json` + `hydrod push setup <file>`, device push tokens (`PUT/DELETE /api/devices/self/push`), Notify → FCM worker — gentle-ai-worker (crates/**, Cargo.lock) — done (ca517c1)
@@ -42,6 +47,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - [x] T5 (S5, S6) Mobile terminal keyboard + tap-to-TUI, all-machines Agents, no page scroll — gentle-ai-worker (ui shell/terminal, apps/mobile manifest) — done (fc0f267)
 - [x] T6 (S7) File viewer keeps scroll; Markdown preview with a safe in-house renderer — gentle-ai-worker (ui viewer) — done (commit: see L14)
 - [ ] T7 (S8) Phone key-bar arrows work in TUIs (application cursor mode) — gentle-ai-worker (ui terminal/keys) — pending
+- [ ] T8 (S9) Console size follows the active client (multi-client PTY sizing) — gentle-ai-worker (crates/**) — pending
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
 ## Log
@@ -162,3 +168,12 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - L16 (parent hypothesis): the phone key bar sends fixed CSI arrows (`[A`…, App.svelte:635-638, and
   directInput.ts NAMED) regardless of xterm's application cursor keys mode (DECCKM, `[?1h`); TUIs that enable
   it expect SS3 (`OA`…). Desktop works because xterm encodes real key presses itself.
+- L17 (user): "Otro ptoblema que encontre cuando das clic en PAnel en gentle shell y luego esc del teclado en movil,
+  se coloca la resolucion de pc pero eso esta mal debe ser la resolucion del dispositivo la consola no la debe
+  perder, ahi lo soluciono abriendo el teclado"
+- L18 (parent hypothesis/design): the same console is attached from the desktop app and the phone; every WebSocket
+  `resize` is applied to the single PTY, so the last resize wins and the desktop's refit (triggered by the TUI
+  redraw) restores PC cols/rows on the phone. Design: hydrod keeps each attached client's last size; the PTY uses the
+  size of the active client = the one that most recently sent input (keys) — or, with no input yet, the most
+  recently attached; resizes from other clients are stored but not applied; when the active client detaches, the
+  most recent remaining one takes over. Confirm by reproducing with two WebSocket clients of different sizes.
