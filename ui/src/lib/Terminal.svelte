@@ -6,7 +6,6 @@
   import { consoleSocketUrl } from "./api";
   import { applyEdit, keyToSequence, SENTINEL } from "./directInput";
   import { inUse, usable } from "./terminalSize";
-  import { bindTouch } from "./touch";
 
   let { token, consoleId }: { token: string; consoleId: string } = $props();
 
@@ -167,7 +166,10 @@
       // xterm focuses its own textarea on clicks, including the taps bindTouch turns into clicks for the TUI; on
       // phones a tap must reach the TUI and never raise the keyboard, which only the key bar's button opens.
       term.textarea.focus = () => {};
-      unbindTouch = bindTouch(host);
+      // Loaded on touch devices only, like the keyboard watcher.
+      import("./touch").then((t) => {
+        if (!disposed) unbindTouch = t.bindTouch(host, term);
+      });
       // Android hiding the keyboard (back, its hide key) leaves the field focused: blur it so the button still opens it.
       import("./keyboard").then((k) => {
         if (!disposed) stopKeyboard = k.watchKeyboard(window, () => document.activeElement === field, () => field?.blur());

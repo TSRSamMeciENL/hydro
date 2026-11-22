@@ -14,7 +14,8 @@ into `master`.
 
 ## Tasks
 
-- [ ] T1 (S1) Reproduce (desktop app and Android app), find the root cause, fix, regression test — gentle-ai-worker — pending
+- [x] T1 (S1) UI half: phone swipes scroll shell history (touch.ts) — gentle-ai-worker — done (commit: see L4)
+- [ ] T3 (S1) Daemon half: replay the TUI modes trimmed from the 512 KiB scrollback on attach — gentle-ai-worker (crates/**) — pending
 - [ ] T2 Verify, rebuild installers, merge into master — parent — pending
 
 ## Log
@@ -33,3 +34,15 @@ into `master`.
   Android app; trigger appears to be switching between consoles of the same project (the Terminal is remounted per
   console via `{#key activeConsoleId}` and re-attaches; touch scroll/tap handling in touch.ts and the scroll/claim
   state may not be rebound or may be bound to the old xterm).
+- L4 (T1 evidence): reproduced in ego lite phone emulation. Two root causes. (1) UI, fixed: touch.ts turned swipes into
+  synthetic WheelEvents; xterm 6 reads the legacy `wheelDeltaY`, which Chromium fills with +deltaY on synthetic events
+  (real wheels carry −120/notch), so a shell console never scrolled history back. Now swipes call
+  `term.scrollLines(dir)` when no app asked for the mouse and the normal buffer is active; TUIs still get wheel events.
+  `bindTouch(host, term)` is lazy-loaded on touch devices (first-load 119.997 KiB). touch.test.ts 6 tests RED → GREEN;
+  UI 237/237, svelte-check 0/0 (parent run). hydro-mobile skill updated (swipe rule, new pitfall). (2) Daemon, open:
+  the scrollback is the last 512 KiB of raw bytes trimmed blindly (crates/hydrod/src/console.rs:17, 278-280);
+  gentle-shell sends `?1049h ?1000h ?1002h ?1003h ?1006h ?2004h` once at start, so after >512 KiB of repaints a
+  console switch (remount, App.svelte:1073) or app reopen replays without those modes → the new xterm stays in the
+  normal buffer without mouse tracking: taps become selection clicks and swipes no longer reach the TUI (reproduced
+  with a fake TUI: 14 events live, 0 after a switch). Ruled out: stale listeners, overlays, mode leaks between
+  consoles. Fix (T3): a streaming DECSET/DECRST tracker over trimmed bytes, prefixed on attach.

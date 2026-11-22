@@ -3,13 +3,21 @@ const WHEEL_STEP = 24;
 /** Movement below this is still a tap. */
 const TAP_SLOP = 10;
 
+/** The part of xterm's Terminal that touch handling reads. */
+export interface TouchTerminal {
+  readonly modes: { readonly mouseTrackingMode: string };
+  readonly buffer: { readonly active: { readonly type: string } };
+  scrollLines(amount: number): void;
+}
+
 /**
  * xterm.js does not turn touches into mouse input, so TUIs (Pi, htop, vim with mouse) never see taps.
  * This takes over touch on the terminal: a tap becomes a mouse click and a vertical swipe becomes wheel
- * notches, both dispatched to xterm so it encodes them for whatever mouse protocol the app enabled
- * (or scrolls its own buffer when the app asked for none).
+ * notches, both dispatched to xterm so it encodes them for whatever mouse protocol the app enabled.
+ * When no app asked for the mouse, a swipe on the normal buffer scrolls its history directly: xterm 6 reads a
+ * synthetic wheel's legacy `wheelDeltaY`, which Chromium fills with the wrong sign and scale, so it would not scroll.
  */
-export function bindTouch(host: HTMLElement, ontap?: () => void): () => void {
+export function bindTouch(host: HTMLElement, term: TouchTerminal): () => void {
   let start: { x: number; y: number } | null = null;
   let lastY = 0;
   let moved = false;
@@ -21,10 +29,12 @@ export function bindTouch(host: HTMLElement, ontap?: () => void): () => void {
       new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0, buttons }),
     );
 
-  const wheel = (x: number, y: number, dir: number) =>
+  const wheel = (x: number, y: number, dir: number) => {
+    if (term.modes.mouseTrackingMode === "none" && term.buffer.active.type === "normal") return term.scrollLines(dir);
     target()?.dispatchEvent(
       new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: x, clientY: y, deltaY: dir, deltaMode: WheelEvent.DOM_DELTA_LINE }),
     );
+  };
 
   const onStart = (e: TouchEvent) => {
     if (e.touches.length !== 1) return;
@@ -56,7 +66,6 @@ export function bindTouch(host: HTMLElement, ontap?: () => void): () => void {
       const t = e.changedTouches[0];
       mouse("mousedown", t.clientX, t.clientY, 1);
       mouse("mouseup", t.clientX, t.clientY, 0);
-      ontap?.();
     }
     start = null;
   };

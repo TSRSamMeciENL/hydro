@@ -22,11 +22,11 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 4. Push (app only, `native.ts`): token from `plugin:notifications|register_for_push_notifications` (`native.ts:140`), `PUT /api/devices/self/push {token}` per machine not yet sent (`native.ts:58-73`, store `hydro.push` at `native.ts:42`), re-sent on `push-token` (`native.ts:148-153`), `DELETE` before forgetting (`native.ts:76-80`, `App.svelte:266`). Foreground pushes become a system notification on channel `agents`, ignoring `source: "local"` echoes (`native.ts:104-109,154-157`). `notificationClicked` opens machine by `device_id` + console by `console_id`, then `set_click_listener_active` (`native.ts:159-164`).
 5. Terminal input on touch — never break:
    - Typing goes through a hidden textarea; each change is diffed into DELs + new text; the field starts with a space sentinel so Backspace on an empty line still reaches the shell (`directInput.ts:10-33`).
-   - xterm's textarea gets `inputmode="none"` and a no-op `focus`; taps become mouse clicks for the TUI and never open the keyboard (`Terminal.svelte:166-170`, `touch.ts:29-62`).
-   - Only the key bar ⌨ toggles the keyboard (`Terminal.svelte:41-45`); key-bar buttons `preventDefault` on pointerdown so the keyboard stays (`App.svelte:1080-1083`). Reply / "Needs you" call `focus()`, a no-op on touch (`Terminal.svelte:36-38`).
+   - xterm's textarea gets `inputmode="none"` and a no-op `focus`; taps become mouse clicks for the TUI and never open the keyboard; swipes are wheel notches for a TUI with the mouse, else `scrollLines` on the normal buffer (`Terminal.svelte:165-172`, `touch.ts:32-71`).
+   - Only the key bar ⌨ toggles the keyboard (`Terminal.svelte:40-44`); key-bar buttons `preventDefault` on pointerdown so the keyboard stays (`App.svelte:1080-1083`). Reply / "Needs you" call `focus()`, a no-op on touch (`Terminal.svelte:35-37`).
    - Key order: ↑ ↓ ← → ↵ Esc Tab ^C ^D ⌫ (`App.svelte:628-640`).
-   - Resize sends `in_use` = visible AND (user activation OR shown < 5 s) and re-claims on `visibilitychange`; never send < 10 cols or < 3 rows (`terminalSize.ts:8-22`, `Terminal.svelte:123-130,183-188`); hydrod ignores those too (`crates/hydrod/src/console.rs:24-25,79`).
-   - No xterm WebGL on narrow/touch (`Terminal.svelte:100`).
+   - Resize sends `in_use` = visible AND (user activation OR shown < 5 s) and re-claims on `visibilitychange`; never send < 10 cols or < 3 rows (`terminalSize.ts:8-22`, `Terminal.svelte:122-129,185-190`); hydrod ignores those too (`crates/hydrod/src/console.rs:24-25,79`).
+   - No xterm WebGL on narrow/touch (`Terminal.svelte:99`).
 6. Layout: no page scroll — `html, body { overflow: hidden; overscroll-behavior: none }` (`app.css:55`); `.phone` height is `var(--vh, 100dvh)` (`App.svelte:1227`) set from `visualViewport` (`keyboard.ts:49-56`); top bars, key bar, bottom nav pad with `env(safe-area-inset-*)` (`App.svelte:1199,1228,1260`). Only panels scroll. Bottom nav hides while the keyboard field is focused (`App.svelte:710,730`). Breakpoint: phone ≤ 760 px, desktop ≥ 761 px.
 
 ## Decision table
@@ -42,7 +42,7 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 
 ## How to test / verify
 
-- `npm test -w ui` and `npm run check -w ui` (scripts in `ui/package.json`); mobile logic: `ui/tests/{mobile,app,keyboard,directInput,terminalSize,pairing,machines,agents}.test.ts`.
+- `npm test -w ui` and `npm run check -w ui` (scripts in `ui/package.json`); mobile logic: `ui/tests/{mobile,app,keyboard,directInput,terminalSize,touch,pairing,machines,agents}.test.ts`.
 - `cargo test --manifest-path apps/mobile/src-tauri/Cargo.toml` (own workspace, `Cargo.toml:9`) pins the capability.
 - Browser: ego lite at 360/390/412 px with touch against a scratch hydrod (scratch `--state-dir`, free `--port`, scratch `HYDRO_HOOKS_HOME`, else it writes hooks into the user's real `~/.claude`, `~/.codex`, `~/.gentle-shell`); never the user's hydrod on 7420. Check no page overflow and that the typed line stays visible.
 - Debug/release APK, signing check: `references/android-app.md`.
@@ -60,4 +60,5 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 - `request_permission` never resolves when already granted: use `register_for_push_notifications` (phase13 L7).
 - Non-windowed scanner covers the WebView with no Cancel (phase13 L9).
 - WebGL painted blank on DPR ≥ 2 phones (phase1 L5).
+- xterm 6 misreads synthetic wheels (Chromium fills `wheelDeltaY` with the wrong sign and scale): touch swipes never scrolled shell history; use `term.scrollLines` (phase14).
 - First-load JS budget 120.40 KiB: keep phone views lazy (phase13 L35).
