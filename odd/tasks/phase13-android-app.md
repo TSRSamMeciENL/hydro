@@ -210,3 +210,8 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - L25 (user): "Me quedaria con la opcion 3 puetne liquido, pero quiero darle un toque de identidad para que se sepa que
   es de control de agentes de IA armame propuestas con ese diseño en el canva mismo" — base chosen: 03-puente-liquido;
   new artboards 05+ in the same canvas add an "AI agent control" identity to it; 01, 02, 04 stay as alternatives.
+- L26 (AI-identity variants of 03): 05-chispa-ia.html (4-point AI sparkle above the bridge; drops out at 16 px),
+  06-cabezas-de-hidra.html (three hydra-head nodes = several agents; one amber waiting dot #FFB95C / #A15C00 light;
+  16 px master keeps one dot), 07-pulso-en-vivo.html (heartbeat spike on the water = live monitoring; survives at
+  16 px), 08-nodo-orquestador.html (hollow orchestrator ring in the bridge; filled at 16 px). Each adds a tuned
+  "Maestro 16" row. 01-04 unchanged; manifest has 8 artboards.

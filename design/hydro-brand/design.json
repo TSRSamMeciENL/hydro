@@ -30,6 +30,34 @@
       "tradeoff": "Continuidad directa con el ícono actual y el carácter de herramienta para devs; la H se lee un poco menos inmediata y el chevron sugiere una sola dirección.",
       "width": 1440,
       "height": 1100
+    },
+    {
+      "file": "05-chispa-ia.html",
+      "title": "Chispa de IA",
+      "tradeoff": "La señal de IA más inmediata; también la más genérica (Gemini y Copilot usan la chispa) y desaparece a 16 px, donde queda sólo la H.",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "06-cabezas-de-hidra.html",
+      "title": "Cabezas de hidra",
+      "tradeoff": "La más propia del producto (varios agentes, hidra, estados de la app) y la única con acento de color; detalle fino: a 16 px estrecha las pantallas y deja un solo punto.",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "07-pulso-en-vivo.html",
+      "title": "Pulso en vivo",
+      "tradeoff": "La que mejor sobrevive en pequeño (el pico es parte de la silueta y queda como relieve a 16 px); dice «monitoreo en vivo» más que «IA» y rompe la suavidad del menisco.",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "08-nodo-orquestador.html",
+      "title": "Nodo orquestador",
+      "tradeoff": "Lectura sobria de «centro de control», sin clichés; la IA queda más abstracta (nodo/neurona) y el hueco sólo se lee desde 24 px: a 16 px vuelve la H de 03.",
+      "width": 1440,
+      "height": 1100
     }
   ]
 }
