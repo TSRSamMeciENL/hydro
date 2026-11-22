@@ -49,6 +49,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - [x] T7 (S8) Phone key-bar arrows work in TUIs (application cursor mode) — gentle-ai-worker (ui terminal/keys) — done (commit: see L20)
 - [x] T8 (S9) Console size follows the active client (multi-client PTY sizing) — gentle-ai-worker (crates/**) — done (commit: see L22)
 - [x] T9 (L23-L31) Apply the chosen brand mark 14 "Chorro de salida" to every app icon and the in-app logo — gentle-ai-worker (icons, ui mark) — done (commit: see L32)
+- [ ] T10 (S8, S9) TUIs drawn at the PC width on the phone: reproduce with desktop + phone clients, fix, add resize diagnostics — gentle-ai-worker (crates/**, ui terminal) — pending
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
 ## Log
@@ -246,3 +247,10 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   moved to `ui/public/sprite-lazy.svg` (fetched once, silent on failure) and 2 dead symbols removed → first-load
   120.234 KiB. Tray: lib.rs loads the exe icon at the system small-icon size (GetSystemMetrics SM_CXSMICON) instead of
   shrinking the 32 px window icon. UI 206/206, svelte-check 0/0, desktop crate 12 + 2, debug APK builds.
+- L33 (user, with a phone screenshot): "no funciona exactamente al abrir gentle-shell me sale la interfaz rota en el
+  movil y no se cual opcion estoy escogiendo de ahi dentro de la app funciona bien". Screenshot (S23 FE, ~52 cols):
+  after typing `gentle-shell` in the phone console of perseo_hoteles, the update box is drawn ~80 cols wide, wraps,
+  and every redraw duplicates it ("> 3. Skip this version" in one copy, "> 2. Not now" in the next). Parent check:
+  the installed %LOCALAPPDATA%\Hydro\hydrod.exe (11 307 008 B, built 13:58) is the same binary as the T8 build, so
+  the active-client rule is present — the PTY still ends up wider than the phone. The desktop app probably has the
+  same console open ("dentro de la app funciona bien").
