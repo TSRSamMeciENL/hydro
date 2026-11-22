@@ -60,3 +60,11 @@ mobile app and design standard. Written in English from the real code (path:line
   and app-mode emulation in ego lite, which needs the `tauri.localhost` hostname (events.ts:146-150) — the skill gives
   browser-mode checks only. Fragile invariant noted: the app shows no in-app toasts only because it never has a
   sign-in token (App.svelte:1011), not because of an explicit `!app` check. Shared L5 rules live in AGENTS.md (T6).
+- L8 (T5 hydro-design): SKILL.md 1178 words (over the ~900 target; trim in T6) + references/tokens-and-components.md
+  2296 words; values checked at path:line. Open items: budget measurement must be one documented method (the
+  architecture writer reproduced 120.372 KiB with gzip level 6 over ui/dist JS; design measured 119.91 KiB on a later
+  dist) — T6 makes both skills cite the same command and say "compare deltas measured the same way"; WCAG AA and the
+  4 px grid are observed conventions, not recorded decisions. Code nits found (not fixed here): sprite-lazy.svg comment
+  says Sprite.svelte fetches it (it is App.svelte:648); `--on-error` used with a fallback in Ask.svelte:49 but not
+  defined in :root; index.html theme-color #0f1115 vs --surface #111418; phase 8 S2 said 19 file-type icons, code has 16
+  (+ folder/git/file).
