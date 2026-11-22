@@ -270,3 +270,5 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   workspace 278/278, UI 212/212, svelte-check 0/0; parent: consoles 19, devices 26, hooks 12. First-load JS 120.372
   KiB: budget raised by the parent to 120.40 KiB (+138 B for this fix). Open: every attached terminal answers device
   queries (CPR/DA/OSC) — duplicate replies; focus reports from passive clients reach the shell.
+- L36 (user): "esta bien la app ahora estoy trabajando con hydro, que son lo que te falta de los to do que significa"
+  — the user confirms the app works and uses Hydro daily; phase 13 merged into master.
