@@ -86,35 +86,30 @@ impl Monitor {
 
     /// Refreshes every process. Blocking: call from a blocking thread.
     pub fn refresh(&self) -> Table {
+        self.refresh_with(ProcessRefreshKind::nothing().with_cpu().with_memory())
+    }
+
+    /// Refreshes which processes run and what they are, leaving CPU and memory as the last [`Monitor::refresh`]
+    /// measured them. Blocking.
+    pub fn snapshot(&self) -> Table {
+        self.refresh_with(ProcessRefreshKind::nothing())
+    }
+
+    fn refresh_with(&self, kind: ProcessRefreshKind) -> Table {
         let mut guard = self.sys.lock().unwrap();
         let Some(sys) = guard.as_mut() else { return Table(HashMap::new()) };
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing()
-                .with_cpu()
-                .with_memory()
-                .with_exe(UpdateKind::OnlyIfNotSet)
-                .with_cmd(UpdateKind::OnlyIfNotSet),
-        );
-        Table(
-            sys.processes()
-                .iter()
-                .map(|(pid, p)| {
-                    let row = Row {
-                        pid: pid.as_u32(),
-                        parent: p.parent().map(Pid::as_u32),
-                        name: p.name().to_string_lossy().into_owned(),
-                        exe: p.exe().map(Path::to_path_buf),
-                        cmd: p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect(),
-                        cpu: p.cpu_usage(),
-                        memory: p.memory(),
-                        start_time: p.start_time(),
-                    };
-                    (row.pid, row)
-                })
-                .collect(),
-        )
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind.with_exe(UpdateKind::OnlyIfNotSet).with_cmd(UpdateKind::OnlyIfNotSet));
+        Table(sys.processes().iter().map(|(pid, p)| (pid.as_u32(), row(*pid, p))).collect())
+    }
+
+    /// What the processes `pids` are now; those that no longer run are left out. Blocking.
+    pub fn lookup(&self, pids: &[u32]) -> Vec<Row> {
+        let mut guard = self.sys.lock().unwrap();
+        let Some(sys) = guard.as_mut() else { return Vec::new() };
+        let pids: Vec<Pid> = pids.iter().map(|p| Pid::from_u32(*p)).collect();
+        let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet).with_cmd(UpdateKind::OnlyIfNotSet);
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, kind);
+        pids.iter().filter_map(|pid| sys.process(*pid).map(|p| row(*pid, p))).collect()
     }
 
     /// Kills each (pid, start time) that is still that same process, in reverse order (children before parents when
@@ -130,6 +125,36 @@ impl Monitor {
             }
         }
     }
+}
+
+fn row(pid: Pid, p: &sysinfo::Process) -> Row {
+    Row {
+        pid: pid.as_u32(),
+        parent: p.parent().map(Pid::as_u32),
+        name: p.name().to_string_lossy().into_owned(),
+        exe: p.exe().map(Path::to_path_buf),
+        cmd: p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect(),
+        cpu: p.cpu_usage(),
+        memory: p.memory(),
+        start_time: p.start_time(),
+    }
+}
+
+/// This process's ancestors, nearest first, at most `max`: each parent that still runs and started no later than its
+/// child (a later one reuses the pid of one that exited). Blocking.
+pub fn ancestors(max: usize) -> Vec<u32> {
+    let Ok(mut sys) = System::new() else { return Vec::new() };
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    let mut out = Vec::new();
+    let mut current = sys.process(Pid::from_u32(std::process::id()));
+    while let Some(child) = current {
+        if out.len() >= max {
+            break;
+        }
+        current = child.parent().and_then(|p| sys.process(p)).filter(|p| p.start_time() <= child.start_time() && !out.contains(&p.pid().as_u32()));
+        out.extend(current.map(|p| p.pid().as_u32()));
+    }
+    out
 }
 
 pub fn load_tracked(path: &Path) -> Vec<Tracked> {

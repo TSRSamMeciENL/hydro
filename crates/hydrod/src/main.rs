@@ -37,8 +37,10 @@ enum Cmd {
     },
     /// Report an agent's hook event to the hydrod running this console (installed as a Claude Code or Codex hook).
     ///
-    /// Reads HYDRO_URL, HYDRO_CONSOLE_ID and HYDRO_HOOK_SECRET, which hydrod sets in its consoles. Prints nothing and
-    /// always exits 0, quickly: outside a Hydro console, or when hydrod cannot be reached, it does nothing.
+    /// Reads HYDRO_URL, HYDRO_CONSOLE_ID and HYDRO_HOOK_SECRET, which hydrod sets in its consoles, and sends the ids
+    /// of the processes it runs under: hydrod counts the event only when it comes from the console's main agent, not
+    /// from a subagent that inherited the console's environment. Prints nothing and always exits 0, quickly: outside a
+    /// Hydro console, or when hydrod cannot be reached, it does nothing.
     Hook {
         /// The agent: claude, codex or pi.
         agent: String,
@@ -446,8 +448,8 @@ fn status(arg: &StateArg) -> anyhow::Result<ExitCode> {
 /// Largest hook event read from stdin; larger ones are not reported.
 const HOOK_INPUT_MAX: u64 = 16 * 1024 * 1024;
 
-/// `hydrod hook`: posts the event to `$HYDRO_URL/api/hooks/<agent>`. Never fails and never waits long, so it
-/// cannot hold up or break the agent that runs it.
+/// `hydrod hook`: posts the event to `$HYDRO_URL/api/hooks/<agent>` with its ancestors' pids. Never fails and never
+/// waits long, so it cannot hold up or break the agent that runs it.
 fn hook(agent: &str, json: Option<String>) {
     let var = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
     let (Some(url), Some(console), Some(secret)) = (var("HYDRO_URL"), var("HYDRO_CONSOLE_ID"), var("HYDRO_HOOK_SECRET")) else {
@@ -477,7 +479,11 @@ fn hook(agent: &str, json: Option<String>) {
     }
     let path = format!("/api/hooks/{agent}");
     let console = console.to_string();
-    let headers = [(hydrod::hooks::CONSOLE_HEADER, console.as_str())];
+    let pids = hydrod::hooks::sender_pids().iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let mut headers = vec![(hydrod::hooks::CONSOLE_HEADER, console.as_str())];
+    if !pids.is_empty() {
+        headers.push((hydrod::hooks::PIDS_HEADER, pids.as_str()));
+    }
     let call = service::Call {
         headers: &headers,
         body: &body,

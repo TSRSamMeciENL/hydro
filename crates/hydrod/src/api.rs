@@ -459,7 +459,8 @@ async fn console_ws(
 }
 
 /// An agent's hook event (`hydrod hook`), authenticated by its console's hook secret, from this machine only. A
-/// wrong secret counts toward the address's lockout and is audited; accepted hooks are not.
+/// wrong secret counts toward the address's lockout and is audited; accepted hooks are not. Hooks that do not come
+/// from the console's main agent are accepted (204) and dropped.
 async fn agent_hook(
     State(d): State<Daemon>,
     Path(agent): Path<String>,
@@ -489,7 +490,8 @@ async fn agent_hook(
     let kind = hooks::AGENTS.contains(&agent.as_str()).then(|| agents::by_id(&agent)).flatten().ok_or_else(unknown)?;
     let event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("invalid JSON"))?;
     let signal = hooks::signal(&agent, &event).ok_or_else(unknown)?;
-    d.apply_hook(&console, kind, signal).await;
+    let sender = header(hooks::PIDS_HEADER).and_then(hooks::pids);
+    d.apply_hook(&console, kind, sender, signal).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

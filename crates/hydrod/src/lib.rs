@@ -36,6 +36,23 @@ use store::Store;
 
 pub use devices::rfc3339;
 
+/// How long a main agent must stay settled after its last subagent ended before "finished" is notified: it usually
+/// wakes up on the subagent's result first, and works on.
+pub const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The main agent found in a console: the agent process closest to its shell.
+#[derive(Debug, Clone)]
+struct Found {
+    kind: agents::Kind,
+    pid: u32,
+    /// When the monitor first found this process.
+    since: std::time::Instant,
+    /// Subagent processes it runs ([`agents::subagents`]).
+    subagents: usize,
+    /// RFC 3339 UTC: when that count last changed.
+    subagents_since: String,
+}
+
 pub struct Config {
     pub state_dir: PathBuf,
     /// Directory with the built web UI; served at `/` when present.
@@ -68,8 +85,8 @@ struct Inner {
     trees: Mutex<HashMap<Uuid, Vec<(ProcInfo, u64)>>>,
     /// Processes from consoles of a previous run that are still alive.
     orphans: Mutex<Vec<procs::Tracked>>,
-    /// The agent found in each console at the last monitor tick, with when it was first found.
-    agents: Mutex<HashMap<Uuid, (agents::Kind, u32, std::time::Instant)>>,
+    /// The main agent found in each console at the last monitor tick.
+    agents: Mutex<HashMap<Uuid, Found>>,
     /// Signalled by POST /api/shutdown (`hydrod stop`).
     shutdown: tokio::sync::Notify,
     /// Time for pairing codes, lockouts and agent states.
@@ -135,20 +152,25 @@ impl Daemon {
         Ok(daemon)
     }
 
-    /// The console's agent and its state: what its hooks reported while fresh, else the guess from the console's
-    /// output and input.
+    /// The console's agent and its state: what its hooks reported since this agent process was found, else the guess
+    /// from the console's output and input. While its subagents run it works, unless it waits for the user.
     fn agent_of(&self, console: &Console) -> Option<AgentInfo> {
         if console.exited() {
             return None;
         }
-        let (kind, pid, since) = *self.inner.agents.lock().unwrap().get(&console.id)?;
-        let now = self.inner.clock.now();
-        let reported = self.inner.reported.lock().unwrap().get(&console.id).filter(|r| r.fresh(kind.id, since, now)).cloned();
-        let (state, activity, source) = match reported {
+        let found = self.inner.agents.lock().unwrap().get(&console.id)?.clone();
+        let reported = self.inner.reported.lock().unwrap().get(&console.id).filter(|r| r.of(found.kind.id, found.pid)).cloned();
+        let (mut state, mut activity, source) = match reported {
             Some(r) => (r.state, r.text.map(|text| AgentActivity { text, since: r.since }), AgentSource::Hook),
-            None => (console.agent_state(since), None, AgentSource::Terminal),
+            None => (console.agent_state(found.since), None, AgentSource::Terminal),
         };
-        Some(AgentInfo { kind: kind.id.into(), label: kind.label.into(), pid, state, activity, source })
+        if found.subagents > 0 && state != AgentState::Waiting {
+            state = AgentState::Working;
+            let plural = if found.subagents == 1 { "" } else { "s" };
+            let text = format!("{} subagent{plural} running", found.subagents);
+            activity = Some(AgentActivity { text, since: found.subagents_since });
+        }
+        Some(AgentInfo { kind: found.kind.id.into(), label: found.kind.label.into(), pid: found.pid, state, activity, source })
     }
 
     /// Streams the console's agent to `/api/events` when it changed since it was last streamed.
@@ -171,26 +193,69 @@ impl Daemon {
         let _ = self.inner.events.send(event);
     }
 
-    /// Applies what `kind`'s agent in `console` reported through a hook. The change is streamed; becoming waiting
-    /// or finishing a turn also notifies, once: a repeat of the same state does not.
-    async fn apply_hook(&self, console: &Console, kind: agents::Kind, signal: hooks::Signal) {
-        let now = self.inner.clock.now();
+    /// Applies what `kind`'s agent in `console` reported through a hook sent by the process with the ancestors
+    /// `sender` (nearest first; `None` from older clients, taken as the main agent). Only the console's main agent
+    /// counts: hooks of another kind of agent, or from a process whose nearest agent is not the main one (a subagent or
+    /// a model bridge inheriting the console's environment), are dropped. The change is streamed; becoming waiting or
+    /// finishing also notifies, once: a repeat of the same state does not, and a main agent that settles while its
+    /// subagents run notifies when they have all ended (see [`Daemon::tick`]).
+    async fn apply_hook(&self, console: &Console, kind: agents::Kind, sender: Option<Vec<u32>>, signal: hooks::Signal) {
+        if signal == hooks::Signal::Ignore {
+            return;
+        }
+        let Some(main) = self.inner.agents.lock().unwrap().get(&console.id).cloned() else { return };
+        if main.kind != kind {
+            return;
+        }
+        let settles = matches!(signal, hooks::Signal::Set { state: AgentState::Idle, notify: true, .. });
+        let d = self.clone();
+        let checked = tokio::task::spawn_blocking(move || {
+            if let Some(chain) = sender {
+                if agents::nearest(&chain, &d.inner.monitor.lookup(&chain)) != Some(main.pid) {
+                    return None;
+                }
+            }
+            // Counted again: a subagent started since the last tick must still hold the notification back.
+            Some(settles.then(|| {
+                let table = d.inner.monitor.snapshot();
+                agents::subagents(&table.tree(main.pid), main.pid)
+            }))
+        })
+        .await;
+        let Ok(Some(counted)) = checked else { return };
+        if let Some(count) = counted {
+            self.set_subagents(console.id, main.pid, count);
+        }
+        let subagents = counted.unwrap_or(main.subagents);
+        let since = rfc3339(self.inner.clock.wall());
         let notify = {
             let mut reported = self.inner.reported.lock().unwrap();
-            let previous = reported
-                .get(&console.id)
-                .filter(|r| r.kind == kind.id && now.saturating_duration_since(r.at) < hooks::FRESH)
-                .map(|r| r.state);
+            let previous = reported.get(&console.id).filter(|r| r.of(kind.id, main.pid)).cloned();
+            let report = |state, text, finish| hooks::Reported { kind: kind.id, pid: main.pid, state, text, since: since.clone(), finish };
             match signal {
-                hooks::Signal::Ignore => return,
+                hooks::Signal::Ignore => None,
                 hooks::Signal::Clear => {
                     reported.remove(&console.id);
                     None
                 }
+                hooks::Signal::Remind => {
+                    let r = match previous {
+                        Some(r) if matches!(r.state, AgentState::Idle | AgentState::Waiting) => r,
+                        Some(r) => report(AgentState::Idle, r.text, None),
+                        None => report(AgentState::Idle, None, None),
+                    };
+                    reported.insert(console.id, r);
+                    None
+                }
                 hooks::Signal::Set { state, text, notify } => {
-                    let notice = (notify && previous != Some(state)).then(|| (state, text.clone()));
-                    let since = rfc3339(self.inner.clock.wall());
-                    reported.insert(console.id, hooks::Reported { kind: kind.id, state, text, since, at: now });
+                    let changed = previous.as_ref().map(|r| r.state) != Some(state);
+                    let (notice, finish) = match previous {
+                        // Settled again while its subagents run: still held back.
+                        Some(r) if !changed => (None, r.finish),
+                        _ if notify && state == AgentState::Idle && subagents > 0 => (None, Some(hooks::Finish { clear_since: None })),
+                        _ => (notify.then(|| (state, text.clone())), None),
+                    };
+                    reported.insert(console.id, report(state, text, finish));
                     notice
                 }
             }
@@ -201,6 +266,20 @@ impl Daemon {
             let store = self.inner.store.lock().await;
             store.spaces.iter().find(|s| s.id == console.space_id).map(|s| s.name.clone())
         };
+        self.notify(console, main.kind, state, text, space);
+    }
+
+    /// Records the subagents counted for the console's main agent `pid`.
+    fn set_subagents(&self, console: Uuid, pid: u32, count: usize) {
+        let mut agents = self.inner.agents.lock().unwrap();
+        if let Some(found) = agents.get_mut(&console).filter(|f| f.pid == pid && f.subagents != count) {
+            found.subagents = count;
+            found.subagents_since = rfc3339(self.inner.clock.wall());
+        }
+    }
+
+    /// Notifies that the console's main agent `kind` waits for the user or finished, named by its detected kind.
+    fn notify(&self, console: &Console, kind: agents::Kind, state: AgentState, text: Option<String>, space: Option<String>) {
         let (what, fallback) = if state == AgentState::Waiting {
             ("is waiting", "Waiting for your input")
         } else {
@@ -229,7 +308,9 @@ impl Daemon {
         self.inner.state_dir.join(procs::TRACKED_FILE)
     }
 
-    /// One monitor pass: refresh process trees and orphans; returns what must be remembered. Blocking.
+    /// One monitor pass: refresh process trees, agents and their subagents, and orphans; notifies the main agents
+    /// that settled while subagents ran once those have ended and [`SETTLE`] passed. Returns what must be remembered.
+    /// Blocking.
     fn tick(&self) -> Vec<procs::Tracked> {
         let table = self.inner.monitor.refresh();
         let names: HashMap<Uuid, String> = {
@@ -257,12 +338,16 @@ impl Daemon {
                 }
             }
             if let Some((kind, pid)) = agents::detect(&rows) {
+                let subagents = agents::subagents(&rows, pid);
                 // The same process keeps the time it was first found; a new one starts again.
-                let since = match known_agents.get(&console.id) {
-                    Some(&(_, known, since)) if known == pid => since,
-                    _ => self.inner.clock.now(),
+                let agent = match known_agents.get(&console.id) {
+                    Some(known) if known.pid == pid && known.subagents == subagents => known.clone(),
+                    Some(known) if known.pid == pid => {
+                        Found { subagents, subagents_since: rfc3339(self.inner.clock.wall()), ..known.clone() }
+                    }
+                    _ => Found { kind, pid, since: self.inner.clock.now(), subagents, subagents_since: rfc3339(self.inner.clock.wall()) },
                 };
-                found.insert(console.id, (kind, pid, since));
+                found.insert(console.id, agent);
             }
             let tree: Vec<(ProcInfo, u64)> = rows
                 .into_iter()
@@ -280,10 +365,33 @@ impl Daemon {
             trees.insert(console.id, tree);
         }
         *self.inner.trees.lock().unwrap() = trees;
+        let now = self.inner.clock.now();
+        let mut finished = Vec::new();
+        {
+            let mut reported = self.inner.reported.lock().unwrap();
+            for (id, agent) in &found {
+                let Some(r) = reported.get_mut(id).filter(|r| r.of(agent.kind.id, agent.pid)) else { continue };
+                let Some(finish) = r.finish.as_mut() else { continue };
+                if agent.subagents > 0 {
+                    finish.clear_since = None;
+                    continue;
+                }
+                let clear_since = *finish.clear_since.get_or_insert(now);
+                if now.saturating_duration_since(clear_since) >= SETTLE {
+                    r.finish = None;
+                    finished.push((*id, agent.kind, r.text.clone()));
+                }
+            }
+        }
         *self.inner.agents.lock().unwrap() = found;
         let live: HashSet<Uuid> = consoles.iter().map(|c| c.id).collect();
         self.inner.reported.lock().unwrap().retain(|id, _| live.contains(id));
         self.inner.streamed.lock().unwrap().retain(|id, _| live.contains(id));
+        for (id, kind, text) in finished {
+            if let Some(console) = consoles.iter().find(|c| c.id == id) {
+                self.notify(console, kind, AgentState::Idle, text, names.get(&console.space_id).cloned());
+            }
+        }
         // Agents found, gone, or changing state with time (the terminal guess, a hook going stale).
         for console in &consoles {
             self.publish_agent(console);

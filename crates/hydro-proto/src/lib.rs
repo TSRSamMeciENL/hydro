@@ -49,7 +49,8 @@ pub struct AgentInfo {
     pub label: String,
     pub pid: u32,
     pub state: AgentState,
-    /// What the agent reported doing through its hooks; `None` from the terminal guess.
+    /// What the agent reported doing through its hooks, or `N subagent(s) running` while subagent processes it
+    /// started run (then `state` is working unless it waits for the user); otherwise `None` from the terminal guess.
     #[serde(default)]
     pub activity: Option<AgentActivity>,
     #[serde(default)]
@@ -69,7 +70,8 @@ pub struct AgentActivity {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentSource {
-    /// The agent's own hooks (`POST /api/hooks/{agent}`), while fresh.
+    /// The agent's own hooks (`POST /api/hooks/{agent}`), from the console's main agent process, for as long as it
+    /// runs.
     Hook,
     /// Guessed from the console's output and input.
     #[default]

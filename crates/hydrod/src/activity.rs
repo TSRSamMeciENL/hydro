@@ -3,7 +3,8 @@
 //! Silence alone does not mean the agent asks something: agents load for many seconds without printing, and a TUI
 //! keeps writing terminal sequences (window titles, cursor moves, modes, queries) while idle. So only output with
 //! visible text counts as work, the same screen drawn again at the same place does not, and an agent waits for the
-//! user only after it worked on what the user typed and then went quiet.
+//! user only after it worked on what the user typed and then went quiet. Typing is not a turn: only Enter is, and the
+//! echo of the other keys (the prompt line drawn again) is not work.
 
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,8 @@ pub const QUIET: Duration = Duration::from_secs(4);
 pub const STARTUP_GRACE: Duration = Duration::from_secs(30);
 /// After the user typed, the agent is taken to be working on it for this long.
 pub const INPUT_GRACE: Duration = Duration::from_secs(8);
+/// Output this soon after a key other than Enter is its echo, not the agent working.
+pub const ECHO: Duration = Duration::from_secs(1);
 
 /// A console's output and input times, for its agent's state.
 #[derive(Default, Clone)]
@@ -26,8 +29,10 @@ pub struct Activity {
     last_drawn: Vec<u8>,
     /// The last output with visible text.
     last_visible: Option<Instant>,
-    /// The last input that came from the user, not from the terminal answering a query.
+    /// The last time the user pressed Enter: a turn for the agent.
     last_input: Option<Instant>,
+    /// The last key other than Enter since then (typing, moving around), whose echo is not work.
+    last_key: Option<Instant>,
 }
 
 impl Activity {
@@ -46,14 +51,21 @@ impl Activity {
                 return;
             }
         }
-        if visible {
+        let echo = self.last_key.is_some_and(|k| at.saturating_duration_since(k) < ECHO);
+        if visible && !echo {
             self.last_visible = Some(at);
         }
     }
 
     pub fn input(&mut self, at: Instant, data: &[u8]) {
-        if is_user_input(data) {
+        if !is_user_input(data) {
+            return;
+        }
+        if is_enter(data) {
             self.last_input = Some(at);
+            self.last_key = None;
+        } else {
+            self.last_key = Some(at);
         }
     }
 
@@ -92,6 +104,15 @@ fn is_user_input(data: &[u8]) -> bool {
     });
     // A lone ESC is the Escape key.
     user || scan.state == State::Esc
+}
+
+/// Whether the user's input submits something: Enter, plain or as a kitty key (`CSI 13 u`, with modifiers `CSI 13;…u`).
+fn is_enter(data: &[u8]) -> bool {
+    data.iter().any(|&b| b == b'\r' || b == b'\n') || find(data, b"\x1b[13u") || find(data, b"\x1b[13;")
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
 }
 
 /// What a terminal byte stream is made of, sequence by sequence.
@@ -255,6 +276,35 @@ mod tests {
     }
 
     #[test]
+    fn typing_and_its_echo_are_not_work() {
+        let ms = Duration::from_millis(1);
+        let (t0, t, mut a) = after_a_turn();
+        let w = t + 30 * SEC;
+        assert_eq!(a.state(t0, w), Waiting);
+        // Each key redraws the prompt line with what was typed so far.
+        for (i, (key, line)) in [(&b"n"[..], "n"), (b"o", "no"), (b"\x7f", "n"), (b"\x1b[D", "n")].into_iter().enumerate() {
+            let at = w + SEC * i as u32;
+            a.input(at, key);
+            a.output(at + 5 * ms, format!("\x1b[40;3H\x1b[K{line}\x1b[40;{}H", 3 + i).as_bytes());
+            assert_eq!(a.state(t0, at + 10 * ms), Waiting, "{key:?}");
+            assert_eq!(a.state(t0, at + SEC - ms), Waiting, "{key:?}");
+        }
+        // Enter submits it: a new turn.
+        let enter = w + 10 * SEC;
+        a.input(enter, b"\r");
+        assert_eq!(a.state(t0, enter + SEC), Working);
+        // Typing to an agent nobody asked anything yet is not work either.
+        let (t0, mut b) = started();
+        let at = t0 + STARTUP_GRACE + SEC;
+        b.input(at, b"h");
+        b.output(at + 5 * ms, b"\x1b[40;3Hh");
+        assert_eq!(b.state(t0, at + 10 * ms), Idle);
+        // Output once the echo is over is the agent's own.
+        b.output(at + 2 * SEC, b"\x1b[5;1HCompiling");
+        assert_eq!(b.state(t0, at + 2 * SEC), Working);
+    }
+
+    #[test]
     fn user_input_starts_a_new_turn_and_terminal_replies_do_not() {
         let (t0, t, mut a) = after_a_turn();
         let w = t + 30 * SEC;
@@ -264,8 +314,14 @@ mod tests {
             a.input(w, reply);
             assert_eq!(a.state(t0, w + SEC), Waiting, "{reply:?}");
         }
-        // Keys are the user: arrows and Enter in a permission menu, Escape, text.
-        for key in [&b"\x1b[B"[..], b"\x1bOA", b"\x1b", b"y", b"\x1b[13u"] {
+        // Moving around and typing is not a turn: the agent still waits.
+        for key in [&b"\x1b[B"[..], b"\x1bOA", b"\x1b", b"y"] {
+            let mut b = a.clone();
+            b.input(w, key);
+            assert_eq!(b.state(t0, w + SEC), Waiting, "{key:?}");
+        }
+        // Enter is the user starting a turn, plain or as a kitty key.
+        for key in [&b"\r"[..], b"y\r", b"\x1b[13u"] {
             let mut b = a.clone();
             b.input(w, key);
             assert_eq!(b.state(t0, w + SEC), Working, "{key:?}");

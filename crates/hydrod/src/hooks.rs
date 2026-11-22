@@ -2,11 +2,12 @@
 //! via `hydrod hook <agent>`), turned into the console's agent state and activity.
 //!
 //! Only the main agent counts: events of background subagents are dropped, so they neither change the state nor
-//! notify.
+//! notify. Hooks name the process that sent them ([`PIDS_HEADER`]); the daemon drops those not sent by the console's
+//! main agent, such as a subagent or model bridge that inherited the console's environment.
 
 pub mod install;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use hydro_proto::AgentState;
 use serde_json::Value;
@@ -15,8 +16,6 @@ use serde_json::Value;
 pub const AGENTS: [&str; 3] = ["claude", "codex", "pi"];
 /// Largest accepted hook request.
 pub const BODY_LIMIT: usize = 64 * 1024;
-/// A hook's state wins over the terminal guess for this long after the agent's last hook.
-pub const FRESH: Duration = Duration::from_secs(10 * 60);
 /// Longest activity text kept, in characters.
 pub const TEXT_MAX: usize = 200;
 /// Longest string and array `hydrod hook` forwards, so large tool inputs (a file being written) still fit.
@@ -24,6 +23,12 @@ const FORWARD_STRING_MAX: usize = 1024;
 const FORWARD_ARRAY_MAX: usize = 64;
 /// Header naming the console a hook comes from (`HYDRO_CONSOLE_ID`).
 pub const CONSOLE_HEADER: &str = "x-hydro-console";
+/// Header with the pids of the process a hook comes from, nearest first, comma separated: `hydrod hook` sends its
+/// ancestors (the agent that ran it among them), the Pi extension its own pid. Without it the hook is taken to come
+/// from the main agent, as from older clients.
+pub const PIDS_HEADER: &str = "x-hydro-pids";
+/// Most pids read from [`PIDS_HEADER`] or sent by `hydrod hook`.
+pub const PIDS_MAX: usize = 16;
 
 /// What a hook event means for the console's agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +37,8 @@ pub enum Signal {
     Ignore,
     /// The agent's session ended: the terminal guess takes over again.
     Clear,
+    /// The agent reminds an idle user that it waits for a prompt: idle, unless it already waits on a question.
+    Remind,
     Set {
         state: AgentState,
         text: Option<String>,
@@ -44,17 +51,27 @@ pub enum Signal {
 #[derive(Debug, Clone)]
 pub struct Reported {
     pub kind: &'static str,
+    /// The agent process that reported it.
+    pub pid: u32,
     pub state: AgentState,
     pub text: Option<String>,
     /// RFC 3339 UTC.
     pub since: String,
-    pub at: Instant,
+    /// It settled while its subagents still ran: "finished" is notified once they have all ended.
+    pub finish: Option<Finish>,
+}
+
+/// A "finished" notification held back until the main agent's subagents have ended.
+#[derive(Debug, Clone)]
+pub struct Finish {
+    /// When the monitor first saw no subagent left, while the agent stayed settled.
+    pub clear_since: Option<Instant>,
 }
 
 impl Reported {
-    /// Still wins over the terminal guess for an agent of `kind` found running since `found`.
-    pub fn fresh(&self, kind: &str, found: Instant, now: Instant) -> bool {
-        self.kind == kind && self.at >= found && now.saturating_duration_since(self.at) < FRESH
+    /// Wins over the terminal guess while the same agent process (`kind`, `pid`) runs.
+    pub fn of(&self, kind: &str, pid: u32) -> bool {
+        self.kind == kind && self.pid == pid
     }
 }
 
@@ -89,8 +106,9 @@ fn claude_or_codex(e: &Value) -> Signal {
             set(AgentState::Waiting, text(what.as_deref()), true)
         }
         "Notification" => match str_of(e, "notification_type") {
-            // Claude reminds an idle user after a while; the end of the turn already notified.
-            Some("idle_prompt") => set(AgentState::Waiting, text(str_of(e, "message")), false),
+            // Claude reminds an idle user after a while (older versions without a type): nobody asked anything.
+            Some("idle_prompt") => Signal::Remind,
+            None if str_of(e, "message").is_some_and(|m| m.contains("waiting for your input")) => Signal::Remind,
             None | Some("permission_prompt" | "elicitation_dialog" | "elicitation_url_dialog") => {
                 set(AgentState::Waiting, text(str_of(e, "message")), true)
             }
@@ -158,6 +176,18 @@ fn tool(e: &Value, name_key: &str, input_key: &str) -> Option<String> {
     }))
 }
 
+/// What `hydrod hook` sends in [`PIDS_HEADER`]: its ancestors, nearest first (the agent that ran it among them).
+/// Blocking.
+pub fn sender_pids() -> Vec<u32> {
+    crate::procs::ancestors(PIDS_MAX)
+}
+
+/// The pids in a [`PIDS_HEADER`] value, nearest first; `None` when it names none.
+pub fn pids(header: &str) -> Option<Vec<u32>> {
+    let pids: Vec<u32> = header.split(',').filter_map(|p| p.trim().parse().ok()).filter(|&p| p != 0).take(PIDS_MAX).collect();
+    (!pids.is_empty()).then_some(pids)
+}
+
 /// One line of at most [`TEXT_MAX`] characters; `None` when empty.
 pub fn text(s: Option<&str>) -> Option<String> {
     let line = s?.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -208,6 +238,24 @@ mod tests {
     fn a_claude_url_elicitation_waits_for_the_user() {
         let e = json!({ "hook_event_name": "Notification", "notification_type": "elicitation_url_dialog", "message": "Open the login page" });
         assert_eq!(signal("claude", &e), Some(set(AgentState::Waiting, Some("Open the login page".into()), true)));
+    }
+
+    #[test]
+    fn claudes_idle_reminders_are_not_questions() {
+        let typed = json!({ "hook_event_name": "Notification", "notification_type": "idle_prompt", "message": "Claude is waiting for your input" });
+        let untyped = json!({ "hook_event_name": "Notification", "message": "Claude is waiting for your input" });
+        assert_eq!((signal("claude", &typed), signal("claude", &untyped)), (Some(Signal::Remind), Some(Signal::Remind)));
+        let asks = json!({ "hook_event_name": "Notification", "message": "Claude needs your permission to use Bash" });
+        assert_eq!(signal("claude", &asks), Some(set(AgentState::Waiting, Some("Claude needs your permission to use Bash".into()), true)));
+    }
+
+    #[test]
+    fn pids_are_read_nearest_first_and_bounded() {
+        assert_eq!(pids("12, 7,x,0,9"), Some(vec![12, 7, 9]));
+        assert_eq!(pids(""), None);
+        assert_eq!(pids("a,b"), None);
+        let many = (1..100).map(|p| p.to_string()).collect::<Vec<_>>().join(",");
+        assert_eq!(pids(&many).unwrap().len(), PIDS_MAX);
     }
 
     #[test]

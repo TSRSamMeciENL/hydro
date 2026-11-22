@@ -41,8 +41,8 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
 
 ## Tasks
 
-- [ ] T1 (S3, S4, S5, S6, S7) hydrod: main-agent-only hooks, idle_prompt = idle, no terminal guess over hook state, subagent tracking, notify once per task — gentle-ai-worker (crates/**) — pending
-- [x] T2 (S1, S2) UI: files as center tabs on desktop, no maximize, toasts off inside the desktop app — gentle-ai-worker (ui/**, apps/desktop/src-tauri/src/**) — done (commit: see L6)
+- [x] T1 (S3, S4, S5, S6, S7) hydrod: main-agent-only hooks, idle_prompt = idle, no terminal guess over hook state, subagent tracking, notify once per task — gentle-ai-worker (crates/**) — done (commit: see L7)
+- [x] T2 (S1, S2) UI: files as center tabs on desktop, no maximize, toasts off inside the desktop app — gentle-ai-worker (ui/**, apps/desktop/src-tauri/src/**) — done (861b1e1)
 - [ ] T4 (S8) hydrod: Tailscale status/start, extra Tailscale listener at runtime, auto-enable on start with paired devices, QR url from Tailscale — gentle-ai-worker (crates/**) — pending
 - [ ] T5 (S8) UI: Link a phone checks Tailscale, asks to install it, QR with the Tailscale address — gentle-ai-worker (ui/**) — pending
 - [ ] T3 Rebuild installer, verify in the app, merge into master — parent + gentle-ai-verify — pending
@@ -100,3 +100,13 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
   `showsToast` hides in-app toasts in the desktop app. File-type icons moved to lazy `fileIcons.ts` for the budget:
   first-load 120.20 KiB (limit 120.27). UI 131/131 (was 119), svelte-check 0/0, desktop crate 12/12. ego lite
   desktop/900/phone checks and toast suppression with real hook events.
+- L7 (T1 evidence): confirmed — Claude `idle_prompt` mapped to Waiting; gentle-agents children inherit HYDRO_* and
+  each `pi --mode rpc` runs a claude-agent-sdk `claude.exe --input-format stream-json` bridge that fires the user's
+  Claude hooks, and `apply_hook` used the hook's own kind for state and notify titles; no subagent counting; a
+  10-min FRESH expiry plus keystroke echo let typing read as work. Fixes: `Signal::Remind` (idle_prompt and "waiting
+  for your input" reminders → idle, no notify); `x-hydro-pids` (≤16 ancestors from `hydrod hook`, `process.pid`
+  from the Pi extension), hooks accepted only when the nearest agent pid is the console's detected main agent
+  (legacy pid-less hooks only when the kind matches); notify titles from the detected agent; hook state wins while
+  the same pid lives; Enter-only turns and 1 s ECHO window in activity.rs; tick counts subagents (bridges excluded)
+  → Working "N subagent(s) running"; "finished" held until the main agent is settled with zero subagents for SETTLE
+  3 s, then sent once; waiting still immediate. Parent run 227/227, Pi extension 5/5.

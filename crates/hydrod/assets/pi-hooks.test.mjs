@@ -24,10 +24,12 @@ function loaded(env) {
 }
 
 test("reports only for the main TUI agent of a Hydro console", () => {
-	assert.deepEqual(target(HYDRO, "tui"), {
+	assert.deepEqual(target(HYDRO, "tui", 4321), {
 		url: "http://127.0.0.1:7420/api/hooks/pi",
-		headers: { "content-type": "application/json", authorization: "Bearer s3", "x-hydro-console": "c1" },
+		headers: { "content-type": "application/json", authorization: "Bearer s3", "x-hydro-console": "c1", "x-hydro-pids": "4321" },
 	});
+	// hydrod accepts the report only from the console's main agent: this process.
+	assert.equal(target(HYDRO, "tui").headers["x-hydro-pids"], String(process.pid));
 	assert.equal(target({}, "tui"), null);
 	assert.equal(target({ ...HYDRO, HYDRO_HOOK_SECRET: " " }, "tui"), null);
 	assert.equal(target({ ...HYDRO, HYDRO_CONSOLE_ID: undefined }, "tui"), null);

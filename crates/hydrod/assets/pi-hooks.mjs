@@ -7,8 +7,11 @@ const STRING_MAX = 1024;
 /** Tool arguments hydrod summarizes an activity from. */
 const INPUT_KEYS = ["command", "cmd", "file_path", "path", "pattern", "url", "query", "description", "prompt"];
 
-/** Where and how to report, or null when this is not the main TUI agent of a Hydro console. */
-export function target(env, mode) {
+/**
+ * Where and how to report, or null when this is not the main TUI agent of a Hydro console. hydrod checks that the
+ * report comes from the console's main agent by its pid (`x-hydro-pids`).
+ */
+export function target(env, mode, pid = process.pid) {
 	const value = (name) => (typeof env[name] === "string" ? env[name].trim() : "");
 	const url = value("HYDRO_URL");
 	const consoleId = value("HYDRO_CONSOLE_ID");
@@ -17,7 +20,7 @@ export function target(env, mode) {
 	if (env.GENTLE_PI_AGENTS_CHILD === "1" || mode !== "tui") return null;
 	return {
 		url: `${url.replace(/\/+$/, "")}/api/hooks/pi`,
-		headers: { "content-type": "application/json", authorization: `Bearer ${secret}`, "x-hydro-console": consoleId },
+		headers: { "content-type": "application/json", authorization: `Bearer ${secret}`, "x-hydro-console": consoleId, "x-hydro-pids": String(pid) },
 	};
 }
 

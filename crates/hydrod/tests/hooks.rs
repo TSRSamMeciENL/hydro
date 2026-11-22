@@ -3,7 +3,7 @@
 mod common;
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -17,19 +17,91 @@ const MINUTE: Duration = Duration::from_secs(60);
 /// How long a just-started agent is reported as starting (`activity::STARTUP_GRACE`).
 const STARTUP_GRACE: Duration = Duration::from_secs(30);
 
-/// A console running a quiet fake agent named `<kind>.js` that prints its Hydro environment once.
+/// A quiet fake agent: prints its Hydro environment once, then runs the commands appended to its control file (one
+/// JSON object per line) and appends one result line for each to `<control>.out`: `spawn` starts a child process,
+/// `kill` ends them all, `run` runs a program with `input` on stdin.
+const AGENT_JS: &str = r#"
+const fs = require("fs"), cp = require("child_process");
+const ctl = process.argv[2];
+const e = process.env;
+process.stdout.write(`@@${e.HYDRO_URL}|${e.HYDRO_CONSOLE_ID}|${e.HYDRO_HOOK_SECRET}|${e.HYDRO_TOKEN_LEAK || ''}@@\r\n`);
+const kids = [];
+let done = 0;
+const out = (s) => fs.appendFileSync(ctl + ".out", s + "\n");
+setInterval(() => {
+  let lines;
+  try { lines = fs.readFileSync(ctl, "utf8").split("\n").filter(Boolean); } catch { return; }
+  for (; done < lines.length; done++) {
+    const c = JSON.parse(lines[done]);
+    if (c.spawn) { const k = cp.spawn(process.execPath, c.spawn, { stdio: "ignore", windowsHide: true }); kids.push(k); out(`spawned ${k.pid}`); }
+    if (c.kill) { for (const k of kids.splice(0)) k.kill(); out("killed"); }
+    if (c.run) { const r = cp.spawnSync(c.run[0], c.run.slice(1), { input: c.input ?? "", windowsHide: true }); out(`ran ${r.status} ${r.stdout}${r.stderr}`.trim()); }
+  }
+}, 100);
+"#;
+
+/// A fake agent's control file.
+struct Control(PathBuf);
+
+impl Control {
+    fn new(dir: &Path) -> Self {
+        Self(dir.join(format!("ctl-{}", Uuid::new_v4().simple())))
+    }
+
+    /// Has the agent run `command` and returns its result line.
+    async fn send(&self, command: Value) -> String {
+        let out = self.0.with_extension("out");
+        let lines = |p: &Path| std::fs::read_to_string(p).unwrap_or_default().lines().map(str::to_string).collect::<Vec<_>>();
+        let before = lines(&out).len();
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&self.0).unwrap();
+        writeln!(f, "{command}").unwrap();
+        drop(f);
+        for _ in 0..300 {
+            if let Some(line) = lines(&out).get(before) {
+                return line.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the fake agent did not run {command}");
+    }
+
+    /// Starts a fake agent of `kind` (with `args` after its control file) as the agent's child; returns its control
+    /// and pid.
+    async fn spawn(&self, dir: &Path, kind: &str, args: &[&str]) -> (Control, u32) {
+        let child = Control::new(dir);
+        let mut argv = vec![fake_agent(dir, kind).to_string_lossy().into_owned(), child.0.to_string_lossy().into_owned()];
+        argv.extend(args.iter().map(|a| a.to_string()));
+        let line = self.send(json!({ "spawn": argv })).await;
+        let pid = line.strip_prefix("spawned ").and_then(|p| p.parse().ok()).unwrap_or_else(|| panic!("{line}"));
+        (child, pid)
+    }
+
+    /// Runs `hydrod hook <agent>` with `event` on stdin, as this agent's child.
+    async fn hook(&self, agent: &str, event: Value) {
+        let run = json!({ "run": [env!("CARGO_BIN_EXE_hydrod"), "hook", agent], "input": event.to_string() });
+        assert_eq!(self.send(run).await, "ran 0", "a hook prints nothing and exits 0");
+    }
+}
+
+/// A new fake agent script named `<kind>.js`.
+fn fake_agent(dir: &Path, kind: &str) -> PathBuf {
+    let script = dir.join(format!("bin-{}/{kind}.js", Uuid::new_v4().simple()));
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&script, AGENT_JS).unwrap();
+    script
+}
+
+/// A console running a fake agent as its main agent.
 struct Hooked {
     console: Console,
     url: String,
     secret: String,
+    ctl: Control,
 }
 
 async fn hooked(srv: &common::TestServer, space: &Space, dir: &Path, kind: &str) -> Hooked {
-    let script = dir.join(format!("bin-{}/{kind}.js", Uuid::new_v4().simple()));
-    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
-    let body = "const e = process.env; process.stdout.write(`@@${e.HYDRO_URL}|${e.HYDRO_CONSOLE_ID}|${e.HYDRO_HOOK_SECRET}|${e.HYDRO_TOKEN_LEAK || ''}@@\\r\\n`); setInterval(() => {}, 1000);";
-    std::fs::write(&script, body).unwrap();
-    let command = vec!["node".to_string(), script.to_string_lossy().into_owned()];
+    let ctl = Control::new(dir);
+    let command = vec!["node".to_string(), fake_agent(dir, kind).to_string_lossy().into_owned(), ctl.0.to_string_lossy().into_owned()];
     let res = srv
         .post(&format!("/api/spaces/{}/consoles", space.id))
         .json(&json!({ "command": command, "cols": 400 }))
@@ -50,7 +122,25 @@ async fn hooked(srv: &common::TestServer, space: &Space, dir: &Path, kind: &str)
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(agent(srv, console.id).await.map(|a| a.kind), Some(kind.to_string()));
-    Hooked { console, url: parts[0].to_string(), secret: parts[2].to_string() }
+    Hooked { console, url: parts[0].to_string(), secret: parts[2].to_string(), ctl }
+}
+
+/// The pid of the console's main agent.
+async fn main_pid(srv: &common::TestServer, h: &Hooked) -> u32 {
+    agent(srv, h.console.id).await.expect("agent").pid
+}
+
+/// Polls the console's agent until `ok` holds.
+async fn until(srv: &common::TestServer, h: &Hooked, what: &str, ok: impl Fn(&AgentInfo) -> bool) -> AgentInfo {
+    let mut last = None;
+    for _ in 0..150 {
+        last = agent(srv, h.console.id).await;
+        if last.as_ref().is_some_and(&ok) {
+            return last.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("never {what}: {last:#?}");
 }
 
 /// What the console printed between `@@` markers.
@@ -84,6 +174,13 @@ fn hook_req(srv: &common::TestServer, agent: &str, secret: &str, console: Uuid) 
 
 async fn hook(srv: &common::TestServer, h: &Hooked, agent: &str, event: Value) -> u16 {
     hook_req(srv, agent, &h.secret, h.console.id).json(&event).send().await.unwrap().status().as_u16()
+}
+
+/// A hook sent by a process whose ancestors, nearest first, are `pids` (`X-Hydro-Pids`).
+async fn hook_from(srv: &common::TestServer, h: &Hooked, agent: &str, pids: &[u32], event: Value) -> u16 {
+    let pids = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let req = hook_req(srv, agent, &h.secret, h.console.id).header("x-hydro-pids", pids);
+    req.json(&event).send().await.unwrap().status().as_u16()
 }
 
 /// The agent's state, activity text and source after a hook.
@@ -327,17 +424,149 @@ async fn long_texts_are_cut_and_oversized_bodies_refused() {
 }
 
 #[tokio::test]
-async fn hook_state_wins_for_ten_minutes_after_the_last_hook() {
+async fn hook_state_wins_while_the_agent_process_lives() {
     let (_d, srv, h) = setup("claude").await;
     srv.daemon.advance_clock(STARTUP_GRACE);
     hook(&srv, &h, "claude", json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "cargo build" } })).await;
-    // The terminal is silent, which alone would read as idle; the hook says it works.
+    // The terminal is silent, which alone would read as idle; the hook says it works, however long it takes.
     srv.daemon.advance_clock(9 * MINUTE);
     assert_eq!(seen(&srv, &h).await, (Working, some("Bash: cargo build"), Hook));
-    srv.daemon.advance_clock(MINUTE);
-    assert_eq!(seen(&srv, &h).await, (Idle, None, Terminal), "stale hook state gives way to the terminal guess");
+    srv.daemon.advance_clock(60 * MINUTE);
+    assert_eq!(seen(&srv, &h).await, (Working, some("Bash: cargo build"), Hook));
     hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "again" })).await;
     assert_eq!(seen(&srv, &h).await, (Working, some("again"), Hook));
+}
+
+#[tokio::test]
+async fn typing_never_turns_a_hook_reporting_agent_into_working() {
+    let (_d, srv, h) = setup("claude").await;
+    srv.daemon.advance_clock(STARTUP_GRACE);
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "fix it" })).await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Fixed." })).await;
+    // The user reads the answer for a while, then starts typing the next prompt.
+    srv.daemon.advance_clock(11 * MINUTE);
+    let url = format!("ws://{}/api/consoles/{}/ws?token={}", srv.addr, h.console.id, srv.token);
+    let mut ws = tokio_tungstenite::connect_async(url).await.unwrap().0;
+    for key in ["n", "ext ", "one"] {
+        let input = json!({ "type": "input", "data": key }).to_string();
+        futures_util::SinkExt::send(&mut ws, Message::Text(input.into())).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(seen(&srv, &h).await, (Idle, some("Fixed."), Hook));
+}
+
+#[tokio::test]
+async fn claudes_idle_reminder_is_idle_and_never_notifies() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("web", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "claude").await;
+    let reminder = json!({ "hook_event_name": "Notification", "notification_type": "idle_prompt", "message": "Claude is waiting for your input" });
+    // Never asked anything: the reminder alone is not a question.
+    assert_eq!(hook(&srv, &h, "claude", reminder.clone()).await, 204);
+    assert_eq!(seen(&srv, &h).await.0, Idle);
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "list files" })).await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Listed." })).await;
+    assert_eq!(hook(&srv, &h, "claude", reminder.clone()).await, 204);
+    assert_eq!(seen(&srv, &h).await, (Idle, some("Listed."), Hook), "idle, with what it last answered");
+    // Older Claude versions send the same reminder without a type.
+    let untyped = json!({ "hook_event_name": "Notification", "message": "Claude is waiting for your input" });
+    assert_eq!(hook(&srv, &h, "claude", untyped).await, 204);
+    assert_eq!(seen(&srv, &h).await, (Idle, some("Listed."), Hook));
+    // A real question stays one while the reminder comes.
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "rm x" } })).await;
+    hook(&srv, &h, "claude", reminder).await;
+    assert_eq!(seen(&srv, &h).await, (Waiting, some("Permission: Bash: rm x"), Hook));
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert_eq!(
+        notifies(&got),
+        vec![("Claude finished in web".to_string(), "Listed.".to_string()), ("Claude is waiting in web".to_string(), "Permission: Bash: rm x".to_string())],
+        "reminders never notify"
+    );
+    assert!(!got.iter().any(|e| matches!(e, DaemonEvent::Agent { state: Some(Waiting), activity: Some(a), .. } if a.text.contains("waiting for your input"))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_consoles_main_agent_reports_and_notifications_name_it() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("hoteles", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let main = main_pid(&srv, &h).await;
+    assert_eq!(hook_from(&srv, &h, "pi", &[main], json!({ "event": "agent_start", "mode": "tui", "prompt": "map the routes" })).await, 204);
+    assert_eq!(seen(&srv, &h).await, (Working, some("map the routes"), Hook));
+    // Pi's Claude bridge: Claude Code driven through the Agent SDK inherits the console's environment and runs the
+    // user's Claude hooks.
+    let (bridge, bridge_pid) = h.ctl.spawn(&dir, "claude", &["--output-format", "stream-json", "--input-format", "stream-json"]).await;
+    bridge.hook("claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "I mapped routes/api.php" })).await;
+    // Another process's events, whoever it claims to be: a process under another agent, one under no agent at all.
+    for pids in [vec![bridge_pid, main], vec![std::process::id()]] {
+        let e = json!({ "event": "agent_settled", "mode": "tui", "last_message": "not the main agent" });
+        assert_eq!(hook_from(&srv, &h, "pi", &pids, e).await, 204, "{pids:?}");
+    }
+    // An older client without pids, reporting as an agent the console does not run.
+    assert_eq!(hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "legacy claude" })).await, 204);
+    assert_eq!(seen(&srv, &h).await, (Working, some("map the routes"), Hook), "nothing changed");
+    // An older Pi extension without pids is still the main agent.
+    hook(&srv, &h, "pi", json!({ "event": "agent_settled", "mode": "tui", "last_message": "Routes mapped." })).await;
+    assert_eq!(seen(&srv, &h).await, (Idle, some("Routes mapped."), Hook));
+    hook_from(&srv, &h, "pi", &[main], json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "Routes mapped.".to_string())]);
+}
+
+/// How long the main agent must stay settled after its last subagent ended before it notifies (`lib::SETTLE`).
+const SETTLE: Duration = Duration::from_secs(3);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn subagents_keep_the_main_agent_working_and_it_notifies_once_when_all_have_ended() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("hoteles", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let main = main_pid(&srv, &h).await;
+    let pids = [main];
+    let pi = |e: Value| hook_from(&srv, &h, "pi", &pids, e);
+    let running = |n: &'static str| move |a: &AgentInfo| a.state == Working && a.activity.as_ref().is_some_and(|x| x.text == n);
+    pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "analyze x, then audit y" })).await;
+    // It hands x to a subagent in the background and settles.
+    h.ctl.spawn(&dir, "pi", &["--mode", "rpc"]).await;
+    until(&srv, &h, "one subagent", running("1 subagent running")).await;
+    pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "x is being analyzed" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 subagent running"), Hook));
+    // The model it runs on (Claude through the Agent SDK) is not a subagent; a second delegation is.
+    h.ctl.spawn(&dir, "claude", &["--output-format", "stream-json", "--input-format", "stream-json"]).await;
+    h.ctl.spawn(&dir, "pi", &["--mode", "rpc"]).await;
+    until(&srv, &h, "two subagents", running("2 subagents running")).await;
+    // An intermediate return: it wakes up on a result and settles again while work is pending.
+    pi(json!({ "event": "agent_start", "mode": "tui" })).await;
+    pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "x and y done" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("2 subagents running"), Hook));
+    // The last subagent ends and the main agent stays settled: it finished, once.
+    h.ctl.send(json!({ "kill": true })).await;
+    until(&srv, &h, "settled", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "x and y done")).await;
+    srv.daemon.advance_clock(SETTLE);
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "x and y done".to_string())]);
+
+    // Next task: the main agent wakes up on the last result and settles with nothing running: notified right away.
+    pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "audit z" })).await;
+    h.ctl.spawn(&dir, "pi", &["--mode", "rpc"]).await;
+    until(&srv, &h, "one subagent", running("1 subagent running")).await;
+    pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "z is being audited" })).await;
+    h.ctl.send(json!({ "kill": true })).await;
+    until(&srv, &h, "no subagents", |a| a.state == Idle).await;
+    pi(json!({ "event": "agent_start", "mode": "tui" })).await;
+    pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "z audited" })).await;
+    srv.daemon.advance_clock(SETTLE);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "z audited".to_string())]);
 }
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -409,13 +638,11 @@ async fn the_events_socket_streams_agent_changes_and_notifies_only_on_transition
     hook(&srv, &h, "claude", json!({ "hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash" })).await;
     hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Cleaned the build." })).await;
     hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Still clean." })).await;
-    // Claude's later idle reminder is not a new event for the user either.
-    hook(&srv, &h, "claude", json!({ "hook_event_name": "Notification", "notification_type": "idle_prompt", "message": "Claude is waiting for your input" })).await;
     hook(&srv, &h, "claude", json!({ "hook_event_name": "PreToolUse", "agent_id": "sub", "tool_name": "Grep", "tool_input": {} })).await;
     hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "sentinel" })).await;
     let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
     assert_eq!(notifies(&got), vec![("Claude finished in web".to_string(), "Cleaned the build.".to_string())]);
-    assert!(got.iter().any(|e| activity_is(e, "Claude is waiting for your input")));
+    assert!(got.iter().any(|e| activity_is(e, "Still clean.")));
     assert!(!got.iter().any(|e| activity_is(e, "Grep")), "subagent events are not streamed");
 }
 
@@ -492,7 +719,11 @@ async fn the_hook_command_posts_stdin_to_the_consoles_daemon() {
     let (_d, srv, h) = setup("claude").await;
     // A Write of a large file: far beyond the body limit, still delivered.
     let event = json!({ "hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": { "file_path": "big.txt", "content": "z".repeat(300 * 1024) } });
-    let out = run_hook(vec!["claude".into()], hydro_env(&h), Some(serde_json::to_vec(&event).unwrap())).await;
+    h.ctl.hook("claude", event).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("Write: big.txt"), Hook));
+    // The same environment in a process the console's agent did not start: not its agent.
+    let stop = json!({ "hook_event_name": "Stop", "last_assistant_message": "elsewhere" });
+    let out = run_hook(vec!["claude".into()], hydro_env(&h), Some(serde_json::to_vec(&stop).unwrap())).await;
     silent_success(&out);
     assert_eq!(seen(&srv, &h).await, (Working, some("Write: big.txt"), Hook));
 }
@@ -501,8 +732,7 @@ async fn the_hook_command_posts_stdin_to_the_consoles_daemon() {
 async fn the_hook_command_passes_codex_notify_arguments() {
     let (_d, srv, h) = setup("codex").await;
     let notify = json!({ "type": "agent-turn-complete", "last-assistant-message": "Shipped." }).to_string();
-    let out = run_hook(vec!["codex".into(), notify], hydro_env(&h), None).await;
-    silent_success(&out);
+    assert_eq!(h.ctl.send(json!({ "run": [env!("CARGO_BIN_EXE_hydrod"), "hook", "codex", notify] })).await, "ran 0");
     assert_eq!(seen(&srv, &h).await, (Idle, some("Shipped."), Hook));
 }
 
