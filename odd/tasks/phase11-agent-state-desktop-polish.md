@@ -41,10 +41,10 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
 
 ## Tasks
 
-- [x] T1 (S3, S4, S5, S6, S7) hydrod: main-agent-only hooks, idle_prompt = idle, no terminal guess over hook state, subagent tracking, notify once per task — gentle-ai-worker (crates/**) — done (commit: see L7)
+- [x] T1 (S3, S4, S5, S6, S7) hydrod: main-agent-only hooks, idle_prompt = idle, no terminal guess over hook state, subagent tracking, notify once per task — gentle-ai-worker (crates/**) — done (e662eff)
 - [x] T2 (S1, S2) UI: files as center tabs on desktop, no maximize, toasts off inside the desktop app — gentle-ai-worker (ui/**, apps/desktop/src-tauri/src/**) — done (861b1e1)
 - [ ] T4 (S8) hydrod: Tailscale status/start, extra Tailscale listener at runtime, auto-enable on start with paired devices, QR url from Tailscale — gentle-ai-worker (crates/**) — pending
-- [ ] T5 (S8) UI: Link a phone checks Tailscale, asks to install it, QR with the Tailscale address — gentle-ai-worker (ui/**) — pending
+- [x] T5 (S8) UI: Link a phone checks Tailscale, asks to install it, QR with the Tailscale address — gentle-ai-worker (ui/**) — done (commit: see L8)
 - [ ] T3 Rebuild installer, verify in the app, merge into master — parent + gentle-ai-verify — pending
 
 ## Log
@@ -110,3 +110,12 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
   the same pid lives; Enter-only turns and 1 s ECHO window in activity.rs; tick counts subagents (bridges excluded)
   → Working "N subagent(s) running"; "finished" held until the main agent is settled with zero subagents for SETTLE
   3 s, then sent once; waiting still immediate. Parent run 227/227, Pi extension 5/5.
+- L8 (T5 evidence): `ui/src/lib/pairingNetwork.ts` state machine (checking, not-installed, starting, needs-login,
+  error, ready, unknown) used by the lazy Devices chunk: GET /api/network on open; not installed → no code/QR, "Install
+  Tailscale to link a phone" with https://tailscale.com/download/windows and "I installed it — check again"; stopped
+  or not listening → POST /api/network/tailscale automatically with "Turning on Tailscale…"; needs login → "Sign in to
+  Tailscale" link (http(s) only); ready → pairing code + QR at `http://<dns_name without trailing dot | ip>:<port>`,
+  no manual address; older daemon (404 `not found`) → previous flow. Devices page shows a Tailscale status line. UI
+  141/141 (was 131), svelte-check 0/0, first-load 120.21 KiB. ego lite against a mocked API for every state. POST
+  contract pinned for T4: ready → network JSON + `"state":"ready"`, needs login → `{"state":"needs_login",
+  "login_url"}`, not installed → 409 `tailscale is not installed`.

@@ -1,0 +1,68 @@
+// "Link a phone" reaches the phone through Tailscale (phase 11 S8): `GET /api/network` says whether it is installed,
+// running and listened on; `POST /api/network/tailscale` turns it on. Daemons older than phase 11 answer 404.
+
+export interface Network {
+  tailscale: { installed: boolean; running: boolean; ip: string | null; dns_name: string | null; listening: boolean };
+  port: number;
+}
+
+/** checking: asking hydrod; unknown: an older daemon, the owner types the address; starting: turning Tailscale on. */
+export type NetState =
+  | { kind: "checking" }
+  | { kind: "unknown" }
+  | { kind: "not-installed" }
+  | { kind: "starting" }
+  | { kind: "needs-login"; url: string | null }
+  | { kind: "ready"; url: string }
+  | { kind: "error"; message: string };
+
+export const TAILSCALE_DOWNLOAD = "https://tailscale.com/download/windows";
+
+/** `http://<MagicDNS name or Tailscale IP>:<port>`, the address the QR gives the phone; null without either. */
+export function tailscaleUrl(n: Network): string | null {
+  const host = n.tailscale.dns_name?.replace(/\.$/, "") || n.tailscale.ip;
+  return host ? `http://${host.includes(":") ? `[${host}]` : host}:${n.port}` : null;
+}
+
+/** What `GET /api/network` means for the dialog; "starting" asks it to turn Tailscale on. */
+export function fromNetwork(n: Network): NetState {
+  if (!n.tailscale.installed) return { kind: "not-installed" };
+  const url = tailscaleUrl(n);
+  return n.tailscale.listening && url ? { kind: "ready", url } : { kind: "starting" };
+}
+
+/** The answer of `POST /api/network/tailscale`: a sign-in, the network when it says so, else null (check again). */
+export function fromStart(body: unknown): NetState | null {
+  const b = (body ?? {}) as Record<string, unknown>;
+  if (b.needs_login === true || b.status === "needs_login" || b.state === "needs_login") {
+    const url = [b.login_url, b.auth_url, b.url].find((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u));
+    return { kind: "needs-login", url: url ?? null };
+  }
+  if (b.tailscale && typeof b.port === "number") {
+    const state = fromNetwork(b as unknown as Network);
+    return state.kind === "starting" ? null : state;
+  }
+  return null;
+}
+
+/** The network checked again after turning Tailscale on: never a second start. */
+export function afterStart(n: Network): NetState {
+  const state = fromNetwork(n);
+  return state.kind === "starting" ? { kind: "error", message: "Tailscale is on, but hydrod is not listening on it yet. Check again in a moment." } : state;
+}
+
+/** A failed request: 404 is a daemon without `/api/network`; anything else is shown as hydrod said it. */
+export function fromError(message: string): NetState {
+  if (message === "not found" || /^HTTP 404\b/.test(message)) return { kind: "unknown" };
+  return { kind: "error", message };
+}
+
+/** The Devices page's status line; null when hydrod does not say. */
+export function networkLine(n: Network | null): string | null {
+  if (!n) return null;
+  const t = n.tailscale;
+  if (!t.installed) return "Tailscale not installed: phones cannot reach this computer yet";
+  if (!t.running) return "Tailscale stopped: it turns on when you link a phone";
+  const url = tailscaleUrl(n);
+  return t.listening && url ? `Reachable on Tailscale at ${url}` : "Tailscale on, not listening yet: it starts when you link a phone";
+}

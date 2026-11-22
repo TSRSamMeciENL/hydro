@@ -5,6 +5,7 @@
   import { activeCount, deviceRows, type Device } from "./devices";
   import type { MachineInfo } from "./machines";
   import { countdown, isLoopback, pairError, pairPayload, withAddress } from "./pairing";
+  import { afterStart, fromError, fromNetwork, fromStart, networkLine, TAILSCALE_DOWNLOAD, type NetState, type Network } from "./pairingNetwork";
   import { encodeQr, qrPath } from "./qr";
   import Icon from "./Icon.svelte";
 
@@ -41,16 +42,23 @@
   let known = new Set<string>();
   let linked = $state<Device | null>(null);
   let timer: ReturnType<typeof setInterval> | undefined;
+  /** Where the dialog is with Tailscale; "unknown" (an older daemon) keeps the typed-address flow. */
+  let net = $state<NetState>({ kind: "checking" });
+  /** What hydrod last said about its network, for the page's status line. */
+  let network = $state<Network | null>(null);
 
   let rows = $derived(deviceRows(devices, now));
-  let loopback = $derived(!!pairing && isLoopback(pairing.url));
+  let line = $derived(networkLine(network));
+  /** The code is made and shown only once the phone can reach this computer (or the daemon cannot say). */
+  let codeStep = $derived(net.kind === "ready" || net.kind === "unknown");
+  let loopback = $derived(net.kind === "unknown" && !!pairing && isLoopback(pairing.url));
   /** The owner's address when it is usable (not loopback). */
   let chosen = $derived.by(() => {
     const url = pairing && address.trim() ? withAddress(pairing.url, address) : null;
     return url && !isLoopback(url) ? url : null;
   });
   /** What the QR points the phone to: the daemon's address, unless it is loopback or the owner changed it. */
-  let phoneUrl = $derived(pairing ? (loopback || custom ? chosen : pairing.url) : null);
+  let phoneUrl = $derived(!pairing ? null : net.kind === "ready" ? net.url : loopback || custom ? chosen : pairing.url);
   let qr = $derived(pairing && phoneUrl ? encodeQr(pairPayload(phoneUrl, pairing.code)) : null);
   let left = $derived(pairing ? countdown(pairing.expires_at, now) : null);
   let fraction = $derived(pairing ? Math.max(0, Math.min(1, (Date.parse(pairing.expires_at) - now) / TTL_MS)) : 0);
@@ -66,6 +74,7 @@
 
   onMount(() => {
     load();
+    readNetwork();
     let ticks = 0;
     timer = setInterval(() => {
       now = Date.now();
@@ -78,6 +87,39 @@
   async function watch() {
     await load();
     linked = devices.find((d) => !known.has(d.id)) ?? null;
+  }
+
+  /** `GET /api/network`; a failure is the dialog's state too (404: an older daemon). */
+  async function readNetwork(): Promise<NetState> {
+    try {
+      network = await api<Network>(token, "GET", "/network");
+      return fromNetwork(network);
+    } catch (e) {
+      network = null;
+      return fromError(pairError((e as Error).message));
+    }
+  }
+
+  /** Checks Tailscale, turns it on when it is installed but off, and makes the code once the phone can reach it. */
+  async function check() {
+    pairing = null;
+    pairingError = null;
+    net = { kind: "checking" };
+    let state = await readNetwork();
+    if (state.kind === "starting") {
+      net = state;
+      try {
+        const body = await api<unknown>(token, "POST", "/network/tailscale");
+        if ((body as Network | null)?.tailscale) network = body as Network;
+        state = fromStart(body) ?? (await readNetwork());
+        if (state.kind === "starting" && network) state = afterStart(network);
+      } catch (e) {
+        state = fromError(pairError((e as Error).message));
+      }
+    }
+    if (!dialog) return;
+    net = state;
+    if (codeStep) await newCode();
   }
 
   async function newCode() {
@@ -97,7 +139,7 @@
     dialog = true;
     editAddress = false;
     typed = address;
-    newCode();
+    check();
   }
 
   function closeDialog() {
@@ -105,6 +147,7 @@
     pairing = null;
     linked = null;
     load();
+    readNetwork();
   }
 
   function useAddress(ev: SubmitEvent) {
@@ -168,6 +211,7 @@
     <span class="tx">
       <b>{machine?.name ?? location.hostname} (this computer)</b>
       <span>{[machine?.version && `Hydro ${machine.version}`, machine?.os, `listening on ${location.host}`].filter(Boolean).join(" · ")}</span>
+      {#if line && network}<span class="tsline"><span class="dot {network.tailscale.listening ? 'done' : 'off'}"></span>{line}</span>{/if}
     </span>
     <span class="dstate active"><span class="dot done"></span>Online</span>
   </div>
@@ -232,7 +276,13 @@
       <div class="dactions"><button class="btn filled" onclick={closeDialog}>Done</button></div>
     {:else}
       <div class="qrbox" class:blank={!qr}>
-        {#if qr && left}
+        {#if !codeStep}
+          {#if net.kind === "checking"}<span>Checking Tailscale…</span>
+          {:else if net.kind === "starting"}<span class="busy"><span class="spinner" aria-hidden="true"></span>Turning on Tailscale…</span>
+          {:else if net.kind === "not-installed"}<span>Install Tailscale first</span>
+          {:else if net.kind === "needs-login"}<span>Sign in to Tailscale first</span>
+          {:else}<span>No code</span>{/if}
+        {:else if qr && left}
           <svg viewBox="0 0 {qr.size + 8} {qr.size + 8}" role="img" aria-label="Pairing QR code" shape-rendering="crispEdges">
             <rect width={qr.size + 8} height={qr.size + 8} fill="#fff" />
             <path d={qrPath(qr)} fill="#000" />
@@ -246,12 +296,35 @@
         {/if}
       </div>
       <div class="side">
-        <ol class="steps">
-          <li>Open Hydro on the phone (it must reach this computer, e.g. on your tailnet).</li>
-          <li>Tap <b>Link a machine</b>.</li>
-          <li>Scan this code, or type the address and code:</li>
-        </ol>
-        {#if pairing}
+        {#if net.kind === "not-installed"}
+          <p class="lead">Install Tailscale to link a phone. It lets the phone reach this computer securely from anywhere.</p>
+          <ol class="steps">
+            <li><a href={TAILSCALE_DOWNLOAD} target="_blank" rel="noopener noreferrer">Download Tailscale for Windows</a>, install it and sign in.</li>
+            <li>Install Tailscale on the phone too, with the same account.</li>
+            <li>Come back here and check again.</li>
+          </ol>
+          <div><button class="btn filled" onclick={check}>I installed it — check again</button></div>
+        {:else if net.kind === "needs-login"}
+          <p class="lead">Tailscale is installed but needs you to sign in before the phone can reach this computer.</p>
+          {#if net.url}
+            <a class="btn tonal signin" href={net.url} target="_blank" rel="noopener noreferrer">Sign in to Tailscale</a>
+          {:else}
+            <p class="lead">Open Tailscale from the taskbar and sign in.</p>
+          {/if}
+          <div><button class="btn filled" onclick={check}>I signed in — check again</button></div>
+        {:else if net.kind === "error"}
+          <div class="err" role="alert">{net.message}</div>
+          <div><button class="btn tonal" onclick={check}>Check again</button></div>
+        {:else if net.kind === "checking" || net.kind === "starting"}
+          <p class="lead">{net.kind === "starting" ? "Tailscale is installed; Hydro is turning it on so the phone can reach this computer." : "Checking that the phone can reach this computer…"}</p>
+        {:else}
+          <ol class="steps">
+            <li>Open Hydro on the phone ({net.kind === "ready" ? "signed in to Tailscale with the same account" : "it must reach this computer, e.g. on your tailnet"}).</li>
+            <li>Tap <b>Link a machine</b>.</li>
+            <li>Scan this code, or type the address and code:</li>
+          </ol>
+        {/if}
+        {#if pairing && codeStep}
           <div>
             <div class="code">{pairing.code}</div>
             {#if left}
@@ -266,7 +339,11 @@
               for example this computer's Tailscale name or IP.
             </div>
           {/if}
-          {#if !phoneUrl || editAddress}
+          {#if net.kind === "ready"}
+            <div class="field">Address for the phone (Tailscale)
+              <span class="addrline"><code>{phoneUrl}</code></span>
+            </div>
+          {:else if !phoneUrl || editAddress}
             <form class="addr" onsubmit={useAddress}>
               <label class="field">Address for the phone
                 <input bind:value={typed} placeholder="fl-pc.tail1234.ts.net" autocomplete="off" spellcheck="false" />
@@ -283,7 +360,7 @@
       </div>
       <div class="dactions">
         <button class="btn text" onclick={closeDialog}>Cancel</button>
-        <button class="btn tonal" onclick={newCode}>New code</button>
+        {#if codeStep}<button class="btn tonal" onclick={newCode}>New code</button>{/if}
       </div>
     {/if}
   </div>
@@ -332,6 +409,13 @@
   .expires { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--on-surface-variant); }
   .expires.gone { color: var(--error); }
   .ring { width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(var(--primary) 0 var(--f), var(--outline-variant) var(--f) 100%); }
+  .tsline { display: inline-flex; align-items: center; gap: 6px; }
+  .lead { margin: 0; font-size: 14px; line-height: 20px; }
+  .steps a { color: var(--primary); }
+  .signin { align-self: flex-start; text-decoration: none; }
+  .busy { display: inline-flex; flex-direction: column; align-items: center; gap: 12px; }
+  .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--outline-variant); border-top-color: var(--primary); animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .warn { padding: 10px 12px; border-radius: var(--r-sm); background: var(--waiting-container); color: var(--on-waiting-container); font-size: 12.5px; line-height: 18px; }
   .warn code { color: inherit; font-weight: 600; }
   .addr { display: flex; align-items: flex-end; gap: 8px; }
