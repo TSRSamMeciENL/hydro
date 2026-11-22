@@ -86,6 +86,34 @@
       "tradeoff": "La pista de «otro dispositivo» más literal y la más amable para no devs; el > con asta también se lee como flecha y el _ interior no sobrevive a 16 px.",
       "width": 1440,
       "height": 1100
+    },
+    {
+      "file": "13-hidrante-prompt.html",
+      "title": "Hidrante >_",
+      "tradeoff": "La silueta más reconocible como hidrante y la más amable; el >_ va calado en negativo, así que a 16 px el _ no cabe y queda sólo el >.",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "14-chorro-de-salida.html",
+      "title": "Chorro de salida",
+      "tradeoff": "La única que cuenta una acción (entrada → salida) y la más «agentes trabajando»; la composición es asimétrica y más ancha, así que el hidrante queda más pequeño dentro del ícono.",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "15-ventana-hidrante.html",
+      "title": "Ventana-hidrante",
+      "tradeoff": "La lectura de «consola» más fuerte y la que mejor llena el ícono adaptativo; el hidrante es más abstracto (cúpula y pestañas) y el marco hueco pide un >_ grande, sin espacio para otro detalle.",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "16-hidrante-tipografico.html",
+      "title": "Hidrante tipográfico",
+      "tradeoff": "La más ingeniosa y propia (cada pieza es un carácter de terminal) y la más limpia como silueta monocroma; la boca en > se ve asimétrica y hay que mirarla dos veces para encontrar el prompt.",
+      "width": 1440,
+      "height": 1100
     }
   ]
 }

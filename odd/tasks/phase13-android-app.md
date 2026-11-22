@@ -226,3 +226,8 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   outlines on export); each with a tuned 16 px master. Manifest: 12 artboards.
 - L29 (user): "creamo propuesta con el hidrante y la consola a ver que se puede hallar no me convencio nonguno con la
   H" — none of 09-12; drop the H; new artboards 13+ combine a fire hydrant ("Hydro" ~ hydrant) with the console.
+- L30 (hydrant + console variants): 13-hidrante-prompt.html (water-blue geometric hydrant with `>_` cut into the
+  body; only `>` at 16 px), 14-chorro-de-salida.html (type into the hydrant, the nozzle outputs terminal lines = agent
+  output; wide), 15-ventana-hidrante.html (terminal window shaped as a hydrant, `>_` inside, best adaptive fill),
+  16-hidrante-tipografico.html (hydrant built from console pieces: block-cursor nut, `>` nozzle, `_` base). Filled
+  shapes only (export-ready). Manifest: 16 artboards.
