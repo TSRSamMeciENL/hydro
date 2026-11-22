@@ -9,3 +9,6 @@ google-services.json
 keystore.properties
 *.jks
 *.keystore
+
+# Firebase credentials the user keeps next to the repo: never commit.
+/firebase/
