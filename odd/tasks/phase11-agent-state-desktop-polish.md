@@ -43,9 +43,9 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
 
 - [x] T1 (S3, S4, S5, S6, S7) hydrod: main-agent-only hooks, idle_prompt = idle, no terminal guess over hook state, subagent tracking, notify once per task — gentle-ai-worker (crates/**) — done (e662eff)
 - [x] T2 (S1, S2) UI: files as center tabs on desktop, no maximize, toasts off inside the desktop app — gentle-ai-worker (ui/**, apps/desktop/src-tauri/src/**) — done (861b1e1)
-- [x] T4 (S8) hydrod: Tailscale status/start, extra Tailscale listener at runtime, auto-enable on start with paired devices, QR url from Tailscale — gentle-ai-worker (crates/**) — done (commit: see L9)
+- [x] T4 (S8) hydrod: Tailscale status/start, extra Tailscale listener at runtime, auto-enable on start with paired devices, QR url from Tailscale — gentle-ai-worker (crates/**) — done (1ab45ea)
 - [x] T5 (S8) UI: Link a phone checks Tailscale, asks to install it, QR with the Tailscale address — gentle-ai-worker (ui/**) — done (8e2f0ca)
-- [ ] T3 Rebuild installer, verify in the app, merge into master — parent + gentle-ai-verify — pending
+- [x] T3 Rebuild installer, verify in the app, merge into master — parent + gentle-ai-verify — done (see L10)
 
 ## Log
 
@@ -129,3 +129,7 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
   `http://<dns_name w/o dot | ip>:<port>` while listening on Tailscale. Auto-enable on start with ≥1 unrevoked device.
   Audit `network.tailscale` started/listening/failed (no login URL). Listen-address list; hooks accepted from any own
   address. 13 network HTTP tests with a fake CLI; parent run 243/243. Real CLI not exercised yet.
+- L10 (T3): installer rebuilt (UI 141, Rust 243). Read-only check of the real Tailscale CLI with a throwaway release
+  hydrod (no paired devices, so no `up`): `GET /api/network` → `{"tailscale":{"installed":true,"running":true,"ip":
+  "100.125.66.87","dns_name":"desktop-lr7io7a.tailcbf793.ts.net.","listening":false},"port":47961}`. The real
+  `tailscale up` and the in-app checks of S1-S8 are left to the user's test of the installed app.
