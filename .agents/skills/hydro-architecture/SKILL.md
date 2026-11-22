@@ -35,12 +35,12 @@ Flows (end to end):
 - **Console**: `POST /api/spaces/{id}/consoles` spawns a PTY with `HYDRO_URL`, `HYDRO_CONSOLE_ID`,
   `HYDRO_HOOK_SECRET` (`crates/hydrod/src/console.rs:197-205`). WS sends the scrollback as binary, then
   `{"type":"replayed"}`, then live binary output; client sends `input`/`resize` text frames (`api.rs:612-658`).
-- **Agent state**: the 1 s monitor tick (`procs.rs:14`, `lib.rs:417`, `lib.rs:890`) detects agents from process
-  trees; hook state wins over the terminal guess while the same agent pid lives (`lib.rs:209-232`, `apply_hook`
-  `lib.rs:280`); changes stream as `{"type":"agent",...}` on `/api/events`
-  (`lib.rs:235-254`).
-- **Notification**: a main-agent hook that becomes waiting or finished emits `{"type":"notify",...}` (`lib.rs:385-398`)
-  → in-app toast (browser), native toast (desktop app), FCM push to paired phones (`lib.rs:911-927`).
+- **Agent state**: the 1 s monitor tick (`procs.rs:14`, `lib.rs:418`, `lib.rs:891`) detects agents from process
+  trees; hook state wins over the terminal guess while the same agent pid lives (`lib.rs:210-233`, `apply_hook`
+  `lib.rs:281`); changes stream as `{"type":"agent",...}` on `/api/events`
+  (`lib.rs:236-255`).
+- **Notification**: a main-agent hook that becomes waiting or finished emits `{"type":"notify",...}` (`lib.rs:386-399`)
+  → in-app toast (browser), native toast (desktop app), FCM push to paired phones (`lib.rs:912-928`).
 
 Auth model:
 - **Owner** = `<state>/token` (≥32 chars `[A-Za-z0-9_-]`, `store.rs:57-69`). Desktop opens `/?token=…&client=desktop`

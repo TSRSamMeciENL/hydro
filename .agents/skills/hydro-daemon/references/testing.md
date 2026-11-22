@@ -2,9 +2,10 @@
 
 ## Layout
 
-- Unit tests sit in `#[cfg(test)]` modules next to the code (19 files in `src/`): `activity.rs`, `agents.rs`,
-  `audit.rs`, `auth.rs`, `bind.rs`, `browse.rs`, `devices.rs`, `files.rs`, `git.rs`, `github.rs`, `hooks.rs`,
-  `hooks/install.rs`, `lib.rs`, `main.rs`, `pairing.rs`, `procs.rs`, `push.rs`, `service.rs`, `tailscale.rs`.
+- Unit tests sit in `#[cfg(test)]` modules next to the code (21 files in `src/`): `activity.rs`, `agents.rs`,
+  `audit.rs`, `auth.rs`, `bind.rs`, `browse.rs`, `console.rs` (`Scrollback`), `devices.rs`, `files.rs`, `git.rs`,
+  `github.rs`, `hooks.rs`, `hooks/install.rs`, `lib.rs`, `main.rs`, `modes.rs`, `pairing.rs`, `procs.rs`, `push.rs`,
+  `service.rs`, `tailscale.rs`.
 - Integration tests use the public HTTP/WS API. There is one file per area in `crates/hydrod/tests/`: `agents`,
   `audit`, `browse`, `consoles`, `devices`, `files`, `git`, `github`, `hooks`, `hooks_install`, `machine` (CORS
   and `/api/machine`), `network`, `pairing`, `processes`, `push`, `service`, `spaces`, `static_ui`.
@@ -37,6 +38,10 @@
 - **Fake terminal agents** (`tests/agents.rs:18` `fake_agent`): node scripts whose path makes them a kind (for
   example `bin/claude.js`). A busy agent prints a dot every 300 ms; a quiet one prints `ready> ` and answers each
   line.
+- **Fake TUI** (`tests/consoles.rs` `FAKE_TUI_JS`): a node script driven by typed lines (`on` sets
+  `?1049h ?1000h ?1006h ?2004h`, `off`, `ris`, `fill` writes 768 KiB of repaints, `cut` makes the trim split a
+  sequence). ConPTY passes its bytes through as written, so the kept 512 KiB are exact; `replay()` reads what a new
+  attach gets before `replayed`.
 - **Fake hook agent with a control file** (`tests/hooks.rs:23` `AGENT_JS`, `Control` at `:44`). The agent prints
   `@@HYDRO_URL|HYDRO_CONSOLE_ID|HYDRO_HOOK_SECRET|…@@` once. It then runs one JSON command per complete line
   appended to its control file and writes a result line to `<ctl>.out`:

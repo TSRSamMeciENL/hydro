@@ -126,7 +126,7 @@ target/debug/hydrod stop --state-dir "$SCRATCH/state"   # closes its consoles an
 - Build first with `cargo build -p hydrod` (or use the release binary). `hydrod` refuses to start when the state
   dir already has a running daemon (`main.rs:303-305`).
 - The log contains `open: http://…/?token=<token>` (`main.rs:341`): never paste it into reports.
-- A scratch state dir has no paired devices, so hydrod never runs `tailscale up` (`lib.rs:826-836`).
+- A scratch state dir has no paired devices, so hydrod never runs `tailscale up` (`lib.rs:827-837`).
 - `RUST_LOG=hydrod=debug` adds per-console size decisions (phase 13 L35).
 - Report the scratch dir path to the parent for removal; do not delete it yourself.
 

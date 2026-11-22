@@ -14,8 +14,8 @@ into `master`.
 
 ## Tasks
 
-- [x] T1 (S1) UI half: phone swipes scroll shell history (touch.ts) — gentle-ai-worker — done (commit: see L4)
-- [ ] T3 (S1) Daemon half: replay the TUI modes trimmed from the 512 KiB scrollback on attach — gentle-ai-worker (crates/**) — pending
+- [x] T1 (S1) UI half: phone swipes scroll shell history (touch.ts) — gentle-ai-worker — done (c43bb7a)
+- [x] T3 (S1) Daemon half: replay the TUI modes trimmed from the 512 KiB scrollback on attach — gentle-ai-worker (crates/**) — done (commit: see L5)
 - [ ] T2 Verify, rebuild installers, merge into master — parent — pending
 
 ## Log
@@ -46,3 +46,12 @@ into `master`.
   normal buffer without mouse tracking: taps become selection clicks and swipes no longer reach the TUI (reproduced
   with a fake TUI: 14 events live, 0 after a switch). Ruled out: stale listeners, overlays, mode leaks between
   consoles. Fix (T3): a streaming DECSET/DECRST tracker over trimmed bytes, prefixed on attach.
+- L5 (T3 evidence): new pure tracker `crates/hydrod/src/modes.rs` (DECSET/DECRST 47/1047/1049, 9/1000/1002/1003,
+  1005/1006/1015/1016, 1004, 2004, 1, 25; RIS and DECSTR; state carries across chunks) fed with the bytes trimmed off
+  the 512 KiB scrollback; `Scrollback` in console.rs trims whole escape sequences (≤64 bytes) and `attach()` sends
+  `restore()` (alternate screen first, `?25l` last) before the kept bytes, so later mode changes still win. No
+  protocol change. Test `a_new_attach_restores_the_tui_modes_trimmed_off_the_scrollback` RED → GREEN + 8 unit tests.
+  e2e in ego lite phone emulation with a fake TUI (same modes as gentle-shell, 800 KiB repaints): tap 2 / swipe 5
+  mouse reports live, after a console switch and after a reload (L4: 0 after a switch). hydro-daemon skill updated;
+  the parent bumped hydro-architecture's hydrod lib.rs refs by +1 (new `mod modes;` at line 20). Parent run: Rust
+  287/287, UI 237/237. Open: OSC/DCS payloads are not tracked as strings (a mode sequence inside one would count).

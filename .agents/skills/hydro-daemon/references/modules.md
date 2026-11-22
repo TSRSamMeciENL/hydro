@@ -6,25 +6,25 @@ you rely on one.
 ## lib.rs — `Daemon`
 
 - Purpose: shared state, the 1 s monitor tick, applying hooks, notifications, Tailscale enablement, device and
-  push operations. It declares modules at `:3-24`. `pub` modules are `bind`, `service`, `hooks`, `push` and
+  push operations. It declares modules at `:3-25`. `pub` modules are `bind`, `service`, `hooks`, `push` and
   `tailscale` (the CLI and tests use them); the rest are private.
 - Key items:
-  - `Config` (`:74`): `state_dir`, `ui_dir`, `default_shell`, `gh_command`, `tailscale: Arc<dyn tailscale::Cli>`,
+  - `Config` (`:75`): `state_dir`, `ui_dir`, `default_shell`, `gh_command`, `tailscale: Arc<dyn tailscale::Cli>`,
     `push: Arc<dyn push::Transport>`.
-  - `Daemon::open` (`:148`).
-  - `Found` (`:61`): main agent `kind`, `pid`, `chain`, `since`, `subagents`, `subagents_since`.
-  - `agent_of` (`:209`), `publish_agent` (`:235`), `queue_hook` (`:258`), `apply_hook` (`:280`), `notify`
-    (`:385`), `tick` (`:417`), `kill_console_tree` (`:519`), `shutdown` (`:537`).
-  - `enable_tailscale` (`:765`), `hook_url` (`:812`), `local_client` (`:820`), `enable_tailscale_on_start`
-    (`:826`), `install_hooks` (`:844`).
-  - Workers: `monitor_loop` (`:890`), `push_worker` (`:911`), `hook_worker` (`:931`).
-- Constants: `SETTLE` = 3 s (`:43`); `HOOK_REPLY` = 1500 ms (`:47`); events broadcast capacity 256.
-- Test hooks (`#[doc(hidden)]`): `advance_clock` (`:669`), `send_event` (`:675`), `delay_hook_checks` (`:681`),
-  `set_listen` (`:687`).
+  - `Daemon::open` (`:149`).
+  - `Found` (`:62`): main agent `kind`, `pid`, `chain`, `since`, `subagents`, `subagents_since`.
+  - `agent_of` (`:210`), `publish_agent` (`:236`), `queue_hook` (`:259`), `apply_hook` (`:281`), `notify`
+    (`:386`), `tick` (`:418`), `kill_console_tree` (`:520`), `shutdown` (`:538`).
+  - `enable_tailscale` (`:766`), `hook_url` (`:813`), `local_client` (`:821`), `enable_tailscale_on_start`
+    (`:827`), `install_hooks` (`:845`).
+  - Workers: `monitor_loop` (`:891`), `push_worker` (`:912`), `hook_worker` (`:932`).
+- Constants: `SETTLE` = 3 s (`:44`); `HOOK_REPLY` = 1500 ms (`:48`); events broadcast capacity 256.
+- Test hooks (`#[doc(hidden)]`): `advance_clock` (`:670`), `send_event` (`:676`), `delay_hook_checks` (`:682`),
+  `set_listen` (`:688`).
 - Contracts:
   - `agent_of`: hook state (`Reported::of(kind, pid)`) wins while the same agent process lives. With no report,
-    it uses the terminal guess, which can never be `Waiting` for pi/claude/codex (`:219`). Subagents above 0
-    force `Working` with "N subagent(s) running" unless the agent is waiting (`:225`). `hooks` is
+    it uses the terminal guess, which can never be `Waiting` for pi/claude/codex (`:220`). Subagents above 0
+    force `Working` with "N subagent(s) running" unless the agent is waiting (`:226`). `hooks` is
     `reporting`/`silent` only for pi/claude/codex.
   - `apply_hook` drops a hook with one `info!` line when no agent has been found yet, the kind differs, or the
     sender is not in the main chain. Before dropping, it falls back to a fresh `tree_now` in case a launcher just
@@ -33,7 +33,7 @@ you rely on one.
   - `tick` follows earlier pids that got re-parented (same pid and start time). It keeps `since` for the same
     pid. It fires the held "finished" notices after `SETTLE`. It prunes `reported`, `hooked`, `hook_queues` and
     `streamed` for closed consoles, and saves orphans to `processes.json`.
-  - `listens_on`/`is_local` (`:885`): hooks are accepted from loopback or any of the daemon's own listen
+  - `listens_on`/`is_local` (`:886`): hooks are accepted from loopback or any of the daemon's own listen
     addresses. `0.0.0.0` counts as no address.
   - `HYDRO_URL` is the first listen address, or `127.0.0.1:<port>` when listening on all interfaces.
 
@@ -54,8 +54,9 @@ you rely on one.
   401 (audited `auth.failed` with the path only, and counted). Then unknown agent → 404 `unknown agent`, bad JSON
   → 400 `invalid JSON`. An oversized body gets 413 from the route's body limit. Otherwise the hook is queued and
   answered 204 within `HOOK_REPLY`.
-- `stream_console` (`:612`): `join` → scrollback as one binary frame → `{"type":"replayed"}` → `{"type":"exit"}`
-  if the console exited → live binary output. Text frames `ClientMsg::Input`/`Resize{cols, rows, in_use?}`.
+- `stream_console` (`:612`): `join` → trimmed modes + scrollback as one binary frame → `{"type":"replayed"}` →
+  `{"type":"exit"}` if the console exited → live binary output. Text frames `ClientMsg::Input`/`Resize{cols, rows,
+  in_use?}`.
 - `console_ws` and `events_ws` end when `auth::Session` is cancelled (device revoked), with close 1008
   `device revoked` (`close_revoked`, `:603`). Every new WS route must watch `Extension<auth::Session>`.
 - `create_console` audits `console.created`. Default size 80×24 (`max(1)`).
@@ -76,6 +77,19 @@ you rely on one.
   passive sizes but do not apply them. Ignore sizes below `MIN_COLS` 10 or `MIN_ROWS` 3 (`:24-25`). When the active
   client leaves, the most recently used client takes over.
 - `attach` takes the snapshot and the subscription under one lock. `agent_state(since)` delegates to `Activity`.
+- `Scrollback` (bottom of the file) keeps the last 512 KiB and feeds every trimmed byte to `modes::Modes`; a
+  sequence the trim cuts in two is trimmed whole. `replay()` (what `attach` sends) is `Modes::restore()` and then
+  the kept bytes, so the modes a TUI set once (gentle-shell: `?1049h ?1000h ?1002h ?1003h ?1006h ?2004h`) survive
+  any amount of repaints, and later changes in the kept bytes still win. No protocol change: plain escape bytes.
+
+## modes.rs — trimmed terminal modes
+
+- `Modes::feed` is a streaming parser (state survives chunk splits) of `CSI ? Pn;… h/l` for alternate screen
+  47/1047/1049, mouse 9/1000/1002/1003, encodings 1005/1006/1015/1016, focus 1004, bracketed paste 2004, DECCKM 1
+  and cursor visibility 25; RIS (`ESC c`) resets all, DECSTR (`CSI ! p`) resets 1 and 25. Like xterm.js, one
+  tracking mode and one encoding at a time; resetting any of them turns it off.
+- `restore()` sets the alternate screen first, so the replayed repaints draw on it; empty for a fresh terminal.
+  8-bit CSI (0x9b) is ignored: it is a UTF-8 continuation byte in text.
 
 ## activity.rs — terminal guess
 

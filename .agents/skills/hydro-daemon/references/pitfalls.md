@@ -25,3 +25,7 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - `hydrod start` inherited the caller's stdout pipe and hung the caller. Closing a console missed re-parented
   children (phase 5 L4-L5).
 - CORS lacked `PUT`, which broke push registration from the app (phase 13 L8).
+- gentle-shell sets its modes once; after 512 KiB of repaints the blind trim dropped them, so a console switch or
+  app reopen replayed into a normal-buffer terminal without mouse tracking: taps selected text and swipes never
+  reached the TUI. The fix replays the trimmed modes first (`modes.rs`); ConPTY passes TUI output through as
+  written and sets `?1004h` itself (phase 14 L4, T3).

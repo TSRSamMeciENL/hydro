@@ -38,7 +38,7 @@ pub struct Attach {
 }
 
 struct Shared {
-    scrollback: VecDeque<u8>,
+    scrollback: Scrollback,
     exit: Option<Option<u32>>,
 }
 
@@ -223,7 +223,7 @@ impl Console {
             last_output: AtomicU64::new(0),
             activity: Mutex::new(Activity::default()),
             clock: req.clock,
-            shared: Mutex::new(Shared { scrollback: VecDeque::new(), exit: None }),
+            shared: Mutex::new(Shared { scrollback: Scrollback::default(), exit: None }),
             sizes: Mutex::new(Sizes::default()),
             events,
             writer: Mutex::new(writer),
@@ -275,9 +275,7 @@ impl Console {
                     self.activity.lock().unwrap().output(self.clock.now(), &data);
                     let chunk = Bytes::from(data);
                     let mut shared = self.shared.lock().unwrap();
-                    shared.scrollback.extend(chunk.iter());
-                    let excess = shared.scrollback.len().saturating_sub(SCROLLBACK_BYTES);
-                    shared.scrollback.drain(..excess);
+                    shared.scrollback.push(&chunk);
                     let _ = self.events.send(Event::Output(chunk));
                 }
             }
@@ -292,7 +290,7 @@ impl Console {
     pub fn attach(&self) -> Attach {
         let shared = self.shared.lock().unwrap();
         Attach {
-            scrollback: shared.scrollback.iter().copied().collect(),
+            scrollback: shared.scrollback.replay(),
             exit: shared.exit,
             events: self.events.subscribe(),
         }
@@ -361,10 +359,78 @@ impl Console {
     }
 }
 
+/// The last `SCROLLBACK_BYTES` of output, and the terminal modes set by what was trimmed off it.
+#[derive(Default)]
+struct Scrollback {
+    bytes: VecDeque<u8>,
+    trimmed: crate::modes::Modes,
+}
+
+impl Scrollback {
+    fn push(&mut self, data: &[u8]) {
+        self.bytes.extend(data);
+        let excess = self.bytes.len().saturating_sub(SCROLLBACK_BYTES);
+        let trimmed: Vec<u8> = self.bytes.drain(..excess).collect();
+        self.trimmed.feed(&trimmed);
+        // A sequence cut in two goes whole, so a replay neither misses it nor starts with its tail.
+        for _ in 0..64 {
+            if !self.trimmed.in_sequence() {
+                break;
+            }
+            match self.bytes.pop_front() {
+                Some(b) => self.trimmed.feed(&[b]),
+                None => break,
+            }
+        }
+    }
+
+    /// What a client attaching replays: the trimmed-off modes first (the alternate screen before the repaints that
+    /// draw on it), then the kept output, whose own mode changes come later and win.
+    fn replay(&self) -> Vec<u8> {
+        let mut out = self.trimmed.restore();
+        out.extend(self.bytes.iter());
+        out
+    }
+}
+
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scrollback_keeps_its_last_bytes_after_the_modes_trimmed_off() {
+        let mut scrollback = Scrollback::default();
+        scrollback.push(b"\x1b[?1049h\x1b[?2004h");
+        assert_eq!(scrollback.replay(), b"\x1b[?1049h\x1b[?2004h", "nothing trimmed, nothing added");
+        scrollback.push(&vec![b'.'; SCROLLBACK_BYTES - 8]);
+        let replay = scrollback.replay();
+        assert_eq!(replay.len(), SCROLLBACK_BYTES + 8);
+        assert!(replay.starts_with(b"\x1b[?1049h\x1b[?2004h.."), "{:?}", String::from_utf8_lossy(&replay[..24]));
+    }
+
+    #[test]
+    fn a_sequence_cut_by_the_trim_is_trimmed_whole() {
+        let filler = vec![b'.'; SCROLLBACK_BYTES - 4];
+        for chunked in [false, true] {
+            let mut scrollback = Scrollback::default();
+            let data = [b"\x1b[?1049h\x1b[?1000h".as_slice(), &filler].concat();
+            if chunked {
+                data.iter().for_each(|b| scrollback.push(&[*b]));
+            } else {
+                scrollback.push(&data);
+            }
+            // Trimming 12 bytes cuts `ESC[?1000h` after `ESC[?1`.
+            let replay = scrollback.replay();
+            assert_eq!(&replay[..16], b"\x1b[?1049h\x1b[?1000h", "chunked: {chunked}");
+            assert_eq!(&replay[16..], &filler[..], "chunked: {chunked}");
+        }
+    }
 }

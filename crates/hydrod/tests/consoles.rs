@@ -604,3 +604,139 @@ async fn the_last_resize_wins_while_one_client_is_in_use() {
     settle().await;
     assert_eq!(pty_size(&mut only, 3).await, (90, 28), "the client in use asking keeps its own size");
 }
+
+/// A full-screen TUI controlled by the lines typed into it: `on` sets the alternate screen, mouse tracking, SGR mouse
+/// and bracketed paste (as gentle-shell does once at start), `off` turns mouse tracking off, `ris` resets the terminal,
+/// `fill` repaints more than the 512 KiB scrollback, and `cut` turns mouse tracking off in a sequence that the
+/// scrollback's trim cuts in two (ConPTY passes the output through as written). Each command ends with a
+/// `done-<command>-<n>` line.
+const FAKE_TUI_JS: &str = r##"
+const E = "\x1b[";
+const SETS = { on: E + "?1049h" + E + "?1000h" + E + "?1006h" + E + "?2004h", off: E + "?1000l", ris: "\x1bc", fill: "", cut: "" };
+let n = 0;
+process.stdin.setEncoding("utf8");
+let buf = "";
+process.stdin.on("data", (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.search(/[\r\n]/)) >= 0) {
+    const cmd = buf.slice(0, i).trim();
+    buf = buf.slice(i + 1);
+    if (!(cmd in SETS)) continue;
+    n += 1;
+    let out = SETS[cmd];
+    if (cmd === "fill") {
+      for (let f = 0; out.length < 768 * 1024; f++) {
+        out += E + "H" + E + "2K" + "repaint " + n + " frame " + f + " " + "#".repeat(f % 50) + "\r\n";
+      }
+    }
+    const done = "done-" + cmd + "-" + n + "\r\n";
+    if (cmd === "cut") {
+      // The last 512 KiB start 4 bytes into the sequence.
+      let filler = "cut-filler";
+      while (filler.length < 512 * 1024 - 4 - done.length) filler += filler.length % 100 ? "." : "\r\n";
+      out = E + "?1000l" + filler.slice(0, 512 * 1024 - 4 - done.length);
+    }
+    process.stdout.write(out + done);
+  }
+});
+process.stdout.write("tui-ready\r\n");
+setInterval(() => {}, 1000);
+"##;
+
+/// Whether private mode `mode` ends up set after `bytes` (DECSET `CSI ? Pn h` / DECRST `CSI ? Pn l`; RIS clears all).
+fn mode_set(bytes: &[u8], mode: u16) -> bool {
+    let mut set = false;
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == 0x1b && bytes[i + 1] == b'c' {
+            set = false;
+        } else if bytes[i] == 0x1b && bytes[i + 1] == b'[' && bytes.get(i + 2) == Some(&b'?') {
+            let start = i + 3;
+            let end = (start..bytes.len()).find(|&j| !(bytes[j].is_ascii_digit() || bytes[j] == b';')).unwrap_or(bytes.len());
+            let params = String::from_utf8_lossy(&bytes[start..end]);
+            match bytes.get(end) {
+                Some(b'h') if params.split(';').any(|p| p == mode.to_string()) => set = true,
+                Some(b'l') if params.split(';').any(|p| p == mode.to_string()) => set = false,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    set
+}
+
+/// Attaches a new client and returns what it is sent before the `replayed` marker.
+async fn replay(srv: &common::TestServer, console: Uuid) -> Vec<u8> {
+    let mut ws = connect(srv, console).await;
+    let mut out = Vec::new();
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(15), ws.next()).await.expect("replayed marker");
+        match frame {
+            Some(Ok(Message::Binary(b))) => out.extend_from_slice(&b),
+            Some(Ok(Message::Text(t))) if matches!(serde_json::from_str(&t).unwrap(), ServerMsg::Replayed) => return out,
+            Some(Ok(_)) => {}
+            other => panic!("socket ended early: {other:?}"),
+        }
+    }
+}
+
+/// gentle-shell sets its modes once at start; after more than 512 KiB of repaints they were trimmed off the
+/// scrollback, so a console switch or an app reopen replayed into a normal-buffer terminal without mouse tracking:
+/// taps became selection clicks and swipes no longer reached the TUI (phase 14 L4). A new attach gets the modes that
+/// were trimmed off before the scrollback, and later mode changes, kept or trimmed, still win.
+#[tokio::test]
+async fn a_new_attach_restores_the_tui_modes_trimmed_off_the_scrollback() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("s", &dir).await;
+    let script = dir.join("tui.js");
+    std::fs::write(&script, FAKE_TUI_JS).unwrap();
+    let c = create_console(&srv, space.id, json!({ "command": ["node", script.to_string_lossy()] })).await;
+    let mut tui = connect(&srv, c.id).await;
+    read_until(&mut tui, "tui-ready", false).await;
+    let mut n = 0;
+    let mut run = async |tui: &mut Ws, cmd: &str| {
+        n += 1;
+        send(tui, json!({ "type": "input", "data": format!("{cmd}\r") })).await;
+        read_until(tui, &format!("done-{cmd}-{n}"), false).await;
+    };
+    let modes = [1049, 1000, 1006, 2004];
+    let state = |bytes: &[u8]| modes.map(|m| mode_set(bytes, m));
+
+    run(&mut tui, "on").await;
+    run(&mut tui, "fill").await;
+    let out = replay(&srv, c.id).await;
+    let text = String::from_utf8_lossy(&out);
+    assert!(!text.contains("tui-ready"), "the start must be trimmed off: {} bytes", out.len());
+    assert!(text.starts_with("\x1b[?1049h"), "the alternate screen comes first: {:?}", &text[..text.len().min(80)]);
+    let first_repaint = text.find("repaint").expect("repaints replayed");
+    assert_eq!(state(&out[..first_repaint]), [true; 4], "the modes before the scrollback: {:?}", &text[..first_repaint]);
+    assert_eq!(state(&out), [true; 4]);
+
+    // Turned off within the kept scrollback, then beyond it.
+    run(&mut tui, "off").await;
+    assert_eq!(state(&replay(&srv, c.id).await), [true, false, true, true], "?1000l kept in the scrollback");
+    run(&mut tui, "fill").await;
+    let out = replay(&srv, c.id).await;
+    assert_eq!(state(&out), [true, false, true, true], "?1000l trimmed off");
+    assert!(!String::from_utf8_lossy(&out).contains("\x1b[?1000h"), "a mode turned off is not restored");
+
+    // Turned off by a sequence the trim cuts in two.
+    run(&mut tui, "on").await;
+    run(&mut tui, "fill").await;
+    assert_eq!(state(&replay(&srv, c.id).await), [true; 4]);
+    run(&mut tui, "cut").await;
+    let out = replay(&srv, c.id).await;
+    let text = String::from_utf8_lossy(&out);
+    let kept = text.find("cut-filler").expect("the filler is kept");
+    // ConPTY asks for focus events itself when it starts.
+    let restored = text[..kept].replace("\x1b[?1004h", "");
+    assert_eq!(restored, "\x1b[?1049h\x1b[?1006h\x1b[?2004h", "the cut ?1000l is followed and trimmed whole");
+
+    // A reset clears them all, even once trimmed off.
+    run(&mut tui, "ris").await;
+    run(&mut tui, "fill").await;
+    let out = replay(&srv, c.id).await;
+    assert_eq!(state(&out), [false; 4], "after RIS: {:?}", &String::from_utf8_lossy(&out)[..80]);
+}

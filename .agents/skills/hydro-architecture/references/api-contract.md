@@ -116,7 +116,7 @@ Never post to real GitHub from tests or verification (phase 4 L3); tests use `te
 | `GET /api/audit?limit=&before=&kind=` | → `AuditEvent[]` `{at, kind, actor, ip, detail}` newest first; limit 100, max 1000 | 400 `invalid limit`, `invalid before` | `api.rs:430-437`, `audit.rs:146-170` |
 | `GET /api/audit.csv` | → CSV `at,kind,actor,ip,detail` attachment; all events unless `limit` | same | `api.rs:440-445` |
 | `GET /api/network` | → `{tailscale:{installed, running, ip, dns_name, listening}, port}`; never runs `tailscale up` | — | `api.rs:361-363` |
-| `POST /api/network/tailscale` | → 200 network JSON + `"state":"ready"`, or 200 `{"state":"needs_login","login_url"}` | 409 `tailscale is not installed`; 502 `tailscale did not start: …` / `cannot listen on …` | `api.rs:368-379`, `lib.rs:765-808` |
+| `POST /api/network/tailscale` | → 200 network JSON + `"state":"ready"`, or 200 `{"state":"needs_login","login_url"}` | 409 `tailscale is not installed`; 502 `tailscale did not start: …` / `cannot listen on …` | `api.rs:368-379`, `lib.rs:766-809` |
 
 `actor` is `"owner"`, `"unknown"`, or `{id, name}` (`hydro-proto/src/lib.rs:535-572`). Audit detail never holds keys,
 tokens, codes, comment text or file contents.
@@ -141,8 +141,8 @@ device → close 1008.
 
 `agent` fields other than the ids are `null` when the console has no agent; `hooks` is omitted for agents without
 hooks. Notify titles: `<Label> is waiting in <space>` / `<Label> finished in <space>`; default bodies
-`Waiting for your input` / `Finished its turn` (`lib.rs:385-398`). The push worker sends every `notify` to devices
-with push tokens (`lib.rs:911-927`).
+`Waiting for your input` / `Finished its turn` (`lib.rs:386-399`). The push worker sends every `notify` to devices
+with push tokens (`lib.rs:912-928`).
 
 ## Hooks — `POST /api/hooks/{agent}` (`api.rs:527-560`, `hooks.rs`)
 
@@ -155,7 +155,7 @@ Sent by `hydrod hook <agent> [json]` (`main.rs:487-529`) or the Pi extension (`c
   from a locked IP; otherwise locked IP → 429; missing secret → 401; wrong secret or unknown console → 401 (counted
   + audited `auth.failed`);
   agent not `claude|codex|pi` → 404 `unknown agent`; invalid JSON → 400 `invalid JSON`; else 204 after the hook is
-  applied or after 1.5 s (`HOOK_REPLY`, `lib.rs:47`) while it is still applied in arrival order.
+  applied or after 1.5 s (`HOOK_REPLY`, `lib.rs:48`) while it is still applied in arrival order.
 - Hooks not from the console's main agent chain, or of another agent kind, are accepted (204) and dropped with a log
   line.
 - Bodies: Claude/Codex hook JSON (`hook_event_name`, `tool_name`, `tool_input`, `notification_type`, `message`,
@@ -165,4 +165,4 @@ Sent by `hydrod hook <agent> [json]` (`main.rs:487-529`) or the Pi extension (`c
   PermissionRequest, permission/elicitation Notifications, Codex `approval-requested` and Pi `ui_prompt_start` make
   an agent **waiting**; `SessionStart`/`session_start`/`idle_prompt` are idle reminders, never waiting.
 - Console env set by hydrod: `HYDRO_URL` (listen address, loopback when bound to 0.0.0.0), `HYDRO_CONSOLE_ID`,
-  `HYDRO_HOOK_SECRET` (`console.rs:197-205`, `lib.rs:812-816`). Never print them.
+  `HYDRO_HOOK_SECRET` (`console.rs:197-205`, `lib.rs:813-817`). Never print them.
