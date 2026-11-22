@@ -1,0 +1,50 @@
+# Agent skills — project guides for new agent sessions
+
+Five project skills under `.agents/skills/` plus a root `AGENTS.md` index and a `CLAUDE.md` pointer, so an agent in a
+new chat can work on Hydro without Engram or reading the whole codebase: architecture, daemon modules, desktop app,
+mobile app and design standard. Written in English from the real code (path:line evidence). Branch
+`docs/agent-skills`, merged into `master`.
+
+## Specs
+
+- S1. "quiero que hagas skills del proyecto, una de arquitectura y una de diseño, en la de arquitextuea explicas como
+  esta hecha la app y como funciona, en la de diseño cual es el estandar que tenemos ahora, distribuye como sea
+  necesario mi idea general es esa pero puedes hacer una skill para pc y como funcionan sus mpdulos otra para mobile y
+  como funciona el flujo etc." — skills: hydro-architecture, hydro-daemon, hydro-desktop, hydro-mobile, hydro-design.
+- S2. "La idea es que los agentes de nuevo chat no dependan de engram y leer cosigo si no ya tengan guias iniciales
+  para evitar errrors en la codificacion" — every skill is self-contained, accurate to the code, and lists the rules
+  that prevent the mistakes made during phases 1-13.
+- S3. "Ingles esta bien" — skills in English.
+- S4. Approved layout ("sale me sirve arranca"): `AGENTS.md` (index + critical rules), `CLAUDE.md` (points to
+  AGENTS.md), `.agents/skills/<name>/SKILL.md` + `references/` per skill, as proposed.
+
+## Tasks
+
+- [ ] T1 (S1-S3) hydro-architecture: SKILL.md + references/repo-map.md, api-contract.md, build-and-test.md — gentle-ai-worker — pending
+- [ ] T2 (S1-S3) hydro-daemon: SKILL.md + references/modules.md, testing.md — gentle-ai-worker — pending
+- [ ] T3 (S1-S3) hydro-desktop: SKILL.md + references/tauri-app.md — gentle-ai-worker — pending
+- [ ] T4 (S1-S3) hydro-mobile: SKILL.md + references/android-app.md — gentle-ai-worker — pending
+- [ ] T5 (S1-S3) hydro-design: SKILL.md + references/tokens-and-components.md — gentle-ai-worker — pending
+- [ ] T6 (S2, S4) AGENTS.md + CLAUDE.md; independent accuracy verification of all skills; merge — parent + gentle-ai-verify — pending
+
+## Log
+
+- L1 (user): "quiero que hagas skills del proyecto, una de arquitectura y una de diseño, en la de arquitextuea
+  explicas como esta hecha la app y como funciona, en la de diseño cual es el estandar que tenemos ahora, distribuye
+  como sea necesario mi idea general es esa pero puedes hacer una skill para pc y como funcionan sus mpdulos otra para
+  mobile y como funciona el flujo etc. Dame plan y propiesta de eso yo apruebo e inicias. La idea es que los agentes de
+  nuevo chat no dependan de engram y leer cosigo si no ya tengan guias iniciales para evitar errrors en la codificacion"
+- L2 (user): "1. Ingles esta bien 2. repiteme como iria la arquitectura de skills?" then "sale me sirve arranca".
+- L3 (parent): Pi discovers project `.agents/skills/` (subject to project trust) and loads `AGENTS.md`/`CLAUDE.md`
+  context files (pi docs skills.md:61, configuration.md:18, security.md:43,57). Claude Code reads `CLAUDE.md`.
+- L4 (format for every skill): `SKILL.md` frontmatter `name: <dir name>` and a ONE-line `description` starting with
+  trigger words (e.g. "Trigger: …"); imperative, concise (target ≤ ~900 words), sections: Activation, Hard rules,
+  Where things are (path:line), Decision table, How to test/verify, Pitfalls (each pitfall from a real incident in
+  odd/tasks/phase*.md, cited by phase/Log id). Long content in `references/*.md`. No secrets, no tokens, no user
+  machine-specific values except documented defaults (port 7420, %APPDATA%\hydro); never instruct agents to print
+  environment variables. Every factual claim must be checked against the current code on master (fe2152f).
+- L5 (critical rules shared by all skills, from incidents): never print env vars (HKCU\Environment holds a secret;
+  printed twice in phases 10-12); never touch the user's running hydrod (127.0.0.1:7420, %APPDATA%\hydro) — use
+  scratch --state-dir, free loopback port, HYDRO_HOOKS_HOME scratch; absolute CARGO_TARGET_DIR when target/debug is
+  locked; known flaky tests (processes.rs closing_a_console_kills_children_whose_parent_already_exited); first-load JS
+  budget 120.40 KiB; only `master` long-lived branch; browser checks with ego lite; no new deps / web fonts in the UI.
