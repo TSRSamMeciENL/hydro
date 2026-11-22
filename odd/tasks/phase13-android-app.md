@@ -48,6 +48,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - [x] T6 (S7) File viewer keeps scroll; Markdown preview with a safe in-house renderer — gentle-ai-worker (ui viewer) — done (commit: see L14)
 - [x] T7 (S8) Phone key-bar arrows work in TUIs (application cursor mode) — gentle-ai-worker (ui terminal/keys) — done (commit: see L20)
 - [x] T8 (S9) Console size follows the active client (multi-client PTY sizing) — gentle-ai-worker (crates/**) — done (commit: see L22)
+- [ ] T9 (L23-L31) Apply the chosen brand mark 14 "Chorro de salida" to every app icon and the in-app logo — gentle-ai-worker (icons, ui mark) — pending
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
 ## Log
@@ -231,3 +232,8 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   output; wide), 15-ventana-hidrante.html (terminal window shaped as a hydrant, `>_` inside, best adaptive fill),
   16-hidrante-tipografico.html (hydrant built from console pieces: block-cursor nut, `>` nozzle, `_` base). Filled
   shapes only (export-ready). Manifest: 16 artboards.
+- L31 (handoff): the user chose `design/hydro-brand/14-chorro-de-salida.html` ("Chorro de salida": type into a
+  water-blue hydrant, its nozzle outputs terminal lines = agents working) via the canvas implement handoff; 01-13 and
+  15-16 stay as alternatives. T9 applies it: Windows .ico/app icons and tray (apps/desktop), Android launcher adaptive
+  icon + round + notification small icon (apps/mobile, gen/android res), favicon and the in-app brand mark (UI title
+  bar/drawer/sign-in), using the artboard's 512/24/16 masters (the 16 px master for tray/title bar/favicon 16).
