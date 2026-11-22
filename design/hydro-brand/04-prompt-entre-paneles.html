@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hydro — isotipo 04 · Prompt entre paneles</title>
+<style>
+:root{
+  --primary:#9ECAFF;--on-primary:#003258;--primary-container:#00497D;--on-primary-container:#D1E4FF;
+  --secondary-container:#3B4858;--surface:#111418;--surface-lowest:#0B0E12;--surface-low:#191C20;
+  --surface-container:#1D2024;--surface-high:#272A2F;--on-surface:#E1E2E8;--on-surface-variant:#C3C7CF;
+  --outline-variant:#43474E;--light:#F8F9FF;--on-light:#191C20;--on-light-variant:#43474E;
+  --font:"Segoe UI Variable Text","Segoe UI",Roboto,system-ui,-apple-system,sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,ui-monospace,monospace;
+  --word:"Cascadia Code","JetBrains Mono",Consolas,ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--surface);color:var(--on-surface);font:13px/18px var(--font)}
+body{width:1440px;height:1100px;overflow:hidden}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:8px}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;padding:28px 48px 0}
+h1{margin:0;font-size:26px;line-height:34px;font-weight:500}
+h1 .n{color:var(--primary);font-variant-numeric:tabular-nums;margin-right:10px}
+.why{margin:4px 0 0;max-width:1000px;font-size:14px;line-height:20px}
+.trade{margin:2px 0 0;max-width:1000px;color:var(--on-surface-variant)}
+.trade b{color:var(--on-primary-container);font-weight:600}
+main{padding:16px 48px 0;display:grid;grid-template-columns:512px 512px 1fr;grid-template-rows:512px 1fr;gap:16px;height:calc(1100px - 128px)}
+h2{margin:0 0 8px;font-size:12px;line-height:16px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--on-surface-variant)}
+.box{background:var(--surface-low);border:1px solid var(--outline-variant);border-radius:16px;padding:14px 16px;min-width:0}
+figure{margin:0}
+.hero{position:relative;width:512px;height:512px;border-radius:20px;overflow:hidden;border:1px solid var(--outline-variant)}
+.hero.dark{background:var(--surface)}
+.hero.light{background:var(--light);border-color:#C3C7CF}
+.hero svg{display:block}
+.hero figcaption{position:absolute;left:16px;top:12px;font-size:12px;font-weight:500;color:var(--on-surface-variant)}
+.hero.light figcaption{color:var(--on-light-variant)}
+.side{display:flex;flex-direction:column;gap:10px}
+.lock{border-radius:14px;padding:16px;display:flex;align-items:center;gap:12px}
+.lock.d,.stack.d{background:var(--surface-lowest);border:1px solid var(--outline-variant)}
+.lock.l,.stack.l{background:var(--light);color:var(--on-light);border:1px solid #C3C7CF}
+.word{font-family:var(--word);font-weight:600;letter-spacing:-0.02em;line-height:1}
+.lock .word{font-size:44px}
+.stacks{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stack{border-radius:14px;padding:18px 8px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.stack .word{font-size:28px}
+.spec{font:11px/16px var(--mono);color:var(--on-surface-variant)}
+.bottom{grid-column:1/-1;display:grid;grid-template-columns:440px 432px 1fr;gap:16px;min-height:0}
+.sizes{display:flex;align-items:flex-end;gap:9px;padding:8px 10px;border-radius:10px}
+.sizes.d{background:var(--surface);color:var(--primary)}
+.sizes.l{background:#FFFFFF;color:var(--primary-container)}
+.sz{display:flex;flex-direction:column;align-items:center;gap:4px}
+.sz svg{display:block}
+.sz span{font:10px/12px var(--mono);color:var(--on-surface-variant)}
+.sizes.l .sz span{color:var(--on-light-variant)}
+.pair{display:grid;grid-template-columns:auto auto auto;gap:8px;align-items:center;margin-bottom:8px}
+.pair .lbl{font-size:11px;color:var(--on-surface-variant);width:52px;line-height:14px}
+.home{display:flex;gap:18px;margin-top:12px;padding:12px 16px;border-radius:12px;background:linear-gradient(160deg,#1D3A57,#0B0E12)}
+.home figure{display:flex;flex-direction:column;align-items:center;gap:4px;width:56px}
+.home figcaption{font-size:11px;line-height:14px;color:#FFFFFF}
+.home .other{width:48px;height:48px;border-radius:50%;background:#3B4858}
+.titlebar{display:flex;align-items:center;gap:8px;height:32px;padding:0 0 0 10px;border-radius:8px;font-size:12px;margin-top:10px;overflow:hidden}
+.titlebar svg{display:block}
+.titlebar .ctl{margin-left:auto;display:flex}
+.titlebar .ctl span{width:46px;text-align:center;opacity:.8}
+.zoom{display:flex;gap:10px;margin-top:4px}
+.zoom figure{display:flex;flex-direction:column;align-items:center;gap:4px}
+.zoom canvas{width:72px;height:72px;border-radius:6px;border:1px solid var(--outline-variant);image-rendering:pixelated}
+.zoom figcaption{font-size:10px;line-height:12px;color:var(--on-surface-variant);text-align:center}
+.android{display:flex;gap:14px;align-items:flex-start}
+.android figure{display:flex;flex-direction:column;align-items:center;gap:6px}
+.android figcaption{font-size:11px;line-height:14px;color:var(--on-surface-variant);text-align:center}
+.legend{font-size:11px;line-height:15px;color:var(--on-surface-variant);margin:8px 0 0}
+.legend i{display:inline-block;width:14px;border-top:1px dashed;vertical-align:middle;margin-right:4px}
+.notif{display:flex;gap:10px;margin-top:10px;align-items:center}
+.statusbar{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:10px;background:#000;color:#fff;font-size:13px;font-weight:500}
+.statusbar.tint{background:var(--secondary-container)}
+.taskbar{display:flex;justify-content:space-between;align-items:center;height:48px;padding:0 12px;border-radius:10px;margin-bottom:10px}
+.tb-dark{background:#202020;color:#FFFFFF}
+.tb-light{background:#EEEEEE;color:#1B1B1B;border:1px solid #C3C7CF}
+.tb-apps{display:flex;gap:4px;align-items:center;margin-left:24px}
+.tb-ghost{width:40px;height:40px;border-radius:6px;display:grid;place-items:center}
+.tb-ghost::after{content:"";width:24px;height:24px;border-radius:6px;background:currentColor;opacity:.22}
+.tb-btn{width:44px;height:44px;border-radius:6px;display:grid;place-items:center;position:relative}
+.tb-dark .tb-btn{background:rgba(255,255,255,.08)}
+.tb-light .tb-btn{background:rgba(0,0,0,.05)}
+.tb-btn.active::after{content:"";position:absolute;bottom:1px;width:16px;height:3px;border-radius:2px;background:var(--primary)}
+.tb-light .tb-btn.active::after{background:var(--primary-container)}
+.tb-btn svg{display:block}
+.tb-tray{display:flex;align-items:center;gap:8px;flex:none}
+.tb-tray svg{display:block}
+.tray-chev{font-size:12px;opacity:.85}
+.tb-dark .tray-glyph{color:#FFFFFF}
+.tb-light .tray-glyph{color:#1B1B1B}
+.tb-clock{font-size:11px;line-height:14px;text-align:right}
+.actual{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.actual span{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--on-surface-variant)}
+.src{position:relative;flex:none}
+.src summary{list-style:none;cursor:pointer;height:36px;padding:0 16px;border-radius:999px;display:inline-flex;align-items:center;background:var(--secondary-container);color:#D7E3F8;font-weight:500}
+.src summary::-webkit-details-marker{display:none}
+.src[open] .pane{display:block}
+.pane{display:none;position:absolute;right:0;top:44px;z-index:5;width:620px;max-height:640px;overflow:auto;background:var(--surface-high);border:1px solid var(--outline-variant);border-radius:16px;padding:14px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.pane pre{margin:6px 0 12px;padding:10px;background:var(--surface-lowest);border-radius:8px;font:11px/15px var(--mono);white-space:pre-wrap;word-break:break-all;color:var(--on-surface-variant)}
+.pane button{font:inherit;font-weight:500;height:32px;padding:0 14px;border:0;border-radius:999px;background:var(--primary);color:var(--on-primary);cursor:pointer}
+.pane .row{display:flex;justify-content:space-between;align-items:center}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<defs>
+  <linearGradient id="d4-gdk" gradientUnits="userSpaceOnUse" x1="72" y1="72" x2="440" y2="440"><stop offset="0" stop-color="#d1e4ff"/><stop offset=".45" stop-color="#9ecaff"/><stop offset="1" stop-color="#4d8fd6"/></linearGradient>
+  <linearGradient id="d4-glt" gradientUnits="userSpaceOnUse" x1="72" y1="72" x2="440" y2="440"><stop offset="0" stop-color="#2f7bc8"/><stop offset=".55" stop-color="#00497d"/><stop offset="1" stop-color="#003258"/></linearGradient>
+  <linearGradient id="d4-gtile" gradientUnits="userSpaceOnUse" x1="72" y1="72" x2="440" y2="440"><stop offset="0" stop-color="#d1e4ff"/><stop offset="1" stop-color="#9ecaff"/></linearGradient>
+  <linearGradient id="d4-gtile-s" gradientUnits="userSpaceOnUse" x1="3.38" y1="3.38" x2="20.63" y2="20.63"><stop offset="0" stop-color="#d1e4ff"/><stop offset="1" stop-color="#9ecaff"/></linearGradient>
+  <linearGradient id="tilebg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00497d"/><stop offset="1" stop-color="#003258"/></linearGradient>
+  <clipPath id="m-circle"><circle cx="54" cy="54" r="36"/></clipPath>
+  <clipPath id="m-squircle"><path d="M90.00 54.00L89.97 66.09L89.88 69.94L89.72 72.72L89.50 74.97L89.22 76.86L88.88 78.52L88.47 79.98L87.99 81.28L87.44 82.46L86.82 83.52L86.12 84.48L85.34 85.34L84.48 86.12L83.52 86.82L82.46 87.44L81.28 87.99L79.98 88.47L78.52 88.88L76.86 89.22L74.97 89.50L72.72 89.72L69.94 89.88L66.09 89.97L54.00 90.00L41.91 89.97L38.06 89.88L35.28 89.72L33.03 89.50L31.14 89.22L29.48 88.88L28.02 88.47L26.72 87.99L25.54 87.44L24.48 86.82L23.52 86.12L22.66 85.34L21.88 84.48L21.18 83.52L20.56 82.46L20.01 81.28L19.53 79.98L19.12 78.52L18.78 76.86L18.50 74.97L18.28 72.72L18.12 69.94L18.03 66.09L18.00 54.00L18.03 41.91L18.12 38.06L18.28 35.28L18.50 33.03L18.78 31.14L19.12 29.48L19.53 28.02L20.01 26.72L20.56 25.54L21.18 24.48L21.88 23.52L22.66 22.66L23.52 21.88L24.48 21.18L25.54 20.56L26.72 20.01L28.02 19.53L29.48 19.12L31.14 18.78L33.03 18.50L35.28 18.28L38.06 18.12L41.91 18.03L54.00 18.00L66.09 18.03L69.94 18.12L72.72 18.28L74.97 18.50L76.86 18.78L78.52 19.12L79.98 19.53L81.28 20.01L82.46 20.56L83.52 21.18L84.48 21.88L85.34 22.66L86.12 23.52L86.82 24.48L87.44 25.54L87.99 26.72L88.47 28.02L88.88 29.48L89.22 31.14L89.50 33.03L89.72 35.28L89.88 38.06L89.97 41.91Z"/></clipPath>
+</defs>
+<!-- Master 512 (isotipo grande, 48 y 32 px) -->
+<symbol id="d4-m" viewBox="0 0 512 512"><path d="M112 72H136A40 40 0 0 1 176 112V400A40 40 0 0 1 136 440H112A40 40 0 0 1 72 400V112A40 40 0 0 1 112 72Z" fill="currentColor"/><path d="M376 72H400A40 40 0 0 1 440 112V400A40 40 0 0 1 400 440H376A40 40 0 0 1 336 400V112A40 40 0 0 1 376 72Z" fill="currentColor"/><path d="M156 190L326 256L156 322" fill="none" stroke="currentColor" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="d4-m-dk" viewBox="0 0 512 512"><path d="M112 72H136A40 40 0 0 1 176 112V400A40 40 0 0 1 136 440H112A40 40 0 0 1 72 400V112A40 40 0 0 1 112 72Z" fill="url(#d4-gdk)"/><path d="M376 72H400A40 40 0 0 1 440 112V400A40 40 0 0 1 400 440H376A40 40 0 0 1 336 400V112A40 40 0 0 1 376 72Z" fill="url(#d4-gdk)"/><path d="M156 190L326 256L156 322" fill="none" stroke="url(#d4-gdk)" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="d4-m-lt" viewBox="0 0 512 512"><path d="M112 72H136A40 40 0 0 1 176 112V400A40 40 0 0 1 136 440H112A40 40 0 0 1 72 400V112A40 40 0 0 1 112 72Z" fill="url(#d4-glt)"/><path d="M376 72H400A40 40 0 0 1 440 112V400A40 40 0 0 1 400 440H376A40 40 0 0 1 336 400V112A40 40 0 0 1 376 72Z" fill="url(#d4-glt)"/><path d="M156 190L326 256L156 322" fill="none" stroke="url(#d4-glt)" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="d4-m-tile" viewBox="0 0 512 512"><path d="M112 72H136A40 40 0 0 1 176 112V400A40 40 0 0 1 136 440H112A40 40 0 0 1 72 400V112A40 40 0 0 1 112 72Z" fill="url(#d4-gtile)"/><path d="M376 72H400A40 40 0 0 1 440 112V400A40 40 0 0 1 400 440H376A40 40 0 0 1 336 400V112A40 40 0 0 1 376 72Z" fill="url(#d4-gtile)"/><path d="M156 190L326 256L156 322" fill="none" stroke="url(#d4-gtile)" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<!-- Master 24 (24/16 px, notificación, bandeja) -->
+<symbol id="d4-s" viewBox="0 0 24 24"><path d="M5 3H6A2 2 0 0 1 8 5V19A2 2 0 0 1 6 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3Z" fill="currentColor"/><path d="M18 3H19A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H18A2 2 0 0 1 16 19V5A2 2 0 0 1 18 3Z" fill="currentColor"/><path d="M7 8.5L16.5 12L7 15.5" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="d4-s-tile" viewBox="0 0 24 24"><path d="M5 3H6A2 2 0 0 1 8 5V19A2 2 0 0 1 6 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3Z" fill="url(#d4-gtile-s)"/><path d="M18 3H19A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H18A2 2 0 0 1 16 19V5A2 2 0 0 1 18 3Z" fill="url(#d4-gtile-s)"/><path d="M7 8.5L16.5 12L7 15.5" fill="none" stroke="url(#d4-gtile-s)" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<!-- Mosaico de app (fondo azul + glifo claro) -->
+<symbol id="d4-tile" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="url(#tilebg)"/><use href="#d4-m-tile" x="80" y="80" width="352" height="352"/></symbol>
+<symbol id="d4-tile-s" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="url(#tilebg)"/><use href="#d4-s-tile" x="3" y="3" width="18" height="18"/></symbol>
+</svg>
+<header>
+  <div>
+    <h1><span class="n">04</span>Prompt entre paneles</h1>
+    <p class="why">Los trazos son dos paneles y la barra es el chevron del prompt de terminal (el ícono actual) cruzando de uno al otro: tu sesión sigue en el otro dispositivo.</p>
+    <p class="trade"><b>Tradeoff:</b> Continuidad directa con el ícono actual y el carácter de herramienta para devs; la H se lee un poco menos inmediata y el chevron sugiere una sola dirección.</p>
+  </div>
+  <details class="src">
+    <summary>Fuentes SVG</summary>
+    <div class="pane" role="region" aria-label="Fuentes SVG de esta dirección">
+      <div class="row"><h2>Isotipo 512 · degradado</h2><button type="button" data-copy="src512">Copiar</button></div>
+      <pre id="src512">&lt;svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512"&gt;
+  &lt;defs&gt;&lt;linearGradient id="g" gradientUnits="userSpaceOnUse" x1="72" y1="72" x2="440" y2="440"&gt;&lt;stop offset="0" stop-color="#d1e4ff"/&gt;&lt;stop offset=".45" stop-color="#9ecaff"/&gt;&lt;stop offset="1" stop-color="#4d8fd6"/&gt;&lt;/linearGradient&gt;&lt;/defs&gt;
+  &lt;path d="M112 72H136A40 40 0 0 1 176 112V400A40 40 0 0 1 136 440H112A40 40 0 0 1 72 400V112A40 40 0 0 1 112 72Z" fill="url(#g)"/&gt;&lt;path d="M376 72H400A40 40 0 0 1 440 112V400A40 40 0 0 1 400 440H376A40 40 0 0 1 336 400V112A40 40 0 0 1 376 72Z" fill="url(#g)"/&gt;&lt;path d="M156 190L326 256L156 322" fill="none" stroke="url(#g)" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/&gt;
+&lt;/svg&gt;</pre>
+      <div class="row"><h2>Maestro 24 · silueta</h2><button type="button" data-copy="src24">Copiar</button></div>
+      <pre id="src24">&lt;svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"&gt;
+  &lt;path d="M5 3H6A2 2 0 0 1 8 5V19A2 2 0 0 1 6 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3Z" fill="#ffffff"/&gt;&lt;path d="M18 3H19A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H18A2 2 0 0 1 16 19V5A2 2 0 0 1 18 3Z" fill="#ffffff"/&gt;&lt;path d="M7 8.5L16.5 12L7 15.5" fill="none" stroke="#ffffff" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/&gt;
+&lt;/svg&gt;</pre>
+      <p class="spec" aria-live="polite" id="copied"></p>
+    </div>
+  </details>
+</header>
+<main>
+  <figure class="hero dark">
+    <figcaption>Isotipo 512 · superficie oscura #111418</figcaption>
+    <svg width="512" height="512" aria-hidden="true" focusable="false"><use href="#d4-m-dk"/></svg>
+  </figure>
+  <figure class="hero light">
+    <figcaption>Isotipo 512 · fondo claro #F8F9FF</figcaption>
+    <svg width="512" height="512" aria-hidden="true" focusable="false"><use href="#d4-m-lt"/></svg>
+  </figure>
+  <section class="side" aria-labelledby="h-logo-d4">
+    <h2 id="h-logo-d4">Logotipo</h2>
+    <div class="lock d"><svg width="56" height="56" aria-hidden="true" focusable="false"><use href="#d4-m-dk"/></svg><span class="word">Hydro</span></div>
+    <div class="lock l"><svg width="56" height="56" aria-hidden="true" focusable="false"><use href="#d4-m-lt"/></svg><span class="word">Hydro</span></div>
+    <div class="stacks">
+      <div class="stack d"><svg width="64" height="64" aria-hidden="true" focusable="false"><use href="#d4-m-dk"/></svg><span class="word">Hydro</span></div>
+      <div class="stack l"><svg width="64" height="64" aria-hidden="true" focusable="false"><use href="#d4-m-lt"/></svg><span class="word">Hydro</span></div>
+    </div>
+    <p class="spec">Cascadia Code / Consolas · 600 · tracking -0.02em<br>Isotipo = 1,27× la altura de mayúscula; separación = ¼ del isotipo</p>
+  </section>
+
+  <div class="bottom">
+    <section class="box" aria-labelledby="h-sz-d4">
+      <h2 id="h-sz-d4">Versión plana · tamaños reales</h2>
+      <div class="pair"><span class="lbl">Maestro 512</span><div class="sizes d"><div class="sz"><svg width="48" height="48" aria-hidden="true" focusable="false"><use href="#d4-m"/></svg><span>48</span></div><div class="sz"><svg width="32" height="32" aria-hidden="true" focusable="false"><use href="#d4-m"/></svg><span>32</span></div><div class="sz"><svg width="24" height="24" aria-hidden="true" focusable="false"><use href="#d4-m"/></svg><span>24</span></div><div class="sz"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-m"/></svg><span>16</span></div></div><div class="sizes l"><div class="sz"><svg width="48" height="48" aria-hidden="true" focusable="false"><use href="#d4-m"/></svg><span>48</span></div><div class="sz"><svg width="32" height="32" aria-hidden="true" focusable="false"><use href="#d4-m"/></svg><span>32</span></div><div class="sz"><svg width="24" height="24" aria-hidden="true" focusable="false"><use href="#d4-m"/></svg><span>24</span></div><div class="sz"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-m"/></svg><span>16</span></div></div></div>
+      <div class="pair"><span class="lbl">Maestro 24</span><div class="sizes d"><div class="sz"><svg width="48" height="48" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg><span>48</span></div><div class="sz"><svg width="32" height="32" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg><span>32</span></div><div class="sz"><svg width="24" height="24" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg><span>24</span></div><div class="sz"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg><span>16</span></div></div><div class="sizes l"><div class="sz"><svg width="48" height="48" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg><span>48</span></div><div class="sz"><svg width="32" height="32" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg><span>32</span></div><div class="sz"><svg width="24" height="24" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg><span>24</span></div><div class="sz"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg><span>16</span></div></div></div>
+      <div class="zoom">
+        <figure><canvas width="72" height="72" data-sym="d4-m" data-px="16" data-fg="#9ECAFF" data-bg="#111418" role="img" aria-label="Maestro 512 rasterizado a 16 px, ampliado"></canvas><figcaption>512 → 16 px<br>oscuro</figcaption></figure>
+        <figure><canvas width="72" height="72" data-sym="d4-s" data-px="16" data-fg="#9ECAFF" data-bg="#111418" role="img" aria-label="Maestro 24 rasterizado a 16 px, ampliado"></canvas><figcaption>24 → 16 px<br>oscuro</figcaption></figure>
+        <figure><canvas width="72" height="72" data-sym="d4-m" data-px="16" data-fg="#00497D" data-bg="#FFFFFF" role="img" aria-label="Maestro 512 rasterizado a 16 px sobre claro, ampliado"></canvas><figcaption>512 → 16 px<br>claro</figcaption></figure>
+        <figure><canvas width="72" height="72" data-sym="d4-s" data-px="16" data-fg="#00497D" data-bg="#FFFFFF" role="img" aria-label="Maestro 24 rasterizado a 16 px sobre claro, ampliado"></canvas><figcaption>24 → 16 px<br>claro</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="box" aria-labelledby="h-and-d4">
+      <h2 id="h-and-d4">Android · adaptativo y notificación</h2>
+      <div class="android">
+        <figure><svg viewBox="0 0 108 108" width="144" height="144" role="img" aria-label="Capas del ícono adaptativo: lienzo de 108 dp, zona visible de 72 dp y zona segura de 66 dp">
+    <rect width="108" height="108" fill="url(#tilebg)"/>
+    <use href="#d4-m-tile" x="24" y="24" width="60" height="60"/>
+    <rect x="18" y="18" width="72" height="72" fill="none" stroke="#ffb951" stroke-width=".6" stroke-dasharray="2 2"/>
+    <circle cx="54" cy="54" r="33" fill="none" stroke="#ffffff" stroke-width=".6" stroke-dasharray="2 1.5"/>
+  </svg><figcaption>Capas 108 dp</figcaption></figure>
+        <figure><svg viewBox="18 18 72 72" width="96" height="96" role="img" aria-label="Ícono adaptativo con máscara circular">
+    <g clip-path="url(#m-circle)"><rect width="108" height="108" fill="url(#tilebg)"/><use href="#d4-m-tile" x="24" y="24" width="60" height="60"/></g>
+  </svg><figcaption>Círculo</figcaption></figure>
+        <figure><svg viewBox="18 18 72 72" width="96" height="96" role="img" aria-label="Ícono adaptativo con máscara squircle">
+    <g clip-path="url(#m-squircle)"><rect width="108" height="108" fill="url(#tilebg)"/><use href="#d4-m-tile" x="24" y="24" width="60" height="60"/></g>
+  </svg><figcaption>Squircle</figcaption></figure>
+      </div>
+      <p class="legend"><i style="color:#ffb951"></i>72 dp visible · <i style="color:#fff"></i>zona segura 66 dp · glifo 45 dp</p>
+      <div class="home" role="img" aria-label="Pantalla de inicio de Android con Hydro a 48 dp entre otras apps">
+        <figure><span class="other"></span><figcaption>Archivos</figcaption></figure>
+        <figure><svg width="48" height="48" viewBox="18 18 72 72" aria-hidden="true" focusable="false"><g clip-path="url(#m-circle)"><rect width="108" height="108" fill="url(#tilebg)"/><use href="#d4-m-tile" x="24" y="24" width="60" height="60"/></g></svg><figcaption>Hydro</figcaption></figure>
+        <figure><span class="other"></span><figcaption>Chrome</figcaption></figure>
+        <figure><span class="other"></span><figcaption>Ajustes</figcaption></figure>
+      </div>
+      <div class="notif" role="img" aria-label="Ícono pequeño de notificación, silueta blanca de 24 dp en la barra de estado">
+        <div class="statusbar">9:41 <span style="color:#fff"><svg width="24" height="24" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg></span></div>
+        <div class="statusbar tint"><span style="color:#fff"><svg width="24" height="24" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg></span> Hydro · Codex espera tu revisión</div>
+      </div>
+    </section>
+
+    <section class="box" aria-labelledby="h-win-d4">
+      <h2 id="h-win-d4">Windows · barra de tareas 32 px y bandeja 16 px</h2>
+      <div class="taskbar tb-dark" role="img" aria-label="Barra de tareas de Windows oscura con Hydro a 32 px y en la bandeja a 16 px">
+    <div class="tb-apps">
+      <span class="tb-ghost"></span><span class="tb-ghost"></span>
+      <span class="tb-btn active"><svg width="32" height="32" aria-hidden="true" focusable="false"><use href="#d4-tile-s"/></svg></span>
+      <span class="tb-ghost"></span>
+    </div>
+    <div class="tb-tray">
+      <span class="tray-chev">^</span>
+      <svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-tile-s"/></svg>
+      <span class="tray-glyph"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg></span>
+      <span class="tb-clock">10:24<br>22/11/2026</span>
+    </div>
+  </div>
+      <div class="taskbar tb-light" role="img" aria-label="Barra de tareas de Windows clara con Hydro a 32 px y en la bandeja a 16 px">
+    <div class="tb-apps">
+      <span class="tb-ghost"></span><span class="tb-ghost"></span>
+      <span class="tb-btn active"><svg width="32" height="32" aria-hidden="true" focusable="false"><use href="#d4-tile-s"/></svg></span>
+      <span class="tb-ghost"></span>
+    </div>
+    <div class="tb-tray">
+      <span class="tray-chev">^</span>
+      <svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-tile-s"/></svg>
+      <span class="tray-glyph"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg></span>
+      <span class="tb-clock">10:24<br>22/11/2026</span>
+    </div>
+  </div>
+      <div class="actual">
+        <span><svg width="32" height="32" aria-hidden="true" focusable="false"><use href="#d4-tile-s"/></svg> mosaico 32</span>
+        <span><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-tile-s"/></svg> mosaico 16</span>
+        <span style="color:var(--primary)"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-s"/></svg><span>glifo 16 (bandeja monocroma)</span></span>
+      </div>
+      <div class="titlebar" style="background:#202020;color:#FFFFFF" role="img" aria-label="Barra de título oscura con el ícono de 16 px"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-tile-s"/></svg><span>Hydro — proyect-hydro</span><span class="ctl"><span>–</span><span>□</span><span>✕</span></span></div>
+      <div class="titlebar" style="background:#F3F3F3;color:#1B1B1B;border:1px solid #C3C7CF" role="img" aria-label="Barra de título clara con el ícono de 16 px"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#d4-tile-s"/></svg><span>Hydro — proyect-hydro</span><span class="ctl"><span>–</span><span>□</span><span>✕</span></span></div>
+    </section>
+  </div>
+</main>
+<script>
+// Pixel-honest zoom: rasterize the symbol at its real size, then enlarge without smoothing.
+document.querySelectorAll("canvas[data-sym]").forEach(function (cv) {
+  var sym = document.getElementById(cv.dataset.sym);
+  var px = +cv.dataset.px;
+  var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + px + '" height="' + px + '" viewBox="' +
+    sym.getAttribute("viewBox") + '">' + sym.innerHTML.split("currentColor").join(cv.dataset.fg) + "</svg>";
+  var img = new Image();
+  img.onload = function () {
+    var off = document.createElement("canvas");
+    off.width = off.height = px;
+    var o = off.getContext("2d");
+    o.fillStyle = cv.dataset.bg; o.fillRect(0, 0, px, px); o.drawImage(img, 0, 0, px, px);
+    var c = cv.getContext("2d");
+    c.imageSmoothingEnabled = false;
+    c.drawImage(off, 0, 0, cv.width, cv.height);
+  };
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+});
+document.querySelectorAll("button[data-copy]").forEach(function (b) {
+  b.addEventListener("click", function () {
+    var t = document.getElementById(b.dataset.copy).textContent;
+    var done = function () { document.getElementById("copied").textContent = "SVG copiado"; };
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, function () {}); else done();
+  });
+});
+</script>
+</body></html>

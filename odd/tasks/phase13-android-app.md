@@ -201,3 +201,9 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   trabajo"; style "Con degradado"; color "Mantener el azul actual"; wordmark "Hydro". Brand directions go to
   `design/hydro-brand/` (gentle-design), then the chosen one replaces the app icons (Windows .ico, Android adaptive
   icon, tray, notification small icon, favicon, in-app mark).
+- L24 (brand directions): `design/hydro-brand/` — 01-monitor-y-telefono.html (monitor + phone stems joined by a
+  wave), 02-cinta-continua.html (one tapered ribbon, PC → phone), 03-puente-liquido.html (two screens + water bridge;
+  strongest at 16 px), 04-prompt-entre-paneles.html (two panes, chevron crossbar, monospace wordmark). Each shows 512
+  gradient on dark/light, flat 48/32/24/16 px, pixel-honest 16 px zoom, Android adaptive (circle/squircle, safe zone)
+  and 24 dp notification silhouette, Windows taskbar/tray, horizontal and stacked "Hydro" lockups, SVG sources.
+  Awaiting the user's pick; the chosen artboard will be recorded here and the others kept as alternatives.

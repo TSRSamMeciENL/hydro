@@ -1,0 +1,35 @@
+{
+  "title": "Hydro — isotipo y logotipo",
+  "brief": "Isotipo y logotipo para Hydro jugando con la letra H y la idea de hacer lo mismo en tu PC y tu dispositivo móvil sin perder fluidez de trabajo; con degradado, manteniendo el azul actual (#9ECAFF → #00497D) y wordmark «Hydro». Cada dirección muestra el isotipo a 512, la versión plana a 48/32/24/16 px, el ícono adaptativo y de notificación de Android, la barra de tareas de Windows y los lockups.",
+  "feature": "odd/tasks/phase13-android-app.md",
+  "artboards": [
+    {
+      "file": "01-monitor-y-telefono.html",
+      "title": "Monitor y teléfono",
+      "tradeoff": "La lectura más literal del concepto (dos dispositivos, un flujo); a 16 px los marcos se vuelven bloques y la ola es lo único que dice «H».",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "02-cinta-continua.html",
+      "title": "Cinta continua",
+      "tradeoff": "La forma más fluida y propia; la H es asimétrica, así que pierde algo de solidez y el trazo derecho fino exige el maestro de 24 px.",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "03-puente-liquido.html",
+      "title": "Puente líquido",
+      "tradeoff": "La más robusta en tamaños pequeños y la que mejor llena el ícono adaptativo; es la menos explícita sobre «dispositivos», el concepto depende del puente.",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "04-prompt-entre-paneles.html",
+      "title": "Prompt entre paneles",
+      "tradeoff": "Continuidad directa con el ícono actual y el carácter de herramienta para devs; la H se lee un poco menos inmediata y el chevron sugiere una sola dirección.",
+      "width": 1440,
+      "height": 1100
+    }
+  ]
+}
