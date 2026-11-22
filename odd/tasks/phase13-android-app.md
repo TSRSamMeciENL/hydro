@@ -177,3 +177,5 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   size of the active client = the one that most recently sent input (keys) — or, with no input yet, the most
   recently attached; resizes from other clients are stored but not applied; when the active client detaches, the
   most recent remaining one takes over. Confirm by reproducing with two WebSocket clients of different sizes.
+- L19 (user): "en si no te preocupes por el ultimo que use esto es para cosas personales, me refiero no habra otra
+  persona qeu no sea yo usando" — the "last device that typed sets the size" rule (L18) is accepted; single user.
