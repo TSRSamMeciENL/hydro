@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, Conflict, downloadClick, downloadUrl, formatSize, upload, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
+  import { api, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
+  import { Conflict, downloadClick, downloadUrl, formatSize, upload } from "./transfer";
   import { ignoredPaths, indexStatus, rowStatus, treeRows } from "./explorer";
   import { fileIcon } from "./icons";
   import { openFileRows, openFiles, type OpenFilesAction } from "./tabs";

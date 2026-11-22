@@ -1,0 +1,123 @@
+// Live updates from `GET /api/events`: agent changes land in the spaces at once and `notify` events become toasts;
+// polling slows down to a safety refresh while the socket is up and comes back while it is down.
+import type { AgentActivity, AgentState, Space } from "./api";
+
+/** A console's agent changed; every field but the ids is null when the console has no agent any more. */
+export interface AgentEvent {
+  type: "agent";
+  console_id: string;
+  space_id: string;
+  kind: string | null;
+  label: string | null;
+  state: AgentState | null;
+  activity: AgentActivity | null;
+  source: "hook" | "terminal" | null;
+}
+
+/** A main agent started waiting for the user or finished a turn. */
+export interface NotifyEvent {
+  type: "notify";
+  console_id: string;
+  space_id: string;
+  kind: string;
+  title: string;
+  body: string;
+}
+
+export type DaemonEvent = AgentEvent | NotifyEvent;
+
+/** A notification shown in the page, for a console of `machine` (`CURRENT` or a paired machine's id). */
+export interface Toast extends Omit<NotifyEvent, "type"> {
+  id: number;
+  machine: string;
+}
+
+/** The spaces with that console's agent as the event says; the same array when the console is not listed yet. */
+export function applyAgent(spaces: Space[], e: AgentEvent): Space[] {
+  if (!spaces.some((s) => s.consoles.some((c) => c.id === e.console_id))) return spaces;
+  return spaces.map((s) => ({
+    ...s,
+    consoles: s.consoles.map((c) =>
+      c.id !== e.console_id
+        ? c
+        : {
+            ...c,
+            agent:
+              e.kind && e.label && e.state
+                ? { kind: e.kind, label: e.label, pid: c.agent?.pid ?? 0, state: e.state, activity: e.activity, source: e.source ?? "terminal" }
+                : null,
+          },
+    ),
+  }));
+}
+
+export function parseEvent(text: string): DaemonEvent | null {
+  try {
+    const e = JSON.parse(text);
+    return e?.type === "agent" || e?.type === "notify" ? e : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Wait before reconnect attempt `n` (0-based): 1 s, doubling, at most 30 s. */
+export const backoff = (n: number) => Math.min(30_000, 1000 * 2 ** n);
+
+/** How often the spaces refresh: a safety net while events arrive live, the old polling while they do not. */
+export const pollEvery = (live: boolean) => (live ? 30_000 : 2_500);
+
+/** Keeps a socket to `url` open, reconnecting with `backoff`; an older daemon without the endpoint just stays down. */
+export function connectEvents(url: string, onEvent: (e: DaemonEvent) => void, onLive: (up: boolean) => void): () => void {
+  let ws: WebSocket | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let tries = 0;
+  let stopped = false;
+  const open = () => {
+    const s = (ws = new WebSocket(url));
+    s.onopen = () => {
+      tries = 0;
+      onLive(true);
+    };
+    s.onmessage = (m) => {
+      const e = parseEvent(m.data);
+      if (e) onEvent(e);
+    };
+    s.onclose = () => {
+      onLive(false);
+      if (!stopped) timer = setTimeout(open, backoff(tries++));
+    };
+  };
+  open();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    ws?.close();
+  };
+}
+
+function ago(iso: string, now: number): string {
+  const s = (now - Date.parse(iso)) / 1000;
+  if (!Number.isFinite(s)) return "";
+  if (s < 10) return "just now";
+  if (s < 60) return `${Math.floor(s)}s ago`;
+  return s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`;
+}
+
+/** "Bash: npm test · 3m ago"; empty without an activity. */
+export function activityLine(a: AgentActivity | null | undefined, now: number): string {
+  if (!a) return "";
+  const when = ago(a.since, now);
+  return when ? `${a.text} · ${when}` : a.text;
+}
+
+/** One toast per console, the newest, and at most three on screen. */
+export function pushToast(list: Toast[], t: Toast): Toast[] {
+  return [...list.filter((o) => o.console_id !== t.console_id || o.machine !== t.machine), t].slice(-3);
+}
+
+/** The console named by `#console=<id>` (the desktop app opens notifications this way). */
+export function consoleFromHash(hash: string): string | null {
+  if (!hash.startsWith("#")) return null;
+  const id = new URLSearchParams(hash.slice(1)).get("console");
+  return id && /^[\w-]{1,64}$/.test(id) ? id : null;
+}

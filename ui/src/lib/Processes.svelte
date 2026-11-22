@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, formatSize, type ConsoleProcess, type ProcessReport } from "./api";
+  import { formatSize } from "./transfer";
+  import { api, type ConsoleProcess, type ProcessReport, type Space } from "./api";
   import AgentIcon from "./AgentIcon.svelte";
   import Icon from "./Icon.svelte";
   import { consoleLabel, consoleStatus } from "./review";
@@ -9,13 +10,25 @@
     token,
     onopen,
     onchange,
-  }: { token: string; onopen: (spaceId: string, consoleId: string) => void; onchange: () => void } = $props();
+    spaces = [],
+    live = false,
+  }: {
+    token: string;
+    onopen: (spaceId: string, consoleId: string) => void;
+    onchange: () => void;
+    /** The spaces as events keep them, so agent states here change as fast as everywhere else. */
+    spaces?: Space[];
+    /** Whether events arrive live; CPU and memory are not pushed, so they still poll, only slower. */
+    live?: boolean;
+  } = $props();
 
   let report = $state<ProcessReport | null>(null);
   let error = $state<string | null>(null);
   let expanded = $state<Record<string, boolean>>({});
   let busy = $state(false);
 
+  let agents = $derived(new Map(spaces.flatMap((s) => s.consoles.map((c) => [c.id, c.agent] as const))));
+  let rows = $derived((report?.consoles ?? []).map((c) => (agents.has(c.console_id) ? { ...c, agent: agents.get(c.console_id)! } : c)));
   let exited = $derived(report?.consoles.filter((c) => c.exited) ?? []);
   let totals = $derived(
     (report?.consoles ?? []).reduce((t, c) => ({ cpu: t.cpu + c.cpu, memory: t.memory + c.memory }), { cpu: 0, memory: 0 }),
@@ -30,9 +43,9 @@
     }
   }
 
-  onMount(() => {
-    load();
-    const timer = setInterval(load, 2000);
+  onMount(load);
+  $effect(() => {
+    const timer = setInterval(load, live ? 10_000 : 2000);
     return () => clearInterval(timer);
   });
 
@@ -97,7 +110,7 @@
   {/if}
 
   <div class="list">
-    {#each report?.consoles ?? [] as c (c.console_id)}
+    {#each rows as c (c.console_id)}
       {@const status = consoleStatus(c)}
       <div class="card list-card" class:exited={c.exited}>
         <div class="row">

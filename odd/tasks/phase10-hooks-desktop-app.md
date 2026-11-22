@@ -25,8 +25,8 @@ merged into `master` at the end.
 
 - [x] T1 (S1, S2) hydrod: console hook env, `POST /api/hooks/{agent}`, `hydrod hook` CLI, hook state + activity, event bus and `/api/events` — gentle-ai-worker (crates/**) — done (7830162)
 - [ ] T2 (S3) Automatic hook installation for Claude Code, Codex and Pi (backup, idempotent, no-op outside Hydro) — gentle-ai-worker (crates/**, hooks assets) — pending
-- [ ] T3 (S1, S2) UI: live updates from `/api/events`, show what the agent is doing — gentle-ai-worker (ui/**) — pending
-- [x] T4 (S2, S4, S5, S6) Tauri app: hydrod sidecar, tray (close hides, right-click quit ends all), autostart, single instance, native notifications, NSIS — gentle-ai-worker (apps/desktop/**) — done (commit: see L7)
+- [x] T3 (S1, S2) UI: live updates from `/api/events`, show what the agent is doing — gentle-ai-worker (ui/**) — done (commit: see L8)
+- [x] T4 (S2, S4, S5, S6) Tauri app: hydrod sidecar, tray (close hides, right-click quit ends all), autostart, single instance, native notifications, NSIS — gentle-ai-worker (apps/desktop/**) — done (see L7)
 - [ ] T5 Build and install the NSIS app, verify hooks, notifications and tray end to end; full build/run commands — gentle-ai-verify — pending
 
 ## Log
@@ -86,3 +86,12 @@ merged into `master` at the end.
   hydrod.exe, conpty.dll and OpenConsole.exe side by side in $INSTDIR. Env: HYDRO_STATE_DIR, HYDRO_PORT,
   HYDRO_NO_AUTOSTART. 11 unit tests (parent rerun ok). First installer built with the pre-T1 hydrod (5.2 MiB); T5
   rebuilds it. Toast click shows the window only until T3's `#console=<id>` exists.
+- L8 (T3 evidence): `ui/src/lib/events.ts` — one `/api/events` socket per machine (own key for paired ones),
+  backoff 1-30 s, `agent` messages applied immediately (re-applied over in-flight refreshes), 30 s safety refresh
+  while live and the old 2.5 s polling while down or on older daemons. Activity "<text> · 3m ago" in tab tooltips,
+  drawer rows, phone agents/header/rows and machine cards; the waiting banner shows the agent's real question.
+  `notify` → in-app toast (visible page only, one per console, max 3, 10 s, "Open" focuses the console, also on the
+  phone); `#console=<id>` focuses a console and clears the hash. Lazy-only helpers moved from api.ts to `transfer.ts`
+  to keep first-load JS at 120.03 KiB (limit 120.27). Processes CPU/memory polls 10 s while live. 112/112 tests (was
+  101), svelte-check 0/0. ego lite: PreToolUse shown in 96 ms and permission banner + toast in 226 ms with no
+  /api/spaces requests.

@@ -1,0 +1,25 @@
+<script lang="ts">
+  import Icon from "./Icon.svelte";
+  import type { Toast } from "./events";
+
+  let { toasts, phone, onopen, ondismiss }: { toasts: Toast[]; phone: boolean; onopen: (t: Toast) => void; ondismiss: (id: number) => void } = $props();
+</script>
+
+<!-- Agent notifications while the page is visible; the desktop app shows native ones when it is not. -->
+<div class="toasts" class:phone aria-live="polite">
+  {#each toasts as t (t.id)}
+    <div class="toast" role="status">
+      <span class="tx"><b>{t.title}</b><span>{t.body}</span></span>
+      <button class="btn text sm" onclick={() => onopen(t)}>Open</button>
+      <button class="icon-btn sm" title="Dismiss" aria-label="Dismiss" onclick={() => ondismiss(t.id)}><Icon name="i-close" size={16} /></button>
+    </div>
+  {/each}
+</div>
+
+<style>
+  .toasts { position: fixed; z-index: 50; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; }
+  .toasts.phone { bottom: 96px; }
+  .toast { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; border-radius: var(--r-sm); background: var(--surface-highest); color: var(--on-surface); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+  .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .tx span { font-size: 12px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>

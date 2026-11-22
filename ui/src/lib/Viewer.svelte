@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, downloadClick, downloadUrl, formatSize, type ChangeKind, type Diff, type FileDiff, type FileView } from "./api";
+  import { downloadClick, downloadUrl, formatSize } from "./transfer";
+  import { api, type ChangeKind, type Diff, type FileDiff, type FileView } from "./api";
   import { gutterMarks, indentLevels } from "./explorer";
   import { escapeHtml, HIGHLIGHT_LIMIT } from "./text";
   import Icon from "./Icon.svelte";

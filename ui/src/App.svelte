@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { api, clearToken, forgetOrigin, initToken, saveToken, Unauthorized, useOrigin, type GitStatus, type Space } from "./lib/api";
+  import { api, clearToken, eventsSocketUrl, forgetOrigin, initToken, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
+  import { activityLine, applyAgent, connectEvents, consoleFromHash, pollEvery, pushToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { focusOnPick, nextActive, pruneDismissed, waitingBanner, type Banner } from "./lib/tabs";
   import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
@@ -30,7 +31,7 @@
   import Sprite from "./lib/Sprite.svelte";
   import Icon from "./lib/Icon.svelte";
   import AgentIcon from "./lib/AgentIcon.svelte";
-  import { agentLook } from "./lib/agentState";
+  import { agentLook, waitingText } from "./lib/agentState";
   // Review modes load on first use, so opening a console only downloads the terminal.
   const loadFiles = () => import("./lib/Files.svelte");
   const loadChanges = () => import("./lib/Changes.svelte");
@@ -47,6 +48,7 @@
   const loadNewSpace = () => import("./lib/NewSpace.svelte");
   const loadLink = () => import("./lib/LinkMachine.svelte");
   const loadDevices = () => import("./lib/Devices.svelte");
+  const loadToasts = () => import("./lib/Toasts.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
@@ -64,6 +66,16 @@
   let page = $state<"console" | "processes" | "settings">("console");
   /** Consoles whose "needs a decision" banner was closed; it comes back once the agent works again. */
   let dismissed = $state(new Set<string>());
+  /** Which keys (this machine's token, paired machines' keys) have their `/api/events` socket up. */
+  let live = $state<Record<string, boolean>>({});
+  let toasts = $state<Toast[]>([]);
+  let toastId = 0;
+  /** Ticks so "3m ago" stays true. */
+  let now = $state(Date.now());
+  /** Agent events of the session that arrived while a spaces request was out; they are newer than its answer. */
+  let during: AgentEvent[] = [];
+  /** A console to open once its machine's spaces list it (a toast's Open, `#console=<id>`). */
+  let pending: { machine: string; id: string } | null = null;
 
   /** Wide windows: the drawer, the console and the review panel side by side, both side panels always open. */
   const wideQuery = matchMedia("(min-width: 1000px)");
@@ -348,6 +360,9 @@
   let banner = $derived(consoleShown ? waitingBanner(activeSpace, activeConsoleId, dismissed) : null);
   let activeAgent = $derived(activeSpace?.consoles.find((c) => c.id === activeConsoleId)?.agent ?? null);
   const agentsOf = (s: Space) => s.consoles.filter((c) => c.agent);
+  /** "Claude Code: waiting for you" and, when its hooks said what it does, that and how long ago. */
+  const agentTip = (a: AgentInfo, now: number) =>
+    [`${a.label}: ${agentLook(a.state).words}${a.source === "hook" ? " (reported by the agent)" : ""}`, activityLine(a.activity, now)].filter(Boolean).join("\n");
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   /** Every agent in every space, the ones waiting for you first. */
   let allAgents = $derived(machineAgents(spaces));
@@ -383,12 +398,14 @@
 
   async function refresh() {
     const s = session;
-    const list = await call<Space[]>("GET", "/spaces");
+    during = [];
+    let list = await call<Space[]>("GET", "/spaces");
     if (s !== session) return;
     if (!list) {
       if (token) reachable = false;
       return;
     }
+    for (const e of during) list = applyAgent(list, e);
     reachable = true;
     spaces = list;
     dismissed = pruneDismissed(dismissed, list);
@@ -398,6 +415,78 @@
     const place = reconcile(nav, machines.map((m) => m.id), list.map((s) => s.id));
     if (place !== nav) nav = place;
     if (phone && nav.screen === "project" && nav.space !== activeSpaceId) selectSpace(nav.space);
+    land();
+  }
+
+  // While the session's events socket is up, the spaces only refresh as a safety net.
+  let liveSession = $derived(!!session && !!live[session]);
+  $effect(() => {
+    const timer = setInterval(refresh, pollEvery(liveSession));
+    return () => clearInterval(timer);
+  });
+
+  // One events socket per machine: this one with the token, each paired one with its own key.
+  let eventKeys = $derived([token, ...paired.map((e) => e.key)].filter(Boolean).join("\n"));
+  $effect(() => {
+    const keys = eventKeys ? eventKeys.split("\n") : [];
+    const stops = untrack(() => keys.map((k) => connectEvents(eventsSocketUrl(k), (e) => onEvent(k, e), (up) => setLive(k, up))));
+    return () => stops.forEach((stop) => stop());
+  });
+
+  function setLive(k: string, up: boolean) {
+    if (!!live[k] === up) return;
+    live = { ...live, [k]: up };
+    // Whatever changed while the socket was down.
+    if (up && k === session) refresh();
+  }
+
+  function onEvent(k: string, e: DaemonEvent) {
+    const machine = k === token ? CURRENT : paired.find((p) => p.key === k)?.device_id;
+    if (!machine) return;
+    if (e.type === "notify") {
+      // Hidden pages leave it to the desktop app's native notifications; other machines open only from the phone.
+      if (document.visibilityState === "visible" && (phone || machine === CURRENT)) showToast({ ...e, id: ++toastId, machine });
+      return;
+    }
+    const probe = probes[machine];
+    if (probe?.spaces) probes = { ...probes, [machine]: { ...probe, spaces: applyAgent(probe.spaces, e) } };
+    if (k !== session) return;
+    during.push(e);
+    const next = applyAgent(spaces, e);
+    if (next === spaces) return void refresh();
+    spaces = next;
+    dismissed = pruneDismissed(dismissed, next);
+  }
+
+  function showToast(t: Toast) {
+    toasts = pushToast(toasts, t);
+    setTimeout(() => dropToast(t.id), 10_000);
+  }
+
+  const dropToast = (id: number) => (toasts = toasts.filter((t) => t.id !== id));
+
+  function reveal(machine: string, id: string) {
+    pending = { machine, id };
+    if (phone && (nav.screen === "home" || nav.machine !== machine)) go(machineProjects(machine));
+    land();
+  }
+
+  /** Opens the pending console once the spaces on screen belong to its machine and list it. */
+  function land() {
+    const p = pending;
+    const s = p && spaces.find((s) => s.consoles.some((c) => c.id === p.id));
+    if (!p || !s || p.machine !== (remoteKey ? navMachine?.id : CURRENT)) return;
+    pending = null;
+    if (phone) go(project(p.machine, s.id));
+    openConsole(s.id, p.id);
+  }
+
+  /** `#console=<id>`: the desktop app opens a notification's console this way. */
+  function openFromHash() {
+    const id = consoleFromHash(location.hash);
+    if (!id) return;
+    history.replaceState(history.state, "", location.pathname + location.search);
+    reveal(CURRENT, id);
   }
 
   function selectSpace(id: string) {
@@ -482,14 +571,17 @@
     refresh();
     loadMachine();
     loadOwner();
-    const timer = setInterval(refresh, 2500);
+    openFromHash();
+    const clock = setInterval(() => (now = Date.now()), 15_000);
     const onResize = () => (viewport = window.innerWidth);
     window.addEventListener("resize", onResize);
     window.addEventListener("popstate", onPopState);
+    window.addEventListener("hashchange", openFromHash);
     return () => {
-      clearInterval(timer);
+      clearInterval(clock);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("hashchange", openFromHash);
     };
   });
 </script>
@@ -526,7 +618,7 @@
         {#if agent}<AgentIcon kind={agent.kind} label={agent.label} state={agent.state} size={24} />{/if}
         <span class="t" class:gap={!!agent}>
           <b>{agent ? agent.label : tab === "consoles" ? here.name : projectTabs.find(([t]) => t === tab)?.[1]}</b>
-          <span>{navMachine?.name} · {here.name}</span>
+          <span>{agent?.activity ? activityLine(agent.activity, now) : `${navMachine?.name} · ${here.name}`}</span>
         </span>
         {#if agent?.state === "waiting"}
           <button class="chip status waiting" onclick={() => terminal?.focus()}><span class="dot waiting"></span>Needs you</button>
@@ -596,7 +688,7 @@
           {#if waitingAgent}
             <div class="mini">
               <AgentIcon kind={waitingAgent.agent.kind} label={waitingAgent.agent.label} size={24} />
-              <span class="tx"><b>{waitingAgent.agent.label} needs a decision</b><span>{waitingAgent.space.name} · {waitingAgent.console.title}</span></span>
+              <span class="tx"><b>{waitingText(waitingAgent.agent)}</b><span>{waitingAgent.space.name} · {waitingAgent.console.title}</span></span>
               <button class="btn filled sm reply" onclick={() => openAgent(waitingAgent)}>Reply</button>
             </div>
           {/if}
@@ -606,7 +698,7 @@
             {@const branch = branches[s.id] ?? null}
             <button class="proj" onclick={() => go(project(m.id, s.id))} title={s.cwd}>
               <Icon name={branch ? "f-git" : "f-folder"} size={24} />
-              <span class="tx"><b>{s.name}</b><span>{projectDetail(branch, s.consoles.length)}</span></span>
+              <span class="tx"><b>{s.name}</b><span>{lead?.activity?.text || projectDetail(branch, s.consoles.length)}</span></span>
               {#if lead}<AgentIcon kind={lead.kind} label={lead.label} state={lead.state} />{/if}
               <Icon name="i-chev" size={18} />
             </button>
@@ -646,6 +738,7 @@
               {@const look = machineState(st)}
               {@const mine = m.current ? spaces : (probe?.spaces ?? [])}
               {@const status = st === "online" ? machineStatus(mine) : null}
+              {@const crew = machineAgents(mine)}
               <button class="mach" class:off={st !== "online"} onclick={() => go(machineProjects(m.id))}>
                 <span class="hd">
                   <span class="os"><Icon name={machineIcon(m)} /></span>
@@ -654,8 +747,8 @@
                 </span>
                 {#if status}
                   <span class="ft">
-                    <span class="stack">{#each machineAgents(mine).slice(0, 6) as a (a.console.id)}<AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} />{/each}</span>
-                    <span class="grow"></span>
+                    <span class="stack">{#each crew.slice(0, 6) as a (a.console.id)}<AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} />{/each}</span>
+                    <span class="grow act">{crew[0]?.agent.activity?.text ?? ""}</span>
                     <span class="chip status {status.tone}"><span class="dot {status.tone}"></span>{status.text}</span>
                   </span>
                 {/if}
@@ -669,7 +762,7 @@
             {#each allAgents as a (a.console.id)}
               <button class="nav-item compact" onclick={() => openAgent(a)}>
                 <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
-                <span class="text"><b>{a.agent.label}</b><span>{a.space.name} · {a.console.title}</span></span>
+                <span class="text"><b>{a.agent.label}</b><span>{a.agent.activity ? activityLine(a.agent.activity, now) : `${a.space.name} · ${a.console.title}`}</span></span>
                 <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
               </button>
             {:else}
@@ -679,7 +772,7 @@
         {:else if section === "processes"}
           <div class="viewport">
             {#await loadProcesses() then view}
-              <view.default {token} onopen={(s: string, c: string) => { go(project(CURRENT, s)); openConsole(s, c); }} onchange={refresh} />
+              <view.default {token} onopen={(s: string, c: string) => { go(project(CURRENT, s)); openConsole(s, c); }} onchange={refresh} {spaces} live={!!token && !!live[token]} />
             {/await}
           </div>
         {:else}
@@ -726,10 +819,11 @@
             class="nav-item compact"
             class:active={a.console.id === activeConsoleId && onConsole}
             onclick={() => { openConsole(a.space.id, a.console.id); drawerOpen = false; }}
-            title="{a.agent.label} in {a.space.name} / {a.console.title}"
+            title="{agentTip(a.agent, now)}
+{a.space.name} / {a.console.title}"
           >
             <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
-            <span class="text"><b>{a.agent.label}</b><span>{a.space.name} · {a.console.title}</span></span>
+            <span class="text"><b>{a.agent.label}</b><span>{a.agent.activity?.text ?? `${a.space.name} · ${a.console.title}`}</span></span>
             <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
           </button>
         {:else}
@@ -778,7 +872,7 @@
       <div class="viewport" class:card={wide && onConsole && !!activeConsoleId}>
         {#if page === "processes"}
           {#await loadProcesses() then view}
-            <view.default {token} onopen={openConsole} onchange={refresh} />
+            <view.default {token} onopen={openConsole} onchange={refresh} {spaces} live={!!token && !!live[token]} />
           {/await}
         {:else if page === "settings"}
           {@render settingsPage()}
@@ -842,6 +936,11 @@
     {#if creating}{@render openProject(location.hostname)}{/if}
   </div>
 {/if}
+{#if token && toasts.length}
+  {#await loadToasts() then view}
+    <view.default {toasts} {phone} onopen={(t: Toast) => { dropToast(t.id); reveal(t.machine, t.console_id); }} ondismiss={dropToast} />
+  {/await}
+{/if}
 
 {#snippet openProject(machine: string)}
   <Sheet title="Open project" dialog onclose={closeCreating}>
@@ -859,7 +958,7 @@
           role="tab"
           aria-selected={c.id === activeConsoleId}
           onclick={() => pickConsole(c.id)}
-          title={c.agent ? `${c.agent.label}: ${agentLook(c.agent.state).words}` : c.title}
+          title={c.agent ? agentTip(c.agent, now) : c.title}
         >
           {#if c.agent}
             <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{c.agent.label}<span class="sub label-m">{c.title}</span>
@@ -877,7 +976,7 @@
 {#snippet bannerBar(b: Banner)}
   <div class="banner" role="status">
     <AgentIcon kind={b.agent.kind} label={b.agent.label} size={24} />
-    <span class="msg"><b>{b.agent.label} needs a decision</b> · {b.active ? "it is waiting for your reply" : b.console.title}</span>
+    <span class="msg" title={agentTip(b.agent, now)}><b>{waitingText(b.agent)}</b> · {b.active ? "it is waiting for your reply" : b.console.title}</span>
     {#if b.active}
       {#if wide}<button class="btn text sm" onclick={() => openView("changes")}>Show diff</button>{/if}
       <button class="btn filled sm reply" onclick={() => terminal?.focus()}>Reply</button>
@@ -1086,6 +1185,7 @@
   .mach { width: 100%; display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; padding: 14px; border-radius: var(--r-lg); background: var(--surface-high); text-align: left; }
   .mach.off { background: var(--surface-low); opacity: 0.72; }
   .mach .hd, .mach .ft { display: flex; align-items: center; gap: 12px; width: 100%; }
+  .mach .act { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--on-surface-variant); }
   .mach .ft { gap: 8px; }
   .mach .os { width: 40px; height: 40px; border-radius: 12px; background: var(--surface-highest); display: grid; place-items: center; color: var(--on-surface); flex: none; }
   .mach .tx, .proj .tx, .mini .tx, .opt .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
