@@ -152,3 +152,12 @@ export function indentLevels(lines: string[], tabSize = 4): { unit: number; leve
   });
   return { unit, levels: filled };
 }
+
+export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
+
+export type MarkdownMode = "code" | "preview";
+
+/** Markdown files open rendered on phones and as code on desktop, until a choice is kept on this device. */
+export function markdownMode(stored: string | null, phone: boolean): MarkdownMode {
+  return stored === "code" || stored === "preview" ? stored : phone ? "preview" : "code";
+}

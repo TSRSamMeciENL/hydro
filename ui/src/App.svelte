@@ -952,7 +952,7 @@
         {#if fileOn && activeSpace}
           <div class="layer">
             {#await loadFileTab() then view}
-              <view.default token={token!} spaceId={activeSpace.id} path={fileOn} onback={() => pickConsole(activeConsoleId)} />
+              <view.default token={token!} spaceId={activeSpace.id} path={fileOn} onopen={openFile} onback={() => pickConsole(activeConsoleId)} />
             {/await}
           </div>
         {/if}

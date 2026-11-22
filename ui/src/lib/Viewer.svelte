@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { downloadClick, downloadUrl, formatSize } from "./transfer";
   import { api, type ChangeKind, type Diff, type FileDiff, type FileView } from "./api";
-  import { gutterMarks, indentLevels } from "./explorer";
+  import { gutterMarks, indentLevels, isMarkdown, markdownMode, type MarkdownMode } from "./explorer";
   import { escapeHtml, HIGHLIGHT_LIMIT } from "./text";
+  import { keepsScroll, viewKey } from "./viewerScroll";
   import Icon from "./Icon.svelte";
 
   let {
@@ -11,7 +13,16 @@
     path,
     change = null,
     onback,
-  }: { token: string; spaceId: string; path: string; change?: ChangeKind | null; onback: () => void } = $props();
+    onopen,
+  }: {
+    token: string;
+    spaceId: string;
+    path: string;
+    change?: ChangeKind | null;
+    onback: () => void;
+    /** Opens a project file a Markdown link points to. */
+    onopen?: (path: string) => void;
+  } = $props();
 
   const stored = (key: string, fallback: boolean) => {
     const v = localStorage.getItem(key);
@@ -27,20 +38,41 @@
   let showChanges = $state(stored("hydro.marks", true));
   let fileDiff = $state<FileDiff | null>(null);
   let lang = $state("text");
+  /** The file's text, for the Markdown preview. */
+  let source = $state<string | null>(null);
+  let mode = $state<MarkdownMode>(markdownMode(localStorage.getItem("hydro.markdown"), matchMedia("(pointer: coarse), (max-width: 760px)").matches));
 
   let marks = $derived(showChanges ? gutterMarks(fileDiff) : new Map());
   let crumbs = $derived(path.split("/"));
+  let markdown = $derived(isMarkdown(path) && source !== null);
+  let preview = $derived(markdown && mode === "preview");
+  // The spaces list and git status refresh every few seconds and pass a new space object each time; reading
+  // `spaceId` straight from it reloaded the file, replacing the code and resetting its scroll. Only another file does.
+  let key = $derived(viewKey(spaceId, path));
+  let kind = $derived(change);
+  let shown: string | null = null;
+
+  const loadMarkdown = () => import("./MarkdownView.svelte");
 
   $effect(() => {
+    const next = key;
+    if (keepsScroll(shown, next)) return;
+    shown = next;
+    untrack(load);
+  });
+
+  function load() {
     const target = path;
     view = null;
     lines = [];
+    source = null;
     error = null;
     api<FileView>(token, "GET", `/spaces/${spaceId}/file/view?${new URLSearchParams({ path: target })}`)
       .then(async (v) => {
         if (target !== path) return;
         view = v;
         if (v.content.kind !== "text") return;
+        source = v.content.text;
         const text = v.content.text.replace(/\r\n/g, "\n").replace(/\n$/, "");
         const raw = text.split("\n");
         guides = indentLevels(raw);
@@ -54,28 +86,37 @@
         }
       })
       .catch((e) => (error = e.message));
-  });
+  }
 
   // Changed-line marks come from the file's worktree diff, fetched only for files git reports as changed.
   $effect(() => {
-    const target = path;
-    fileDiff = null;
-    if (!change || change === "deleted") return;
-    api<Diff>(token, "GET", `/spaces/${spaceId}/git/diff?${new URLSearchParams({ path: target })}`)
-      .then((d) => {
-        if (target === path) fileDiff = d.files[0] ?? null;
-      })
-      .catch(() => {});
+    void key;
+    const changed = kind;
+    untrack(() => {
+      const target = path;
+      fileDiff = null;
+      if (!changed || changed === "deleted") return;
+      api<Diff>(token, "GET", `/spaces/${spaceId}/git/diff?${new URLSearchParams({ path: target })}`)
+        .then((d) => {
+          if (target === path) fileDiff = d.files[0] ?? null;
+        })
+        .catch(() => {});
+    });
   });
 
   function toggle(key: string, on: boolean) {
     localStorage.setItem(key, on ? "1" : "0");
     return on;
   }
+
+  function setMode(next: MarkdownMode) {
+    localStorage.setItem("hydro.markdown", next);
+    mode = next;
+  }
 </script>
 
 <div class="viewer">
-  <header class="crumbbar">
+  <header class="crumbbar" class:md={markdown}>
     <button class="icon-btn sm back" onclick={onback} aria-label="Back to files"><Icon name="i-back" size={18} /></button>
     <span class="crumbs" title={path}>
       {#each crumbs as part, i}
@@ -88,10 +129,18 @@
       </span>
     {/if}
     <span class="grow"></span>
-    <button class="tg" class:on={showChanges} aria-pressed={showChanges} title="Mark changed lines" onclick={() => (showChanges = toggle("hydro.marks", !showChanges))}>
-      <Icon name="i-diff" size={16} />Changes
-    </button>
-    <button class="tg" class:on={wrap} aria-pressed={wrap} title="Wrap long lines" onclick={() => (wrap = toggle("hydro.wrap", !wrap))}>Wrap</button>
+    {#if markdown}
+      <span class="seg" role="group" aria-label="Markdown view">
+        <button class:on={!preview} aria-pressed={!preview} onclick={() => setMode("code")}>Code</button>
+        <button class:on={preview} aria-pressed={preview} onclick={() => setMode("preview")}>Preview</button>
+      </span>
+    {/if}
+    {#if !preview}
+      <button class="tg" class:on={showChanges} aria-pressed={showChanges} title="Mark changed lines" onclick={() => (showChanges = toggle("hydro.marks", !showChanges))}>
+        <Icon name="i-diff" size={16} />Changes
+      </button>
+      <button class="tg" class:on={wrap} aria-pressed={wrap} title="Wrap long lines" onclick={() => (wrap = toggle("hydro.wrap", !wrap))}>Wrap</button>
+    {/if}
     <a class="icon-btn sm download" href={downloadUrl(token, spaceId, path)} onclick={(e) => downloadClick(e, token, spaceId, path)} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
   </header>
   {#if error}
@@ -102,6 +151,14 @@
     <div class="notice">Binary file. <a href={downloadUrl(token, spaceId, path)} onclick={(e) => downloadClick(e, token, spaceId, path)} download>Download it</a>.</div>
   {:else if view.content.kind === "too_large"}
     <div class="notice">Too large to display ({formatSize(view.size)}). <a href={downloadUrl(token, spaceId, path)} onclick={(e) => downloadClick(e, token, spaceId, path)} download>Download it</a>.</div>
+  {:else if preview && source !== null}
+    <div class="preview">
+      {#await loadMarkdown() then md}
+        <md.default {source} {path} onopen={(p: string) => onopen?.(p)} />
+      {:catch e}
+        <div class="notice error">{(e as Error).message}</div>
+      {/await}
+    </div>
   {:else}
     <div class="code" class:wrap aria-label="{path}, {lang}">
       <table style:--unit={guides.unit}>
@@ -128,6 +185,11 @@
   .grow { flex: 1; }
   .tg { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-full); border: 1px solid var(--outline-variant); background: transparent; color: var(--on-surface-variant); font-size: 12px; flex: none; }
   .tg.on { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; }
+  .seg { display: inline-flex; height: 28px; border: 1px solid var(--outline-variant); border-radius: var(--r-full); overflow: hidden; flex: none; }
+  .seg button { height: 100%; padding: 0 10px; border-radius: 0; background: transparent; color: var(--on-surface-variant); font-size: 12px; }
+  .seg button + button { border-left: 1px solid var(--outline-variant); }
+  .seg button.on { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .preview { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
   .download :global(svg) { rotate: 180deg; }
   .notice { padding: 24px; color: var(--on-surface-variant); }
   .notice.error { color: var(--error); }
@@ -150,6 +212,8 @@
     .crumbs .dir, .crumbs :global(svg), .ro, .tg :global(svg) { display: none; }
     .meta { margin-left: 4px; }
     .tg { padding: 0 8px; }
+    .md .meta { display: none; }
+    .seg button { padding: 0 8px; }
     .code { font-size: 12px; line-height: 20px; }
   }
 </style>

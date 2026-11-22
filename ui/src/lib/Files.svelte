@@ -229,7 +229,7 @@
     {/if}
     <div class="view">
       {#if active}
-        <Viewer {token} spaceId={space.id} path={active} change={kinds.get(active) ?? null} onback={() => (viewing = false)} />
+        <Viewer {token} spaceId={space.id} path={active} change={kinds.get(active) ?? null} onback={() => (viewing = false)} onopen={(path) => apply({ type: "open", path })} />
       {:else}
         <div class="placeholder">Select a file to view it.</div>
       {/if}

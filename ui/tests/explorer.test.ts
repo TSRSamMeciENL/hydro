@@ -6,6 +6,8 @@ import {
   ignoredPaths,
   indentLevels,
   indexStatus,
+  isMarkdown,
+  markdownMode,
   rowStatus,
   treeRows,
 } from "../src/lib/explorer.ts";
@@ -119,4 +121,20 @@ test("indent guides count indentation units: the smallest space step, a tab, and
   assert.deepEqual(indentLevels(["a {", "  b {", "    c", "", "  }", "}"]), { unit: 2, levels: [0, 1, 2, 1, 1, 0] });
   assert.deepEqual(indentLevels(["fn x() {", "\tif y {", "\t\tz", "\t}", "}"]), { unit: 4, levels: [0, 1, 2, 1, 0] });
   assert.deepEqual(indentLevels(["x", "y"]).levels, [0, 0]);
+});
+
+test("Markdown files are .md and .markdown, any case", () => {
+  assert.equal(isMarkdown("README.md"), true);
+  assert.equal(isMarkdown("docs/Guide.MARKDOWN"), true);
+  assert.equal(isMarkdown("notes.mdx"), false);
+  assert.equal(isMarkdown("md"), false);
+  assert.equal(isMarkdown("src/app.ts"), false);
+});
+
+test("Markdown opens as Preview on phones and as Code on desktop until a choice is kept on the device", () => {
+  assert.equal(markdownMode(null, true), "preview");
+  assert.equal(markdownMode(null, false), "code");
+  assert.equal(markdownMode("code", true), "code");
+  assert.equal(markdownMode("preview", false), "preview");
+  assert.equal(markdownMode("junk", false), "code", "an unknown stored value is no choice");
 });

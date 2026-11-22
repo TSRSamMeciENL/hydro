@@ -35,8 +35,8 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - [x] T1 (S1, S4) hydrod push: FCM HTTP v1 sender (service-account JWT RS256, token cache), `<state>/fcm-service-account.json` + `hydrod push setup <file>`, device push tokens (`PUT/DELETE /api/devices/self/push`), Notify → FCM worker — gentle-ai-worker (crates/**, Cargo.lock) — done (ca517c1)
 - [x] T2 (S2, S3) `apps/mobile` Tauri Android project: bundled ui/dist, barcode scanner, push plugin, cleartext for Tailscale, signing from an external keystore.properties, debug APK build — gentle-ai-worker (apps/mobile/**) — done (see L7)
 - [x] T3 (S2, S4) UI standalone mobile mode: no login, paired machines only, native QR scan, push registration per machine, Alerts in the bottom nav, no in-app toasts in the app — gentle-ai-worker (ui/**) — done (commit: see L9)
-- [x] T5 (S5, S6) Mobile terminal keyboard + tap-to-TUI, all-machines Agents, no page scroll — gentle-ai-worker (ui shell/terminal, apps/mobile manifest) — done (commit: see L13)
-- [ ] T6 (S7) File viewer keeps scroll; Markdown preview with a safe in-house renderer — gentle-ai-worker (ui viewer) — pending
+- [x] T5 (S5, S6) Mobile terminal keyboard + tap-to-TUI, all-machines Agents, no page scroll — gentle-ai-worker (ui shell/terminal, apps/mobile manifest) — done (fc0f267)
+- [x] T6 (S7) File viewer keeps scroll; Markdown preview with a safe in-house renderer — gentle-ai-worker (ui viewer) — done (commit: see L14)
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
 ## Log
@@ -140,3 +140,15 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   on 10 screens at 360/412 px; simulated keyboard keeps the typed line visible. keyboard 8 + agents 3 tests; related
   suites 64/64; debug APK builds with adjustResize. Phone-only: real IME insets, back/hide blur, S23 overscroll,
   taps in Pi's TUI.
+- L14 (T6 evidence): scroll reset root cause — every spaces refresh (2.5 s poll when the events socket is down, as on
+  the APK) creates new space objects; `spaceId={space.id}` compiles to a getter on the whole space, so the Viewer's
+  load effect re-ran, showed "Loading…" and lost the scroll. Fix: load keyed on a derived string `viewKey(space,
+  path)` + `keepsScroll` (viewerScroll.ts); FileTab polls git status itself every 5 s. Markdown: Code | Preview toggle
+  (`hydro.markdown`; phone default Preview, desktop Code), lazy in-house renderer `markdown.ts` + `MarkdownView` —
+  all raw HTML escaped, links only http/https/mailto, relative links open the file (desktop: new center tab via
+  `onopen={openFile}`), images only http/https with no-referrer, `md-` heading ids. Independent security review
+  (gentle-ai-verify): no XSS in 70+ vectors; MEDIUM quadratic-time DoS on crafted long lines (e.g. `[a](`×100 KB =
+  47.7 s) and decode-order info finding → fixed: linear `Scan` tables, backtracking regexes replaced, project paths
+  validated per segment after percent-decoding; 50 KB vectors 11-22 s → 1-37 ms; realistic 2 MiB README 1.1 s.
+  Advisory kept: remote README images load automatically (like GitHub). UI 206/206, svelte-check 0/0, first-load
+  120.240 KiB.
