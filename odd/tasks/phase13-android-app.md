@@ -30,6 +30,10 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - S7. "cuando ingreso a un archivo y hago scroll de la nada me regresa al inicio del archivo en mobile y para los MD
   deberia haber un preview" — the file viewer keeps its scroll position; Markdown files have a rendered preview.
 
+- S8. "abre gentle shell y en un proyect y muevete hasta not bnow con los botones es para actualizar no quiero
+  actualizar ahora mira si te deja porque no me sale" — on the phone, the key-bar arrow buttons (and Enter) must move
+  and confirm selections in TUIs such as gentle-shell's update dialog ("Not now").
+
 ## Tasks
 
 - [x] T1 (S1, S4) hydrod push: FCM HTTP v1 sender (service-account JWT RS256, token cache), `<state>/fcm-service-account.json` + `hydrod push setup <file>`, device push tokens (`PUT/DELETE /api/devices/self/push`), Notify → FCM worker — gentle-ai-worker (crates/**, Cargo.lock) — done (ca517c1)
@@ -37,6 +41,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - [x] T3 (S2, S4) UI standalone mobile mode: no login, paired machines only, native QR scan, push registration per machine, Alerts in the bottom nav, no in-app toasts in the app — gentle-ai-worker (ui/**) — done (commit: see L9)
 - [x] T5 (S5, S6) Mobile terminal keyboard + tap-to-TUI, all-machines Agents, no page scroll — gentle-ai-worker (ui shell/terminal, apps/mobile manifest) — done (fc0f267)
 - [x] T6 (S7) File viewer keeps scroll; Markdown preview with a safe in-house renderer — gentle-ai-worker (ui viewer) — done (commit: see L14)
+- [ ] T7 (S8) Phone key-bar arrows work in TUIs (application cursor mode) — gentle-ai-worker (ui terminal/keys) — pending
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
 ## Log
@@ -152,3 +157,8 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   validated per segment after percent-decoding; 50 KB vectors 11-22 s → 1-37 ms; realistic 2 MiB README 1.1 s.
   Advisory kept: remote README images load automatically (like GitHub). UI 206/206, svelte-check 0/0, first-load
   120.240 KiB.
+- L15 (user): "Necesito que hagas una opruieba en la version movil, abre gentle shell y en un proyect y muevete hasta
+  not bnow con los botones es para actualizar no quiero actualizar ahora mira si te deja porque no me sale"
+- L16 (parent hypothesis): the phone key bar sends fixed CSI arrows (`[A`…, App.svelte:635-638, and
+  directInput.ts NAMED) regardless of xterm's application cursor keys mode (DECCKM, `[?1h`); TUIs that enable
+  it expect SS3 (`OA`…). Desktop works because xterm encodes real key presses itself.
