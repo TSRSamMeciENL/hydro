@@ -19,6 +19,7 @@ pub mod hooks;
 mod limit;
 mod pairing;
 mod procs;
+pub mod push;
 mod store;
 pub mod tailscale;
 
@@ -80,6 +81,8 @@ pub struct Config {
     pub gh_command: Vec<String>,
     /// This machine's Tailscale client ([`tailscale::System`] outside tests).
     pub tailscale: Arc<dyn tailscale::Cli>,
+    /// Firebase's endpoints for push notifications ([`push::Google`] outside tests).
+    pub push: Arc<dyn push::Transport>,
 }
 
 #[derive(Clone)]
@@ -137,6 +140,8 @@ struct Inner {
     hook_queues: Mutex<HashMap<Uuid, tokio::sync::mpsc::UnboundedSender<HookJob>>>,
     /// Added to every hook's check of its sender; for tests (a slow process refresh under load).
     hook_delay: Mutex<std::time::Duration>,
+    /// Sends notifications to the devices' phones.
+    push: push::Push,
 }
 
 impl Daemon {
@@ -145,6 +150,8 @@ impl Daemon {
         let token = store::load_or_create_token(&config.state_dir)?;
         let devices = devices::Devices::open(&config.state_dir)?;
         let audit = audit::Audit::new(&config.state_dir);
+        let clock = Arc::new(clock::Clock::default());
+        let push = push::Push::new(&config.state_dir, config.push, Arc::clone(&clock));
         let daemon = Self {
             inner: Arc::new(Inner {
                 token,
@@ -162,7 +169,7 @@ impl Daemon {
                 orphans: Mutex::new(Vec::new()),
                 agents: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
-                clock: Arc::new(clock::Clock::default()),
+                clock,
                 pairing: Mutex::new(pairing::Pairing::default()),
                 limiter: Mutex::new(limit::Limiter::default()),
                 audit,
@@ -177,8 +184,12 @@ impl Daemon {
                 events: tokio::sync::broadcast::channel(256).0,
                 hook_queues: Mutex::new(HashMap::new()),
                 hook_delay: Mutex::new(std::time::Duration::ZERO),
+                push,
             }),
         };
+        // Logs whether pushing is set up.
+        daemon.inner.push.account();
+        tokio::spawn(push_worker(Arc::downgrade(&daemon.inner), daemon.inner.events.subscribe()));
         // Whatever the previous run's consoles left alive is reported as orphaned.
         let d = daemon.clone();
         let orphans = tokio::task::spawn_blocking(move || {
@@ -566,6 +577,51 @@ impl Daemon {
         Ok(device.map(|d| (d, was_active)))
     }
 
+    /// Sets or (`None`) removes the push token of the device `id` (`name`), audited as `push.registered` or
+    /// `push.removed` when it changed, never with the token. `None` when there is no such unrevoked device.
+    async fn set_push_token(&self, id: Uuid, name: &str, token: Option<String>, ip: Option<IpAddr>) -> anyhow::Result<Option<()>> {
+        let registering = token.is_some();
+        let Some(changed) = self.inner.devices.lock().await.set_push_token(id, token)? else { return Ok(None) };
+        if changed {
+            let actor = AuditActor::Device { id, name: name.to_string() };
+            if registering {
+                self.audit("push.registered", actor, ip, json!({}));
+            } else {
+                self.audit("push.removed", actor, ip, json!({ "reason": "removed" }));
+            }
+        }
+        Ok(Some(()))
+    }
+
+    /// Pushes `notice` to every unrevoked device with a push token, at most [`push::CONCURRENCY`] at once, when
+    /// pushing is set up. A token FCM no longer knows is dropped. Returns once every push has started.
+    async fn push_notice(&self, notice: push::Notice, limit: &Arc<tokio::sync::Semaphore>) {
+        let targets = self.inner.devices.lock().await.push_targets();
+        if targets.is_empty() {
+            return;
+        }
+        let Some(account) = self.inner.push.account() else { return };
+        let notice = Arc::new(notice);
+        for (device_id, token) in targets {
+            let Ok(permit) = Arc::clone(limit).acquire_owned().await else { return };
+            let (d, account, notice) = (self.clone(), Arc::clone(&account), Arc::clone(&notice));
+            tokio::spawn(async move {
+                let _permit = permit;
+                if d.inner.push.send(&account, device_id, &token, &notice).await != push::Outcome::Unregistered {
+                    return;
+                }
+                match d.inner.devices.lock().await.drop_push_token(device_id, &token) {
+                    Ok(Some(device)) => {
+                        let actor = AuditActor::Device { id: device_id, name: device.name };
+                        d.audit("push.removed", actor, None, json!({ "reason": "unregistered" }));
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("cannot drop device {device_id}'s push token: {e:#}"),
+                }
+            });
+        }
+    }
+
     /// Writes an audit event; a failed write is logged, never returned.
     fn audit(&self, kind: &str, actor: AuditActor, ip: Option<IpAddr>, detail: serde_json::Value) {
         self.inner.audit.record(self.inner.clock.wall(), kind, actor, ip, detail);
@@ -612,6 +668,12 @@ impl Daemon {
     #[doc(hidden)]
     pub fn advance_clock(&self, by: std::time::Duration) {
         self.inner.clock.advance(by);
+    }
+
+    /// Sends `event` to `/api/events` and the push worker as the daemon does; for tests.
+    #[doc(hidden)]
+    pub fn send_event(&self, event: DaemonEvent) {
+        let _ = self.inner.events.send(event);
     }
 
     /// Makes checking each hook's sender from now on take `by` longer, as a slow process refresh does; for tests.
@@ -841,6 +903,27 @@ async fn monitor_loop(inner: Weak<Inner>) {
             }
             saved = now;
         }
+    }
+}
+
+/// Pushes every notification ([`DaemonEvent::Notify`], and nothing else) to the devices' phones until the daemon is
+/// dropped.
+async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Receiver<DaemonEvent>) {
+    use tokio::sync::broadcast::error::RecvError;
+    let limit = Arc::new(tokio::sync::Semaphore::new(push::CONCURRENCY));
+    loop {
+        let event = match events.recv().await {
+            Ok(event) => event,
+            Err(RecvError::Lagged(n)) => {
+                tracing::warn!("push worker fell behind: {n} events skipped");
+                continue;
+            }
+            Err(RecvError::Closed) => return,
+        };
+        let DaemonEvent::Notify { console_id, space_id, title, body, .. } = event else { continue };
+        let Some(inner) = inner.upgrade() else { return };
+        let daemon = Daemon { inner };
+        daemon.push_notice(push::Notice { console_id, space_id, title, body }, &limit).await;
     }
 }
 

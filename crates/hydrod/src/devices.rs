@@ -21,6 +21,9 @@ struct DeviceRecord {
     device: Device,
     /// Lowercase hex SHA-256 of the key.
     key_hash: String,
+    /// The FCM token the device's app registered for push notifications; never listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    push_token: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -91,7 +94,7 @@ impl Devices {
             last_ip: None,
             revoked_at: None,
         };
-        self.records.push(DeviceRecord { device: device.clone(), key_hash: hash_key(&key) });
+        self.records.push(DeviceRecord { device: device.clone(), key_hash: hash_key(&key), push_token: None });
         if let Err(e) = self.save() {
             self.records.pop();
             return Err(e);
@@ -110,18 +113,50 @@ impl Devices {
         Ok(Some(self.records[idx].device.clone()))
     }
 
-    /// Revokes a device at `now`; its key stops authenticating. Revoking it again keeps the first time.
-    /// `None` when there is no such device. A failed save leaves it unrevoked.
+    /// Revokes a device at `now`; its key stops authenticating and its push token is dropped. Revoking it again keeps
+    /// the first time. `None` when there is no such device. A failed save leaves it unrevoked.
     pub fn revoke(&mut self, id: Uuid, now: SystemTime) -> anyhow::Result<Option<Device>> {
         let Some(idx) = self.records.iter().position(|r| r.device.id == id) else { return Ok(None) };
         if self.records[idx].device.revoked_at.is_none() {
             self.records[idx].device.revoked_at = Some(rfc3339(now));
+            let push_token = self.records[idx].push_token.take();
             if let Err(e) = self.save() {
                 self.records[idx].device.revoked_at = None;
+                self.records[idx].push_token = push_token;
                 return Err(e);
             }
         }
         Ok(Some(self.records[idx].device.clone()))
+    }
+
+    /// Sets or (`None`) clears an unrevoked device's push token, returning whether it changed; `None` when there is no
+    /// such unrevoked device. A failed save leaves the previous token.
+    pub fn set_push_token(&mut self, id: Uuid, token: Option<String>) -> anyhow::Result<Option<bool>> {
+        let found = self.records.iter().position(|r| r.device.id == id && r.device.revoked_at.is_none());
+        let Some(idx) = found else { return Ok(None) };
+        if self.records[idx].push_token == token {
+            return Ok(Some(false));
+        }
+        let previous = std::mem::replace(&mut self.records[idx].push_token, token);
+        if let Err(e) = self.save() {
+            self.records[idx].push_token = previous;
+            return Err(e);
+        }
+        Ok(Some(true))
+    }
+
+    /// Drops the device's push token if it is still `token` (FCM no longer knows it), returning the device when it did.
+    pub fn drop_push_token(&mut self, id: Uuid, token: &str) -> anyhow::Result<Option<Device>> {
+        let found = self.records.iter().position(|r| r.device.id == id && r.push_token.as_deref() == Some(token));
+        let Some(idx) = found else { return Ok(None) };
+        self.set_push_token(id, None)?;
+        Ok(Some(self.records[idx].device.clone()))
+    }
+
+    /// Each unrevoked device with a push token, with the token, in pairing order.
+    pub fn push_targets(&self) -> Vec<(Uuid, String)> {
+        let active = self.records.iter().filter(|r| r.device.revoked_at.is_none());
+        active.filter_map(|r| Some((r.device.id, r.push_token.clone()?))).collect()
     }
 
     /// The unrevoked device holding `key`, with its use recorded; `None` leaves the registry untouched.

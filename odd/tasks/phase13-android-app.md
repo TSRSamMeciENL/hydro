@@ -22,7 +22,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 
 ## Tasks
 
-- [ ] T1 (S1, S4) hydrod push: FCM HTTP v1 sender (service-account JWT RS256, token cache), `<state>/fcm-service-account.json` + `hydrod push setup <file>`, device push tokens (`PUT/DELETE /api/devices/self/push`), Notify → FCM worker — gentle-ai-worker (crates/**, Cargo.lock) — pending
+- [x] T1 (S1, S4) hydrod push: FCM HTTP v1 sender (service-account JWT RS256, token cache), `<state>/fcm-service-account.json` + `hydrod push setup <file>`, device push tokens (`PUT/DELETE /api/devices/self/push`), Notify → FCM worker — gentle-ai-worker (crates/**, Cargo.lock) — done (commit: see L6)
 - [ ] T2 (S2, S3) `apps/mobile` Tauri Android project: bundled ui/dist, barcode scanner, push plugin, cleartext for Tailscale, signing from an external keystore.properties, debug APK build — gentle-ai-worker (apps/mobile/**) — pending
 - [ ] T3 (S2, S4) UI standalone mobile mode: no login, paired machines only, native QR scan, push registration per machine, Alerts in the bottom nav, no in-app toasts in the app — gentle-ai-worker (ui/**) — pending
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
@@ -55,3 +55,14 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   (disjoint), T3 after T2 confirms the plugin APIs. Contracts for T3: `PUT /api/devices/self/push {"token":"…"}` →
   204 (device principal only; owner 403), `DELETE /api/devices/self/push` → 204; push data `{console_id, space_id,
   device_id}`.
+- L6 (T1 evidence): `crates/hydrod/src/push.rs` — FCM HTTP v1 via `push::Transport` (real `Google` with reqwest
+  rustls/ring; tests use fakes, `NoGoogle` by default so tests never reach Google); RS256 JWT with ring from the
+  PKCS#8 PEM, OAuth token cached until 60 s before expiry, 401 clears it; message `{token, notification{title ≤200,
+  body …}, android{priority HIGH, ttl 3600s, notification{channel_id agents, tag console_id}}, data{console_id,
+  space_id, device_id}}` < 4000 bytes; 404/UNREGISTERED drops that token (if unchanged), audited. Config
+  `<state>/fcm-service-account.json` re-read on change; `hydrod push setup <FILE>` validates and copies, audits
+  `push.configured`; `hydrod push status` never prints secrets. `PUT /api/devices/self/push {"token"}` → 204 (400
+  `invalid push token`, owner 403 `owner cannot register a push token`), `DELETE` → 204; token only in devices.json,
+  cleared on revoke; audits `push.registered`/`push.removed` without values. Worker pushes every `Notify` to unrevoked
+  devices with tokens (≤4 concurrent, 15 s timeout). Deps: reqwest 0.12 (json, rustls-tls), ring 0.17, base64; dev
+  rsa 0.9 + rand_core (RUSTSEC-2023-0071, dev-only). 13 integration + 2 unit tests; parent run 271/271.

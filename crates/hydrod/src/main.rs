@@ -60,6 +60,30 @@ enum Cmd {
         #[command(subcommand)]
         action: HooksCmd,
     },
+    /// Set up or check push notifications to paired phones through Firebase Cloud Messaging.
+    ///
+    /// hydrod pushes the agents' notifications (main agent waiting or finished) to every paired phone whose Hydro app
+    /// registered for them, with the Firebase project's service account key in <state dir>/fcm-service-account.json.
+    /// Without that file nothing is pushed. Keys and tokens are never printed.
+    Push {
+        #[command(subcommand)]
+        action: PushCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum PushCmd {
+    /// Check a Firebase service account key (JSON, from the Firebase console: Project settings > Service accounts >
+    /// Generate new private key) and copy it into the state dir; a running hydrod uses it from its next notification.
+    Setup {
+        /// The service account key file.
+        file: PathBuf,
+        #[command(flatten)]
+        state: StateArg,
+    },
+    /// Show whether push notifications are set up and how many devices receive them (exit code 1 when the service
+    /// account file cannot be used).
+    Status(StateArg),
 }
 
 #[derive(Subcommand, Debug)]
@@ -240,6 +264,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some(Cmd::Hooks { action }) => hooks(action),
+        Some(Cmd::Push { action }) => push(action),
     };
     match result {
         Ok(code) => code,
@@ -292,6 +317,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         default_shell: args.shell.unwrap_or_else(hydrod::platform_shell),
         gh_command: args.gh.unwrap_or_else(|| vec!["gh".into()]),
         tailscale: std::sync::Arc::new(hydrod::tailscale::System),
+        push: std::sync::Arc::new(hydrod::push::Google::default()),
     })
     .await?;
 
@@ -522,6 +548,37 @@ fn hooks(action: HooksCmd) -> anyhow::Result<ExitCode> {
         hydrod::audit_hooks(&state_dir(&s.state_dir)?, op, &outcomes)?;
     }
     Ok(if outcomes.iter().any(|o| o.failed()) { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+}
+
+/// `hydrod push`: never prints the key, the service account's email or push tokens.
+fn push(action: PushCmd) -> anyhow::Result<ExitCode> {
+    match action {
+        PushCmd::Setup { file, state } => {
+            let (project, path) = hydrod::push::setup(&state_dir(&state.state_dir)?, &file)?;
+            println!("push notifications on for Firebase project {project}");
+            println!("service account saved to {}", path.display());
+            Ok(ExitCode::SUCCESS)
+        }
+        PushCmd::Status(state) => {
+            let status = hydrod::push::status(&state_dir(&state.state_dir)?)?;
+            let code = match &status.account {
+                None => {
+                    println!("push: not configured (run `hydrod push setup <service-account.json>`)");
+                    ExitCode::SUCCESS
+                }
+                Some((_, Ok(project))) => {
+                    println!("push: configured (Firebase project {project})");
+                    ExitCode::SUCCESS
+                }
+                Some((path, Err(why))) => {
+                    println!("push: invalid {}: {why}", path.display());
+                    ExitCode::FAILURE
+                }
+            };
+            println!("devices with push tokens: {}", status.devices);
+            Ok(code)
+        }
+    }
 }
 
 fn autostart(action: AutostartCmd) -> anyhow::Result<ExitCode> {

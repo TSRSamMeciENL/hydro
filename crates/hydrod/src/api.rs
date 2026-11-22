@@ -10,12 +10,12 @@ use axum::extract::{DefaultBodyLimit, Extension, OriginalUri, Path, Query, State
 use axum::http::header::{AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE, HOST};
 use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{middleware, Json, Router};
 use hydro_proto::{
     ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Network, Orphan, PairRequest, Paired,
     PairingCode,
-    ProcInfo, ProcessReport, RenameDevice, RenameSpace, ServerMsg, Space,
+    ProcInfo, ProcessReport, PushToken, RenameDevice, RenameSpace, ServerMsg, Space,
 };
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::console::{Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{agents, audit, auth, browse, files, git, github, hooks, pairing, Daemon};
+use crate::{agents, audit, auth, browse, files, git, github, hooks, pairing, push, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -90,6 +90,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/devices", get(list_devices))
         .route("/devices/{id}", patch(rename_device).delete(revoke_device))
         .route("/devices/pairing", post(create_pairing))
+        .route("/devices/self/push", put(register_push).delete(remove_push))
         .route("/audit", get(list_audit))
         .route("/audit.csv", get(export_audit))
         .route("/orphans/{pid}", delete(kill_orphan))
@@ -295,6 +296,39 @@ async fn revoke_device(
     if now_revoked {
         d.audit("device.revoked", who.actor, who.ip, json!({ "device_id": id, "name": device.name }));
     }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The calling device's id and name; the owner gets `403 owner cannot register a push token`.
+fn push_device(principal: &auth::Principal) -> ApiResult<(Uuid, &str)> {
+    match principal {
+        auth::Principal::Device { id, name } => Ok((*id, name)),
+        auth::Principal::Owner => Err(ApiErr::forbidden("owner cannot register a push token")),
+    }
+}
+
+/// Registers the FCM token the calling device's app receives pushes at, replacing its previous one (devices only).
+async fn register_push(
+    Extension(principal): Extension<auth::Principal>,
+    who: auth::Who,
+    State(d): State<Daemon>,
+    req: Result<Json<PushToken>, JsonRejection>,
+) -> ApiResult<StatusCode> {
+    let (id, name) = push_device(&principal)?;
+    let Json(req) = req.map_err(|e| ApiErr::bad_request(e.body_text()))?;
+    if !push::valid_token(&req.token) {
+        return Err(ApiErr::bad_request("invalid push token"));
+    }
+    let set = d.set_push_token(id, name, Some(req.token), who.ip).await.map_err(ApiErr::internal)?;
+    set.ok_or_else(ApiErr::unauthorized)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Stops pushes to the calling device (devices only).
+async fn remove_push(Extension(principal): Extension<auth::Principal>, who: auth::Who, State(d): State<Daemon>) -> ApiResult<StatusCode> {
+    let (id, name) = push_device(&principal)?;
+    let set = d.set_push_token(id, name, None, who.ip).await.map_err(ApiErr::internal)?;
+    set.ok_or_else(ApiErr::unauthorized)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

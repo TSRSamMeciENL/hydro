@@ -26,6 +26,19 @@ pub fn config(state_dir: &Path) -> Config {
         default_shell: default_shell(),
         gh_command: vec!["gh".into()],
         tailscale: std::sync::Arc::new(NoTailscale),
+        push: std::sync::Arc::new(NoGoogle),
+    }
+}
+
+/// Tests never call Google: by default every push call fails.
+pub struct NoGoogle;
+
+impl hydrod::push::Transport for NoGoogle {
+    fn token(&self, _: String) -> futures_util::future::BoxFuture<'static, anyhow::Result<hydrod::push::Reply>> {
+        Box::pin(async { anyhow::bail!("tests never call Google") })
+    }
+    fn send(&self, _: String, _: String, _: serde_json::Value) -> futures_util::future::BoxFuture<'static, anyhow::Result<hydrod::push::Reply>> {
+        Box::pin(async { anyhow::bail!("tests never call Google") })
     }
 }
 

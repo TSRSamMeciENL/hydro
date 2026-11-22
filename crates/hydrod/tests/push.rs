@@ -1,0 +1,505 @@
+//! Push notifications: device push tokens, `hydrod push setup | status`, and the FCM sender, against a fake Google.
+
+mod common;
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use futures_util::future::BoxFuture;
+use hydro_proto::{ApiError, AuditActor, AuditEvent, DaemonEvent};
+use hydrod::push::{Reply, Transport};
+use rsa::pkcs8::{EncodePrivateKey, LineEnding};
+use rsa::signature::Verifier;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+const PROJECT: &str = "demo-hydro";
+const EMAIL: &str = "push@demo-hydro.iam.gserviceaccount.com";
+const KEY_ID: &str = "5f1d0c0ffee5ecret";
+const FILE: &str = "fcm-service-account.json";
+const SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging";
+const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+
+/// A test RSA key generated once per run: its PKCS#8 PEM and public key.
+fn rsa_key() -> &'static (String, rsa::RsaPublicKey) {
+    static KEY: OnceLock<(String, rsa::RsaPublicKey)> = OnceLock::new();
+    KEY.get_or_init(|| {
+        let private = rsa::RsaPrivateKey::new(&mut rand_core::OsRng, 2048).unwrap();
+        let pem = private.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
+        (pem, private.to_public_key())
+    })
+}
+
+fn service_account() -> Value {
+    json!({
+        "type": "service_account",
+        "project_id": PROJECT,
+        "private_key_id": KEY_ID,
+        "private_key": rsa_key().0,
+        "client_email": EMAIL,
+        "client_id": "1234567890",
+        "token_uri": TOKEN_URL,
+    })
+}
+
+/// The middle of the PEM: what must never be printed.
+fn key_body() -> String {
+    rsa_key().0.lines().nth(5).unwrap().to_string()
+}
+
+fn configure(state: &Path) {
+    std::fs::write(state.join(FILE), serde_json::to_vec_pretty(&service_account()).unwrap()).unwrap();
+}
+
+/// Google as the push sender sees it: records every call; tokens in `unregistered` are answered as FCM does for an
+/// app that was uninstalled.
+#[derive(Default)]
+struct Fake {
+    assertions: Mutex<Vec<String>>,
+    sends: Mutex<Vec<(String, String, Value)>>,
+    unregistered: Mutex<HashSet<String>>,
+}
+
+impl Transport for Fake {
+    fn token(&self, assertion: String) -> BoxFuture<'static, anyhow::Result<Reply>> {
+        let mut assertions = self.assertions.lock().unwrap();
+        assertions.push(assertion);
+        let body = json!({ "access_token": format!("access-{}", assertions.len()), "expires_in": 3600, "token_type": "Bearer" });
+        Box::pin(async move { Ok(Reply { status: 200, body: body.to_string() }) })
+    }
+
+    fn send(&self, project_id: String, access_token: String, message: Value) -> BoxFuture<'static, anyhow::Result<Reply>> {
+        let token = message["message"]["token"].as_str().unwrap_or_default().to_string();
+        self.sends.lock().unwrap().push((project_id, access_token, message));
+        let reply = if self.unregistered.lock().unwrap().contains(&token) {
+            let body = json!({ "error": { "code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND",
+                "details": [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED" }] } });
+            Reply { status: 404, body: body.to_string() }
+        } else {
+            Reply { status: 200, body: json!({ "name": format!("projects/{PROJECT}/messages/1") }).to_string() }
+        };
+        Box::pin(async move { Ok(reply) })
+    }
+}
+
+impl Fake {
+    fn sends(&self) -> Vec<(String, String, Value)> {
+        self.sends.lock().unwrap().clone()
+    }
+    fn assertions(&self) -> Vec<String> {
+        self.assertions.lock().unwrap().clone()
+    }
+}
+
+async fn start(state: &Path, fake: &Arc<Fake>) -> common::TestServer {
+    common::start_with(hydrod::Config { push: fake.clone(), ..common::config(state) }).await
+}
+
+fn put_token(srv: &common::TestServer, key: &str, body: Value) -> reqwest::RequestBuilder {
+    srv.client().put(srv.url("/api/devices/self/push")).bearer_auth(key).json(&body)
+}
+
+async fn register(srv: &common::TestServer, key: &str, token: &str) {
+    let res = put_token(srv, key, json!({ "token": token })).send().await.unwrap();
+    assert_eq!(res.status(), 204);
+}
+
+/// Each device's stored push token, by id.
+fn stored(state: &Path) -> Vec<(Uuid, Option<String>)> {
+    let file: Value = serde_json::from_slice(&std::fs::read(state.join("devices.json")).unwrap()).unwrap();
+    let devices = file["devices"].as_array().unwrap();
+    devices.iter().map(|d| (d["id"].as_str().unwrap().parse().unwrap(), d["push_token"].as_str().map(str::to_string))).collect()
+}
+
+fn token_of(state: &Path, id: Uuid) -> Option<String> {
+    stored(state).into_iter().find(|(d, _)| *d == id).and_then(|(_, t)| t)
+}
+
+fn notice(console_id: Uuid, space_id: Uuid, body: &str) -> DaemonEvent {
+    DaemonEvent::Notify { console_id, space_id, kind: "pi".into(), title: "Pi finished in perseo_hoteles".into(), body: body.into() }
+}
+
+/// Waits until `n` messages were sent, then a little longer to see no more come.
+async fn sent(fake: &Fake, n: usize) -> Vec<(String, String, Value)> {
+    for _ in 0..100 {
+        if fake.sends().len() >= n {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let sends = fake.sends();
+    assert_eq!(sends.len(), n, "{sends:#?}");
+    sends
+}
+
+async fn audit(srv: &common::TestServer) -> Vec<AuditEvent> {
+    let res = srv.get("/api/audit").send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    res.json().await.unwrap()
+}
+
+fn expected(token: &str, device: Uuid, console: Uuid, space: Uuid, body: &str) -> Value {
+    json!({ "message": {
+        "token": token,
+        "notification": { "title": "Pi finished in perseo_hoteles", "body": body },
+        "android": { "priority": "HIGH", "ttl": "3600s", "notification": { "channel_id": "agents", "tag": console.to_string() } },
+        "data": { "console_id": console.to_string(), "space_id": space.to_string(), "device_id": device.to_string() },
+    } })
+}
+
+#[tokio::test]
+async fn a_device_registers_and_removes_its_push_token() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (phone, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+
+    let res = put_token(&srv, &key, json!({ "token": "fcm:token-1" })).send().await.unwrap();
+    assert_eq!(res.status(), 204);
+    assert_eq!(res.bytes().await.unwrap().len(), 0);
+    assert_eq!(token_of(&dir, phone.id).as_deref(), Some("fcm:token-1"));
+
+    let res = srv.client().delete(srv.url("/api/devices/self/push")).bearer_auth(&key).send().await.unwrap();
+    assert_eq!(res.status(), 204);
+    assert_eq!(token_of(&dir, phone.id), None);
+    // Removing it again is no change.
+    let res = srv.client().delete(srv.url("/api/devices/self/push")).bearer_auth(&key).send().await.unwrap();
+    assert_eq!(res.status(), 204);
+
+    let events = audit(&srv).await;
+    let actor = AuditActor::Device { id: phone.id, name: "Pixel".into() };
+    let push: Vec<_> = events.iter().filter(|e| e.kind.starts_with("push.")).collect();
+    assert_eq!(push.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), ["push.removed", "push.registered"], "{push:#?}");
+    assert!(push.iter().all(|e| e.actor == actor));
+    assert_eq!(push[0].detail, json!({ "reason": "removed" }));
+    let text = serde_json::to_string(&events).unwrap() + &std::fs::read_to_string(dir.join("audit.jsonl")).unwrap();
+    assert!(!text.contains("token-1"), "the token is never audited: {text}");
+}
+
+#[tokio::test]
+async fn only_devices_register_push_tokens_and_bad_tokens_are_refused() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (phone, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    register(&srv, &key, "kept").await;
+
+    let res = put_token(&srv, &srv.token, json!({ "token": "owner" })).send().await.unwrap();
+    assert_eq!(res.status(), 403);
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "owner cannot register a push token");
+    let res = srv.delete("/api/devices/self/push").send().await.unwrap();
+    assert_eq!(res.status(), 403);
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "owner cannot register a push token");
+    let res = srv.client().put(srv.url("/api/devices/self/push")).json(&json!({ "token": "x" })).send().await.unwrap();
+    assert_eq!(res.status(), 401);
+
+    let long = "a".repeat(4097);
+    for body in [json!({ "token": "" }), json!({ "token": "   " }), json!({ "token": "has space" }), json!({ "token": "tab\t" }),
+        json!({ "token": "é" }), json!({ "token": long }), json!({ "token": 7 }), json!({})]
+    {
+        let res = put_token(&srv, &key, body.clone()).send().await.unwrap();
+        assert_eq!(res.status(), 400, "{body}");
+        let error = res.json::<ApiError>().await.unwrap().error;
+        if body["token"].is_string() {
+            assert_eq!(error, "invalid push token", "{body}");
+        }
+    }
+    let res = srv.client().put(srv.url("/api/devices/self/push")).bearer_auth(&key).header("content-type", "application/json").body("not json").send().await.unwrap();
+    assert_eq!(res.status(), 400);
+    assert_eq!(token_of(&dir, phone.id).as_deref(), Some("kept"), "a refused token changes nothing");
+    assert_eq!(audit(&srv).await.iter().filter(|e| e.kind.starts_with("push.")).count(), 1, "only the first registration");
+
+    let max = "b".repeat(4096);
+    register(&srv, &key, &max).await;
+    assert_eq!(token_of(&dir, phone.id), Some(max));
+}
+
+#[tokio::test]
+async fn push_tokens_are_never_listed_and_revoking_a_device_clears_its_token() {
+    let (_d, dir) = common::tempdir();
+    configure(&dir);
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (phone, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    register(&srv, &key, "secret-push-token").await;
+
+    let res = srv.get("/api/devices").send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    let text = res.text().await.unwrap();
+    assert!(!text.contains("secret-push-token") && !text.contains("push"), "{text}");
+
+    let res = srv.delete(&format!("/api/devices/{}", phone.id)).send().await.unwrap();
+    assert_eq!(res.status(), 204);
+    assert_eq!(token_of(&dir, phone.id), None);
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "done"));
+    sent(&fake, 0).await;
+}
+
+#[tokio::test]
+async fn a_notification_is_pushed_once_to_each_device_with_a_token_and_nothing_else_is() {
+    let (_d, dir) = common::tempdir();
+    configure(&dir);
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (a, a_key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    let (b, b_key) = srv.daemon.register_device("Tablet", "android").await.unwrap();
+    let (_, _no_token) = srv.daemon.register_device("Laptop", "windows").await.unwrap();
+    let (gone, gone_key) = srv.daemon.register_device("Old phone", "android").await.unwrap();
+    register(&srv, &a_key, "token-a").await;
+    register(&srv, &b_key, "token-b").await;
+    register(&srv, &gone_key, "token-gone").await;
+    assert_eq!(srv.delete(&format!("/api/devices/{}", gone.id)).send().await.unwrap().status(), 204);
+
+    let (console, space) = (Uuid::new_v4(), Uuid::new_v4());
+    srv.daemon.send_event(DaemonEvent::Agent {
+        console_id: console,
+        space_id: space,
+        kind: Some("pi".into()),
+        label: Some("Pi".into()),
+        state: None,
+        source: None,
+        hooks: None,
+        activity: None,
+    });
+    sent(&fake, 0).await;
+
+    srv.daemon.send_event(notice(console, space, "Ran the tests"));
+    let mut sends = sent(&fake, 2).await;
+    sends.sort_by_key(|(_, _, m)| m["message"]["token"].as_str().unwrap().to_string());
+    assert_eq!(sends[0], (PROJECT.to_string(), "access-1".to_string(), expected("token-a", a.id, console, space, "Ran the tests")));
+    assert_eq!(sends[1], (PROJECT.to_string(), "access-1".to_string(), expected("token-b", b.id, console, space, "Ran the tests")));
+    assert_eq!(fake.assertions().len(), 1, "one access token for both");
+}
+
+#[tokio::test]
+async fn nothing_is_pushed_until_a_service_account_is_set_up() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    register(&srv, &key, "token-a").await;
+
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "done"));
+    sent(&fake, 0).await;
+    assert!(fake.assertions().is_empty());
+
+    // Set up while running: the next notification is pushed.
+    configure(&dir);
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "done"));
+    sent(&fake, 1).await;
+}
+
+#[tokio::test]
+async fn push_tokens_survive_a_restart() {
+    let (_d, dir) = common::tempdir();
+    configure(&dir);
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    register(&srv, &key, "token-a").await;
+    drop(srv);
+
+    let srv = start(&dir, &fake).await;
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "done"));
+    assert_eq!(sent(&fake, 1).await[0].2["message"]["token"], "token-a");
+}
+
+#[tokio::test]
+async fn a_token_fcm_no_longer_knows_is_dropped() {
+    let (_d, dir) = common::tempdir();
+    configure(&dir);
+    let fake = Arc::new(Fake::default());
+    fake.unregistered.lock().unwrap().insert("token-a".into());
+    let srv = start(&dir, &fake).await;
+    let (a, a_key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    let (b, b_key) = srv.daemon.register_device("Tablet", "android").await.unwrap();
+    register(&srv, &a_key, "token-a").await;
+    register(&srv, &b_key, "token-b").await;
+
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "done"));
+    sent(&fake, 2).await;
+    assert_eq!(token_of(&dir, a.id), None);
+    assert_eq!(token_of(&dir, b.id).as_deref(), Some("token-b"));
+    let removed: Vec<_> = audit(&srv).await.into_iter().filter(|e| e.kind == "push.removed").collect();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].actor, AuditActor::Device { id: a.id, name: "Pixel".into() });
+    assert_eq!(removed[0].detail, json!({ "reason": "unregistered" }));
+
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "again"));
+    let sends = sent(&fake, 3).await;
+    assert_eq!(sends[2].2["message"]["token"], "token-b");
+}
+
+#[tokio::test]
+async fn the_access_token_comes_from_an_rs256_jwt_of_the_service_account() {
+    let (_d, dir) = common::tempdir();
+    configure(&dir);
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    register(&srv, &key, "token-a").await;
+
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "done"));
+    sent(&fake, 1).await;
+    let jwt = fake.assertions().pop().unwrap();
+    let parts: Vec<&str> = jwt.split('.').collect();
+    assert_eq!(parts.len(), 3, "{jwt}");
+    let decode = |p: &str| URL_SAFE_NO_PAD.decode(p).unwrap();
+    let header: Value = serde_json::from_slice(&decode(parts[0])).unwrap();
+    assert_eq!(header, json!({ "alg": "RS256", "typ": "JWT" }));
+    let claims: Value = serde_json::from_slice(&decode(parts[1])).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let iat = claims["iat"].as_u64().unwrap();
+    assert!(iat.abs_diff(now) <= 60, "{claims}");
+    assert_eq!(claims, json!({ "iss": EMAIL, "scope": SCOPE, "aud": TOKEN_URL, "iat": iat, "exp": iat + 3600 }));
+
+    let verifier = rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(rsa_key().1.clone());
+    let signature = rsa::pkcs1v15::Signature::try_from(decode(parts[2]).as_slice()).unwrap();
+    verifier.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature).expect("signed with the service account's key");
+}
+
+#[tokio::test]
+async fn the_access_token_is_reused_until_a_minute_before_it_expires() {
+    let (_d, dir) = common::tempdir();
+    configure(&dir);
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    register(&srv, &key, "token-a").await;
+
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "one"));
+    sent(&fake, 1).await;
+    srv.daemon.advance_clock(Duration::from_secs(3530));
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "two"));
+    sent(&fake, 2).await;
+    assert_eq!(fake.assertions().len(), 1);
+    srv.daemon.advance_clock(Duration::from_secs(20));
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "three"));
+    let sends = sent(&fake, 3).await;
+    assert_eq!(fake.assertions().len(), 2);
+    let used: Vec<&str> = sends.iter().map(|(_, access, _)| access.as_str()).collect();
+    assert_eq!(used, ["access-1", "access-1", "access-2"]);
+}
+
+#[tokio::test]
+async fn long_texts_are_cut_so_the_message_fits_fcm() {
+    let (_d, dir) = common::tempdir();
+    configure(&dir);
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    register(&srv, &key, "token-a").await;
+
+    let long = "ñ\"".repeat(5000);
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), &long));
+    let mut message = sent(&fake, 1).await.remove(0).2;
+    let body = message["message"]["notification"]["body"].as_str().unwrap().to_string();
+    let kept = body.strip_suffix('…').expect("marked as cut");
+    assert!(!kept.is_empty() && long.starts_with(kept), "{body}");
+    message["message"]["token"] = json!("");
+    assert!(serde_json::to_vec(&message).unwrap().len() < 4096, "{}", serde_json::to_vec(&message).unwrap().len());
+}
+
+fn hydrod(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_hydrod")).args(args).output().unwrap()
+}
+
+fn text(out: &std::process::Output) -> (String, String) {
+    (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+fn push_setup_validates_the_service_account_and_copies_it_into_the_state_dir() {
+    let (_d, dir) = common::tempdir();
+    let (_s, src) = common::tempdir();
+    let state = dir.join("state");
+    let state_arg = state.to_str().unwrap();
+    let mut bad_key = service_account();
+    bad_key["private_key"] = json!("-----BEGIN PRIVATE KEY-----\nbm90IGEga2V5\n-----END PRIVATE KEY-----\n");
+    let mut wrong_type = service_account();
+    wrong_type["type"] = json!("authorized_user");
+    let mut cases = vec![
+        ("not-json.json", b"{ nope".to_vec(), "error: not a JSON service account file".to_string()),
+        ("wrong-type.json", serde_json::to_vec(&wrong_type).unwrap(), "error: \"type\" must be \"service_account\"".to_string()),
+        ("bad-key.json", serde_json::to_vec(&bad_key).unwrap(), "error: \"private_key\" is not an RSA private key in PKCS#8 PEM".to_string()),
+    ];
+    for field in ["project_id", "client_email", "private_key"] {
+        let mut missing = service_account();
+        missing.as_object_mut().unwrap().remove(field);
+        cases.push(("missing.json", serde_json::to_vec(&missing).unwrap(), format!("error: missing \"{field}\"")));
+    }
+    for (name, bytes, error) in cases {
+        let path = src.join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        let out = hydrod(&["push", "setup", path.to_str().unwrap(), "--state-dir", state_arg]);
+        let (stdout, stderr) = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{name}: {stdout}{stderr}");
+        assert_eq!(stderr.trim_end(), error, "{name}");
+        assert!(stdout.is_empty() && !stderr.contains(&key_body()), "{name}");
+        assert!(!state.join(FILE).exists(), "{name}");
+    }
+    let out = hydrod(&["push", "setup", src.join("absent.json").to_str().unwrap(), "--state-dir", state_arg]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).1.starts_with("error: cannot read "), "{}", text(&out).1);
+
+    let path = src.join("service-account.json");
+    let bytes = serde_json::to_vec_pretty(&service_account()).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let out = hydrod(&["push", "setup", path.to_str().unwrap(), "--state-dir", state_arg]);
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(stdout, format!("push notifications on for Firebase project {PROJECT}\nservice account saved to {}\n", state.join(FILE).display()));
+    assert!(!stdout.contains(&key_body()) && !stdout.contains(EMAIL) && !stdout.contains(KEY_ID));
+    assert_eq!(std::fs::read(state.join(FILE)).unwrap(), bytes);
+    let audit = std::fs::read_to_string(state.join("audit.jsonl")).unwrap();
+    assert!(audit.contains("\"push.configured\"") && audit.contains(PROJECT) && !audit.contains(&key_body()), "{audit}");
+}
+
+#[tokio::test]
+async fn push_status_counts_devices_with_tokens_and_never_prints_secrets() {
+    let (_d, dir) = common::tempdir();
+    let state_arg = dir.to_str().unwrap().to_string();
+    let out = hydrod(&["push", "status", "--state-dir", &state_arg]);
+    let (stdout, _) = text(&out);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdout, "push: not configured (run `hydrod push setup <service-account.json>`)\ndevices with push tokens: 0\n");
+
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    let (_, other) = srv.daemon.register_device("Tablet", "android").await.unwrap();
+    srv.daemon.register_device("Laptop", "windows").await.unwrap();
+    register(&srv, &key, "token-a").await;
+    register(&srv, &other, "token-b").await;
+    drop(srv);
+    configure(&dir);
+
+    let out = hydrod(&["push", "status", "--state-dir", &state_arg]);
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(stdout, format!("push: configured (Firebase project {PROJECT})\ndevices with push tokens: 2\n"));
+    for secret in [key_body(), EMAIL.to_string(), KEY_ID.to_string(), "token-a".into(), key] {
+        assert!(!stdout.contains(&secret) && !stderr.contains(&secret), "{secret}");
+    }
+
+    std::fs::write(dir.join(FILE), b"{}").unwrap();
+    let out = hydrod(&["push", "status", "--state-dir", &state_arg]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out).0, format!("push: invalid {}: \"type\" must be \"service_account\"\ndevices with push tokens: 2\n", dir.join(FILE).display()));
+}
+
+#[test]
+fn help_lists_the_push_commands() {
+    let (help, _) = text(&hydrod(&["--help"]));
+    assert!(help.contains("push") && help.contains("Firebase"), "{help}");
+    let (help, _) = text(&hydrod(&["push", "--help"]));
+    assert!(help.contains("setup") && help.contains("status"), "{help}");
+    let (help, _) = text(&hydrod(&["push", "setup", "--help"]));
+    assert!(help.contains("<FILE>") && help.contains("--state-dir"), "{help}");
+}

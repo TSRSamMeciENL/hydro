@@ -438,6 +438,12 @@ pub struct Device {
     pub revoked_at: Option<String>,
 }
 
+/// Body of `PUT /api/devices/self/push` (paired devices only): the FCM token the app receives pushes at.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PushToken {
+    pub token: String,
+}
+
 /// Body of `PATCH /api/devices/{id}` (owner only).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenameDevice {
