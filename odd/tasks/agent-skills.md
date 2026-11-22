@@ -48,3 +48,9 @@ mobile app and design standard. Written in English from the real code (path:line
   scratch --state-dir, free loopback port, HYDRO_HOOKS_HOME scratch; absolute CARGO_TARGET_DIR when target/debug is
   locked; known flaky tests (processes.rs closing_a_console_kills_children_whose_parent_already_exited); first-load JS
   budget 120.40 KiB; only `master` long-lived branch; browser checks with ego lite; no new deps / web fonts in the UI.
+- L6 (T3 hydro-desktop): SKILL.md 881 words + references/tauri-app.md 771 words; citations re-checked. Found in code:
+  (a) a toast clicked from the Action Center relaunches the app → single-instance callback calls `show_main`
+  (apps/desktop/src-tauri/src/lib.rs:38), not `open_last_toast`, so it does not open the notified console (comment at
+  lib.rs:46-47 says otherwise) — known gap, recorded as a pitfall; (b) `drawerOpen` is never true on desktop, the
+  drawer is always visible. Unverified: the `--config` identifier override command for scratch runs. Budget
+  measurement method belongs to hydro-architecture/build-and-test.md (gzip of the JS in ui/dist/index.html).
