@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { api, clearToken, errorMessage, eventsSocketUrl, forgetOrigin, initToken, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
-  import { activityLine, applyAgent, connectEvents, consoleFromHash, pollEvery, pushToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
+  import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
-  import { focusOnPick, nextActive, pruneDismissed, waitingBanner, type Banner } from "./lib/tabs";
+  import { closeCenterTab, focusOnPick, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
   import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     addPaired,
@@ -51,9 +51,13 @@
   /** In-app decisions instead of `confirm()`; the dialog loads on first use. */
   const ask = async (q: Parameters<typeof import("./lib/dialog").ask>[0]) => (await import("./lib/dialog")).ask(q);
   const loadToasts = () => import("./lib/Toasts.svelte");
+  const loadFileTab = () => import("./lib/FileTab.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
+  /** Inside the desktop app (`?client=desktop`, kept for the session), which shows agent notifications natively. */
+  const client = desktopClient(new URL(location.href), sessionStorage);
+  if (client.clean) history.replaceState(null, "", client.clean);
   let tokenInput = $state("");
   let spaces = $state<Space[]>([]);
   let activeSpaceId = $state<string | null>(null);
@@ -90,7 +94,10 @@
   wideQuery.addEventListener("change", (e) => (wide = e.matches));
   narrowQuery.addEventListener("change", (e) => (narrowScreen = e.matches));
   let panel = $state<View>(loadPanelTab(localStorage));
-  let panelMax = $state(false);
+  /** Desktop: the files open as center tabs in each space, saved so a reload keeps them. */
+  let center = $state<CenterState>(loadCenter(localStorage));
+  /** File-type icons for those tabs, loaded with the first one; the plain file icon until then. */
+  let fileIcon = $state<(path: string) => string>(() => "f-file");
   /** The review panel folded to its tabs, so the console takes the space; saved like its width. */
   let collapsed = $state(loadCollapsed(localStorage));
 
@@ -321,7 +328,6 @@
   function setCollapsed(c: boolean) {
     if (c === collapsed) return;
     collapsed = c;
-    if (c) panelMax = false;
     saveCollapsed(localStorage, c);
   }
 
@@ -335,21 +341,42 @@
   /** Puts the cursor in the console after a click on a console tab, a space or an agent (see `focusOnPick`). */
   async function focusConsole() {
     await tick();
-    if (focusOnPick(touch, phone)) terminal?.focus();
+    if (focusOnPick(touch, phone) && !fileOn) terminal?.focus();
   }
 
   function openConsole(spaceId: string, consoleId: string) {
     activeSpaceId = spaceId;
     activeConsoleId = consoleId;
+    if (center[spaceId]?.file) setCenter(spaceId, pickCenterConsole(center[spaceId]));
     mode = "terminal";
     page = "console";
     creating = false;
     focusConsole();
   }
 
-  function pickConsole(id: string) {
+  function pickConsole(id: string | null) {
     activeConsoleId = id;
+    if (strip.file) setCenter(activeSpaceId, pickCenterConsole(strip));
     focusConsole();
+  }
+
+  function setCenter(spaceId: string | null, c: CenterFiles) {
+    if (!spaceId) return;
+    center = { ...center, [spaceId]: c };
+    saveCenter(localStorage, center);
+  }
+
+  /** A file picked in the explorer (desktop): a center tab next to the consoles. */
+  function openFile(path: string) {
+    setCenter(activeSpaceId, openCenterFile(strip, path));
+    mode = "terminal";
+  }
+
+  function closeTab(tab: { file: string } | { console: string }) {
+    const next = closeCenterTab(strip, activeSpace?.consoles.map((c) => c.id) ?? [], activeConsoleId, tab);
+    activeConsoleId = next.console;
+    if (!phone) setCenter(activeSpaceId, next.files);
+    if ("file" in tab && !next.files.file) focusConsole();
   }
 
   function closeCreating() {
@@ -362,7 +389,14 @@
   let onConsole = $derived(page === "console");
   /** Whether the console of the active space is on screen ("Open project" is a sheet over it). */
   let consoleShown = $derived(phone ? nav.screen === "project" && nav.tab === "consoles" : onConsole && (wide || mode === "terminal"));
-  let banner = $derived(consoleShown ? waitingBanner(activeSpace, activeConsoleId, dismissed) : null);
+  /** The active space's file tabs; phones keep files in their own Files tab. */
+  let strip = $derived((!phone && activeSpaceId && center[activeSpaceId]) || NO_FILES);
+  /** The file tab on screen in place of the console. */
+  let fileOn = $derived(consoleShown ? strip.file : null);
+  $effect(() => {
+    if (strip.files.length) import("./lib/fileIcons").then((m) => (fileIcon = m.fileIcon));
+  });
+  let banner = $derived(consoleShown ? waitingBanner(activeSpace, fileOn ? null : activeConsoleId, dismissed) : null);
   let activeAgent = $derived(activeSpace?.consoles.find((c) => c.id === activeConsoleId)?.agent ?? null);
   const agentsOf = (s: Space) => s.consoles.filter((c) => c.agent);
   /** "Claude Code: waiting for you" and, when its hooks said what it does, that and how long ago. */
@@ -414,6 +448,10 @@
     reachable = true;
     spaces = list;
     dismissed = pruneDismissed(dismissed, list);
+    if (!phone && s === token) {
+      const kept = pruneCenter(center, list.map((s) => s.id));
+      if (kept !== center) saveCenter(localStorage, (center = kept));
+    }
     if (!spaces.some((s) => s.id === activeSpaceId)) activeSpaceId = spaces[0]?.id ?? null;
     const consoles = activeSpace?.consoles ?? [];
     if (!consoles.some((c) => c.id === activeConsoleId)) activeConsoleId = consoles.at(-1)?.id ?? null;
@@ -449,8 +487,7 @@
     const machine = k === token ? CURRENT : paired.find((p) => p.key === k)?.device_id;
     if (!machine) return;
     if (e.type === "notify") {
-      // Hidden pages leave it to the desktop app's native notifications; other machines open only from the phone.
-      if (document.visibilityState === "visible" && (phone || machine === CURRENT)) showToast({ ...e, id: ++toastId, machine });
+      if (showsToast({ desktop: client.desktop, visible: document.visibilityState === "visible", phone, current: machine === CURRENT })) showToast({ ...e, id: ++toastId, machine });
       return;
     }
     const probe = probes[machine];
@@ -542,8 +579,7 @@
   }
 
   async function closeConsole(id: string) {
-    const ids = activeSpace?.consoles.map((c) => c.id) ?? [];
-    activeConsoleId = nextActive(ids, id, activeConsoleId);
+    closeTab({ console: id });
     await call("DELETE", `/consoles/${id}`);
     await refresh();
   }
@@ -866,7 +902,7 @@
     {/if}
     <button class="scrim" aria-label="Close menu" onclick={() => (drawerOpen = false)}></button>
 
-    <section class="main" class:hidden={wide && panelMax}>
+    <section class="main">
       <header class="appbar">
         <button class="icon-btn menu" aria-label="Spaces" onclick={() => (drawerOpen = !drawerOpen)}><Icon name="i-more" /></button>
         {#if activeSpace}
@@ -888,7 +924,7 @@
       {#if activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}
       {#if error}<div class="error">{error}</div>{/if}
       {#if banner}{@render bannerBar(banner)}{/if}
-      <div class="viewport" class:card={wide && onConsole && !!activeConsoleId}>
+      <div class="viewport" class:card={wide && onConsole && !!(activeConsoleId || fileOn)}>
         {#if page === "processes"}
           {#await loadProcesses() then view}
             <view.default {token} onopen={openConsole} onchange={refresh} {spaces} live={!!token && !!live[token]} />
@@ -897,24 +933,32 @@
           {#await loaders[mode]()}
             <div class="placeholder">Loading…</div>
           {:then view}
-            <view.default {token} space={activeSpace} compact={narrowScreen} />
+            <view.default {token} space={activeSpace} compact={narrowScreen} onopen={openFile} opened={strip} />
           {:catch e}
             <div class="alert">{errorMessage(e)}</div>
           {/await}
         {:else if activeConsoleId}
-          {@render terminalView()}
+          <!-- Kept running under a file tab; inert so typing never reaches the hidden console. -->
+          <div class="layer" inert={!!fileOn}>{@render terminalView()}</div>
         {:else if activeSpace}
           <div class="placeholder"><button class="btn tonal" onclick={newConsole}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
         {:else}
           <div class="placeholder"><button class="btn tonal" onclick={() => (creating = true)}><Icon name="i-add" size={18} />Open a project folder</button></div>
         {/if}
+        {#if fileOn && activeSpace}
+          <div class="layer">
+            {#await loadFileTab() then view}
+              <view.default token={token!} spaceId={activeSpace.id} path={fileOn} onback={() => pickConsole(activeConsoleId)} />
+            {/await}
+          </div>
+        {/if}
       </div>
-      {#if activeConsoleId && consoleShown}{@render keyBar()}{/if}
+      {#if activeConsoleId && consoleShown && !fileOn}{@render keyBar()}{/if}
     </section>
 
     {#if wide}
-      {#if !panelMax && !collapsed}{@render handle("right", "Resize review panel")}{/if}
-      <aside class="panel" class:max={panelMax} class:collapsed aria-label="Review" style:width={panelMax || collapsed ? null : `${rightWidth}px`}>
+      {#if !collapsed}{@render handle("right", "Resize review panel")}{/if}
+      <aside class="panel" class:collapsed aria-label="Review" style:width={collapsed ? null : `${rightWidth}px`}>
         <div class="ptabs" role="tablist" aria-label="Review" aria-orientation={collapsed ? "vertical" : "horizontal"}>
           {#each views as [v, label, icon]}
             {@const open = panel === v && !collapsed}
@@ -930,10 +974,6 @@
               <span class="pill"><Icon name={icon} /></span>{label}
             </button>
           {/each}
-          {#if !collapsed}
-            <span class="grow"></span>
-            <button class="icon-btn" title={panelMax ? "Restore" : "Maximize"} aria-label={panelMax ? "Restore panel" : "Maximize panel"} onclick={() => (panelMax = !panelMax)}><Icon name="i-expand" /></button>
-          {/if}
         </div>
         {#if !collapsed}
           <div class="panel-body">
@@ -942,7 +982,7 @@
                 {#await loaders[panel]()}
                   <div class="placeholder">Loading…</div>
                 {:then view}
-                  <view.default {token} space={activeSpace} compact={!panelMax && rightWidth < 760} />
+                  <view.default {token} space={activeSpace} compact={rightWidth < 760} onopen={openFile} opened={strip} />
                 {:catch e}
                   <div class="alert">{errorMessage(e)}</div>
                 {/await}
@@ -978,10 +1018,10 @@
 {#snippet consoleTabs(space: Space)}
   <div class="tabs" role="tablist" aria-label="Consoles">
     {#each space.consoles as c (c.id)}
-      <div class="tab" class:active={c.id === activeConsoleId} class:exited={c.exited}>
+      <div class="tab" class:active={c.id === activeConsoleId && !strip.file} class:exited={c.exited}>
         <button
           role="tab"
-          aria-selected={c.id === activeConsoleId}
+          aria-selected={c.id === activeConsoleId && !strip.file}
           onclick={() => pickConsole(c.id)}
           title={c.agent ? agentTip(c.agent, now) : c.title}
         >
@@ -992,6 +1032,13 @@
           {/if}
         </button>
         <button class="x" title="Close console" aria-label="Close {c.title}" onclick={() => closeConsole(c.id)}><Icon name="i-close" size={16} /></button>
+      </div>
+    {/each}
+    {#each strip.files as path (path)}
+      {@const name = path.slice(path.lastIndexOf("/") + 1)}
+      <div class="tab" class:active={path === strip.file}>
+        <button role="tab" aria-selected={path === strip.file} title={path} onclick={() => setCenter(activeSpaceId, openCenterFile(strip, path))}><Icon name={fileIcon(path)} size={18} />{name}</button>
+        <button class="x" title="Close file" aria-label="Close {name}" onclick={() => closeTab({ file: path })}><Icon name="i-close" size={16} /></button>
       </div>
     {/each}
     <button class="icon-btn" title="New console" aria-label="New console" onclick={newConsole}><Icon name="i-add" /></button>
@@ -1100,7 +1147,6 @@
 
   /* Center */
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
-  .main.hidden { display: none; }
   .appbar { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 8px 0 20px; min-width: 0; }
   .appbar .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 40%; }
   .appbar .path { overflow: hidden; flex-shrink: 1; min-width: 0; }
@@ -1125,6 +1171,7 @@
   .banner .icon-btn { color: var(--on-waiting-container); }
   .viewport { position: relative; flex: 1; min-height: 0; container-type: inline-size; }
   .viewport.card { margin: 12px 16px 12px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
+  .layer { position: absolute; inset: 0; }
   .linkbtn { width: 100%; margin-top: 4px; }
   .phone.link { overflow: hidden; }
   .mach .state.bad { color: var(--error); }
@@ -1135,7 +1182,6 @@
 
   /* Review panel */
   .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); border-left: 1px solid var(--outline-variant); }
-  .panel.max { flex: 1; border-left: 0; }
   /* Collapsed: a rail of tabs; the border is the divider, so no handle and no gap. */
   .panel.collapsed .ptabs { flex-direction: column; padding: 8px 4px; gap: 4px; }
   .ptabs { display: flex; align-items: center; gap: 2px; padding: 8px 8px 0; flex: none; }

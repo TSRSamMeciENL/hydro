@@ -54,9 +54,9 @@ pub fn daemon_url(run_file: &str) -> Option<String> {
     run.get("url")?.as_str().map(str::to_string)
 }
 
-/// The UI signed in as the owner.
+/// The UI signed in as the owner, told it runs in the desktop app (which shows notifications natively).
 pub fn app_url(base: &str, token: &str) -> String {
-    format!("{}/?token={token}", base.trim_end_matches('/'))
+    format!("{}/?token={token}&client=desktop", base.trim_end_matches('/'))
 }
 
 /// The `/api/events` WebSocket of the hydrod at `base`.
@@ -168,8 +168,8 @@ mod tests {
 
     #[test]
     fn urls_for_the_window_and_the_event_stream() {
-        assert_eq!(app_url("http://127.0.0.1:7420/", "abc"), "http://127.0.0.1:7420/?token=abc");
-        assert_eq!(app_url("http://127.0.0.1:7420", "abc"), "http://127.0.0.1:7420/?token=abc");
+        assert_eq!(app_url("http://127.0.0.1:7420/", "abc"), "http://127.0.0.1:7420/?token=abc&client=desktop");
+        assert_eq!(app_url("http://127.0.0.1:7420", "abc"), "http://127.0.0.1:7420/?token=abc&client=desktop");
         assert_eq!(events_url("http://127.0.0.1:7420/", "abc").as_deref(), Some("ws://127.0.0.1:7420/api/events?token=abc"));
         assert_eq!(events_url("http://[::1]:9/", "t").as_deref(), Some("ws://[::1]:9/api/events?token=t"));
         assert_eq!(events_url("https://x/", "t"), None);

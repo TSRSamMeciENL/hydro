@@ -115,6 +115,31 @@ export function pushToast(list: Toast[], t: Toast): Toast[] {
   return [...list.filter((o) => o.console_id !== t.console_id || o.machine !== t.machine), t].slice(-3);
 }
 
+const CLIENT_KEY = "hydro.client";
+
+/**
+ * Whether the page runs in the desktop app, which loads it with `?client=desktop`: remembered for the session, so
+ * reloads keep it, and `clean` is the address without the flag (null when there was none).
+ */
+export function desktopClient(url: URL, session: Pick<Storage, "getItem" | "setItem">): { desktop: boolean; clean: URL | null } {
+  const flag = url.searchParams.get("client");
+  let clean: URL | null = null;
+  if (flag !== null) {
+    if (flag === "desktop") session.setItem(CLIENT_KEY, flag);
+    clean = new URL(url);
+    clean.searchParams.delete("client");
+  }
+  return { desktop: session.getItem(CLIENT_KEY) === "desktop", clean };
+}
+
+/**
+ * Whether a `notify` event becomes an in-app toast: never in the desktop app, which shows native notifications; in a
+ * browser while the page is visible, for this machine or, on the phone, any paired one.
+ */
+export function showsToast(o: { desktop: boolean; visible: boolean; phone: boolean; current: boolean }): boolean {
+  return !o.desktop && o.visible && (o.phone || o.current);
+}
+
 /** The console named by `#console=<id>` (the desktop app opens notifications this way). */
 export function consoleFromHash(hash: string): string | null {
   if (!hash.startsWith("#")) return null;

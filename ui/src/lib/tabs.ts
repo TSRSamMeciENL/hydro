@@ -48,6 +48,64 @@ export function openFiles(state: OpenFiles, action: OpenFilesAction): OpenFiles 
   }
 }
 
+/** Desktop: open files are tabs of the center strip, after the consoles; `file` is the one on screen, null the console. */
+export interface CenterFiles { files: string[]; file: string | null }
+export type CenterState = Record<string, CenterFiles>;
+export const NO_FILES: CenterFiles = { files: [], file: null };
+
+export const openCenterFile = (c: CenterFiles, path: string): CenterFiles => ({ files: openTab(c.files, path), file: path });
+
+export const pickCenterConsole = (c: CenterFiles): CenterFiles => ({ files: c.files, file: null });
+
+/** Closing a center tab follows the console tab rule over the whole strip: consoles, then files. */
+export function closeCenterTab(
+  c: CenterFiles,
+  consoles: string[],
+  activeConsole: string | null,
+  tab: { file: string } | { console: string },
+): { files: CenterFiles; console: string | null } {
+  const strip = [...consoles.map((id) => `c:${id}`), ...c.files.map((p) => `f:${p}`)];
+  const on = c.file !== null ? `f:${c.file}` : activeConsole && `c:${activeConsole}`;
+  const closing = "file" in tab ? `f:${tab.file}` : `c:${tab.console}`;
+  const next = nextActive(strip, closing, on);
+  const files = "file" in tab ? c.files.filter((p) => p !== tab.file) : c.files;
+  const left = "console" in tab ? consoles.filter((id) => id !== tab.console) : consoles;
+  if (next?.startsWith("f:")) {
+    const console = "console" in tab ? nextActive(consoles, tab.console, activeConsole) : activeConsole;
+    return { files: { files, file: next.slice(2) }, console: console && left.includes(console) ? console : (left.at(-1) ?? null) };
+  }
+  return { files: { files, file: null }, console: next ? next.slice(2) : null };
+}
+
+const CENTER_KEY = "hydro.centerFiles";
+
+/** The file tabs saved per space; anything unreadable counts as none. */
+export function loadCenter(store: Pick<Storage, "getItem">): CenterState {
+  let saved: unknown;
+  try {
+    saved = JSON.parse(store.getItem(CENTER_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+  const state: CenterState = {};
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return state;
+  for (const [id, v] of Object.entries(saved)) {
+    const files = Array.isArray(v?.files) ? v.files.filter((p: unknown) => typeof p === "string") : [];
+    if (files.length) state[id] = { files, file: files.includes(v.file) ? v.file : null };
+  }
+  return state;
+}
+
+export function saveCenter(store: Pick<Storage, "setItem">, state: CenterState): void {
+  store.setItem(CENTER_KEY, JSON.stringify(Object.fromEntries(Object.entries(state).filter(([, c]) => c.files.length))));
+}
+
+/** Without the spaces that are gone; the same object when none is. */
+export function pruneCenter(state: CenterState, spaceIds: string[]): CenterState {
+  const keep = Object.entries(state).filter(([id]) => spaceIds.includes(id));
+  return keep.length === Object.keys(state).length ? state : Object.fromEntries(keep);
+}
+
 export interface OpenFileRow { path: string; name: string; folder: string; status: string | null; active: boolean }
 
 const STATUS_WORDS: Record<Tone, string> = { mod: "modified", new: "new", del: "deleted", conflict: "conflict" };

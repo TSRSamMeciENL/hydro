@@ -4,13 +4,26 @@
   import { Conflict, downloadClick, downloadUrl, formatSize, upload } from "./transfer";
   import { ask } from "./dialog";
   import { ignoredPaths, indexStatus, rowStatus, treeRows } from "./explorer";
-  import { fileIcon } from "./icons";
+  import { fileIcon } from "./fileIcons";
   import { openFileRows, openFiles, type OpenFilesAction } from "./tabs";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
   import Viewer from "./Viewer.svelte";
 
-  let { token, space, compact = false }: { token: string; space: Space; compact?: boolean } = $props();
+  let {
+    token,
+    space,
+    compact = false,
+    onopen,
+    opened,
+  }: {
+    token: string;
+    space: Space;
+    compact?: boolean;
+    /** Desktop: files open as center tabs, so only the explorer shows here; `opened` is what those tabs hold. */
+    onopen?: (path: string) => void;
+    opened?: { files: string[]; file: string | null };
+  } = $props();
 
   let children = $state<Record<string, TreeEntry[]>>({});
   let expanded = $state<Record<string, boolean>>({ "": true });
@@ -33,6 +46,8 @@
   let git = $derived(indexStatus(status));
   let kinds = $derived(new Map<string, ChangeKind>((status?.files ?? []).map((f) => [f.path, f.kind])));
   let rows = $derived(treeRows(children, expanded, filter, ignored));
+  let openPaths = $derived(onopen ? (opened?.files ?? []) : tabs);
+  let shownPath = $derived(onopen ? (opened?.file ?? null) : active);
 
   async function load(dir: string) {
     const get = (all: boolean) => {
@@ -108,7 +123,8 @@
 
   function open(entry: TreeEntry) {
     currentDir = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
-    apply({ type: "open", path: entry.path });
+    if (onopen) onopen(entry.path);
+    else apply({ type: "open", path: entry.path });
   }
 
   function close(path: string) {
@@ -150,7 +166,7 @@
   const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 </script>
 
-<div class="files" class:viewing={viewing && active !== null}>
+<div class="files" class:solo={!!onopen} class:viewing={viewing && active !== null}>
   <section class="explorer" aria-label="Project files">
     <label class="filter">
       <Icon name="i-search" size={16} />
@@ -170,12 +186,12 @@
         {@const st = rowStatus(row, git)}
         <button
           class="row {st.tone ?? ''}"
-          class:open={tabs.includes(e.path)}
-          class:active={e.path === active}
+          class:open={openPaths.includes(e.path)}
+          class:active={e.path === shownPath}
           role="treeitem"
           aria-level={row.depth + 1}
           aria-expanded={e.dir ? row.expanded : undefined}
-          aria-selected={e.path === active}
+          aria-selected={e.path === shownPath}
           style:padding-left="{10 + row.depth * 14}px"
           title={e.path}
           onclick={() => (e.dir ? toggle(e) : open(e))}
@@ -193,6 +209,7 @@
       {/each}
     </div>
   </section>
+  {#if !onopen}
   <section class="editor" aria-label="Open files">
     {#if tabs.length}
       <div class="otabs-row">
@@ -218,6 +235,7 @@
       {/if}
     </div>
   </section>
+  {/if}
 </div>
 {#if sheet}
   <Sheet title="Open files · {tabs.length}" onclose={() => apply({ type: "sheet", open: false })}>
@@ -243,6 +261,8 @@
 <style>
   .files { display: grid; grid-template-columns: minmax(220px, 290px) 1fr; height: 100%; min-height: 0; }
   .explorer { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--outline-variant); }
+  .solo { grid-template-columns: 1fr; }
+  .solo .explorer { border-right: 0; }
   .filter { display: flex; align-items: center; gap: 8px; height: 36px; margin: 10px 10px 6px; padding: 0 12px; border-radius: var(--r-full); background: var(--surface-container); color: var(--on-surface-variant); flex: none; }
   .filter input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 13px; }
   .tools { display: flex; align-items: center; gap: 2px; padding: 0 4px 4px 14px; color: var(--on-surface-variant); flex: none; }

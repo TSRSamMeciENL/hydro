@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentIcon, fileIcon } from "../src/lib/icons.ts";
+import { agentIcon } from "../src/lib/icons.ts";
+import { fileIcon } from "../src/lib/fileIcons.ts";
 
 test("each known agent kind has its own icon; unknown or missing kinds use the generic one", () => {
   assert.equal(agentIcon("pi"), "a-pi");

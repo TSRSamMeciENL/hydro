@@ -42,7 +42,7 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
 ## Tasks
 
 - [ ] T1 (S3, S4, S5, S6, S7) hydrod: main-agent-only hooks, idle_prompt = idle, no terminal guess over hook state, subagent tracking, notify once per task — gentle-ai-worker (crates/**) — pending
-- [ ] T2 (S1, S2) UI: files as center tabs on desktop, no maximize, toasts off inside the desktop app — gentle-ai-worker (ui/**, apps/desktop/src-tauri/src/**) — pending
+- [x] T2 (S1, S2) UI: files as center tabs on desktop, no maximize, toasts off inside the desktop app — gentle-ai-worker (ui/**, apps/desktop/src-tauri/src/**) — done (commit: see L6)
 - [ ] T4 (S8) hydrod: Tailscale status/start, extra Tailscale listener at runtime, auto-enable on start with paired devices, QR url from Tailscale — gentle-ai-worker (crates/**) — pending
 - [ ] T5 (S8) UI: Link a phone checks Tailscale, asks to install it, QR with the Tailscale address — gentle-ai-worker (ui/**) — pending
 - [ ] T3 Rebuild installer, verify in the app, merge into master — parent + gentle-ai-verify — pending
@@ -92,3 +92,11 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
   use `http://<MagicDNS name or tailscale ip>:<port>`. Not installed → UI shows "Instalá Tailscale" with the official
   download link and a "Ya lo instalé, verificar" retry; no QR until reachable. hooks stay accepted from the own
   listen addresses (loopback and the Tailscale IP). Installing Tailscale is never done by Hydro.
+- L6 (T2 evidence): desktop files open as center tabs after the consoles (`tabs.ts` openCenterFile /
+  pickCenterConsole / closeCenterTab, per space in `hydro.centerFiles`, restored on reload, pruned with the space);
+  lazy `FileTab.svelte` shows the viewer while the console stays mounted but `inert`; the right panel's Files shows
+  only the explorer; maximize removed; 761-999 px switches to Terminal mode with the file tab; phone unchanged. The
+  desktop app loads `...?token=…&client=desktop`; the UI keeps `hydro.client` in sessionStorage, strips it, and
+  `showsToast` hides in-app toasts in the desktop app. File-type icons moved to lazy `fileIcons.ts` for the budget:
+  first-load 120.20 KiB (limit 120.27). UI 131/131 (was 119), svelte-check 0/0, desktop crate 12/12. ego lite
+  desktop/900/phone checks and toast suppression with real hook events.

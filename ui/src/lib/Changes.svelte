@@ -4,7 +4,7 @@
   import DiffView from "./DiffView.svelte";
   import Icon from "./Icon.svelte";
   import { gitMark } from "./explorer";
-  import { fileIcon } from "./icons";
+  import { fileIcon } from "./fileIcons";
   import { splitPath } from "./review";
 
   let { token, space, compact = false }: { token: string; space: Space; compact?: boolean } = $props();

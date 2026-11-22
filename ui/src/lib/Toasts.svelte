@@ -5,7 +5,7 @@
   let { toasts, phone, onopen, ondismiss }: { toasts: Toast[]; phone: boolean; onopen: (t: Toast) => void; ondismiss: (id: number) => void } = $props();
 </script>
 
-<!-- Agent notifications while the page is visible; the desktop app shows native ones when it is not. -->
+<!-- Agent notifications in a browser while the page is visible; the desktop app shows only native ones (showsToast). -->
 <div class="toasts" class:phone aria-live="polite">
   {#each toasts as t (t.id)}
     <div class="toast" role="status">
