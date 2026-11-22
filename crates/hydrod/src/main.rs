@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use hydrod::bind::{self, BindOpts};
+use hydrod::hooks::install::{Dirs as HookDirs, Op as HookOp};
 use hydrod::service::{self, RunInfo};
 use hydrod::{Config, Daemon};
 
@@ -44,6 +45,29 @@ enum Cmd {
         /// The event as JSON (Codex `notify` passes it as an argument); read from stdin when absent.
         json: Option<String>,
     },
+    /// Install, remove or check Hydro's hooks in Claude Code, Codex and gentle-shell (Pi).
+    ///
+    /// hydrod installs them itself when it starts, pointing at its own executable. Claude Code: hooks in
+    /// ~/.claude/settings.json. Codex: hooks in ~/.codex/hooks.json, and `notify` in ~/.codex/config.toml unless you
+    /// set one. gentle-shell / Pi: extensions/hydro-hooks.js in the agent directory it loads (~/.gentle-shell/agent
+    /// by default). Only Hydro's own entries are changed or removed; each file is backed up once to
+    /// <file>.hydro-backup before Hydro first changes it; files that cannot be parsed are left untouched; agents
+    /// that are not installed are skipped. The hooks do nothing outside a Hydro console. Codex runs new hooks only
+    /// after you trust them in /hooks.
+    Hooks {
+        #[command(subcommand)]
+        action: HooksCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum HooksCmd {
+    /// Show whether each agent has Hydro's hooks (exit code 1 when a file cannot be read).
+    Status,
+    /// Add Hydro's hooks, or point them at this hydrod (exit code 1 when a file cannot be parsed or written).
+    Install(StateArg),
+    /// Remove Hydro's hooks and nothing else.
+    Uninstall(StateArg),
 }
 
 #[derive(Subcommand, Debug)]
@@ -183,6 +207,7 @@ fn main() -> ExitCode {
             hook(&agent, json);
             return ExitCode::SUCCESS;
         }
+        Some(Cmd::Hooks { action }) => hooks(action),
     };
     match result {
         Ok(code) => code,
@@ -243,6 +268,13 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     service::write_run(&state_dir, &RunInfo { pid: std::process::id(), url: format!("http://{local}/") })?;
     daemon.set_listen(addr);
     tracing::info!("state in {}", state_dir.display());
+    match (HookDirs::from_env(), std::env::current_exe()) {
+        (Some(dirs), Ok(exe)) => {
+            let d = daemon.clone();
+            tokio::task::spawn_blocking(move || d.install_hooks(&dirs, &exe));
+        }
+        _ => tracing::warn!("agent hooks not installed: no home directory or executable path"),
+    }
     println!("hydro listening on http://{addr}/");
     println!("open: http://{addr}/?token={}", daemon.token());
 
@@ -427,6 +459,28 @@ fn hook(agent: &str, json: Option<String>) {
         ..service::Call::new("POST", &path, Some(secret.trim()))
     };
     let _ = service::send(url.trim(), &call);
+}
+
+/// `hydrod hooks`: one line per file on stdout, why one failed on stderr.
+fn hooks(action: HooksCmd) -> anyhow::Result<ExitCode> {
+    let dirs = HookDirs::from_env().ok_or_else(|| anyhow::anyhow!("no home directory"))?;
+    let exe = std::env::current_exe()?;
+    let (op, state) = match action {
+        HooksCmd::Status => (HookOp::Status, None),
+        HooksCmd::Install(s) => (HookOp::Install, Some(s)),
+        HooksCmd::Uninstall(s) => (HookOp::Uninstall, Some(s)),
+    };
+    let outcomes = hydrod::hooks::install::run(&dirs, &exe, op);
+    for o in &outcomes {
+        println!("{o}");
+        if let Some(why) = o.detail() {
+            eprintln!("  {why}");
+        }
+    }
+    if let Some(s) = state {
+        hydrod::audit_hooks(&state_dir(&s.state_dir)?, op, &outcomes)?;
+    }
+    Ok(if outcomes.iter().any(|o| o.failed()) { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }
 
 fn autostart(action: AutostartCmd) -> anyhow::Result<ExitCode> {

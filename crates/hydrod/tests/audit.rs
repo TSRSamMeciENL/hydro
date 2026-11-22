@@ -497,6 +497,18 @@ async fn the_csv_export_has_a_header_and_escapes_fields() {
     assert_error(res, 400, "invalid limit").await;
 }
 
+#[tokio::test]
+async fn details_keep_their_keys_in_alphabetical_order() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("s", &dir).await;
+    let csv = srv.get("/api/audit.csv").send().await.unwrap().text().await.unwrap();
+    let cwd = serde_json::to_string(&space.cwd).unwrap().replace('"', "\"\"");
+    assert!(csv.ends_with(&format!(",space.created,owner,127.0.0.1,\"{{\"\"cwd\"\":{cwd},\"\"name\"\":\"\"s\"\",\"\"space_id\"\":\"\"{}\"\"}}\"\r\n", space.id)), "{csv}");
+    let json = srv.get("/api/audit").send().await.unwrap().text().await.unwrap();
+    assert!(json.contains(&format!("\"detail\":{{\"cwd\":{},\"name\":\"s\",\"space_id\":\"{}\"}}", serde_json::to_string(&space.cwd).unwrap(), space.id)), "{json}");
+}
+
 /// Valid filler events making exactly `bytes` bytes.
 fn filler(kind: &str, bytes: usize) -> String {
     let line = |pad: usize| {

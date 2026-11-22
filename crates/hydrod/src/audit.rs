@@ -45,6 +45,7 @@ impl Audit {
     pub fn record(&self, now: SystemTime, kind: &str, actor: AuditActor, ip: Option<IpAddr>, detail: Value) {
         let mut detail = detail;
         bound_strings(&mut detail);
+        sort_keys(&mut detail);
         let mut last = self.last_ms.lock().unwrap();
         let ms = now.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0).max(*last + 1);
         let event = AuditEvent {
@@ -109,6 +110,18 @@ fn bound_strings(value: &mut Value) {
         }
         Value::Array(items) => items.iter_mut().for_each(bound_strings),
         Value::Object(fields) => fields.values_mut().for_each(bound_strings),
+        _ => {}
+    }
+}
+
+/// Details keep their keys in alphabetical order, whatever order they were built in.
+fn sort_keys(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(sort_keys),
+        Value::Object(fields) => {
+            fields.sort_keys();
+            fields.values_mut().for_each(sort_keys);
+        }
         _ => {}
     }
 }

@@ -9,7 +9,9 @@ use serde_json::json;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 fn hydrod(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_hydrod")).args(args).output().expect("hydrod runs")
+    // A home without agents: a started daemon installs no hooks into the user's own.
+    let home = std::env::temp_dir().join("hydro-tests-home-without-agents");
+    Command::new(env!("CARGO_BIN_EXE_hydrod")).args(args).env("HYDRO_HOOKS_HOME", home).output().expect("hydrod runs")
 }
 
 fn stdout(o: &Output) -> String {

@@ -4,6 +4,8 @@
 //! Only the main agent counts: events of background subagents are dropped, so they neither change the state nor
 //! notify.
 
+pub mod install;
+
 use std::time::{Duration, Instant};
 
 use hydro_proto::AgentState;
@@ -89,7 +91,7 @@ fn claude_or_codex(e: &Value) -> Signal {
         "Notification" => match str_of(e, "notification_type") {
             // Claude reminds an idle user after a while; the end of the turn already notified.
             Some("idle_prompt") => set(AgentState::Waiting, text(str_of(e, "message")), false),
-            None | Some("permission_prompt" | "elicitation_dialog") => {
+            None | Some("permission_prompt" | "elicitation_dialog" | "elicitation_url_dialog") => {
                 set(AgentState::Waiting, text(str_of(e, "message")), true)
             }
             Some(_) => Signal::Ignore,
@@ -109,7 +111,8 @@ fn codex_notify(e: &Value) -> Signal {
     }
 }
 
-/// Events the gentle-shell extension forwards: `{ "event", "toolName"?, "args"?, "message"?, "mode"?, "child"? }`.
+/// Events the gentle-shell extension (`assets/pi-hooks.mjs`) forwards:
+/// `{ "event", "toolName"?, "args"?, "message"?, "last_message"?, "prompt"?, "mode"?, "child"? }`.
 fn pi(e: &Value) -> Signal {
     let child = e.get("child").and_then(Value::as_bool).unwrap_or(false);
     let mode = str_of(e, "mode");
@@ -124,6 +127,7 @@ fn pi(e: &Value) -> Signal {
             set(AgentState::Working, tool(e, name, "args"), false)
         }
         "ui_prompt_start" => set(AgentState::Waiting, message(), true),
+        "ui_prompt_end" => set(AgentState::Working, None, false),
         "agent_settled" => {
             let last = str_of(e, "last_message").or_else(|| str_of(e, "message"));
             set(AgentState::Idle, text(last), true)
@@ -191,6 +195,19 @@ mod tests {
         let long = text(Some(&"é".repeat(500))).unwrap();
         assert_eq!(long.chars().count(), TEXT_MAX);
         assert!(long.ends_with('…'));
+    }
+
+    #[test]
+    fn a_pi_prompt_that_closes_means_working_again() {
+        let s = signal("pi", &json!({ "event": "ui_prompt_end", "mode": "tui" }));
+        assert_eq!(s, Some(set(AgentState::Working, None, false)));
+        assert_eq!(signal("pi", &json!({ "event": "ui_prompt_end", "mode": "rpc" })), Some(Signal::Ignore));
+    }
+
+    #[test]
+    fn a_claude_url_elicitation_waits_for_the_user() {
+        let e = json!({ "hook_event_name": "Notification", "notification_type": "elicitation_url_dialog", "message": "Open the login page" });
+        assert_eq!(signal("claude", &e), Some(set(AgentState::Waiting, Some("Open the login page".into()), true)));
     }
 
     #[test]

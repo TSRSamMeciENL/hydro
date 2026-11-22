@@ -1,0 +1,79 @@
+// node --test crates/hydrod/assets
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import hydroHooks, { createHydroHooks, lastAssistantText, summarize, target } from "./pi-hooks.mjs";
+
+const HYDRO = { HYDRO_URL: "http://127.0.0.1:7420/", HYDRO_CONSOLE_ID: "c1", HYDRO_HOOK_SECRET: "s3" };
+
+/** A fake Pi: records handlers, then fires events at them. */
+function fakePi() {
+	const handlers = new Map();
+	return {
+		on: (name, fn) => handlers.set(name, fn),
+		fire: (name, event, ctx) => handlers.get(name)?.(event, ctx),
+		handlers,
+	};
+}
+
+function loaded(env) {
+	const sent = [];
+	const pi = fakePi();
+	createHydroHooks({ env, send: (where, body) => sent.push({ where, body }) })(pi);
+	return { pi, sent };
+}
+
+test("reports only for the main TUI agent of a Hydro console", () => {
+	assert.deepEqual(target(HYDRO, "tui"), {
+		url: "http://127.0.0.1:7420/api/hooks/pi",
+		headers: { "content-type": "application/json", authorization: "Bearer s3", "x-hydro-console": "c1" },
+	});
+	assert.equal(target({}, "tui"), null);
+	assert.equal(target({ ...HYDRO, HYDRO_HOOK_SECRET: " " }, "tui"), null);
+	assert.equal(target({ ...HYDRO, HYDRO_CONSOLE_ID: undefined }, "tui"), null);
+	assert.equal(target({ ...HYDRO, GENTLE_PI_AGENTS_CHILD: "1" }, "tui"), null);
+	for (const mode of ["rpc", "json", "print", undefined]) assert.equal(target(HYDRO, mode), null);
+});
+
+test("outside a Hydro console it registers nothing", () => {
+	const { pi } = loaded({});
+	assert.equal(pi.handlers.size, 0);
+	const child = loaded({ ...HYDRO, GENTLE_PI_AGENTS_CHILD: "1" });
+	assert.equal(child.pi.handlers.size, 0);
+});
+
+test("sends the agent's events in the shape hydrod reads", () => {
+	const { pi, sent } = loaded(HYDRO);
+	const tui = { mode: "tui" };
+	pi.fire("before_agent_start", { prompt: "fix the build" }, tui);
+	pi.fire("agent_start", {}, tui);
+	pi.fire("tool_execution_start", { toolName: "bash", args: { command: "npm test", content: "x".repeat(5000) } }, tui);
+	pi.fire("ui_prompt_start", { kind: "confirm", title: "Apply the plan?" }, tui);
+	pi.fire("ui_prompt_end", {}, tui);
+	pi.fire("agent_end", { messages: [{ role: "user", content: "hi" }, { role: "assistant", content: [{ type: "text", text: "Done." }] }] }, tui);
+	pi.fire("agent_settled", { aborted: false }, tui);
+	pi.fire("tool_execution_start", { toolName: "read", args: {} }, { mode: "rpc" });
+	assert.deepEqual(sent.map((s) => s.body), [
+		{ event: "agent_start", prompt: "fix the build", mode: "tui" },
+		{ event: "tool_execution_start", toolName: "bash", args: { command: "npm test" }, mode: "tui" },
+		{ event: "ui_prompt_start", message: "Apply the plan?", mode: "tui" },
+		{ event: "ui_prompt_end", mode: "tui" },
+		{ event: "agent_settled", last_message: "Done.", mode: "tui" },
+	]);
+	assert.equal(sent[0].where.url, "http://127.0.0.1:7420/api/hooks/pi");
+});
+
+test("a failing sender or odd events never throw", () => {
+	const pi = fakePi();
+	createHydroHooks({ env: HYDRO, send: () => { throw new Error("down"); } })(pi);
+	assert.doesNotThrow(() => pi.fire("agent_start", undefined, { mode: "tui" }));
+	assert.doesNotThrow(() => pi.fire("tool_execution_start", null, undefined));
+	assert.doesNotThrow(() => hydroHooks(null));
+});
+
+test("summaries are short", () => {
+	assert.deepEqual(summarize({ path: "a".repeat(3000), cmd: ["git", "status", 1] }), { cmd: "git status", path: "a".repeat(1024) });
+	assert.equal(summarize(null), undefined);
+	assert.equal(lastAssistantText([{ role: "assistant", content: "  " }]), undefined);
+	assert.equal(lastAssistantText([{ role: "assistant", content: "ok" }, { role: "user", content: "x" }]), "ok");
+});

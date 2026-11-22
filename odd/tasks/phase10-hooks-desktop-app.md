@@ -24,8 +24,8 @@ merged into `master` at the end.
 ## Tasks
 
 - [x] T1 (S1, S2) hydrod: console hook env, `POST /api/hooks/{agent}`, `hydrod hook` CLI, hook state + activity, event bus and `/api/events` — gentle-ai-worker (crates/**) — done (7830162)
-- [ ] T2 (S3) Automatic hook installation for Claude Code, Codex and Pi (backup, idempotent, no-op outside Hydro) — gentle-ai-worker (crates/**, hooks assets) — pending
-- [x] T3 (S1, S2) UI: live updates from `/api/events`, show what the agent is doing — gentle-ai-worker (ui/**) — done (commit: see L8)
+- [x] T2 (S3) Automatic hook installation for Claude Code, Codex and Pi (backup, idempotent, no-op outside Hydro) — gentle-ai-worker (crates/**, hooks assets) — done (commit: see L9)
+- [x] T3 (S1, S2) UI: live updates from `/api/events`, show what the agent is doing — gentle-ai-worker (ui/**) — done (cb72cdf)
 - [x] T4 (S2, S4, S5, S6) Tauri app: hydrod sidecar, tray (close hides, right-click quit ends all), autostart, single instance, native notifications, NSIS — gentle-ai-worker (apps/desktop/**) — done (see L7)
 - [ ] T5 Build and install the NSIS app, verify hooks, notifications and tray end to end; full build/run commands — gentle-ai-verify — pending
 
@@ -95,3 +95,16 @@ merged into `master` at the end.
   to keep first-load JS at 120.03 KiB (limit 120.27). Processes CPU/memory polls 10 s while live. 112/112 tests (was
   101), svelte-check 0/0. ego lite: PreToolUse shown in 96 ms and permission banner + toast in 226 ms with no
   /api/spaces requests.
+- L9 (T2 evidence): `crates/hydrod/src/hooks/install.rs` runs at every hydrod start (and `hydrod hooks
+  status|install|uninstall`): Claude `~/.claude/settings.json` exec-form command hooks (`hydrod.exe hook claude`, 5 s)
+  on UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Notification, Stop, SessionEnd; Codex
+  `~/.codex/hooks.json` (`"hydrod.exe" hook codex`) on the same minus Notification, and `notify` in config.toml only
+  when none exists; Pi/gentle-shell extension `<agent dir>/extensions/hydro-hooks.js` (agent dir resolved like
+  gentle-shell's resolveHome; here `~/.gentle-shell/agent`). Entries recognized by `hydrod … hook <agent>`, path
+  updated in place, `<file>.hydro-backup` once, unparseable files left alone, uninstall removes only Hydro's, absent
+  agents skipped, writes via temp + rename, audited as hooks.installed/hooks.removed. `HYDRO_HOOKS_HOME` overrides the
+  home (tests, throwaway daemons). New deps: toml_edit 0.25, serde_json preserve_order (audit details pinned sorted).
+  Docs-verified fields; added Claude `elicitation_url_dialog` and Pi `ui_prompt_end`. Parent run 214/215 (only the
+  known flaky processes test), Pi extension 5/5; the user's real ~/.claude, ~/.codex, ~/.gentle-shell untouched.
+  For the user: Codex asks to trust the hooks in `/hooks` (again if the hydrod path changes); Claude may show a
+  hooks-changed notice once; avoid alternating the dev hydrod and the installed app.

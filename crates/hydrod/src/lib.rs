@@ -434,6 +434,17 @@ impl Daemon {
         &self.inner.token
     }
 
+    /// Installs the agents' hooks for `exe` (see [`hooks::install`]); logs each change and failure and audits the
+    /// changes as `hooks.installed`. Blocking.
+    pub fn install_hooks(&self, dirs: &hooks::install::Dirs, exe: &std::path::Path) -> Vec<hooks::install::Outcome> {
+        let outcomes = hooks::install::run(dirs, exe, hooks::install::Op::Install);
+        log_hook_outcomes(&outcomes);
+        if let Some((kind, detail)) = hooks::install::audit(hooks::install::Op::Install, &outcomes) {
+            self.audit(kind, AuditActor::Owner, None, detail);
+        }
+        outcomes
+    }
+
     pub fn router(&self) -> Router {
         api::router(self.clone())
     }
@@ -475,6 +486,25 @@ async fn monitor_loop(inner: Weak<Inner>) {
 }
 
 /// The platform default interactive shell.
+fn log_hook_outcomes(outcomes: &[hooks::install::Outcome]) {
+    for o in outcomes {
+        match o.detail() {
+            Some(why) => tracing::warn!("hooks: {o} ({why})"),
+            None if o.changed() => tracing::info!("hooks: {o}"),
+            None => {}
+        }
+    }
+}
+
+/// Audits what `hydrod hooks install | uninstall` changed in `<state_dir>/audit.jsonl`, without a running daemon.
+pub fn audit_hooks(state_dir: &std::path::Path, op: hooks::install::Op, outcomes: &[hooks::install::Outcome]) -> anyhow::Result<()> {
+    if let Some((kind, detail)) = hooks::install::audit(op, outcomes) {
+        std::fs::create_dir_all(state_dir)?;
+        audit::Audit::new(state_dir).record(std::time::SystemTime::now(), kind, AuditActor::Owner, None, detail);
+    }
+    Ok(())
+}
+
 pub fn platform_shell() -> Vec<String> {
     if cfg!(windows) {
         vec!["powershell.exe".into(), "-NoLogo".into()]
