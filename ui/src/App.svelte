@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { api, clearToken, errorMessage, eventsSocketUrl, forgetOrigin, initToken, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
-  import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
-  import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
+  import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
+  import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, RAIL_ICON, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterTab, focusOnPick, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
   import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
@@ -48,16 +48,24 @@
   const loadNewSpace = () => import("./lib/NewSpace.svelte");
   const loadLink = () => import("./lib/LinkMachine.svelte");
   const loadSettings = () => import("./lib/Settings.svelte");
-  /** In-app decisions instead of `confirm()`; the dialog loads on first use. */
-  const ask = async (q: Parameters<typeof import("./lib/dialog").ask>[0]) => (await import("./lib/dialog")).ask(q);
+  type Dialog = typeof import("./lib/dialog");
+  /** In-app decisions instead of `confirm()`; the dialog and its questions load on first use. */
+  const ask = async (pick: (d: Dialog) => Parameters<Dialog["ask"]>[0]) => {
+    const d = await import("./lib/dialog");
+    return d.ask(pick(d));
+  };
   const loadToasts = () => import("./lib/Toasts.svelte");
   const loadFileTab = () => import("./lib/FileTab.svelte");
+  const loadTitleBar = () => import("./lib/TitleBar.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
   /** Inside the desktop app (`?client=desktop`, kept for the session), which shows agent notifications natively. */
   const client = desktopClient(new URL(location.href), sessionStorage);
   if (client.clean) history.replaceState(null, "", client.clean);
+  /** The desktop app's frameless window: the page draws its title bar, `--bar` tall (app.css). */
+  const chrome = desktopChrome(client.desktop, window);
+  if (chrome) document.documentElement.classList.add("chrome");
   let tokenInput = $state("");
   let spaces = $state<Space[]>([]);
   let activeSpaceId = $state<string | null>(null);
@@ -261,8 +269,7 @@
   async function forget(m: Machine) {
     const entry = paired.find((e) => e.device_id === m.id);
     if (!entry) return;
-    const message = `This phone deletes its key for it; link it again with a new code to come back. To revoke the key on ${m.name} too, use Settings › Devices there.`;
-    if (!(await ask({ title: `Forget ${m.name}?`, message, confirm: "Forget", danger: true }))) return;
+    if (!(await ask((d) => d.forgetMachine(m.name)))) return;
     forgetOrigin(entry.key);
     paired = removePaired(paired, entry.device_id);
     savePaired(localStorage, paired);
@@ -565,7 +572,7 @@
   }
 
   async function deleteSpace(space: Space) {
-    if (!(await ask({ title: `Delete space "${space.name}"?`, message: `Closes its ${plural(space.consoles.length, "console")}.`, confirm: "Delete", danger: true }))) return;
+    if (!(await ask((d) => d.deleteSpace(space.name, space.consoles.length)))) return;
     menu = null;
     await call("DELETE", `/spaces/${space.id}`);
     await refresh();
@@ -584,6 +591,15 @@
     await refresh();
   }
 
+  let copied = $state(false);
+  /** A click on the project path beside the console tabs copies it. */
+  function copyPath(path: string) {
+    navigator.clipboard?.writeText(path).then(() => {
+      copied = true;
+      setTimeout(() => (copied = false), 1500);
+    }, () => {});
+  }
+
   function dismissBanner(id: string) {
     dismissed = new Set([...dismissed, id]);
   }
@@ -599,7 +615,7 @@
   }
 
   async function disconnect() {
-    if (!(await ask({ title: "Disconnect?", message: "Forgets the token on this device. You will need the URL printed by hydrod to connect again.", confirm: "Disconnect", danger: true }))) return;
+    if (!(await ask((d) => d.disconnect))) return;
     clearToken();
     token = null;
     page = "console";
@@ -640,6 +656,11 @@
 </script>
 
 <Sprite />
+{#if chrome}
+  {#await loadTitleBar() then bar}
+    <bar.default {error}>{#if token && !phone && activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}</bar.default>
+  {/await}
+{/if}
 {#if !token && linking}
   <div class="phone link">
     {#await loadLink() then view}
@@ -903,25 +924,18 @@
     <button class="scrim" aria-label="Close menu" onclick={() => (drawerOpen = false)}></button>
 
     <section class="main">
-      <header class="appbar">
-        <button class="icon-btn menu" aria-label="Spaces" onclick={() => (drawerOpen = !drawerOpen)}><Icon name="i-more" /></button>
-        {#if activeSpace}
-          <span class="title-m name">{activeSpace.name}</span>
-          <span class="chip path" title={activeSpace.cwd}><Icon name="i-folder" size={16} /><span>{activeSpace.cwd}</span></span>
-        {:else}
-          <span class="title-m name">Hydro</span>
-        {/if}
-        <span class="grow"></span>
-        {#if activeSpace && !wide && onConsole}
+      <!-- The project's name and path sit beside the console tabs; this row only switches views in narrow windows. -->
+      {#if activeSpace && !wide && onConsole}
+        <header class="appbar">
           <div class="segmented modes">
             <button class:on={mode === "terminal"} onclick={() => (mode = "terminal")}>Terminal</button>
             {#each views as [v, label]}
               <button class:on={mode === v} onclick={() => openView(v)}>{label}</button>
             {/each}
           </div>
-        {/if}
-      </header>
-      {#if activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}
+        </header>
+      {/if}
+      {#if activeSpace && consoleShown && !chrome}{@render consoleTabs(activeSpace)}{/if}
       {#if error}<div class="error">{error}</div>{/if}
       {#if banner}{@render bannerBar(banner)}{/if}
       <div class="viewport" class:card={wide && onConsole && !!(activeConsoleId || fileOn)}>
@@ -958,7 +972,7 @@
 
     {#if wide}
       {#if !collapsed}{@render handle("right", "Resize review panel")}{/if}
-      <aside class="panel" class:collapsed aria-label="Review" style:width={collapsed ? null : `${rightWidth}px`}>
+      <aside class="panel" class:collapsed aria-label="Review" style:width="{collapsed ? RAIL : rightWidth}px">
         <div class="ptabs" role="tablist" aria-label="Review" aria-orientation={collapsed ? "vertical" : "horizontal"}>
           {#each views as [v, label, icon]}
             {@const open = panel === v && !collapsed}
@@ -971,7 +985,7 @@
               title={open ? `Collapse panel (${label})` : collapsed ? `Show ${label}` : label}
               onclick={() => pickTab(v)}
             >
-              <span class="pill"><Icon name={icon} /></span>{label}
+              <span class="pill"><Icon name={icon} size={collapsed ? RAIL_ICON : 20} /></span>{label}
             </button>
           {/each}
         </div>
@@ -1042,6 +1056,9 @@
       </div>
     {/each}
     <button class="icon-btn" title="New console" aria-label="New console" onclick={newConsole}><Icon name="i-add" /></button>
+    {#if !phone}
+      <button class="where" title="Copy {space.cwd}" onclick={() => copyPath(space.cwd)}><b>{space.name}</b><span>{copied ? "Copied" : space.cwd}</span></button>
+    {/if}
   </div>
 {/snippet}
 
@@ -1113,13 +1130,15 @@
 {/snippet}
 
 <style>
-  .shell { display: flex; height: 100dvh; background: var(--surface); }
+  .shell { display: flex; height: calc(100dvh - var(--bar, 0px)); background: var(--surface); }
   .shell.dragging { cursor: col-resize; user-select: none; }
   .logo { width: 32px; height: 32px; border-radius: 10px; background: var(--primary-container); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
 
   /* Navigation drawer */
   .drawer { width: 260px; flex-shrink: 0; background: var(--surface-low); display: flex; flex-direction: column; gap: 4px; padding: 12px; min-height: 0; overflow: hidden; }
   .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 8px; }
+  /* The desktop app's title bar carries the brand. */
+  :global(.chrome) .brand { display: none; }
   .conn { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--on-surface-variant); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .new { margin: 4px 0 8px; flex: none; }
   .section { padding: 10px 16px 6px; }
@@ -1147,11 +1166,7 @@
 
   /* Center */
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
-  .appbar { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 8px 0 20px; min-width: 0; }
-  .appbar .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 40%; }
-  .appbar .path { overflow: hidden; flex-shrink: 1; min-width: 0; }
-  .appbar .path span { overflow: hidden; text-overflow: ellipsis; }
-  .appbar .menu { display: none; }
+  .appbar { display: flex; align-items: center; justify-content: flex-end; min-height: 48px; padding: 0 8px; min-width: 0; }
   .grow { flex: 1; }
   .modes { flex-shrink: 0; }
   .modes button { padding: 0 10px; white-space: nowrap; }
@@ -1163,6 +1178,17 @@
   .tab.active::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); pointer-events: none; }
   .tab.exited > button[role="tab"] { text-decoration: line-through; }
   .tab .x { width: 24px; height: 24px; padding: 0; margin-right: 8px; display: grid; place-items: center; border-radius: 50%; background: transparent; color: var(--on-surface-variant); }
+  /* The project's name and path in small type at the end of the tab row (Herdr's "name C:\path" line). */
+  .where { margin-left: auto; align-self: center; display: flex; gap: 6px; min-width: 0; max-width: 45%; padding: 2px 6px; background: transparent; font-size: 11px; line-height: 16px; color: var(--outline); white-space: nowrap; }
+  .where b { font-weight: 600; color: var(--on-surface-variant); }
+  .where span { overflow: hidden; text-overflow: ellipsis; }
+  .where:hover span { color: var(--on-surface); }
+  /* Desktop app: the tab row is the title bar's middle; its empty space drags the window. */
+  :global(.titlebar) .tabs { flex: 1; min-width: 0; align-items: stretch; gap: 2px; padding: 0 4px; border-bottom: 0; scrollbar-width: none; }
+  :global(.titlebar) .tab > button[role="tab"] { height: 100%; gap: 6px; padding-left: 10px; font-size: 13px; }
+  :global(.titlebar) .tab .x { width: 20px; height: 20px; margin-right: 4px; }
+  :global(.titlebar) .tab.active::after { height: 2px; }
+  :global(.titlebar) .tabs > .icon-btn { width: 28px; height: 28px; align-self: center; }
   div.error { background: #3a1d26; color: var(--error); padding: 6px 12px; margin: 8px 16px 0; border-radius: var(--r-sm); }
   .banner { display: flex; align-items: center; gap: 12px; margin: 12px 16px 0; padding: 8px 8px 8px 16px; border-radius: var(--r-md); background: var(--waiting-container); color: var(--on-waiting-container); flex: none; }
   .banner .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1183,7 +1209,9 @@
   /* Review panel */
   .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); border-left: 1px solid var(--outline-variant); }
   /* Collapsed: a rail of tabs; the border is the divider, so no handle and no gap. */
-  .panel.collapsed .ptabs { flex-direction: column; padding: 8px 4px; gap: 4px; }
+  .panel.collapsed .ptabs { flex-direction: column; padding: 6px 2px; gap: 2px; }
+  .panel.collapsed .ptab { width: 100%; padding: 2px 0 6px; font-size: 10px; line-height: 12px; }
+  .panel.collapsed .ptab .pill { width: 32px; height: 24px; }
   .ptabs { display: flex; align-items: center; gap: 2px; padding: 8px 8px 0; flex: none; }
   .ptab { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 72px; padding: 4px 0 8px; border-radius: var(--r-md); background: transparent; color: var(--on-surface-variant); font-size: 12px; font-weight: 500; }
   .ptab:hover { box-shadow: none; }
@@ -1201,7 +1229,7 @@
   @media (pointer: coarse) { .keys { display: flex; } }
 
   /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboards 03, 07). */
-  .phone { display: flex; flex-direction: column; height: 100dvh; background: var(--surface); }
+  .phone { display: flex; flex-direction: column; height: calc(100dvh - var(--bar, 0px)); background: var(--surface); }
   .ptop { display: flex; align-items: center; gap: 6px; min-height: 56px; padding: env(safe-area-inset-top) 4px 0 8px; flex: none; min-width: 0; }
   .ptop > .logo { margin: 0 6px; }
   .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }

@@ -28,9 +28,9 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
 
 ## Tasks
 
-- [x] T1 (S1, S2, S3) hydrod + Pi extension: main agent = innermost process of a launcher chain; subagents only real ones; session_start events; "waiting" only from explicit signals; hook diagnostics; live e2e with real gentle-shell and Claude — gentle-ai-worker (crates/**) — done (commit: see L7)
+- [x] T1 (S1, S2, S3) hydrod + Pi extension: main agent = innermost process of a launcher chain; subagents only real ones; session_start events; "waiting" only from explicit signals; hook diagnostics; live e2e with real gentle-shell and Claude — gentle-ai-worker (crates/**) — done (3d2d4b9)
 - [ ] T2 (S2) UI: show hook health per agent (reporting / not reporting) — gentle-ai-worker (ui/**) — pending
-- [ ] T4 (S5, S6, S7) Frameless desktop window with Hydro title bar, compact center header, slimmer right rail — gentle-ai-worker (ui/**, apps/desktop/**) — pending
+- [x] T4 (S5, S6, S7) Frameless desktop window with Hydro title bar, compact center header, slimmer right rail — gentle-ai-worker (ui/**, apps/desktop/**) — done (commit: see L8)
 - [ ] T3 Rebuild installer, independent verify, merge into master — parent + gentle-ai-verify — pending
 
 ## Log
@@ -86,3 +86,12 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
   installed (unit test only). Parent run 247/249: known flaky processes test + the 300 KB stdin hook test under load
   (passes 3/3 alone in ~3 s) — both load-sensitive. Open: drop GENTLE_PI_AGENTS_* from console env (only matters when
   hydrod itself starts inside a gentle-agents child).
+- L8 (T4 evidence): `decorations: false` + shadow; lazy `TitleBar.svelte` (36 px) only when `?client=desktop` and
+  Tauri invoke exists: Hydro mark + connection dot, console/file tabs + "+", project name/path (11 px, click copies),
+  minimize / maximize-restore / close (= hide to tray); `data-tauri-drag-region="deep"`, double-click maximize; snap
+  and edge resize verified with real mouse input. Capability `capabilities/window.json` (window main, remote
+  `http://127.0.0.1:*` only): core:window allow-minimize, allow-toggle-maximize, allow-internal-toggle-maximize,
+  allow-is-maximized, allow-close, allow-start-dragging — other commands rejected by ACL (pinned by
+  `tests/capabilities.rs`). Error page turns the system frame back on. Center header row removed; collapsed rail 46
+  px, 18 px icons, 10 px labels. UI 147/147 (was 141), svelte-check 0/0, desktop crate 12 + 2; first-load 120.25 KiB
+  (limit 120.27, margin 0.02).

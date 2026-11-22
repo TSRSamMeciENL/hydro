@@ -132,6 +132,17 @@ export function desktopClient(url: URL, session: Pick<Storage, "getItem" | "setI
   return { desktop: session.getItem(CLIENT_KEY) === "desktop", clean };
 }
 
+export type Invoke = (cmd: string) => Promise<unknown>;
+
+/** The IPC Tauri injects into the desktop app's window; null in a browser or on the phone. */
+export function tauriInvoke(w: unknown): Invoke | null {
+  const t = (w as { __TAURI_INTERNALS__?: { invoke?: unknown } } | undefined)?.__TAURI_INTERNALS__;
+  return typeof t?.invoke === "function" ? (cmd) => (t.invoke as Invoke)(cmd) : null;
+}
+
+/** Whether the page draws the window's title bar: the desktop app's window is frameless, a browser keeps its own. */
+export const desktopChrome = (desktop: boolean, w: unknown) => desktop && !!tauriInvoke(w);
+
 /**
  * Whether a `notify` event becomes an in-app toast: never in the desktop app, which shows native notifications; in a
  * browser while the page is visible, for this machine or, on the phone, any paired one.

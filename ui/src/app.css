@@ -51,6 +51,9 @@
 }
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; height: 100%; background: var(--surface); color: var(--on-surface); }
+/* The desktop app's frameless window: the page's own title bar (TitleBar.svelte) on top, the app below it. */
+.chrome { --bar: 36px; }
+.chrome #app { padding-top: var(--bar); }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--r-sm); }
 button { font: inherit; color: inherit; background: var(--surface-high); border: 0; border-radius: var(--r-sm); padding: 6px 10px; cursor: pointer; }
 button:hover:not(:disabled) { box-shadow: inset 0 0 0 100px var(--hover); }

@@ -14,3 +14,27 @@ export function ask(q: Parameters<typeof show>[0]): Promise<boolean> {
   }
   return show(q);
 }
+
+// App's own questions, here so their text loads with the dialog.
+type Question = Parameters<typeof show>[0];
+
+export const forgetMachine = (name: string): Question => ({
+  title: `Forget ${name}?`,
+  message: `This phone deletes its key for it; link it again with a new code to come back. To revoke the key on ${name} too, use Settings › Devices there.`,
+  confirm: "Forget",
+  danger: true,
+});
+
+export const deleteSpace = (name: string, consoles: number): Question => ({
+  title: `Delete space "${name}"?`,
+  message: `Closes its ${consoles} console${consoles === 1 ? "" : "s"}.`,
+  confirm: "Delete",
+  danger: true,
+});
+
+export const disconnect: Question = {
+  title: "Disconnect?",
+  message: "Forgets the token on this device. You will need the URL printed by hydrod to connect again.",
+  confirm: "Disconnect",
+  danger: true,
+};

@@ -1,5 +1,6 @@
 //! Hydro for Windows: hydrod's web UI in a window that hides to the tray, starts at login, and turns hydrod's
-//! `notify` events into native notifications. Quitting from the tray stops hydrod and its consoles.
+//! `notify` events into native notifications. Quitting from the tray stops hydrod and its consoles. The window is
+//! frameless: hydrod's UI draws the title bar, with only the window commands of `capabilities/window.json`.
 //!
 //! Environment: `HYDRO_STATE_DIR` and `HYDRO_PORT` choose the daemon (default: hydrod's own data dir and 7420);
 //! `HYDRO_NO_AUTOSTART=1` leaves the login entries alone.
@@ -114,9 +115,11 @@ fn open_last_toast(app: &AppHandle) {
     }
 }
 
-/// Shows why the app could not reach hydrod, in the window it would have loaded.
+/// Shows why the app could not reach hydrod, in the window it would have loaded; that page has no title bar of its
+/// own, so the window gets the system one back.
 fn show_error(app: &AppHandle, message: &str) {
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_decorations(true);
         let text = serde_json::to_string(message).unwrap_or_default();
         let _ = window.eval(format!("{{const s=document.getElementById('status');if(s){{s.className='error';s.textContent={text};}}}}"));
     }

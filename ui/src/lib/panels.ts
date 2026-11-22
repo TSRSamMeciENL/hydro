@@ -9,6 +9,9 @@ export const CENTER_MIN = 320;
 /** Width of each resize handle. */
 export const HANDLE = 6;
 export const DEFAULTS = { left: 272, right: 540 };
+/** The collapsed review panel: a slim rail of small icons. */
+export const RAIL = 46;
+export const RAIL_ICON = 18;
 const LIMITS = { left: { min: 220, max: 400 }, right: { min: 360, max: Infinity } };
 const KEYS: Record<Side, string> = { left: "hydro.leftWidth", right: "hydro.panelWidth" };
 const VIEWS: View[] = ["files", "changes", "history", "prs"];
