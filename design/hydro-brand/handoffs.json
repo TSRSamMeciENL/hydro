@@ -3,13 +3,13 @@
   "chosen": "14-chorro-de-salida.html",
   "handoffs": {
     "14-chorro-de-salida.html": {
-      "status": "in_progress",
+      "status": "implemented",
       "queued": false,
       "sentAt": "2026-11-22T19:56:21.463Z",
       "startedAt": "2026-11-22T19:56:30.703Z",
-      "implementedAt": null,
+      "implementedAt": "2026-11-22T20:30:35.963Z",
       "feature": "odd/tasks/phase13-android-app.md",
-      "note": "Applying the mark to Windows/Android/tray/notification icons, favicon and in-app logo."
+      "note": "Applied to Windows .ico (16/24/32 from hand-tuned masters), tray, Android adaptive + notification icon, favicon and in-app logo (commit 8d82eb8). Signed APK and installer rebuilt."
     }
   }
 }

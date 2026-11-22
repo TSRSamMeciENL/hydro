@@ -5,6 +5,7 @@
   import "@xterm/xterm/css/xterm.css";
   import { consoleSocketUrl } from "./api";
   import { applyEdit, keyToSequence, SENTINEL } from "./directInput";
+  import { inUse, usable } from "./terminalSize";
   import { bindTouch } from "./touch";
 
   let { token, consoleId }: { token: string; consoleId: string } = $props();
@@ -114,10 +115,16 @@
     let replaying = false;
     let disposed = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    /** When the page was last shown (performance clock); a page loaded visible counts from its load. */
+    let shownAt = document.hidden ? -Infinity : 0;
+    /** Fits the terminal unless it is hidden or collapsed (a minimized window, a hidden layer): then it keeps its size. */
+    const fits = () => usable(fit.proposeDimensions()) && (fit.fit(), true);
 
     const resize = () => {
-      fit.fit();
-      send({ type: "resize", cols: term.cols, rows: term.rows });
+      if (!fits()) return;
+      // The console takes this size only while the user is on this device; other devices' sizes are just kept.
+      const in_use = inUse(!document.hidden, navigator.userActivation?.isActive, performance.now() - shownAt);
+      send({ type: "resize", cols: term.cols, rows: term.rows, in_use });
       // The keyboard opening shrinks the console: the line being typed stays on screen.
       if (field && document.activeElement === field) term.scrollToBottom();
     };
@@ -172,7 +179,14 @@
     });
     const observer = new ResizeObserver(() => resize());
     observer.observe(host);
-    fit.fit();
+    // Opening the app or bringing its window back is using this device.
+    const onShown = () => {
+      if (document.hidden) return;
+      shownAt = performance.now();
+      resize();
+    };
+    document.addEventListener("visibilitychange", onShown);
+    fits();
     connect();
     if (!narrow) term.focus();
 
@@ -182,6 +196,7 @@
       stopKeyboard();
       clearTimeout(retry);
       observer.disconnect();
+      document.removeEventListener("visibilitychange", onShown);
       input.dispose();
       ws?.close();
       term.dispose();

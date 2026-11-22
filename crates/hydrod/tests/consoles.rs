@@ -379,6 +379,11 @@ async fn resize(ws: &mut Ws, cols: u16, rows: u16) {
     send(ws, json!({ "type": "resize", "cols": cols, "rows": rows })).await;
 }
 
+/// A resize that says whether the user is on that device (`in_use`), as the web UI sends it.
+async fn resize_in_use(ws: &mut Ws, cols: u16, rows: u16, in_use: bool) {
+    send(ws, json!({ "type": "resize", "cols": cols, "rows": rows, "in_use": in_use })).await;
+}
+
 async fn type_enter(ws: &mut Ws) {
     send(ws, json!({ "type": "input", "data": "\r" })).await;
 }
@@ -488,6 +493,64 @@ async fn opening_the_console_on_another_device_applies_its_size() {
     resize(&mut desktop, 150, 40).await;
     settle().await;
     assert_eq!(pty_size(&mut observer, 3).await, (40, 20), "a refit without typing");
+}
+
+/// The phone opens a new console and starts a program while the desktop, which nobody is using, opens the same
+/// console on its own a few seconds later (its earlier console was gone): the phone keeps its size (T10).
+#[tokio::test]
+async fn a_device_that_opens_the_console_while_not_in_use_does_not_take_its_size() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({ "command": size_shell() })).await;
+    let mut observer = connect(&srv, c.id).await;
+    let mut phone = connect(&srv, c.id).await;
+    resize_in_use(&mut phone, 40, 20, true).await;
+    type_enter(&mut phone).await;
+    settle().await;
+    let mut desktop = connect(&srv, c.id).await;
+    resize_in_use(&mut desktop, 160, 45, false).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 1).await, (40, 20), "the desktop opened it unused");
+    // The phone's socket drops and reconnects while the user looks at it.
+    phone.close(None).await.unwrap();
+    drop(phone);
+    settle().await;
+    let mut phone = connect(&srv, c.id).await;
+    resize_in_use(&mut phone, 40, 20, true).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 2).await, (40, 20), "the phone reconnected in use");
+    // The user turns to the desktop: it is in use from its first refit, before typing.
+    resize_in_use(&mut desktop, 150, 40, true).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 3).await, (150, 40), "the desktop in use");
+}
+
+/// A hidden or collapsed terminal (a minimized window, a layer with no size) sends sizes such as 2x1: they are never
+/// kept, applied, nor make a client the one in use.
+#[tokio::test]
+async fn degenerate_sizes_are_ignored() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({ "command": size_shell() })).await;
+    let mut observer = connect(&srv, c.id).await;
+    let mut phone = connect(&srv, c.id).await;
+    resize(&mut phone, 40, 20).await;
+    type_enter(&mut phone).await;
+    settle().await;
+    let mut desktop = connect(&srv, c.id).await;
+    resize(&mut desktop, 2, 1).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 1).await, (40, 20), "a collapsed desktop opening it");
+    for (cols, rows) in [(0, 0), (9, 20), (40, 2)] {
+        resize_in_use(&mut phone, cols, rows, true).await;
+    }
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 2).await, (40, 20), "the client in use collapsing");
+    resize(&mut phone, 10, 3).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 3).await, (10, 3), "the smallest usable size");
 }
 
 /// When the client in use leaves, the most recent remaining one's size is applied.

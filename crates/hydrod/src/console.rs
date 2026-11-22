@@ -20,6 +20,9 @@ const READ_CHUNK: usize = 16 * 1024;
 /// (it blocks until answered) and the device attributes. Answered here so consoles start with no client attached;
 /// a client answering later, while replaying the scrollback, would type the reply into the shell.
 const STARTUP_QUERIES: [(&[u8], &[u8]); 2] = [(b"\x1b[6n", b"\x1b[1;1R"), (b"\x1b[c", b"\x1b[?1;2c")];
+/// Smaller sizes come from terminals with no room (a minimized window, a hidden layer) and are ignored.
+const MIN_COLS: u16 = 10;
+const MIN_ROWS: u16 = 3;
 
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -39,9 +42,9 @@ struct Shared {
     exit: Option<Option<u32>>,
 }
 
-/// The attached clients' sizes. The console has the size of the client in use: the last one that was opened (sent its
-/// first size), typed or clicked, or, with none in use, the last one that sent a size. Other clients' sizes are kept
-/// for when they are used.
+/// The attached clients' sizes. The console has the size of the client in use: the last one that typed or clicked, or
+/// sent a size saying the user is on it (a client that cannot tell: its first size), or, with none in use, the last
+/// one that sent a size. Other clients' sizes are kept for when they are used.
 #[derive(Default)]
 struct Sizes {
     next_id: u64,
@@ -68,20 +71,32 @@ pub struct Client {
 }
 
 impl Client {
-    /// Keeps the client's size, applied while it is the one in use. Its first size (the console opened on that device)
-    /// makes it the one in use; a later refit of a client not in use is only kept.
-    pub fn resize(&self, cols: u16, rows: u16) -> anyhow::Result<()> {
+    /// Keeps the client's size, applied while it is the one in use. A size sent `in_use` (the user is on that device)
+    /// makes it the one in use; without `in_use`, its first size does (the console opened on that device). Other
+    /// sizes of a client not in use are only kept, and sizes too small to use are ignored.
+    pub fn resize(&self, cols: u16, rows: u16, in_use: Option<bool>) -> anyhow::Result<()> {
         let mut sizes = self.console.sizes.lock().unwrap();
-        let mut opened = false;
+        if cols < MIN_COLS || rows < MIN_ROWS {
+            self.log_size(cols, rows, false, "too small");
+            return Ok(());
+        }
+        let mut first = false;
         if let Some(c) = sizes.clients.iter_mut().find(|c| c.0 == self.id) {
-            opened = c.1.is_none();
+            first = c.1.is_none();
             c.1 = Some((cols, rows));
         }
         sizes.touch(self.id);
-        if opened {
+        if in_use.unwrap_or(first) {
             sizes.active = Some(self.id);
         }
-        if sizes.active.is_none_or(|a| a == self.id) {
+        let applied = sizes.active.is_none_or(|a| a == self.id);
+        let reason = match in_use {
+            Some(true) => "in use",
+            None if first => "opened",
+            _ => "resize",
+        };
+        self.log_size(cols, rows, applied, reason);
+        if applied {
             self.console.resize(cols, rows)?;
         }
         Ok(())
@@ -94,12 +109,22 @@ impl Client {
             let mut sizes = self.console.sizes.lock().unwrap();
             if let Some((cols, rows)) = sizes.touch(self.id) {
                 if sizes.active.replace(self.id) != Some(self.id) {
+                    self.log_size(cols, rows, true, "typed");
                     let _ = self.console.resize(cols, rows);
                 }
             }
         }
         self.console.input(data)
     }
+
+    /// Every size a client sends or gets applied, for checking a report against hydrod's log (`RUST_LOG=hydrod=debug`).
+    fn log_size(&self, cols: u16, rows: u16, applied: bool, reason: &str) {
+        log_size(&self.console, self.id, cols, rows, applied, reason);
+    }
+}
+
+fn log_size(console: &Console, client: u64, cols: u16, rows: u16, applied: bool, reason: &str) {
+    tracing::debug!(console = %console.id, client, cols, rows, applied, reason, "console size");
 }
 
 impl Drop for Client {
@@ -112,7 +137,8 @@ impl Drop for Client {
         }
         let next = sizes.clients.iter().rev().find_map(|c| c.1.map(|size| (c.0, size)));
         sizes.active = next.map(|(id, _)| id);
-        if let Some((_, (cols, rows))) = next {
+        if let Some((id, (cols, rows))) = next {
+            log_size(&self.console, id, cols, rows, true, "in use left");
             let _ = self.console.resize(cols, rows);
         }
     }

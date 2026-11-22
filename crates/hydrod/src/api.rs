@@ -645,8 +645,8 @@ async fn stream_console(socket: &mut WebSocket, console: Arc<Console>) {
                         let client = Arc::clone(&client);
                         let _ = tokio::task::spawn_blocking(move || client.input(data.as_bytes())).await;
                     }
-                    Ok(ClientMsg::Resize { cols, rows }) => {
-                        let _ = client.resize(cols.max(1), rows.max(1));
+                    Ok(ClientMsg::Resize { cols, rows, in_use }) => {
+                        let _ = client.resize(cols, rows, in_use);
                     }
                     Err(_) => {}
                 },

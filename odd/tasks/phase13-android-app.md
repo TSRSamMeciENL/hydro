@@ -49,7 +49,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - [x] T7 (S8) Phone key-bar arrows work in TUIs (application cursor mode) — gentle-ai-worker (ui terminal/keys) — done (commit: see L20)
 - [x] T8 (S9) Console size follows the active client (multi-client PTY sizing) — gentle-ai-worker (crates/**) — done (commit: see L22)
 - [x] T9 (L23-L31) Apply the chosen brand mark 14 "Chorro de salida" to every app icon and the in-app logo — gentle-ai-worker (icons, ui mark) — done (commit: see L32)
-- [ ] T10 (S8, S9) TUIs drawn at the PC width on the phone: reproduce with desktop + phone clients, fix, add resize diagnostics — gentle-ai-worker (crates/**, ui terminal) — pending
+- [x] T10 (S8, S9) TUIs drawn at the PC width on the phone: reproduce with desktop + phone clients, fix, add resize diagnostics — gentle-ai-worker (crates/**, ui terminal) — done (commit: see L35)
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
 ## Log
@@ -257,3 +257,16 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - L34 (user): "al inico estaba abierta pero use desde el movil luego la cerre y se manturo, en resumen tEnia la app de
   escritorio, luego abri en movil bvi el buig, cerre la de PC pero se mantuvo" — sequence: desktop app had the console
   open; the phone opened it and typed `gentle-shell` → broken dialog; closing the desktop app did not fix it.
+- L35 (T10 evidence): root cause from the user's audit log — after the daemon restart the desktop app's old console
+  was gone, so App.svelte auto-selected the phone's new console; the desktop Terminal's onopen resize counted as
+  "opened" (T8 rule: first size → in use) 7 s after the phone created the console, while gentle-shell started; the
+  dialog lays out once (76 cols at ≥78) and never relayouts, so the phone's later re-attach and closing the PC did not
+  help. Reproduced with real desktop + phone clients (phone input, desktop auto-open +0.42 s → 140x55 applied).
+  Second takeover: a collapsed desktop viewport remounted the Terminal and sent 2x1 "opened". Fix: `Resize` gains
+  optional `in_use` (true claims, false only stored unless nobody is in use, absent = T8 rule for old clients); the
+  daemon ignores sizes < 10 cols or < 3 rows; the UI never sends degenerate sizes and sends `in_use` = page visible
+  AND (user activation OR shown < 5 s), claiming again on visibilitychange; debug log "console size" per console
+  (client, cols, rows, applied, reason) via RUST_LOG=hydrod=debug. RED → GREEN (2 WS tests + 6 UI tests);
+  workspace 278/278, UI 212/212, svelte-check 0/0; parent: consoles 19, devices 26, hooks 12. First-load JS 120.372
+  KiB: budget raised by the parent to 120.40 KiB (+138 B for this fix). Open: every attached terminal answers device
+  queries (CPR/DA/OSC) — duplicate replies; focus reports from passive clients reach the shell.

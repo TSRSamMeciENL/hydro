@@ -141,7 +141,14 @@ pub struct CreateConsole {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ClientMsg {
     Input { data: String },
-    Resize { cols: u16, rows: u16 },
+    Resize {
+        cols: u16,
+        rows: u16,
+        /// Whether the user is on this device: its size becomes the console's. Absent (older clients), only a
+        /// client's first size does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        in_use: Option<bool>,
+    },
 }
 
 /// Text frames the daemon sends over a console WebSocket. Terminal output travels as binary frames.
