@@ -99,3 +99,10 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   svelte-check 0/0, debug APK builds. Browser simulation (ego lite, fake Tauri internals) confirmed the flows; PUT
   failed only on CORS, fixed in L8. Not testable without a device: camera, permission prompts, real FCM token,
   system notifications, cold-start tap, Tailscale reachability.
+- L10 (T4 build): keystore `%USERPROFILE%\.hydro-signing\hydro-release.jks` (alias hydro, RSA 4096, 10000 days,
+  random password in password.txt/keystore.properties, ACL user-only, never printed). Firebase files in the repo's
+  `firebase/` (gitignored, 4b21c33); google-services.json validated and copied by prepare-firebase.mjs; `hydrod push
+  setup` → "push notifications on for Firebase project hydro-ad7e1", saved to %APPDATA%\hydro\fcm-service-account.json.
+  Release APK `app-universal-release.apk` 9.7 MB, ec.perseo.hydro 0.1.0 (versionCode 1000), arm64-v8a, targetSdk 37,
+  signed CN=Hydro, O=Perseo, C=EC (apksigner verify). Desktop installer rebuilt (7.0 MB) with push + CORS PUT. Copies
+  for the user in %USERPROFILE%\Desktop\Hydro\. Pending: user installs both, links the phone, end-to-end push.
