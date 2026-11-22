@@ -344,9 +344,15 @@ fn json_hooks(agent: &'static str, path: &Path, wanted: &[(&str, Value)], ours: 
         Op::Uninstall if !present => return outcome(State::NotInstalled),
         Op::Uninstall => (removed, State::Removed),
     };
+    if op == Op::Uninstall && new == json!({}) && !backup_path(path).exists() {
+        return match std::fs::remove_file(path) {
+            Ok(()) => outcome(state),
+            Err(e) => outcome(State::Failed(e.to_string())),
+        };
+    }
     let mut text = serde_json::to_string_pretty(&new).expect("JSON values serialize");
     text.push('\n');
-    match write(path, text.as_bytes(), existed) {
+    match write(path, text.as_bytes(), existed && op == Op::Install) {
         Ok(()) => outcome(state),
         Err(e) => outcome(State::Failed(e.to_string())),
     }
@@ -396,7 +402,14 @@ fn codex_notify(path: &Path, exe: &Path, op: Op) -> Outcome {
             State::Removed
         }
     };
-    match write(path, doc.to_string().as_bytes(), existed) {
+    let text = doc.to_string();
+    if op == Op::Uninstall && text.trim().is_empty() && !backup_path(path).exists() {
+        return match std::fs::remove_file(path) {
+            Ok(()) => outcome(state),
+            Err(e) => outcome(State::Failed(e.to_string())),
+        };
+    }
+    match write(path, text.as_bytes(), existed && op == Op::Install) {
         Ok(()) => outcome(state),
         Err(e) => outcome(State::Failed(e.to_string())),
     }
@@ -424,11 +437,17 @@ fn extension(path: &Path, op: Op) -> Outcome {
     outcome(result.unwrap_or_else(|e| State::Failed(e.to_string())))
 }
 
-/// Writes `bytes` to `path`, first backing up a file that existed when it has no backup yet.
-fn write(path: &Path, bytes: &[u8], existed: bool) -> std::io::Result<()> {
-    let backup = PathBuf::from(format!("{}{BACKUP_SUFFIX}", path.display()));
-    if existed && !backup.exists() {
-        std::fs::copy(path, &backup)?;
+/// Where the user's own copy of `path` is kept before Hydro first changes it; no backup means Hydro created the file.
+fn backup_path(path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}{BACKUP_SUFFIX}", path.display()))
+}
+
+/// Writes `bytes` to `path`, first backing up the user's file (`backup`: it existed and Hydro is installing) when it
+/// has no backup yet.
+fn write(path: &Path, bytes: &[u8], backup: bool) -> std::io::Result<()> {
+    let backup_file = backup_path(path);
+    if backup && !backup_file.exists() {
+        std::fs::copy(path, &backup_file)?;
     }
     replace(path, bytes)
 }

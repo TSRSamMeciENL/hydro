@@ -21,12 +21,18 @@ merged into `master` at the end.
   one login entry.
 - S6. Installer: "NSIS setup.exe (recomendado)" — per-user NSIS installer.
 
+- S7. "al ingresar a settings tiene que ser modal, pero grande" — Settings opens as a large modal over the current
+  view (desktop), not as a page.
+- S8. "cuando trate de ver el diff o los changes de un proyecto dio error no decia cual error solo dio error" — the
+  Changes/diff view of a project (seen on perseo-ads) must work, and any error must say what failed.
+
 ## Tasks
 
 - [x] T1 (S1, S2) hydrod: console hook env, `POST /api/hooks/{agent}`, `hydrod hook` CLI, hook state + activity, event bus and `/api/events` — gentle-ai-worker (crates/**) — done (7830162)
 - [x] T2 (S3) Automatic hook installation for Claude Code, Codex and Pi (backup, idempotent, no-op outside Hydro) — gentle-ai-worker (crates/**, hooks assets) — done (commit: see L9)
 - [x] T3 (S1, S2) UI: live updates from `/api/events`, show what the agent is doing — gentle-ai-worker (ui/**) — done (cb72cdf)
 - [x] T4 (S2, S4, S5, S6) Tauri app: hydrod sidecar, tray (close hides, right-click quit ends all), autostart, single instance, native notifications, NSIS — gentle-ai-worker (apps/desktop/**) — done (see L7)
+- [ ] T6 (S7, S8) Settings as a large modal; reproduce and fix the Changes/diff error and show the real error text — gentle-ai-worker (ui/**, crates/hydrod/**) — pending
 - [ ] T5 Build and install the NSIS app, verify hooks, notifications and tray end to end; full build/run commands — gentle-ai-verify — pending
 
 ## Log
@@ -108,3 +114,16 @@ merged into `master` at the end.
   known flaky processes test), Pi extension 5/5; the user's real ~/.claude, ~/.codex, ~/.gentle-shell untouched.
   For the user: Codex asks to trust the hooks in `/hooks` (again if the hydrod path changes); Claude may show a
   hooks-changed notice once; avoid alternating the dev hydrod and the installed app.
+- L10 (user, testing the scratch app): "Lo que si me di cuenta, al ingresar a settings tiene que ser modal, pero
+  grande, luego cuando trate de ver el diff o los changes de un proyecto dio error no decia cual error solo dio
+  error" — project was perseo-ads (C:\proyectos git\perseo-ads) in the verifier's app with the release hydrod.
+- L11 (T5 verify, gentle-ai-verify at 0d94d74): S1 pass (Claude and Pi hooks end to end with the release hydrod,
+  subagent/child events dropped, 401/400/413 as specified), S2 partial (notify frames correct and received by the
+  app; native toasts need the installed build), S3 pass (scratch homes: install/idempotent/uninstall, user hooks and
+  notify kept), S4 partial (close hides, single instance; tray Quit untestable by automation), S5 untested (needs
+  the installed app), S6 pass by inspection (hydro-desktop.exe, hydrod.exe, conpty.dll, OpenConsole.exe, ui/dist side
+  by side; currentUser). The user's real ~/.claude/settings.json unchanged (size, mtime, sha256); no ~/.codex; no
+  gentle-shell extensions folder. Finding fixed inline: uninstall left `{}` files and a backup holding Hydro's own
+  hooks when Hydro had created the file — now backups are made only on install and a Hydro-created file that
+  becomes empty is deleted (tests `uninstall_deletes_files_hydro_created_and_never_backs_up_hydros_own_entries`,
+  `uninstall_restores_a_users_codex_config_byte_for_byte`; RED 2 failed, GREEN 17/17).

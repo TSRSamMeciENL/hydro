@@ -303,7 +303,8 @@ fn uninstall_removes_only_hydros_entries() {
         ("pi", "removed", &h.path(".pi/agent/extensions/hydro-hooks.js")),
     ])));
     assert_eq!(std::fs::read_to_string(h.claude()).unwrap(), claude);
-    assert_eq!(read_json(&h.codex()), json!({}));
+    assert!(!h.codex().exists(), "Hydro created hooks.json, so uninstall removes it");
+    assert!(!backup(&h.codex()).exists());
     assert_eq!(std::fs::read_to_string(h.codex_config()).unwrap(), "# mine\nmodel = \"o3\"\n\n[tui]\nnotifications = true\n");
     assert!(!h.pi().exists());
     assert!(h.path(".pi/agent/extensions/other.js").exists());
@@ -316,6 +317,29 @@ fn uninstall_removes_only_hydros_entries() {
         ("pi", "not installed", &h.pi()),
         ("pi", "not installed", &h.path(".pi/agent/extensions/hydro-hooks.js")),
     ]));
+}
+
+#[test]
+fn uninstall_deletes_files_hydro_created_and_never_backs_up_hydros_own_entries() {
+    let h = Home::new(&[".claude", ".codex"]);
+    assert_eq!(h.run("install").status.code(), Some(0));
+    assert!(h.claude().exists() && h.codex().exists() && h.codex_config().exists());
+    assert_eq!(h.run("uninstall").status.code(), Some(0));
+    for file in [h.claude(), h.codex(), h.codex_config()] {
+        assert!(!file.exists(), "{} was created by Hydro and must go", file.display());
+        assert!(!backup(&file).exists(), "no backup of Hydro's own entries for {}", file.display());
+    }
+}
+
+#[test]
+fn uninstall_restores_a_users_codex_config_byte_for_byte() {
+    let h = Home::new(&[".codex"]);
+    h.write(".codex/config.toml", "model = \"gpt-5\"\n");
+    let before = read(&h.codex_config());
+    assert_eq!(h.run("install").status.code(), Some(0));
+    assert_ne!(read(&h.codex_config()), before);
+    assert_eq!(h.run("uninstall").status.code(), Some(0));
+    assert_eq!(read(&h.codex_config()), before);
 }
 
 #[test]
