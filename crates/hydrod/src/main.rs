@@ -195,7 +195,34 @@ fn state_dir(arg: &Option<PathBuf>) -> anyhow::Result<PathBuf> {
     }
 }
 
+/// Consoles rebuild their environment from the registry, expanding values like TEMP=`%USERPROFILE%\AppData\Local\Temp`
+/// with hydrod's own environment (portable-pty). Started without the profile variables (a stripped launcher), every
+/// console got literal `%USERPROFILE%` paths and tools wrote caches into a folder of that name in the project.
+#[cfg(windows)]
+fn fill_profile_env() {
+    let mut vars: Vec<(&str, std::ffi::OsString)> = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        let text = home.to_string_lossy().into_owned();
+        // "C:\Users\me" → HOMEDRIVE "C:", HOMEPATH "\Users\me".
+        if let Some((drive, path)) = text.get(..2).filter(|d| d.ends_with(':')).zip(text.get(2..)) {
+            vars.push(("HOMEDRIVE", drive.into()));
+            vars.push(("HOMEPATH", path.into()));
+        }
+        vars.push(("USERPROFILE", home.into()));
+    }
+    vars.extend(dirs::config_dir().map(|d| ("APPDATA", d.into())));
+    vars.extend(dirs::data_local_dir().map(|d| ("LOCALAPPDATA", d.into())));
+    for (name, value) in vars {
+        if std::env::var_os(name).is_none_or(|v| v.is_empty()) {
+            // SAFETY: called first in main, before any other thread exists.
+            unsafe { std::env::set_var(name, value) };
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    fill_profile_env();
     let cli = Cli::parse();
     let result = match cli.command {
         None => cli.serve.normalize().and_then(serve),

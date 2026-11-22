@@ -263,6 +263,75 @@ async fn startup_terminal_queries_are_answered_before_any_client_attaches() {
     assert!(!out.contains("[?1;2c") && !out.contains("[?61"), "a query reply reached the shell: {out:?}");
 }
 
+/// Stops a background hydrod even when an assertion fails midway.
+#[cfg(windows)]
+struct StopOnDrop(std::path::PathBuf, std::path::PathBuf);
+
+#[cfg(windows)]
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new(env!("CARGO_BIN_EXE_hydrod"))
+            .args(["stop", "--state-dir", &self.0.to_string_lossy()])
+            .env("HYDRO_HOOKS_HOME", &self.1)
+            .output();
+    }
+}
+
+/// Consoles rebuild their environment from the registry, where TEMP is usually `%USERPROFILE%\AppData\Local\Temp`,
+/// expanded with hydrod's own environment. A hydrod started without USERPROFILE (a stripped launcher) gave every
+/// console a literal `%USERPROFILE%` TEMP, and tools wrote their caches into a folder of that name in the project.
+#[cfg(windows)]
+#[tokio::test]
+async fn consoles_get_expanded_profile_paths_when_hydrod_starts_without_userprofile() {
+    let (_d, dir) = common::tempdir();
+    let (state, home) = (dir.join("state"), dir.join("home"));
+    std::fs::create_dir_all(&home).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string();
+    let _guard = StopOnDrop(state.clone(), home.clone());
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_hydrod"))
+        .args(["start", "--port", &port, "--state-dir", &state.to_string_lossy()])
+        .env("HYDRO_HOOKS_HOME", &home)
+        .env_remove("USERPROFILE")
+        .env_remove("HOMEDRIVE")
+        .env_remove("HOMEPATH")
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let token = std::fs::read_to_string(state.join("token")).unwrap().trim().to_string();
+    let api = |path: &str| format!("http://127.0.0.1:{port}{path}");
+    let client = reqwest::Client::new();
+    let res = client
+        .post(api("/api/spaces"))
+        .bearer_auth(&token)
+        .json(&json!({ "name": "s", "cwd": dir.to_string_lossy() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let space: hydro_proto::Space = res.json().await.unwrap();
+    let script = "Write-Output ('TEMP=' + $env:TEMP); Write-Output ('TMP=' + $env:TMP); \
+                  Write-Output ('USERPROFILE=' + $env:USERPROFILE); Write-Output 'env-done'";
+    let body = json!({ "command": ["powershell.exe", "-NoProfile", "-Command", script], "cols": 500 });
+    let res = client.post(api(&format!("/api/spaces/{}/consoles", space.id))).bearer_auth(&token).json(&body).send().await.unwrap();
+    assert_eq!(res.status(), 201);
+    let c: Console = res.json().await.unwrap();
+    let url = format!("ws://127.0.0.1:{port}/api/consoles/{}/ws?token={token}", c.id);
+    let mut ws = tokio_tungstenite::connect_async(url).await.expect("ws connects").0;
+    let (out, _) = read_until(&mut ws, "env-done", false).await;
+    let value = |name: &str| {
+        // The first line follows ConPTY's startup escapes.
+        let key = format!("{name}=");
+        let line = out.lines().find_map(|l| l.find(&key).map(|i| l[i + key.len()..].trim().to_string()));
+        line.unwrap_or_else(|| panic!("{name} not printed: {out:?}"))
+    };
+    for name in ["TEMP", "TMP", "USERPROFILE"] {
+        let v = value(name);
+        assert!(!v.is_empty() && !v.contains('%'), "{name} is {v:?}");
+    }
+    let temp = std::path::PathBuf::from(value("TEMP"));
+    assert!(temp.is_absolute() && temp.is_dir(), "TEMP is {temp:?}");
+}
+
 /// After the scrollback, the daemon says the replay is over, so clients can ignore replies their terminal generates
 /// while re-reading old output (a replayed query must not answer into the shell again).
 #[tokio::test]

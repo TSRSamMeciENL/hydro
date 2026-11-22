@@ -150,3 +150,11 @@ merged into `master` at the end.
   from gentle-shell run in the verifier's app console: portable-pty rebuilds the console env from the registry and
   expands REG_EXPAND_SZ TEMP with the hydrod process env, which lacked USERPROFILE when launched from a stripped
   environment. T7 writer hardens hydrod. The stray folder in perseo-ads awaits the user's decision.
+- L15 (T7 evidence): `fill_profile_env()` (Windows) runs first in `main` and fills missing or empty USERPROFILE,
+  HOMEDRIVE, HOMEPATH, APPDATA and LOCALAPPDATA from the known-folder API, so portable-pty's registry expansion of
+  REG_EXPAND_SZ TEMP/TMP/GOPATH/Path works even when hydrod starts from a stripped environment; existing values are
+  never overwritten. Test `consoles_get_expanded_profile_paths_when_hydrod_starts_without_userprofile` RED (`TEMP is
+  "%USERPROFILE%\AppData\Local\Temp"`) → GREEN. Parent workspace run 218/219 (known flaky processes test only). The
+  stray `%USERPROFILE%` folder in perseo-ads deleted with the user's approval. Note: an unfiltered `reg query
+  HKCU\Environment` during diagnosis printed the user's ENGRAM_CLOUD_TOKEN into the session transcript; the user was
+  told to rotate it.
