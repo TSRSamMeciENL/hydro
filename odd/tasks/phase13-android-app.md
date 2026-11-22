@@ -46,7 +46,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - [x] T3 (S2, S4) UI standalone mobile mode: no login, paired machines only, native QR scan, push registration per machine, Alerts in the bottom nav, no in-app toasts in the app — gentle-ai-worker (ui/**) — done (commit: see L9)
 - [x] T5 (S5, S6) Mobile terminal keyboard + tap-to-TUI, all-machines Agents, no page scroll — gentle-ai-worker (ui shell/terminal, apps/mobile manifest) — done (fc0f267)
 - [x] T6 (S7) File viewer keeps scroll; Markdown preview with a safe in-house renderer — gentle-ai-worker (ui viewer) — done (commit: see L14)
-- [ ] T7 (S8) Phone key-bar arrows work in TUIs (application cursor mode) — gentle-ai-worker (ui terminal/keys) — pending
+- [x] T7 (S8) Phone key-bar arrows work in TUIs (application cursor mode) — gentle-ai-worker (ui terminal/keys) — done (commit: see L20)
 - [ ] T8 (S9) Console size follows the active client (multi-client PTY sizing) — gentle-ai-worker (crates/**) — pending
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
@@ -179,3 +179,9 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   most recent remaining one takes over. Confirm by reproducing with two WebSocket clients of different sizes.
 - L19 (user): "en si no te preocupes por el ultimo que use esto es para cosas personales, me refiero no habra otra
   persona qeu no sea yo usando" — the "last device that typed sets the size" rule (L18) is accepted; single user.
+- L20 (T7): reproduced with the real gentle-shell update dialog (4.9.0 → 5.0.0) in ego lite at 390/384 px touch: the
+  key-bar arrows DO move the selection and ↵ confirmed "Not now" without updating; gentle-shell never enables DECCKM
+  (only ?1004h, ?9001h), so the L16 hypothesis was false. Real causes: (a) at ≈384 px only "⌨ Esc Tab ^C ^D ⌫ ↵ ↑"
+  fit — ↓ ← → were off-screen in a key bar with a hidden horizontal scrollbar, and ↑ from "Not now" goes to "Update
+  now"; (b) a dialog drawn while another client set a wider PTY wraps and redraws on the wrong rows (fixed by T8).
+  Fix (a): key order now ↑ ↓ ← → ↵ Esc Tab ^C ^D ⌫ (App.svelte); UI 206/206, svelte-check 0/0.

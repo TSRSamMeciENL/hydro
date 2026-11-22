@@ -625,17 +625,18 @@
     menu = null;
   }
 
+  // Arrows and Enter first: TUI menus need them, and narrow phones (≈384 px) only show the first keys.
   const keys: [string, string][] = [
+    ["↑", "\x1b[A"],
+    ["↓", "\x1b[B"],
+    ["←", "\x1b[D"],
+    ["→", "\x1b[C"],
+    ["↵", "\r"],
     ["Esc", "\x1b"],
     ["Tab", "\t"],
     ["^C", "\x03"],
     ["^D", "\x04"],
     ["⌫", "\x7f"],
-    ["↵", "\r"],
-    ["↑", "\x1b[A"],
-    ["↓", "\x1b[B"],
-    ["←", "\x1b[D"],
-    ["→", "\x1b[C"],
   ];
 
   onMount(() => {
