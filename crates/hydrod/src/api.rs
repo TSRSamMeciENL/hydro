@@ -488,7 +488,8 @@ async fn console_ws(
 
 /// An agent's hook event (`hydrod hook`), authenticated by its console's hook secret, from this machine only. A
 /// wrong secret counts toward the address's lockout and is audited; accepted hooks are not. Hooks that do not come
-/// from the console's main agent are accepted (204) and dropped.
+/// from the console's main agent are accepted (204) and dropped. An accepted hook is answered once applied, or after
+/// [`crate::HOOK_REPLY`] while the daemon still applies it: a client that stops waiting never cancels it.
 async fn agent_hook(
     State(d): State<Daemon>,
     Path(agent): Path<String>,
@@ -519,7 +520,8 @@ async fn agent_hook(
     let event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("invalid JSON"))?;
     let signal = hooks::signal(&agent, &event).ok_or_else(unknown)?;
     let sender = header(hooks::PIDS_HEADER).and_then(hooks::pids);
-    d.apply_hook(&console, kind, sender, signal).await;
+    let applied = d.queue_hook(&console, kind, sender, signal);
+    let _ = tokio::time::timeout(crate::HOOK_REPLY, applied).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

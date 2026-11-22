@@ -31,7 +31,7 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
 - [x] T1 (S1, S2, S3) hydrod + Pi extension: main agent = innermost process of a launcher chain; subagents only real ones; session_start events; "waiting" only from explicit signals; hook diagnostics; live e2e with real gentle-shell and Claude — gentle-ai-worker (crates/**) — done (3d2d4b9)
 - [x] T2 (S2) UI: show hook health per agent (reporting / not reporting) — gentle-ai-worker (ui/**) — done (commit: see L9)
 - [x] T4 (S5, S6, S7) Frameless desktop window with Hydro title bar, compact center header, slimmer right rail — gentle-ai-worker (ui/**, apps/desktop/**) — done (842a80b)
-- [x] T5 (S2) `hydrod hook` latency: measure, make the pid walk cheap, keep the test reliable — gentle-ai-worker (crates/**) — done (commit: see L12)
+- [x] T5 (S2) `hydrod hook` latency: measure, make the pid walk cheap, keep the test reliable — gentle-ai-worker (crates/**) — done (fe9444c)
 T3 Rebuild installer, independent verify, merge into master — parent + gentle-ai-verify — pending
 
 ## Log
@@ -123,3 +123,9 @@ T3 Rebuild installer, independent verify, merge into master — parent + gentle-
   253/253. Open (T6): Stop/agent_settled and the launcher fallback still take `monitor.snapshot()` under the tick's
   lock (held up to 14.8 s under load) while `hydrod hook` waits 2 s — a "finished" hook could be lost if the handler
   is cancelled on disconnect.
+- L13 (T6 evidence): `agent_hook` decides every status synchronously (403/401/429/404/400/413, audit), then queues the
+  hook on a daemon-owned per-console worker (`queue_hook`/`hook_worker`, weak daemon ref, pruned in tick) that runs
+  `apply_hook` in arrival order; the handler waits ≤ `HOOK_REPLY` 1.5 s then answers 204. Settle recount and launcher
+  fallback use `Monitor::tree_now(root)` (Toolhelp parents + only the tree's processes; no tick lock). RED: Stop lost
+  when the 500 ms client gave up during a 3 s check; Stop notified before the earlier slower PreToolUse. GREEN both.
+  Parent run 256/256 (writer: 256 twice).

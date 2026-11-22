@@ -917,3 +917,59 @@ async fn a_session_start_never_hides_a_prompt_the_user_still_has_to_answer() {
     hook(&srv, &h, "pi", json!({ "event": "ui_prompt_end", "mode": "tui" })).await;
     assert_ne!(seen(&srv, &h).await.0, AgentState::Waiting);
 }
+
+/// Sends a hook the way `hydrod hook` does when the daemon is slow: the client gives up after `wait`.
+async fn hook_giving_up(srv: &common::TestServer, h: &Hooked, wait: Duration, event: Value) -> Option<u16> {
+    let req = hook_req(srv, "claude", &h.secret, h.console.id).timeout(wait).json(&event);
+    req.send().await.ok().map(|r| r.status().as_u16())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_turn_is_applied_and_notified_even_when_its_hook_client_gave_up() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("web", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "claude").await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "build it" })).await;
+    // Under load the daemon checks the hook for longer than `hydrod hook` waits for it.
+    srv.daemon.delay_hook_checks(Duration::from_secs(3));
+    let status = hook_giving_up(&srv, &h, Duration::from_millis(500), json!({ "hook_event_name": "Stop", "last_assistant_message": "Built." })).await;
+    assert_ne!(status, Some(204), "answered before the slow check ended: the test does not reproduce a slow daemon");
+    srv.daemon.delay_hook_checks(Duration::ZERO);
+    until(&srv, &h, "idle after the turn", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "Built.")).await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert_eq!(notifies(&got), vec![("Claude finished in web".to_string(), "Built.".to_string())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_turn_never_overtakes_the_hook_sent_before_it() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("web", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "claude").await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "make it" })).await;
+    // The tool hook is slow to check; the Stop right behind it is not.
+    srv.daemon.delay_hook_checks(Duration::from_secs(3));
+    let tool = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "make" } });
+    let pre = {
+        let req = hook_req(&srv, "claude", &h.secret, h.console.id).timeout(Duration::from_secs(10)).json(&tool);
+        tokio::spawn(req.send())
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    srv.daemon.delay_hook_checks(Duration::ZERO);
+    hook_giving_up(&srv, &h, Duration::from_millis(500), json!({ "hook_event_name": "Stop", "last_assistant_message": "Made." })).await;
+    let _ = pre.await;
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    let tool_at = got.iter().position(|e| activity_is(e, "Bash: make")).unwrap_or_else(|| panic!("the tool hook was applied: {got:#?}"));
+    let idle_at = got.iter().position(|e| activity_is(e, "Made.")).unwrap_or_else(|| panic!("the Stop was applied: {got:#?}"));
+    assert!(tool_at < idle_at, "applied in the order sent: {got:#?}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(seen(&srv, &h).await, (Idle, some("Made."), Hook));
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "sentinel" })).await;
+    let mut all = got;
+    all.extend(read_events(&mut ws, |e| activity_is(e, "sentinel")).await);
+    assert_eq!(notifies(&all), vec![("Claude finished in web".to_string(), "Made.".to_string())]);
+}

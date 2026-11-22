@@ -41,6 +41,20 @@ pub use devices::rfc3339;
 /// wakes up on the subagent's result first, and works on.
 pub const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// How long a hook's request waits for the hook to be applied before it is answered anyway, well within the 2 s
+/// `hydrod hook` waits: the daemon applies it all the same.
+pub const HOOK_REPLY: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// A hook accepted for a console, waiting for the console's hook worker ([`Daemon::queue_hook`]).
+struct HookJob {
+    kind: agents::Kind,
+    sender: Option<Vec<u32>>,
+    signal: hooks::Signal,
+    /// Where its log lines go: the request's.
+    log: tracing::Dispatch,
+    applied: tokio::sync::oneshot::Sender<()>,
+}
+
 /// The main agent found in a console: the innermost process of the agent closest to its shell.
 #[derive(Debug, Clone)]
 struct Found {
@@ -119,6 +133,10 @@ struct Inner {
     streamed: Mutex<HashMap<Uuid, Option<AgentInfo>>>,
     /// Agent changes and notifications for `/api/events`.
     events: tokio::sync::broadcast::Sender<DaemonEvent>,
+    /// Each console's hook worker, fed in the order the hooks arrived.
+    hook_queues: Mutex<HashMap<Uuid, tokio::sync::mpsc::UnboundedSender<HookJob>>>,
+    /// Added to every hook's check of its sender; for tests (a slow process refresh under load).
+    hook_delay: Mutex<std::time::Duration>,
 }
 
 impl Daemon {
@@ -157,6 +175,8 @@ impl Daemon {
                 hooked: Mutex::new(HashMap::new()),
                 streamed: Mutex::new(HashMap::new()),
                 events: tokio::sync::broadcast::channel(256).0,
+                hook_queues: Mutex::new(HashMap::new()),
+                hook_delay: Mutex::new(std::time::Duration::ZERO),
             }),
         };
         // Whatever the previous run's consoles left alive is reported as orphaned.
@@ -221,6 +241,24 @@ impl Daemon {
         let _ = self.inner.events.send(event);
     }
 
+    /// Queues a hook from `console`'s agent for [`Daemon::apply_hook`]. The console's hook worker, owned by the daemon,
+    /// applies its hooks one at a time in the order they were queued, so one is never lost when its client stops
+    /// waiting, and a slow one is never overtaken by the next. Resolves once it is applied.
+    fn queue_hook(&self, console: &Arc<Console>, kind: agents::Kind, sender: Option<Vec<u32>>, signal: hooks::Signal) -> tokio::sync::oneshot::Receiver<()> {
+        let (applied, done) = tokio::sync::oneshot::channel();
+        let log = tracing::dispatcher::get_default(Clone::clone);
+        let job = HookJob { kind, sender, signal, log, applied };
+        let mut queues = self.inner.hook_queues.lock().unwrap();
+        let queue = queues.entry(console.id).or_insert_with(|| {
+            let (queue, jobs) = tokio::sync::mpsc::unbounded_channel();
+            tokio::spawn(hook_worker(Arc::downgrade(&self.inner), Arc::clone(console), jobs));
+            queue
+        });
+        // The worker only ends once its queue is dropped.
+        let _ = queue.send(job);
+        done
+    }
+
     /// Applies what `kind`'s agent in `console` reported through a hook sent by the process with the ancestors
     /// `sender` (nearest first; `None` from older clients, taken as the main agent). Only the console's main agent
     /// counts: hooks of another kind of agent, or from a process whose nearest agent is not one of the main agent's
@@ -241,15 +279,17 @@ impl Daemon {
         let settles = matches!(signal, hooks::Signal::Set { state: AgentState::Idle, notify: true, .. });
         let d = self.clone();
         let root = console.pid;
+        let delay = *self.inner.hook_delay.lock().unwrap();
         let checked = tokio::task::spawn_blocking(move || {
+            std::thread::sleep(delay);
             let pid = match sender {
                 None => main.pid,
                 Some(pids) => match agents::nearest(&pids, &d.inner.monitor.lookup(&pids)) {
                     Some(p) if main.chain.contains(&p) => main.pid,
                     nearest => {
                         // A launcher may have started the real agent since the last tick.
-                        let table = d.inner.monitor.snapshot();
-                        let rows = root.map(|r| table.tree(r)).unwrap_or_default();
+                        let table = root.map(|r| (r, d.inner.monitor.tree_now(r)));
+                        let rows = table.as_ref().map(|(r, t)| t.tree(*r)).unwrap_or_default();
                         match agents::main_chain(&rows) {
                             Some((k, chain)) if k == main.kind && nearest.is_some_and(|p| chain.contains(&p)) => *chain.last().expect("never empty"),
                             _ => return Err(nearest),
@@ -259,7 +299,7 @@ impl Daemon {
             };
             // Counted again: a subagent started since the last tick must still hold the notification back.
             Ok((pid, settles.then(|| {
-                let table = d.inner.monitor.snapshot();
+                let table = d.inner.monitor.tree_now(pid);
                 agents::subagents(&table.tree(pid), pid)
             })))
         })
@@ -440,6 +480,8 @@ impl Daemon {
         let live: HashSet<Uuid> = consoles.iter().map(|c| c.id).collect();
         self.inner.reported.lock().unwrap().retain(|id, _| live.contains(id));
         self.inner.hooked.lock().unwrap().retain(|id, _| live.contains(id));
+        // A closed console's worker ends once it applied what was queued.
+        self.inner.hook_queues.lock().unwrap().retain(|id, _| live.contains(id));
         self.inner.streamed.lock().unwrap().retain(|id, _| live.contains(id));
         for (id, kind, text) in finished {
             if let Some(console) = consoles.iter().find(|c| c.id == id) {
@@ -570,6 +612,12 @@ impl Daemon {
     #[doc(hidden)]
     pub fn advance_clock(&self, by: std::time::Duration) {
         self.inner.clock.advance(by);
+    }
+
+    /// Makes checking each hook's sender from now on take `by` longer, as a slow process refresh does; for tests.
+    #[doc(hidden)]
+    pub fn delay_hook_checks(&self, by: std::time::Duration) {
+        *self.inner.hook_delay.lock().unwrap() = by;
     }
 
     /// Where the daemon listens, for its consoles' `HYDRO_URL` and for telling local hook clients apart. Replaces the
@@ -793,6 +841,17 @@ async fn monitor_loop(inner: Weak<Inner>) {
             }
             saved = now;
         }
+    }
+}
+
+/// Applies `console`'s queued hooks in order ([`Daemon::queue_hook`]) until its queue or the daemon is dropped.
+async fn hook_worker(inner: Weak<Inner>, console: Arc<Console>, mut jobs: tokio::sync::mpsc::UnboundedReceiver<HookJob>) {
+    use tracing::instrument::WithSubscriber;
+    while let Some(job) = jobs.recv().await {
+        let Some(inner) = inner.upgrade() else { return };
+        let daemon = Daemon { inner };
+        daemon.apply_hook(&console, job.kind, job.sender, job.signal).with_subscriber(job.log).await;
+        let _ = job.applied.send(());
     }
 }
 

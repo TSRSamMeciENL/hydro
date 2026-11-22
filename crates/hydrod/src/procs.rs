@@ -77,7 +77,8 @@ impl Table {
 
 pub struct Monitor {
     sys: Mutex<Option<System>>,
-    /// For [`Monitor::lookup`] alone: a hook must not wait for a full refresh of every process to finish.
+    /// For [`Monitor::lookup`] and [`Monitor::tree_now`] alone: a hook must not wait for a full refresh of every
+    /// process to finish.
     looked_up: Mutex<Option<System>>,
 }
 
@@ -91,9 +92,34 @@ impl Monitor {
         self.refresh_with(ProcessRefreshKind::nothing().with_cpu().with_memory())
     }
 
-    /// Refreshes which processes run and what they are, leaving CPU and memory as the last [`Monitor::refresh`]
-    /// measured them. Blocking.
-    pub fn snapshot(&self) -> Table {
+    /// `root` and its descendants as they run now, for [`Table::tree`]; CPU and memory are not measured. A hook needs
+    /// this, so on Windows it never waits for a [`Monitor::refresh`] in progress: it reads parent ids from one process
+    /// snapshot and looks up only the tree's own processes. Blocking.
+    #[cfg(windows)]
+    pub fn tree_now(&self, root: u32) -> Table {
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (pid, parent) in win::parent_pids() {
+            if pid != parent {
+                children.entry(parent).or_default().push(pid);
+            }
+        }
+        let mut pids = vec![root];
+        let mut i = 0;
+        while i < pids.len() {
+            for kid in children.get(&pids[i]).into_iter().flatten() {
+                if !pids.contains(kid) {
+                    pids.push(*kid);
+                }
+            }
+            i += 1;
+        }
+        Table(self.lookup(&pids).into_iter().map(|r| (r.pid, r)).collect())
+    }
+
+    /// `root` and its descendants as they run now, for [`Table::tree`]: every process is refreshed, leaving CPU and
+    /// memory as the last [`Monitor::refresh`] measured them. Blocking.
+    #[cfg(not(windows))]
+    pub fn tree_now(&self, _root: u32) -> Table {
         self.refresh_with(ProcessRefreshKind::nothing())
     }
 
@@ -292,6 +318,30 @@ mod tests {
         assert_eq!(pids, vec![10, 11, 12]);
         assert!(table.tree(99).is_empty());
         assert_eq!(table.tree(14).len(), 1, "a self-parented process does not loop");
+    }
+
+    #[test]
+    fn a_tree_now_is_the_tree_a_full_refresh_shows_without_waiting_for_one() {
+        let mut child = if cfg!(windows) {
+            std::process::Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap()
+        } else {
+            std::process::Command::new("sleep").arg("30").spawn().unwrap()
+        };
+        let me = std::process::id();
+        let monitor = Monitor::new();
+        let full = monitor.refresh();
+        let expected: Vec<(u32, Vec<String>)> = full.tree(me).iter().map(|r| (r.pid, r.cmd.clone())).collect();
+        // On Windows a tree now does not wait for the lock the tick's refresh holds.
+        let held = cfg!(windows).then(|| monitor.sys.lock().unwrap());
+        let now = monitor.tree_now(me);
+        drop(held);
+        let got: Vec<(u32, Vec<String>)> = now.tree(me).iter().map(|r| (r.pid, r.cmd.clone())).collect();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // Other tests may start processes meanwhile: compare the child alone.
+        let of_child = |rows: &[(u32, Vec<String>)]| rows.iter().find(|(pid, _)| *pid == child.id()).cloned();
+        assert!(of_child(&got).is_some_and(|(_, cmd)| cmd.iter().any(|a| a == "30")), "{got:?}");
+        assert_eq!(of_child(&got), of_child(&expected));
     }
 
     #[test]
