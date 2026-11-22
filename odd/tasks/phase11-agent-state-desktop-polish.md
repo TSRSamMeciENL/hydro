@@ -30,10 +30,21 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
   the whole task is done (main agent settled with no subagents/delegations still running), not on every
   intermediate return of a subagent.
 
+- S8. "Si agrega lo de tailscale aunque eso debe ser automatico cuando se genera el QR, cuando generas el QR verifica
+  que este tailscale si no esta pide instalalrlo antes de avanzar asi todo se automatiza. En resumen usuario pide qr,
+  sistema verifica que este instalado si no lo esta pide si esta instalado genera el qr y por defecto ya lo hace
+  accesiblepor tailscale asi cada que vea que si existen dispositivos vinculados en automatico incia tailscale si no
+  esta y si esta instalado claramente" — "Link a phone": hydrod checks Tailscale; not installed → the user is asked to
+  install it before going on (no QR); installed → hydrod becomes reachable on Tailscale (in addition to loopback) and
+  the QR uses the Tailscale address. On start, when paired (non-revoked) devices exist and Tailscale is installed,
+  hydrod starts Tailscale if it is not running and listens on it automatically.
+
 ## Tasks
 
 - [ ] T1 (S3, S4, S5, S6, S7) hydrod: main-agent-only hooks, idle_prompt = idle, no terminal guess over hook state, subagent tracking, notify once per task — gentle-ai-worker (crates/**) — pending
 - [ ] T2 (S1, S2) UI: files as center tabs on desktop, no maximize, toasts off inside the desktop app — gentle-ai-worker (ui/**, apps/desktop/src-tauri/src/**) — pending
+- [ ] T4 (S8) hydrod: Tailscale status/start, extra Tailscale listener at runtime, auto-enable on start with paired devices, QR url from Tailscale — gentle-ai-worker (crates/**) — pending
+- [ ] T5 (S8) UI: Link a phone checks Tailscale, asks to install it, QR with the Tailscale address — gentle-ai-worker (ui/**) — pending
 - [ ] T3 Rebuild installer, verify in the app, merge into master — parent + gentle-ai-verify — pending
 
 ## Log
@@ -69,3 +80,15 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
   "N subagents running"; "finished" notifies only when settled with zero running descendants (once per task). (d)
   Typing: when an agent has reported by hooks in this run, the terminal guess never overrides it (no 10-min expiry
   while the same pid lives); keystroke echo must not count as work.
+- L4 (user): "Si agrega lo de tailscale aunque eso debe ser automatico cuando se genera el QR, cuando generas el QR
+  verifica que este tailscale si no esta pide instalalrlo antes de avanzar asi todo se automatiza. En resumen usuario
+  pide qr, sistema verifica que este instalado si no lo esta pide si esta instalado genera el qr y por defecto ya lo
+  hace accesiblepor tailscale asi cada que vea que si existen dispositivos vinculados en automatico incia tailscale si
+  no esta y si esta instalado claramente" — T4 after T1 (both crates/**), T5 after T2 (both ui/**).
+- L5 (parent design defaults for T4/T5): `GET /api/network` (owner) → `{"tailscale":{"installed","running","ip",
+  "dns_name","listening"},"port"}`; `POST /api/network/tailscale` (owner) → starts Tailscale when installed but
+  stopped (`tailscale up` without changing the user's settings; if it needs a login, report `needs_login` with the
+  login URL instead of blocking), then adds a listener on `<tailscale ip>:<port>` next to loopback; pairing `url`/QR
+  use `http://<MagicDNS name or tailscale ip>:<port>`. Not installed → UI shows "Instalá Tailscale" with the official
+  download link and a "Ya lo instalé, verificar" retry; no QR until reachable. hooks stay accepted from the own
+  listen addresses (loopback and the Tailscale IP). Installing Tailscale is never done by Hydro.
