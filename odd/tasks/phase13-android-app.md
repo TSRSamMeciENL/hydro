@@ -215,3 +215,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   16 px master keeps one dot), 07-pulso-en-vivo.html (heartbeat spike on the water = live monitoring; survives at
   16 px), 08-nodo-orquestador.html (hollow orchestrator ring in the bridge; filled at 16 px). Each adds a tuned
   "Maestro 16" row. 01-04 unchanged; manifest has 8 artboards.
+- L27 (user): "Ninguna me llamo que te aprece hacer la H fluida con una consola el mayor que y guion bajo, y algo que
+  deje referencia a que es otra maquina, quizas algo con eso se pueda jugar sencillo entendible y con identidad" —
+  none of 05-08; new artboards 09+ : a fluid H built from the console prompt `>_` plus a simple cue for "another
+  machine" (remote), simple, understandable, with identity.
