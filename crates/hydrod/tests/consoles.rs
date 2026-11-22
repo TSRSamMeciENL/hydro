@@ -361,3 +361,183 @@ async fn attaching_sends_scrollback_then_a_replayed_marker() {
     }
     assert_eq!(&seen[..2], ["scrollback", "replayed"], "{seen:?}");
 }
+
+/// A shell that stays open to report its terminal size on request.
+fn size_shell() -> Vec<String> {
+    if cfg!(windows) {
+        vec!["powershell.exe".into(), "-NoProfile".into(), "-NoLogo".into()]
+    } else {
+        vec!["/bin/sh".into()]
+    }
+}
+
+async fn send(ws: &mut Ws, msg: serde_json::Value) {
+    ws.send(Message::Text(msg.to_string().into())).await.unwrap();
+}
+
+async fn resize(ws: &mut Ws, cols: u16, rows: u16) {
+    send(ws, json!({ "type": "resize", "cols": cols, "rows": rows })).await;
+}
+
+async fn type_enter(ws: &mut Ws) {
+    send(ws, json!({ "type": "input", "data": "\r" })).await;
+}
+
+/// Lets the daemon handle what one socket sent before another socket's messages, which it reads independently.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
+/// The size the program in the console sees, asked through `ws`; `n` tells this answer from earlier ones. Asked by a
+/// client that never sent a size, the question does not change it. The typed line never contains `wh<n>:`.
+async fn pty_size(ws: &mut Ws, n: u32) -> (u16, u16) {
+    let line = if cfg!(windows) {
+        format!("Write-Output ('w' + 'h{n}:' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight + ':end')\r")
+    } else {
+        format!("set -- $(stty size); echo \"w\"\"h{n}:${{2}}x${{1}}:end\"\n")
+    };
+    send(ws, json!({ "type": "input", "data": line })).await;
+    let marker = format!("wh{n}:");
+    let mut out = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let text = String::from_utf8_lossy(&out).into_owned();
+        if let Some(at) = text.find(&marker).map(|i| i + marker.len()) {
+            if let Some(end) = text[at..].find(":end") {
+                let (cols, rows) = text[at..at + end].split_once('x').unwrap_or_else(|| panic!("bad size in {text:?}"));
+                return (cols.trim().parse().unwrap(), rows.trim().parse().unwrap());
+            }
+        }
+        let frame = tokio::time::timeout_at(deadline, ws.next())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for the size; got {text:?}"));
+        match frame {
+            Some(Ok(Message::Binary(b))) => out.extend_from_slice(&b),
+            Some(Ok(_)) => {}
+            other => panic!("socket ended early: {other:?}; got {text:?}"),
+        }
+    }
+}
+
+/// The phone in use (it typed last) keeps its size while the desktop, only watching, refits and sends its own.
+#[tokio::test]
+async fn a_watching_clients_resize_does_not_take_over_the_console_size() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({ "command": size_shell() })).await;
+    let mut observer = connect(&srv, c.id).await;
+    let mut desktop = connect(&srv, c.id).await;
+    resize(&mut desktop, 160, 45).await;
+    settle().await;
+    let mut phone = connect(&srv, c.id).await;
+    resize(&mut phone, 40, 20).await;
+    type_enter(&mut phone).await;
+    settle().await;
+    // The desktop refits, without typing.
+    resize(&mut desktop, 160, 45).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 1).await, (40, 20));
+}
+
+/// Typing makes a client the one in use: its last size is applied before what it typed.
+#[tokio::test]
+async fn input_from_another_client_applies_its_size() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({ "command": size_shell() })).await;
+    let mut observer = connect(&srv, c.id).await;
+    let mut desktop = connect(&srv, c.id).await;
+    resize(&mut desktop, 160, 45).await;
+    settle().await;
+    let mut phone = connect(&srv, c.id).await;
+    resize(&mut phone, 40, 20).await;
+    type_enter(&mut phone).await;
+    settle().await;
+    // The phone, still in use, resizes (its keyboard closes).
+    resize(&mut phone, 50, 25).await;
+    settle().await;
+    type_enter(&mut desktop).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 1).await, (160, 45));
+}
+
+/// Opening the console on a device (attaching or reconnecting) makes it the one in use: its first size is applied.
+#[tokio::test]
+async fn opening_the_console_on_another_device_applies_its_size() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({ "command": size_shell() })).await;
+    let mut observer = connect(&srv, c.id).await;
+    let mut phone = connect(&srv, c.id).await;
+    resize(&mut phone, 40, 20).await;
+    type_enter(&mut phone).await;
+    settle().await;
+    let mut desktop = connect(&srv, c.id).await;
+    resize(&mut desktop, 160, 45).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 1).await, (160, 45), "the desktop opened it");
+    phone.close(None).await.unwrap();
+    drop(phone);
+    let mut phone = connect(&srv, c.id).await;
+    resize(&mut phone, 40, 20).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 2).await, (40, 20), "the phone reconnected");
+    resize(&mut desktop, 150, 40).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 3).await, (40, 20), "a refit without typing");
+}
+
+/// When the client in use leaves, the most recent remaining one's size is applied.
+#[tokio::test]
+async fn closing_the_client_in_use_applies_the_most_recent_remaining_size() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({ "command": size_shell() })).await;
+    let mut observer = connect(&srv, c.id).await;
+    let mut phone = connect(&srv, c.id).await;
+    resize(&mut phone, 40, 20).await;
+    type_enter(&mut phone).await;
+    settle().await;
+    let mut desktop = connect(&srv, c.id).await;
+    resize(&mut desktop, 160, 45).await;
+    type_enter(&mut desktop).await;
+    settle().await;
+    resize(&mut phone, 50, 25).await;
+    settle().await;
+    resize(&mut desktop, 120, 40).await;
+    settle().await;
+    desktop.close(None).await.unwrap();
+    drop(desktop);
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 1).await, (50, 25));
+}
+
+/// One client in use, or several before anyone typed: the last size sent is the console's, as always.
+#[tokio::test]
+async fn the_last_resize_wins_while_one_client_is_in_use() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({ "command": size_shell() })).await;
+    let mut observer = connect(&srv, c.id).await;
+    let mut only = connect(&srv, c.id).await;
+    resize(&mut only, 40, 20).await;
+    settle().await;
+    let mut other = connect(&srv, c.id).await;
+    resize(&mut other, 70, 22).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 1).await, (70, 22), "nobody typed yet: the last resize");
+    drop(other);
+    settle().await;
+    type_enter(&mut only).await;
+    resize(&mut only, 100, 30).await;
+    settle().await;
+    assert_eq!(pty_size(&mut observer, 2).await, (100, 30));
+    resize(&mut only, 90, 28).await;
+    settle().await;
+    assert_eq!(pty_size(&mut only, 3).await, (90, 28), "the client in use asking keeps its own size");
+}

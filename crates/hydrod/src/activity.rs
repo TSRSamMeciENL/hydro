@@ -95,11 +95,23 @@ impl Activity {
 /// sequence (arrows, Home/End, function keys, kitty keys). Terminals answer queries through the same channel with
 /// cursor and color reports, device attributes, focus and mouse reports; those are not the user typing.
 fn is_user_input(data: &[u8]) -> bool {
+    from_user(data, false)
+}
+
+/// Whether a client's input shows the user using that client: what [`is_user_input`] accepts, plus mouse reports
+/// (a tap or click in a TUI). Terminal replies are not.
+pub fn is_interaction(data: &[u8]) -> bool {
+    from_user(data, true)
+}
+
+fn from_user(data: &[u8], mouse: bool) -> bool {
     let mut scan = Scan::default();
     let mut user = false;
     scan.feed(data, |t| match t {
         Token::Text(_) | Token::EscKey | Token::Ss3 => user = true,
         Token::Csi { private: false, final_byte } => user |= b"ABCDEFHPQSZ~u".contains(&final_byte),
+        // SGR mouse reports, `CSI < b;x;y M` (press) or `m` (release).
+        Token::Csi { private: true, final_byte: b'M' | b'm' } => user |= mouse,
         Token::Csi { .. } | Token::Str => {}
     });
     // A lone ESC is the Escape key.
@@ -329,6 +341,14 @@ mod tests {
             b.output(w + 2 * SEC, b"\x1b[6;1HEditing src/main.rs");
             assert_eq!(b.state(t0, w + 2 * SEC + QUIET), Working, "{key:?}: input grace");
             assert_eq!(b.state(t0, w + INPUT_GRACE + QUIET), Waiting, "{key:?}");
+        }
+        // A tap or click in a TUI is the user using that client, though not a turn; replies are neither.
+        assert!(is_interaction(b"\x1b[<0;10;5M") && is_interaction(b"\x1b[<0;10;5m"));
+        for key in [&b"\x1b[B"[..], b"\x1bOA", b"\x1b", b"y", b"\r"] {
+            assert!(is_interaction(key), "{key:?}");
+        }
+        for reply in [&b"\x1b[1;1R"[..], b"\x1b[?1;2c", b"\x1b[?0u", b"\x1b]11;rgb:0000/0000/0000\x07", b"\x1b[I", b"\x1b[O"] {
+            assert!(!is_interaction(reply), "{reply:?}");
         }
         // Input from before the agent started (typing its name in the shell) is not a turn.
         let (t0, mut c) = started();

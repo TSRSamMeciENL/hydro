@@ -610,6 +610,8 @@ fn exit_frame(code: Option<u32>) -> Message {
 }
 
 async fn stream_console(socket: &mut WebSocket, console: Arc<Console>) {
+    // Leaves the console's sizes when the socket ends, however it ends.
+    let client = Arc::new(console.join());
     let mut attach = console.attach();
     if !attach.scrollback.is_empty()
         && socket.send(Message::Binary(attach.scrollback.into())).await.is_err()
@@ -640,11 +642,11 @@ async fn stream_console(socket: &mut WebSocket, console: Arc<Console>) {
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientMsg>(&text) {
                     Ok(ClientMsg::Input { data }) => {
-                        let console = Arc::clone(&console);
-                        let _ = tokio::task::spawn_blocking(move || console.input(data.as_bytes())).await;
+                        let client = Arc::clone(&client);
+                        let _ = tokio::task::spawn_blocking(move || client.input(data.as_bytes())).await;
                     }
                     Ok(ClientMsg::Resize { cols, rows }) => {
-                        let _ = console.resize(cols.max(1), rows.max(1));
+                        let _ = client.resize(cols.max(1), rows.max(1));
                     }
                     Err(_) => {}
                 },

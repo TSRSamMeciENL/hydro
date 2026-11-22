@@ -11,7 +11,7 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::activity::Activity;
+use crate::activity::{self, Activity};
 use crate::clock::Clock;
 
 const SCROLLBACK_BYTES: usize = 512 * 1024;
@@ -39,6 +39,85 @@ struct Shared {
     exit: Option<Option<u32>>,
 }
 
+/// The attached clients' sizes. The console has the size of the client in use: the last one that was opened (sent its
+/// first size), typed or clicked, or, with none in use, the last one that sent a size. Other clients' sizes are kept
+/// for when they are used.
+#[derive(Default)]
+struct Sizes {
+    next_id: u64,
+    /// Attached clients, least recently used first, with the last size each sent.
+    clients: Vec<(u64, Option<(u16, u16)>)>,
+    /// The client in use, while attached.
+    active: Option<u64>,
+}
+
+impl Sizes {
+    /// Marks `id` as the most recently used client and returns its size.
+    fn touch(&mut self, id: u64) -> Option<(u16, u16)> {
+        let i = self.clients.iter().position(|c| c.0 == id)?;
+        let client = self.clients.remove(i);
+        self.clients.push(client);
+        client.1
+    }
+}
+
+/// One client attached to a console's size, until dropped.
+pub struct Client {
+    console: Arc<Console>,
+    id: u64,
+}
+
+impl Client {
+    /// Keeps the client's size, applied while it is the one in use. Its first size (the console opened on that device)
+    /// makes it the one in use; a later refit of a client not in use is only kept.
+    pub fn resize(&self, cols: u16, rows: u16) -> anyhow::Result<()> {
+        let mut sizes = self.console.sizes.lock().unwrap();
+        let mut opened = false;
+        if let Some(c) = sizes.clients.iter_mut().find(|c| c.0 == self.id) {
+            opened = c.1.is_none();
+            c.1 = Some((cols, rows));
+        }
+        sizes.touch(self.id);
+        if opened {
+            sizes.active = Some(self.id);
+        }
+        if sizes.active.is_none_or(|a| a == self.id) {
+            self.console.resize(cols, rows)?;
+        }
+        Ok(())
+    }
+
+    /// Writes what the client sent. The user typing or clicking makes it the client in use, and its size is applied
+    /// first; terminal replies change nothing, nor does a client that never sent its size.
+    pub fn input(&self, data: &[u8]) -> std::io::Result<()> {
+        if activity::is_interaction(data) {
+            let mut sizes = self.console.sizes.lock().unwrap();
+            if let Some((cols, rows)) = sizes.touch(self.id) {
+                if sizes.active.replace(self.id) != Some(self.id) {
+                    let _ = self.console.resize(cols, rows);
+                }
+            }
+        }
+        self.console.input(data)
+    }
+}
+
+impl Drop for Client {
+    /// The client in use leaving hands the console to the most recently used remaining one, at its size.
+    fn drop(&mut self) {
+        let mut sizes = self.console.sizes.lock().unwrap();
+        sizes.clients.retain(|c| c.0 != self.id);
+        if sizes.active != Some(self.id) {
+            return;
+        }
+        let next = sizes.clients.iter().rev().find_map(|c| c.1.map(|size| (c.0, size)));
+        sizes.active = next.map(|(id, _)| id);
+        if let Some((_, (cols, rows))) = next {
+            let _ = self.console.resize(cols, rows);
+        }
+    }
+}
+
 pub struct Console {
     pub id: Uuid,
     pub space_id: Uuid,
@@ -53,6 +132,7 @@ pub struct Console {
     activity: Mutex<Activity>,
     clock: Arc<Clock>,
     shared: Mutex<Shared>,
+    sizes: Mutex<Sizes>,
     events: broadcast::Sender<Event>,
     writer: Mutex<Box<dyn Write + Send>>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -118,6 +198,7 @@ impl Console {
             activity: Mutex::new(Activity::default()),
             clock: req.clock,
             shared: Mutex::new(Shared { scrollback: VecDeque::new(), exit: None }),
+            sizes: Mutex::new(Sizes::default()),
             events,
             writer: Mutex::new(writer),
             master: Mutex::new(Some(pair.master)),
@@ -189,6 +270,15 @@ impl Console {
             exit: shared.exit,
             events: self.events.subscribe(),
         }
+    }
+
+    /// Attaches a client to the console's size; its resizes and input go through the returned handle.
+    pub fn join(self: &Arc<Self>) -> Client {
+        let mut sizes = self.sizes.lock().unwrap();
+        let id = sizes.next_id;
+        sizes.next_id += 1;
+        sizes.clients.push((id, None));
+        Client { console: Arc::clone(self), id }
     }
 
     /// Seconds since the console last printed anything; None before any output.

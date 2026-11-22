@@ -47,7 +47,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - [x] T5 (S5, S6) Mobile terminal keyboard + tap-to-TUI, all-machines Agents, no page scroll — gentle-ai-worker (ui shell/terminal, apps/mobile manifest) — done (fc0f267)
 - [x] T6 (S7) File viewer keeps scroll; Markdown preview with a safe in-house renderer — gentle-ai-worker (ui viewer) — done (commit: see L14)
 - [x] T7 (S8) Phone key-bar arrows work in TUIs (application cursor mode) — gentle-ai-worker (ui terminal/keys) — done (commit: see L20)
-- [ ] T8 (S9) Console size follows the active client (multi-client PTY sizing) — gentle-ai-worker (crates/**) — pending
+- [x] T8 (S9) Console size follows the active client (multi-client PTY sizing) — gentle-ai-worker (crates/**) — done (commit: see L22)
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
 ## Log
@@ -191,3 +191,8 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   160×45 → shell saw 160×45) → GREEN; consoles 16/16. Parent change requested: per S9 "debe ser la resolucion del
   dispositivo", opening/reconnecting on a device must make it the client in use (its first resize), so the phone shows
   its own size on open without needing a tap; later passive refits still cannot take over.
+- L22 (T8 final): a newly joined client's first resize makes it the client in use (attach/reconnect = using that
+  device); later passive resizes are stored only. New test `opening_the_console_on_another_device_applies_its_size`
+  RED ((40,20) vs (160,45)) → GREEN; two existing tests reordered (same expectations). Writer: workspace 276/276;
+  parent: consoles 17/17, devices 26/26, hooks 12/12. Note: a desktop socket that drops and reconnects takes the size
+  until the phone types or taps again (accepted: single user, L19).
