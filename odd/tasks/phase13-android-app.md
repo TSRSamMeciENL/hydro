@@ -83,3 +83,6 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   "__CHANNEL__:"+id}` for `push-token`, `notificationClicked` (then `set_click_listener_active {active:true}`),
   `notification`; foreground system notification via `plugin:notifications|notify {options:{title, body,
   channelId:"agents", extra}}`.
+- L8 (fix found by the T3 writer): CORS allowed only `GET, POST, PATCH, DELETE` (crates/hydrod/src/cors.rs:14), so the
+  app's cross-origin `PUT /api/devices/self/push` (origin http://tauri.localhost) failed the preflight. Added PUT;
+  tests/machine.rs pins `GET, POST, PUT, PATCH, DELETE` (RED → GREEN; machine 8/8, push 13/13).

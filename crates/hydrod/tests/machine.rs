@@ -102,7 +102,7 @@ async fn preflight_allows_any_origin_with_authorization_and_content_type_but_no_
             .unwrap();
         assert_eq!(res.status(), 204, "{path}");
         assert_cors(&res);
-        assert_eq!(header(&res, "access-control-allow-methods").as_deref(), Some("GET, POST, PATCH, DELETE"), "{path}");
+        assert_eq!(header(&res, "access-control-allow-methods").as_deref(), Some("GET, POST, PUT, PATCH, DELETE"), "{path}");
         assert_eq!(header(&res, "access-control-allow-headers").as_deref(), Some("authorization, content-type"), "{path}");
         assert_eq!(header(&res, "access-control-max-age").as_deref(), Some("600"), "{path}");
         assert_eq!(res.text().await.unwrap(), "", "{path}");
