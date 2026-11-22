@@ -13,7 +13,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{middleware, Json, Router};
 use hydro_proto::{
-    ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Orphan, PairRequest, Paired, PairingCode,
+    ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Network, Orphan, PairRequest, Paired,
+    PairingCode,
     ProcInfo, ProcessReport, RenameDevice, RenameSpace, ServerMsg, Space,
 };
 use serde_json::json;
@@ -93,6 +94,8 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/audit.csv", get(export_audit))
         .route("/orphans/{pid}", delete(kill_orphan))
         .route("/machine", get(this_machine))
+        .route("/network", get(network))
+        .route("/network/tailscale", post(enable_tailscale))
         .route("/events", get(events_ws))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/pair", post(pair).layer(DefaultBodyLimit::max(PAIR_LIMIT)))
@@ -295,8 +298,12 @@ async fn revoke_device(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// This daemon as the client reached it, from the `Host` header: `http://<host>`.
-fn base_url(headers: &HeaderMap) -> ApiResult<String> {
+/// This daemon as clients reach it: its Tailscale address while it listens there (a phone could not reach a loopback
+/// host), else as this client reached it, from the `Host` header: `http://<host>`.
+fn base_url(d: &Daemon, headers: &HeaderMap) -> ApiResult<String> {
+    if let Some(url) = d.tailnet_url() {
+        return Ok(url);
+    }
     let host = headers.get(HOST).and_then(|h| h.to_str().ok()).filter(|h| !h.is_empty());
     let host = host.ok_or_else(|| ApiErr::bad_request("missing Host header"))?;
     Ok(format!("http://{host}"))
@@ -312,8 +319,29 @@ fn machine(url: String) -> Machine {
 }
 
 /// This daemon, for a client that talks to several machines (any authenticated principal).
-async fn this_machine(headers: HeaderMap) -> ApiResult<Json<Machine>> {
-    Ok(Json(machine(base_url(&headers)?)))
+async fn this_machine(State(d): State<Daemon>, headers: HeaderMap) -> ApiResult<Json<Machine>> {
+    Ok(Json(machine(base_url(&d, &headers)?)))
+}
+
+/// How this daemon is reachable on the network: Tailscale and whether it listens there (owner only).
+async fn network(_: auth::Owner, State(d): State<Daemon>) -> Json<Network> {
+    Json(d.network().await)
+}
+
+/// Makes this daemon reachable on Tailscale (owner only): connects a stopped client without changing its settings and
+/// listens on its address too. Answers the network with `"state": "ready"`, or `"needs_login"` with the login URL;
+/// 409 when Tailscale is not installed, 502 when it cannot be started or listened on.
+async fn enable_tailscale(_: auth::Owner, who: auth::Who, State(d): State<Daemon>) -> ApiResult<Json<serde_json::Value>> {
+    match d.enable_tailscale(who.actor, who.ip).await {
+        crate::Enabled::NotInstalled => Err(ApiErr(StatusCode::CONFLICT, "tailscale is not installed".into())),
+        crate::Enabled::NeedsLogin(url) => Ok(Json(json!({ "state": "needs_login", "login_url": url }))),
+        crate::Enabled::Failed(why) => Err(ApiErr(StatusCode::BAD_GATEWAY, why)),
+        crate::Enabled::Ready(network) => {
+            let mut body = serde_json::to_value(network).map_err(ApiErr::internal)?;
+            body["state"] = json!("ready");
+            Ok(Json(body))
+        }
+    }
 }
 
 /// Opens a single-use code for linking a phone; the previous unused code stops working.
@@ -323,7 +351,7 @@ async fn create_pairing(
     State(d): State<Daemon>,
     headers: HeaderMap,
 ) -> ApiResult<(StatusCode, Json<PairingCode>)> {
-    let url = base_url(&headers)?;
+    let url = base_url(&d, &headers)?;
     let code = d.inner.pairing.lock().unwrap().create(d.inner.clock.now());
     let expires_at = crate::rfc3339(d.inner.clock.wall() + pairing::CODE_TTL);
     let qr = format!("hydro://pair?url={url}&code={code}");
@@ -346,7 +374,7 @@ async fn pair(
     // Checked before the code, so a malformed request neither uses it nor counts as a failure.
     let name = valid_name(device_field(&req.name, "name")?)?;
     let platform = device_field(&req.platform, "platform")?;
-    let url = base_url(&headers)?;
+    let url = base_url(&d, &headers)?;
     let Some(expires) = d.inner.pairing.lock().unwrap().take(&req.code, d.inner.clock.now()) else {
         d.audit("pairing.failed", AuditActor::Unknown, ip, json!({ "name": name, "platform": platform }));
         d.record_failure(ip);

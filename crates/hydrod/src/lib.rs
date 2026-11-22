@@ -20,6 +20,7 @@ mod limit;
 mod pairing;
 mod procs;
 mod store;
+pub mod tailscale;
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -61,6 +62,8 @@ pub struct Config {
     pub default_shell: Vec<String>,
     /// Program and leading arguments that run the GitHub CLI (normally `gh`).
     pub gh_command: Vec<String>,
+    /// This machine's Tailscale client ([`tailscale::System`] outside tests).
+    pub tailscale: Arc<dyn tailscale::Cli>,
 }
 
 #[derive(Clone)]
@@ -73,6 +76,7 @@ struct Inner {
     ui_dir: Option<PathBuf>,
     default_shell: Vec<String>,
     gh_command: Vec<String>,
+    tailscale: Arc<dyn tailscale::Cli>,
     store: tokio::sync::Mutex<Store>,
     devices: tokio::sync::Mutex<devices::Devices>,
     /// Each device's session, cancelled when it is revoked; taken and cancelled under the `devices` lock.
@@ -96,8 +100,15 @@ struct Inner {
     audit: audit::Audit,
     /// Each device's last authenticated request (time and address) in this run, for `auth.signin`.
     activity: Mutex<HashMap<Uuid, (std::time::Instant, Option<IpAddr>)>>,
-    /// The address the daemon listens on: consoles' agent hooks reach it there, or through loopback.
-    listen: Mutex<Option<SocketAddr>>,
+    /// The addresses the daemon listens on, the one given at start first: consoles' agent hooks reach it there (or
+    /// through loopback); the others are Tailscale listeners added at runtime.
+    listen: Mutex<Vec<SocketAddr>>,
+    /// The host clients reach this daemon at on Tailscale (MagicDNS name, else IP) while it listens there.
+    tailnet_host: Mutex<Option<String>>,
+    /// Serializes enabling Tailscale, so two requests never add two listeners.
+    tailscale_op: tokio::sync::Mutex<()>,
+    /// Cancelled to stop the listeners added at runtime.
+    listeners: tokio_util::sync::CancellationToken,
     /// What each console's agent last reported through its hooks.
     reported: Mutex<HashMap<Uuid, hooks::Reported>>,
     /// Each console's agent as last streamed to `/api/events`.
@@ -118,6 +129,7 @@ impl Daemon {
                 ui_dir: config.ui_dir,
                 default_shell: config.default_shell,
                 gh_command: config.gh_command,
+                tailscale: config.tailscale,
                 store: tokio::sync::Mutex::new(store),
                 devices: tokio::sync::Mutex::new(devices),
                 sessions: Mutex::new(HashMap::new()),
@@ -133,7 +145,10 @@ impl Daemon {
                 limiter: Mutex::new(limit::Limiter::default()),
                 audit,
                 activity: Mutex::new(HashMap::new()),
-                listen: Mutex::new(None),
+                listen: Mutex::new(Vec::new()),
+                tailnet_host: Mutex::new(None),
+                tailscale_op: tokio::sync::Mutex::new(()),
+                listeners: tokio_util::sync::CancellationToken::new(),
                 reported: Mutex::new(HashMap::new()),
                 streamed: Mutex::new(HashMap::new()),
                 events: tokio::sync::broadcast::channel(256).0,
@@ -428,6 +443,7 @@ impl Daemon {
 
     /// Kills every console's process tree; for a clean daemon shutdown. Blocking.
     pub fn shutdown(&self) {
+        self.stop_listeners();
         let consoles = std::mem::take(&mut *self.inner.consoles.lock().unwrap());
         for console in consoles {
             self.kill_console_tree(&console);
@@ -517,25 +533,157 @@ impl Daemon {
         self.inner.clock.advance(by);
     }
 
-    /// Where the daemon listens, for its consoles' `HYDRO_URL` and for telling local hook clients apart.
+    /// Where the daemon listens, for its consoles' `HYDRO_URL` and for telling local hook clients apart. Replaces the
+    /// address given before; listeners added for Tailscale stay.
     pub fn set_listen(&self, addr: SocketAddr) {
-        *self.inner.listen.lock().unwrap() = Some(addr);
+        let mut listen = self.inner.listen.lock().unwrap();
+        match listen.first_mut() {
+            Some(first) => *first = addr,
+            None => listen.push(addr),
+        }
     }
 
-    /// The base URL a console's agent hooks reach this daemon at (`HYDRO_URL`): the listen address, through
-    /// loopback when it listens on all interfaces. `None` before the daemon listens.
+    /// The port the daemon listens on (also on Tailscale).
+    fn port(&self) -> u16 {
+        self.inner.listen.lock().unwrap().first().map_or(bind::DEFAULT_PORT, |a| a.port())
+    }
+
+    /// Whether one of the daemon's listeners accepts connections to `ip`.
+    fn listens_on(&self, ip: IpAddr) -> bool {
+        let ip = ip.to_canonical();
+        let listen = self.inner.listen.lock().unwrap();
+        listen.iter().any(|a| a.ip().to_canonical() == ip || (a.ip().is_unspecified() && a.is_ipv4() == ip.is_ipv4()))
+    }
+
+    /// Serves the API on `addr` too, with the same router (auth, lockout, CORS), until the daemon stops.
+    async fn listen_also(&self, addr: SocketAddr) -> std::io::Result<()> {
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+        self.inner.listen.lock().unwrap().push(addr);
+        let app = self.router().into_make_service_with_connect_info::<SocketAddr>();
+        let stop = self.inner.listeners.clone();
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, app).with_graceful_shutdown(stop.cancelled_owned()).await {
+                tracing::warn!("listener on {addr} stopped: {e}");
+            }
+        });
+        Ok(())
+    }
+
+    /// Stops the listeners added at runtime (the Tailscale one); the one given at start is the caller's.
+    pub fn stop_listeners(&self) {
+        self.inner.listeners.cancel();
+    }
+
+    /// The Tailscale client's status, within the CLI's own short timeouts.
+    async fn tailscale_status(&self) -> tailscale::Status {
+        let cli = Arc::clone(&self.inner.tailscale);
+        tokio::task::spawn_blocking(move || cli.status()).await.unwrap_or(tailscale::Status::Stopped)
+    }
+
+    /// How this daemon is reachable, from the Tailscale client's `status`; remembers the Tailscale host for pairing
+    /// while it listens there.
+    fn network_of(&self, status: &tailscale::Status) -> hydro_proto::Network {
+        let (installed, running) = match status {
+            tailscale::Status::NotInstalled => (false, None),
+            tailscale::Status::Stopped => (true, None),
+            tailscale::Status::Running { ip, dns_name } => (true, Some((*ip, dns_name.clone()))),
+        };
+        let listening = running.as_ref().is_some_and(|(ip, _)| self.listens_on(*ip));
+        *self.inner.tailnet_host.lock().unwrap() = running.as_ref().filter(|_| listening).map(|(ip, name)| {
+            let name = name.as_deref().map(|n| n.trim_end_matches('.')).filter(|n| !n.is_empty());
+            name.map_or_else(|| ip.to_string(), str::to_string)
+        });
+        let (ip, dns_name) = running.map_or((None, None), |(ip, name)| (Some(ip.to_string()), name));
+        let tailscale = hydro_proto::TailscaleStatus { installed, running: ip.is_some(), ip, dns_name, listening };
+        hydro_proto::Network { tailscale, port: self.port() }
+    }
+
+    /// How this daemon is reachable on the network (`GET /api/network`).
+    async fn network(&self) -> hydro_proto::Network {
+        let status = self.tailscale_status().await;
+        self.network_of(&status)
+    }
+
+    /// The URL clients reach this daemon at over Tailscale while it listens there.
+    fn tailnet_url(&self) -> Option<String> {
+        let host = self.inner.tailnet_host.lock().unwrap().clone()?;
+        Some(format!("http://{host}:{}", self.port()))
+    }
+
+    /// Makes the daemon reachable on Tailscale: connects a stopped client (`tailscale up`, settings untouched), then
+    /// listens on its tailnet address next to the others. Does nothing that is already done. Audited as
+    /// `network.tailscale` (`started`, `listening`, `failed`) by `actor`; a login URL is never audited.
+    async fn enable_tailscale(&self, actor: AuditActor, ip: Option<IpAddr>) -> Enabled {
+        let _op = self.inner.tailscale_op.lock().await;
+        let audit = |detail: serde_json::Value| self.audit("network.tailscale", actor.clone(), ip, detail);
+        let mut status = self.tailscale_status().await;
+        match status {
+            tailscale::Status::NotInstalled => return Enabled::NotInstalled,
+            tailscale::Status::Running { .. } => {}
+            tailscale::Status::Stopped => {
+                let cli = Arc::clone(&self.inner.tailscale);
+                let up = tokio::task::spawn_blocking(move || cli.up()).await;
+                match up.unwrap_or_else(|_| tailscale::Up::Failed("tailscale up failed".into())) {
+                    tailscale::Up::NeedsLogin(url) => return Enabled::NeedsLogin(url),
+                    tailscale::Up::Failed(why) => {
+                        audit(json!({ "event": "failed", "reason": why }));
+                        return Enabled::Failed(format!("tailscale did not start: {why}"));
+                    }
+                    tailscale::Up::Started => audit(json!({ "event": "started" })),
+                }
+                // Connected, but its address may take a moment.
+                for _ in 0..10 {
+                    status = self.tailscale_status().await;
+                    if matches!(status, tailscale::Status::Running { .. }) {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+            }
+        }
+        let tailscale::Status::Running { ip: tailnet_ip, .. } = status else {
+            let why = "tailscale started but has no address";
+            audit(json!({ "event": "failed", "reason": why }));
+            return Enabled::Failed(format!("tailscale did not start: {why}"));
+        };
+        if !self.listens_on(tailnet_ip) {
+            let addr = SocketAddr::new(tailnet_ip, self.port());
+            if let Err(e) = self.listen_also(addr).await {
+                let why = format!("cannot listen on {addr}: {e}");
+                audit(json!({ "event": "failed", "reason": why }));
+                return Enabled::Failed(why);
+            }
+            audit(json!({ "event": "listening", "address": addr.to_string() }));
+        }
+        Enabled::Ready(self.network_of(&status))
+    }
+
+    /// The base URL a console's agent hooks reach this daemon at (`HYDRO_URL`): the listen address given at start,
+    /// through loopback when it listens on all interfaces. `None` before the daemon listens.
     fn hook_url(&self) -> Option<String> {
-        let addr = (*self.inner.listen.lock().unwrap())?;
+        let addr = *self.inner.listen.lock().unwrap().first()?;
         let local = if addr.ip().is_unspecified() { SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), addr.port()) } else { addr };
         Some(format!("http://{local}"))
     }
 
-    /// Whether a hook from `ip` comes from this machine: loopback, or the daemon's own listen address (a process here
-    /// connecting to this machine's Tailscale IP).
+    /// Whether a hook from `ip` comes from this machine: loopback, or one of the daemon's own listen addresses (a
+    /// process here connecting to this machine's Tailscale IP).
     fn local_client(&self, ip: Option<IpAddr>) -> bool {
-        let Some(ip) = ip.map(|ip| ip.to_canonical()) else { return false };
-        let own = self.inner.listen.lock().unwrap().map(|a| a.ip().to_canonical()).filter(|a| !a.is_unspecified());
-        ip.is_loopback() || own == Some(ip)
+        ip.is_some_and(|ip| is_local(ip, &self.inner.listen.lock().unwrap()))
+    }
+
+    /// On start: with a paired (unrevoked) device and Tailscale installed, connects Tailscale when it is stopped and
+    /// listens on it, as `POST /api/network/tailscale` does. Logs one line; failures are only logged.
+    pub async fn enable_tailscale_on_start(&self) {
+        if !self.devices().await.iter().any(|d| d.revoked_at.is_none()) {
+            return;
+        }
+        match self.enable_tailscale(AuditActor::Owner, None).await {
+            Enabled::NotInstalled => {}
+            Enabled::Ready(_) => tracing::info!("paired devices reach hydro on Tailscale at {}/", self.tailnet_url().unwrap_or_default()),
+            Enabled::NeedsLogin(_) => tracing::warn!("Tailscale needs a login before paired devices can reach hydro"),
+            Enabled::Failed(why) => tracing::warn!("paired devices cannot reach hydro on Tailscale: {why}"),
+        }
     }
 
     pub fn token(&self) -> &str {
@@ -572,6 +720,22 @@ impl Daemon {
         let idx = consoles.iter().position(|c| c.id == id)?;
         Some(consoles.remove(idx))
     }
+}
+
+/// What enabling Tailscale came to.
+enum Enabled {
+    NotInstalled,
+    /// `tailscale up` needs a browser login at this URL first.
+    NeedsLogin(String),
+    /// The error for the client; already audited.
+    Failed(String),
+    Ready(hydro_proto::Network),
+}
+
+/// Whether a client at `ip` is this machine: loopback, or one of `listen` (all interfaces count as none).
+fn is_local(ip: IpAddr, listen: &[SocketAddr]) -> bool {
+    let ip = ip.to_canonical();
+    ip.is_loopback() || listen.iter().any(|a| !a.ip().is_unspecified() && a.ip().to_canonical() == ip)
 }
 
 async fn monitor_loop(inner: Weak<Inner>) {
@@ -618,5 +782,20 @@ pub fn platform_shell() -> Vec<String> {
         vec!["powershell.exe".into(), "-NoLogo".into()]
     } else {
         vec![std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hooks_are_local_from_loopback_and_every_own_listen_address() {
+        let listen: Vec<SocketAddr> = vec!["127.0.0.1:7420".parse().unwrap(), "100.64.0.5:7420".parse().unwrap()];
+        for ip in ["127.0.0.1", "::1", "100.64.0.5", "::ffff:100.64.0.5"] {
+            assert!(is_local(ip.parse().unwrap(), &listen), "{ip}");
+        }
+        assert!(!is_local("100.64.0.6".parse().unwrap(), &listen));
+        assert!(!is_local("192.168.1.20".parse().unwrap(), &["0.0.0.0:7420".parse().unwrap()]), "all interfaces is not an address");
     }
 }

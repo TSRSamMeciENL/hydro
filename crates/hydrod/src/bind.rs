@@ -22,9 +22,10 @@ pub fn resolve(opts: &BindOpts, tailscale_ip: impl FnOnce() -> anyhow::Result<Ip
     }
 }
 
-/// Asks the local Tailscale client for this machine's tailnet IPv4 address.
+/// Asks the local Tailscale client (on PATH, else where its installer puts it) for this machine's tailnet IPv4 address.
 pub fn tailscale_ipv4() -> anyhow::Result<IpAddr> {
-    let out = std::process::Command::new("tailscale")
+    let exe = crate::tailscale::exe().unwrap_or_else(|| "tailscale".into());
+    let out = std::process::Command::new(exe)
         .args(["ip", "-4"])
         .output()
         .map_err(|e| anyhow::anyhow!("running `tailscale ip -4`: {e} (is Tailscale installed?)"))?;

@@ -460,6 +460,28 @@ pub struct Machine {
     pub url: String,
 }
 
+/// How this daemon is reachable on the network (`GET /api/network`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Network {
+    pub tailscale: TailscaleStatus,
+    /// The port hydrod listens on, on loopback and on Tailscale.
+    pub port: u16,
+}
+
+/// This machine's Tailscale client, as hydrod sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TailscaleStatus {
+    pub installed: bool,
+    /// Connected to the tailnet with an IPv4 address.
+    pub running: bool,
+    /// This machine's tailnet IPv4 address, while running.
+    pub ip: Option<String>,
+    /// Its MagicDNS name as Tailscale reports it (with the trailing dot), while running.
+    pub dns_name: Option<String>,
+    /// hydrod listens on the tailnet address.
+    pub listening: bool,
+}
+
 /// Answer to a successful `POST /api/pair`; the key is shown only here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paired {

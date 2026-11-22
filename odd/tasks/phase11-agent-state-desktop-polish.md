@@ -43,8 +43,8 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
 
 - [x] T1 (S3, S4, S5, S6, S7) hydrod: main-agent-only hooks, idle_prompt = idle, no terminal guess over hook state, subagent tracking, notify once per task — gentle-ai-worker (crates/**) — done (e662eff)
 - [x] T2 (S1, S2) UI: files as center tabs on desktop, no maximize, toasts off inside the desktop app — gentle-ai-worker (ui/**, apps/desktop/src-tauri/src/**) — done (861b1e1)
-- [ ] T4 (S8) hydrod: Tailscale status/start, extra Tailscale listener at runtime, auto-enable on start with paired devices, QR url from Tailscale — gentle-ai-worker (crates/**) — pending
-- [x] T5 (S8) UI: Link a phone checks Tailscale, asks to install it, QR with the Tailscale address — gentle-ai-worker (ui/**) — done (commit: see L8)
+- [x] T4 (S8) hydrod: Tailscale status/start, extra Tailscale listener at runtime, auto-enable on start with paired devices, QR url from Tailscale — gentle-ai-worker (crates/**) — done (commit: see L9)
+- [x] T5 (S8) UI: Link a phone checks Tailscale, asks to install it, QR with the Tailscale address — gentle-ai-worker (ui/**) — done (8e2f0ca)
 - [ ] T3 Rebuild installer, verify in the app, merge into master — parent + gentle-ai-verify — pending
 
 ## Log
@@ -119,3 +119,13 @@ Android APK with Firebase moves to phase 12. Branch `feat/phase11-agent-state-de
   141/141 (was 131), svelte-check 0/0, first-load 120.21 KiB. ego lite against a mocked API for every state. POST
   contract pinned for T4: ready → network JSON + `"state":"ready"`, needs login → `{"state":"needs_login",
   "login_url"}`, not installed → 409 `tailscale is not installed`.
+- L9 (T4 evidence): `crates/hydrod/src/tailscale.rs` — `Cli` trait (status NotInstalled | Stopped | Running{ip,
+  dns_name}; up Started | NeedsLogin(url) | Failed) with the real `System` (tailscale.exe on PATH or `C:\Program
+  Files\Tailscale\tailscale.exe`, no window, `status --json` 3 s, bare `up` 20 s, stops early on a login URL and
+  leaves that `up` alive ≤10 min). `GET /api/network` (owner) never runs `up`; `POST /api/network/tailscale` → 409
+  `tailscale is not installed` | 200 `{"state":"needs_login","login_url"}` | 200 network JSON + `"state":"ready"` |
+  502 `tailscale did not start: …` / `cannot listen on …`; idempotent, serialized; runtime listener on
+  `<ts ip>:<port>` with the same router. Pairing/qr, `/api/pair` machine and `/api/machine` urls use
+  `http://<dns_name w/o dot | ip>:<port>` while listening on Tailscale. Auto-enable on start with ≥1 unrevoked device.
+  Audit `network.tailscale` started/listening/failed (no login URL). Listen-address list; hooks accepted from any own
+  address. 13 network HTTP tests with a fake CLI; parent run 243/243. Real CLI not exercised yet.

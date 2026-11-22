@@ -288,6 +288,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         ui_dir,
         default_shell: args.shell.unwrap_or_else(hydrod::platform_shell),
         gh_command: args.gh.unwrap_or_else(|| vec!["gh".into()]),
+        tailscale: std::sync::Arc::new(hydrod::tailscale::System),
     })
     .await?;
 
@@ -304,6 +305,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         }
         _ => tracing::warn!("agent hooks not installed: no home directory or executable path"),
     }
+    // With paired devices, they reach this machine over Tailscale: connect it and listen there too.
+    let d = daemon.clone();
+    tokio::spawn(async move { d.enable_tailscale_on_start().await });
     println!("hydro listening on http://{addr}/");
     println!("open: http://{addr}/?token={}", daemon.token());
 
@@ -314,6 +318,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
                 _ = tokio::signal::ctrl_c() => {}
                 _ = requested.shutdown_requested() => {}
             }
+            requested.stop_listeners();
         })
         .await;
     // Consoles cannot outlive the daemon; close their whole process trees instead of leaving orphans.

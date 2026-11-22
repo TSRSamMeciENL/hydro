@@ -25,6 +25,19 @@ pub fn config(state_dir: &Path) -> Config {
         ui_dir: None,
         default_shell: default_shell(),
         gh_command: vec!["gh".into()],
+        tailscale: std::sync::Arc::new(NoTailscale),
+    }
+}
+
+/// Tests never run the real Tailscale CLI: by default it is not installed.
+pub struct NoTailscale;
+
+impl hydrod::tailscale::Cli for NoTailscale {
+    fn status(&self) -> hydrod::tailscale::Status {
+        hydrod::tailscale::Status::NotInstalled
+    }
+    fn up(&self) -> hydrod::tailscale::Up {
+        panic!("tailscale up must not run when it is not installed")
     }
 }
 
