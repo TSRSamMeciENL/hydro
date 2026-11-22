@@ -29,10 +29,11 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
 ## Tasks
 
 - [x] T1 (S1, S2, S3) hydrod + Pi extension: main agent = innermost process of a launcher chain; subagents only real ones; session_start events; "waiting" only from explicit signals; hook diagnostics; live e2e with real gentle-shell and Claude — gentle-ai-worker (crates/**) — done (3d2d4b9)
-- [x] T2 (S2) UI: show hook health per agent (reporting / not reporting) — gentle-ai-worker (ui/**) — done (commit: see L9)
+- [x] T2 (S2) UI: show hook health per agent (reporting / not reporting) — gentle-ai-worker (ui/**) — done (0eafc89)
 - [x] T4 (S5, S6, S7) Frameless desktop window with Hydro title bar, compact center header, slimmer right rail — gentle-ai-worker (ui/**, apps/desktop/**) — done (842a80b)
 - [x] T5 (S2) `hydrod hook` latency: measure, make the pid walk cheap, keep the test reliable — gentle-ai-worker (crates/**) — done (fe9444c)
-T3 Rebuild installer, independent verify, merge into master — parent + gentle-ai-verify — pending
+- [x] T6 (S1, S2) Hook handling never lost: answer after validation, apply in arrival order off the request — gentle-ai-worker (crates/**) — done (daad7a0)
+- [x] T3 Rebuild installer, independent verify, merge into master — parent + gentle-ai-verify — done (installer 5.80 MiB, merged into master)
 
 ## Log
 
