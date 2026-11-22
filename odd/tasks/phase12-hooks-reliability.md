@@ -31,7 +31,7 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
 - [x] T1 (S1, S2, S3) hydrod + Pi extension: main agent = innermost process of a launcher chain; subagents only real ones; session_start events; "waiting" only from explicit signals; hook diagnostics; live e2e with real gentle-shell and Claude — gentle-ai-worker (crates/**) — done (3d2d4b9)
 - [x] T2 (S2) UI: show hook health per agent (reporting / not reporting) — gentle-ai-worker (ui/**) — done (commit: see L9)
 - [x] T4 (S5, S6, S7) Frameless desktop window with Hydro title bar, compact center header, slimmer right rail — gentle-ai-worker (ui/**, apps/desktop/**) — done (842a80b)
-- [ ] T5 (S2) `hydrod hook` latency: measure, make the pid walk cheap, keep the test reliable — gentle-ai-worker (crates/**) — pending
+- [x] T5 (S2) `hydrod hook` latency: measure, make the pid walk cheap, keep the test reliable — gentle-ai-worker (crates/**) — done (commit: see L12)
 T3 Rebuild installer, independent verify, merge into master — parent + gentle-ai-verify — pending
 
 ## Log
@@ -114,3 +114,12 @@ T3 Rebuild installer, independent verify, merge into master — parent + gentle-
 - L11: `the_hook_command_posts_stdin_to_the_consoles_daemon` failed in 3 of 4 full runs (fake agent did not finish
   `hydrod hook` within 15 s, tests/hooks.rs:65) even without parallel writers; suspected cost of the ancestor-pid walk
   in `hydrod hook` (Claude kills hooks after 5 s) → T5.
+- L12 (T5 evidence): the L11 failures were a test-harness race (Control::send wrote the JSON in many small writes;
+  the fake agent polled every 100 ms, parsed a half line and crashed), not `hydrod hook` latency. Harness fixed
+  (single write, complete lines only; test `the_fake_agent_runs_a_command_once_its_whole_line_is_written` RED →
+  GREEN). Product: Windows Toolhelp32 parent-pid walk for `ancestors`, separate `System` for `Monitor::lookup` (no
+  waiting behind the tick), `hook` skips `fill_profile_env`. p95 with 300 KB stdin: release idle 274 → 112 ms, release
+  under load 817 → 144 ms, daemon lookup wait 99 → 0 ms. New latency test (<3 s each after a warm-up). Parent run
+  253/253. Open (T6): Stop/agent_settled and the launcher fallback still take `monitor.snapshot()` under the tick's
+  lock (held up to 14.8 s under load) while `hydrod hook` waits 2 s — a "finished" hook could be lost if the handler
+  is cancelled on disconnect.

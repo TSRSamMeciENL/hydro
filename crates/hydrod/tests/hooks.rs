@@ -18,8 +18,8 @@ const MINUTE: Duration = Duration::from_secs(60);
 const STARTUP_GRACE: Duration = Duration::from_secs(30);
 
 /// A quiet fake agent: prints its Hydro environment once, then runs the commands appended to its control file (one
-/// JSON object per line) and appends one result line for each to `<control>.out`: `spawn` starts a child process,
-/// `kill` ends them all, `run` runs a program with `input` on stdin.
+/// JSON object per line, run once the line is whole) and appends one result line for each to `<control>.out`: `spawn`
+/// starts a child process, `kill` ends them all, `run` runs a program with `input` on stdin.
 const AGENT_JS: &str = r#"
 const fs = require("fs"), cp = require("child_process");
 const ctl = process.argv[2];
@@ -30,7 +30,7 @@ let done = 0;
 const out = (s) => fs.appendFileSync(ctl + ".out", s + "\n");
 setInterval(() => {
   let lines;
-  try { lines = fs.readFileSync(ctl, "utf8").split("\n").filter(Boolean); } catch { return; }
+  try { const text = fs.readFileSync(ctl, "utf8"); lines = text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean); } catch { return; }
   for (; done < lines.length; done++) {
     const c = JSON.parse(lines[done]);
     if (c.spawn) { const k = cp.spawn(process.execPath, c.spawn, { stdio: "ignore", windowsHide: true }); kids.push(k); out(`spawned ${k.pid}`); }
@@ -50,19 +50,27 @@ impl Control {
 
     /// Has the agent run `command` and returns its result line.
     async fn send(&self, command: Value) -> String {
-        let out = self.0.with_extension("out");
-        let lines = |p: &Path| std::fs::read_to_string(p).unwrap_or_default().lines().map(str::to_string).collect::<Vec<_>>();
-        let before = lines(&out).len();
+        let before = self.results().len();
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&self.0).unwrap();
-        writeln!(f, "{command}").unwrap();
+        f.write_all(format!("{command}\n").as_bytes()).unwrap();
         drop(f);
+        self.result(before, &command.to_string()).await
+    }
+
+    /// The result lines the agent wrote so far.
+    fn results(&self) -> Vec<String> {
+        std::fs::read_to_string(self.0.with_extension("out")).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+
+    /// Waits for the agent's result line number `n` (from 0), the result of `what`.
+    async fn result(&self, n: usize, what: &str) -> String {
         for _ in 0..300 {
-            if let Some(line) = lines(&out).get(before) {
+            if let Some(line) = self.results().get(n) {
                 return line.clone();
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        panic!("the fake agent did not run {command}");
+        panic!("the fake agent did not run {what}");
     }
 
     /// Starts a fake agent of `kind` (with `args` after its control file) as the agent's child; returns its control
@@ -81,6 +89,18 @@ impl Control {
         let run = json!({ "run": [env!("CARGO_BIN_EXE_hydrod"), "hook", agent], "input": event.to_string() });
         assert_eq!(self.send(run).await, "ran 0", "a hook prints nothing and exits 0");
     }
+}
+
+#[tokio::test]
+async fn the_fake_agent_runs_a_command_once_its_whole_line_is_written() {
+    let (_d, _srv, h) = setup("claude").await;
+    // The agent may read the control file while a command is being written: half a line must wait for the rest.
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&h.ctl.0).unwrap();
+    f.write_all(br#"{"run":["node","-e","#).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    f.write_all(b"\"\"]}\n").unwrap();
+    drop(f);
+    assert_eq!(h.ctl.result(0, "node -e ''").await, "ran 0");
 }
 
 /// A new fake agent script named `<kind>.js`.
@@ -828,6 +848,22 @@ async fn the_hook_command_posts_stdin_to_the_consoles_daemon() {
     let out = run_hook(vec!["claude".into()], hydro_env(&h), Some(serde_json::to_vec(&stop).unwrap())).await;
     silent_success(&out);
     assert_eq!(seen(&srv, &h).await, (Working, some("Write: big.txt"), Hook));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hook_command_reports_a_large_event_well_within_claudes_hook_timeout() {
+    let (_d, srv, h) = setup("claude").await;
+    let write = |n: usize| json!({ "hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": { "file_path": format!("{n}.txt"), "content": "z".repeat(300 * 1024) } });
+    // Windows scans a freshly built executable the first time it starts.
+    h.ctl.hook("claude", write(0)).await;
+    for n in 1..=3 {
+        let started = Instant::now();
+        h.ctl.hook("claude", write(n)).await;
+        let took = started.elapsed();
+        // Claude Code kills a hook after the 5 s Hydro installs it with.
+        assert!(took < Duration::from_secs(3), "hook {n} took {took:?}");
+        assert_eq!(seen(&srv, &h).await, (Working, Some(format!("Write: {n}.txt")), Hook));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

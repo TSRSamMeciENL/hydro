@@ -77,11 +77,13 @@ impl Table {
 
 pub struct Monitor {
     sys: Mutex<Option<System>>,
+    /// For [`Monitor::lookup`] alone: a hook must not wait for a full refresh of every process to finish.
+    looked_up: Mutex<Option<System>>,
 }
 
 impl Monitor {
     pub fn new() -> Self {
-        Self { sys: Mutex::new(System::new().ok()) }
+        Self { sys: Mutex::new(System::new().ok()), looked_up: Mutex::new(System::new().ok()) }
     }
 
     /// Refreshes every process. Blocking: call from a blocking thread.
@@ -104,7 +106,7 @@ impl Monitor {
 
     /// What the processes `pids` are now; those that no longer run are left out. Blocking.
     pub fn lookup(&self, pids: &[u32]) -> Vec<Row> {
-        let mut guard = self.sys.lock().unwrap();
+        let mut guard = self.looked_up.lock().unwrap();
         let Some(sys) = guard.as_mut() else { return Vec::new() };
         let pids: Vec<Pid> = pids.iter().map(|p| Pid::from_u32(*p)).collect();
         let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet).with_cmd(UpdateKind::OnlyIfNotSet);
@@ -142,6 +144,108 @@ fn row(pid: Pid, p: &sysinfo::Process) -> Row {
 
 /// This process's ancestors, nearest first, at most `max`: each parent that still runs and started no later than its
 /// child (a later one reuses the pid of one that exited). Blocking.
+///
+/// `hydrod hook` runs this on every agent hook, so on Windows it reads only parent ids from one process snapshot and
+/// opens just the ancestors for their start times; a full refresh opens every process on the machine.
+#[cfg(windows)]
+pub fn ancestors(max: usize) -> Vec<u32> {
+    let parents = win::parent_pids();
+    let mut out = Vec::new();
+    let mut child = std::process::id();
+    let Some(mut child_start) = win::start_time(child) else { return out };
+    while out.len() < max {
+        let Some(&parent) = parents.get(&child) else { break };
+        // A parent that exited is not in the snapshot; one that cannot be opened is not followed.
+        if !parents.contains_key(&parent) || parent == child || out.contains(&parent) {
+            break;
+        }
+        let Some(start) = win::start_time(parent).filter(|&s| s <= child_start) else { break };
+        out.push(parent);
+        (child, child_start) = (parent, start);
+    }
+    out
+}
+
+#[cfg(windows)]
+mod win {
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+
+    const TH32CS_SNAPPROCESS: u32 = 0x2;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
+
+    #[repr(C)]
+    struct ProcessEntry32W {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        default_heap_id: usize,
+        module_id: u32,
+        threads: u32,
+        parent_pid: u32,
+        priority_base: i32,
+        flags: u32,
+        exe_file: [u16; 260],
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut c_void;
+        fn Process32FirstW(snapshot: *mut c_void, entry: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(snapshot: *mut c_void, entry: *mut ProcessEntry32W) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn GetProcessTimes(process: *mut c_void, creation: *mut FileTime, exit: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    /// Every running process's parent id (0 for none).
+    pub fn parent_pids() -> HashMap<u32, u32> {
+        let mut out = HashMap::new();
+        // SAFETY: plain Win32 calls; the entry is sized as the API requires and the snapshot handle is closed once.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+                return out;
+            }
+            let mut entry: ProcessEntry32W = std::mem::zeroed();
+            entry.size = size_of::<ProcessEntry32W>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+            while more {
+                out.insert(entry.pid, entry.parent_pid);
+                more = Process32NextW(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+        }
+        out
+    }
+
+    /// When the process started, in Windows file time; `None` when it cannot be opened.
+    pub fn start_time(pid: u32) -> Option<u64> {
+        // SAFETY: plain Win32 calls; the process handle is closed once.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let (mut creation, mut exit, mut kernel, mut user) = (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
+            let ok = GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) != 0;
+            CloseHandle(process);
+            ok.then_some(u64::from(creation.high) << 32 | u64::from(creation.low))
+        }
+    }
+}
+
+/// This process's ancestors, nearest first, at most `max`: each parent that still runs and started no later than its
+/// child (a later one reuses the pid of one that exited). Blocking.
+#[cfg(not(windows))]
 pub fn ancestors(max: usize) -> Vec<u32> {
     let Ok(mut sys) = System::new() else { return Vec::new() };
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
@@ -188,5 +292,20 @@ mod tests {
         assert_eq!(pids, vec![10, 11, 12]);
         assert!(table.tree(99).is_empty());
         assert_eq!(table.tree(14).len(), 1, "a self-parented process does not loop");
+    }
+
+    #[test]
+    fn ancestors_are_the_parents_a_full_process_refresh_shows() {
+        let mut sys = System::new().unwrap();
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        let mut expected = Vec::new();
+        let mut current = sys.process(Pid::from_u32(std::process::id()));
+        while let Some(child) = current {
+            current = child.parent().and_then(|p| sys.process(p)).filter(|p| p.start_time() <= child.start_time() && !expected.contains(&p.pid().as_u32()));
+            expected.extend(current.map(|p| p.pid().as_u32()));
+        }
+        assert!(!expected.is_empty(), "the test runs under some process");
+        assert_eq!(ancestors(16), expected.iter().copied().take(16).collect::<Vec<_>>());
+        assert_eq!(ancestors(1), expected[..1]);
     }
 }

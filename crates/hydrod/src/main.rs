@@ -216,16 +216,19 @@ fn fill_profile_env() {
     vars.extend(dirs::data_local_dir().map(|d| ("LOCALAPPDATA", d.into())));
     for (name, value) in vars {
         if std::env::var_os(name).is_none_or(|v| v.is_empty()) {
-            // SAFETY: called first in main, before any other thread exists.
+            // SAFETY: called in main, before any other thread exists.
             unsafe { std::env::set_var(name, value) };
         }
     }
 }
 
 fn main() -> ExitCode {
-    #[cfg(windows)]
-    fill_profile_env();
     let cli = Cli::parse();
+    // An agent waits for its hook to exit; only the daemon's consoles need the profile variables.
+    #[cfg(windows)]
+    if !matches!(cli.command, Some(Cmd::Hook { .. })) {
+        fill_profile_env();
+    }
     let result = match cli.command {
         None => cli.serve.normalize().and_then(serve),
         Some(Cmd::Start(args)) => args.normalize().and_then(start),
