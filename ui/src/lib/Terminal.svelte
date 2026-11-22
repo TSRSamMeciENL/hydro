@@ -21,7 +21,7 @@
 
   /** Sends raw input, used by the key bar. */
   export function sendKey(data: string) {
-    send({ type: "input", data });
+    type(data);
     // The line changed outside the field: start over so a later correction does not delete the wrong text.
     if (field && !composing) {
       field.value = SENTINEL;
@@ -31,10 +31,9 @@
     if (!touch) term?.focus();
   }
 
-  /** Puts the cursor in the console: the keyboard field on phones, xterm elsewhere. */
+  /** Puts the cursor in xterm; phones open the keyboard only from the key bar's keyboard button. */
   export function focus() {
-    if (touch) openKeyboard();
-    else term?.focus();
+    if (!touch) term?.focus();
   }
 
   /** Shows or hides the phone keyboard. */
@@ -57,7 +56,7 @@
   function onFieldInput() {
     if (!field) return;
     const step = applyEdit(last, field.value, composing);
-    if (step.send) send({ type: "input", data: step.send });
+    if (step.send) type(step.send);
     if (field.value !== step.value) field.value = step.value;
     last = step.value;
     caretToEnd();
@@ -67,11 +66,17 @@
     const seq = keyToSequence(e);
     if (seq === null || !field) return;
     e.preventDefault();
-    send({ type: "input", data: seq });
+    type(seq);
     if (e.key === "Enter") {
       field.value = SENTINEL;
       last = SENTINEL;
     }
+  }
+
+  /** Input from the phone: like xterm's own typing, it brings the cursor's line back into view. */
+  function type(data: string) {
+    send({ type: "input", data });
+    term?.scrollToBottom();
   }
 
   function send(msg: unknown) {
@@ -113,6 +118,8 @@
     const resize = () => {
       fit.fit();
       send({ type: "resize", cols: term.cols, rows: term.rows });
+      // The keyboard opening shrinks the console: the line being typed stays on screen.
+      if (field && document.activeElement === field) term.scrollToBottom();
     };
 
     const connect = () => {
@@ -147,12 +154,17 @@
     // Phone keyboards compose words in xterm's textarea and resend them after edits (duplicated text), so on touch
     // devices typing goes through the input bar and the textarea never raises the keyboard.
     let unbindTouch = () => {};
+    let stopKeyboard = () => {};
     if (touch && term.textarea) {
       term.textarea.setAttribute("inputmode", "none");
-      // xterm focuses its own textarea on clicks; on phones that path duplicates composed words, so every focus
-      // goes to the keyboard field instead (synchronously, inside the tap, as iOS requires to show the keyboard).
-      term.textarea.focus = () => openKeyboard();
+      // xterm focuses its own textarea on clicks, including the taps bindTouch turns into clicks for the TUI; on
+      // phones a tap must reach the TUI and never raise the keyboard, which only the key bar's button opens.
+      term.textarea.focus = () => {};
       unbindTouch = bindTouch(host);
+      // Android hiding the keyboard (back, its hide key) leaves the field focused: blur it so the button still opens it.
+      import("./keyboard").then((k) => {
+        if (!disposed) stopKeyboard = k.watchKeyboard(window, () => document.activeElement === field, () => field?.blur());
+      });
     }
 
     const input = term.onData((data) => {
@@ -167,6 +179,7 @@
     return () => {
       disposed = true;
       unbindTouch();
+      stopKeyboard();
       clearTimeout(retry);
       observer.disconnect();
       input.dispose();

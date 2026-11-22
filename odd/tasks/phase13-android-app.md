@@ -35,7 +35,7 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
 - [x] T1 (S1, S4) hydrod push: FCM HTTP v1 sender (service-account JWT RS256, token cache), `<state>/fcm-service-account.json` + `hydrod push setup <file>`, device push tokens (`PUT/DELETE /api/devices/self/push`), Notify → FCM worker — gentle-ai-worker (crates/**, Cargo.lock) — done (ca517c1)
 - [x] T2 (S2, S3) `apps/mobile` Tauri Android project: bundled ui/dist, barcode scanner, push plugin, cleartext for Tailscale, signing from an external keystore.properties, debug APK build — gentle-ai-worker (apps/mobile/**) — done (see L7)
 - [x] T3 (S2, S4) UI standalone mobile mode: no login, paired machines only, native QR scan, push registration per machine, Alerts in the bottom nav, no in-app toasts in the app — gentle-ai-worker (ui/**) — done (commit: see L9)
-- [ ] T5 (S5, S6) Mobile terminal keyboard + tap-to-TUI, all-machines Agents, no page scroll — gentle-ai-worker (ui shell/terminal, apps/mobile manifest) — pending
+- [x] T5 (S5, S6) Mobile terminal keyboard + tap-to-TUI, all-machines Agents, no page scroll — gentle-ai-worker (ui shell/terminal, apps/mobile manifest) — done (commit: see L13)
 - [ ] T6 (S7) File viewer keeps scroll; Markdown preview with a safe in-house renderer — gentle-ai-worker (ui viewer) — pending
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
@@ -128,3 +128,15 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   open machine's agents (T3 risk note); page overflow from an element wider/taller than the viewport; S7 — a
   periodic refresh (git status poll / events / re-fetch) re-renders the Viewer and resets scroll; Markdown preview
   must escape all raw HTML (repo content is untrusted) and load lazily (first-load budget ~90 B).
+- L13 (T5 evidence): root causes — MainActivity `enableEdgeToEdge()` with targetSdk 37 and no keyboard insets left the
+  WebView full height under the keyboard; Terminal.svelte routed xterm's textarea focus to `openKeyboard()`, so every
+  tap (xterm focuses on mousedown) opened it; Android hiding the keyboard left the field focused; the Agents tab used
+  only the session machine's spaces (empty at the app home). Fixes: content frame padded by system bars, cutout and
+  IME insets, `overScrollMode NEVER`, `adjustResize` for < Android 11; touch taps reach the TUI and focus nothing;
+  only ⌨ toggles the keyboard, auto-blur when Android hides it; xterm scrolls to the bottom while typing/resizing;
+  phone shell height follows visualViewport (`--vh`); `html, body { overflow: hidden; overscroll-behavior: none }`;
+  lazy `AgentsList` groups every machine's agents and opens them through `reveal`; badge counts waiting agents on all
+  machines. Decision (strict S5): Reply / "Needs you" no longer open the keyboard on touch. ego lite: no page overflow
+  on 10 screens at 360/412 px; simulated keyboard keeps the typed line visible. keyboard 8 + agents 3 tests; related
+  suites 64/64; debug APK builds with adjustResize. Phone-only: real IME insets, back/hide blur, S23 overscroll,
+  taps in Pi's TUI.

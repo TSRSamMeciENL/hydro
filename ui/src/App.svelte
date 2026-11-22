@@ -47,6 +47,7 @@
   const loadLink = () => import("./lib/LinkMachine.svelte");
   const loadSettings = () => import("./lib/Settings.svelte");
   const loadAlerts = () => import("./lib/Alerts.svelte");
+  const loadAgents = () => import("./lib/AgentsList.svelte");
   const loadSignIn = () => import("./lib/SignIn.svelte");
   type Dialog = typeof import("./lib/dialog");
   /** In-app decisions instead of `confirm()`; the dialog and its questions load on first use. */
@@ -415,6 +416,8 @@
   let pairedWaiting = $derived(
     Object.values(probes).reduce((n, p) => n + (p.spaces ? machineAgents(p.spaces).filter((a) => a.agent.state === "waiting").length : 0), 0),
   );
+  /** Waiting on every machine; on a linked machine's screens its spaces are already among the probes'. */
+  let everyWaiting = $derived((remoteKey ? 0 : waitingCount) + pairedWaiting);
 
   // Agents waiting for you show up in the browser tab title.
   $effect(() => {
@@ -640,6 +643,8 @@
     loadMachine();
     loadOwner();
     openFromHash();
+    // The shell follows what the phone keyboard leaves visible.
+    if (touch || app) import("./lib/keyboard").then((k) => k.followViewport(window, document.documentElement));
     if (app)
       import("./lib/native").then((n) => (native = n.start(window, localStorage, { paired: () => paired, open: reveal, push: (on) => (push = on), api })));
     const clock = setInterval(() => (now = Date.now()), 15_000);
@@ -793,7 +798,7 @@
       {@const section = nav.screen === "home" ? nav.section : "machines"}
       <header class="ptop">
         <span class="logo"><Icon name="i-terminal" size={18} /></span>
-        <span class="t gap"><b>Hydro</b><span>{homeSubtitle(machines.length, waitingCount + pairedWaiting)}</span></span>
+        <span class="t gap"><b>Hydro</b><span>{homeSubtitle(machines.length, everyWaiting)}</span></span>
       </header>
       {#if error && section !== "settings"}<div class="error">{error}</div>{/if}
       <div class="pbody">
@@ -825,17 +830,10 @@
             <button class="btn tonal linkbtn" onclick={() => (linking = { url: "" })}><Icon name="i-add" size={18} />{machines.length ? "Link a machine" : "Link your first machine"}</button>
           </div>
         {:else if section === "agents"}
-          <div class="pscroll">
-            <div class="ph label-s">AGENTS{allAgents.length ? ` · ${allAgents.length}` : ""}</div>
-            {#each allAgents as a (a.console.id)}
-              <button class="nav-item compact" onclick={() => openAgent(a)}>
-                <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
-                <span class="text"><b>{a.agent.label}</b><span>{a.agent.activity ? activityLine(a.agent.activity, now) : `${a.space.name} · ${a.console.title}`}</span></span>
-                <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
-              </button>
-            {:else}
-              <p class="hint">Agents you start in a Hydro console (gentle-shell, claude, codex…) show up here.</p>
-            {/each}
+          <div class="viewport">
+            {#await loadAgents() then view}
+              <view.default {machines} {spaces} {probes} {now} onopen={reveal} />
+            {/await}
           </div>
         {:else if section === "alerts"}
           <div class="viewport">
@@ -1094,7 +1092,7 @@
   <nav class="pnav" aria-label="Main">
     {#each sections as [s, label, icon]}
       <button class:on={on === s} aria-current={on === s ? "page" : undefined} onclick={() => go(home(s))}>
-        <span class="pill"><Icon name={icon} />{#if s === "agents" && waitingCount}<span class="app-badge waiting">{waitingCount}</span>{/if}</span>{label}
+        <span class="pill"><Icon name={icon} />{#if s === "agents" && everyWaiting}<span class="app-badge waiting">{everyWaiting}</span>{/if}</span>{label}
       </button>
     {/each}
   </nav>
@@ -1222,7 +1220,8 @@
   @media (pointer: coarse) { .keys { display: flex; } }
 
   /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboards 03, 07). */
-  .phone { display: flex; flex-direction: column; height: calc(100dvh - var(--bar, 0px)); background: var(--surface); }
+  /* As tall as what the keyboard leaves visible (`--vh`, keyboard.ts); nothing in it scrolls the page. */
+  .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); overflow: hidden; background: var(--surface); }
   .ptop { display: flex; align-items: center; gap: 6px; min-height: 56px; padding: env(safe-area-inset-top) 4px 0 8px; flex: none; min-width: 0; }
   .ptop > .logo { margin: 0 6px; }
   .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }

@@ -51,6 +51,8 @@
 }
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; height: 100%; background: var(--surface); color: var(--on-surface); }
+/* An app, not a page: only its panels scroll, and no pull-to-refresh or bounce on phones. */
+html, body { overflow: hidden; overscroll-behavior: none; }
 /* The desktop app's frameless window: the page's own title bar (TitleBar.svelte) on top, the app below it. */
 .chrome { --bar: 36px; }
 .chrome #app { padding-top: var(--bar); }
@@ -136,7 +138,7 @@ select:focus { border-color: var(--primary); outline: none; }
 .note { padding: 6px 12px; font-size: 12px; color: var(--waiting); }
 
 /* Login */
-.login { display: grid; place-items: center; height: 100%; padding: 16px; }
+.login { display: grid; place-items: center; height: 100%; padding: 16px; overflow: auto; }
 .login form { display: grid; gap: 12px; width: min(360px, 100%); padding: 24px; border-radius: var(--r-xl); background: var(--surface-low); }
 .login h1 { margin: 0; display: flex; align-items: center; gap: 10px; }
 .login p { margin: 0; color: var(--on-surface-variant); }
