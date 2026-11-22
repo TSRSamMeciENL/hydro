@@ -20,11 +20,23 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   diga que hace el agente"; Alerts replaces Processes in the phone bottom nav once notifications exist (phase 8 L10);
   never notify on background subagents or commands.
 
+- S5. "en movil al abrir el teclado no puedo ver lo que estoy escribiendo, en la tui tambien hay cosas que se dan
+  clic entonces solo cuando se da clic en el teclado el teclado deberia aparecer" — with the keyboard open the line
+  being typed stays visible; tapping the terminal sends the tap to the TUI and never opens the keyboard; only the
+  keyboard button opens it.
+- S6. "no sale los agents que estan ejecutando en mobile y en mi telefono un samsung s23 fe hay scroll vertical y
+  lateral en la app en el layout deberia solo ser el de la app" — the Agents tab lists the running agents of every
+  linked machine; the app has no page-level vertical or horizontal scroll (only inside its panels).
+- S7. "cuando ingreso a un archivo y hago scroll de la nada me regresa al inicio del archivo en mobile y para los MD
+  deberia haber un preview" — the file viewer keeps its scroll position; Markdown files have a rendered preview.
+
 ## Tasks
 
 - [x] T1 (S1, S4) hydrod push: FCM HTTP v1 sender (service-account JWT RS256, token cache), `<state>/fcm-service-account.json` + `hydrod push setup <file>`, device push tokens (`PUT/DELETE /api/devices/self/push`), Notify → FCM worker — gentle-ai-worker (crates/**, Cargo.lock) — done (ca517c1)
 - [x] T2 (S2, S3) `apps/mobile` Tauri Android project: bundled ui/dist, barcode scanner, push plugin, cleartext for Tailscale, signing from an external keystore.properties, debug APK build — gentle-ai-worker (apps/mobile/**) — done (see L7)
 - [x] T3 (S2, S4) UI standalone mobile mode: no login, paired machines only, native QR scan, push registration per machine, Alerts in the bottom nav, no in-app toasts in the app — gentle-ai-worker (ui/**) — done (commit: see L9)
+- [ ] T5 (S5, S6) Mobile terminal keyboard + tap-to-TUI, all-machines Agents, no page scroll — gentle-ai-worker (ui shell/terminal, apps/mobile manifest) — pending
+- [ ] T6 (S7) File viewer keeps scroll; Markdown preview with a safe in-house renderer — gentle-ai-worker (ui viewer) — pending
 - [ ] T4 (S1-S3) Keystore, Firebase files from the user, release APK, install on the phone, end-to-end push — parent + user + gentle-ai-verify — pending
 
 ## Log
@@ -106,3 +118,13 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   Release APK `app-universal-release.apk` 9.7 MB, ec.perseo.hydro 0.1.0 (versionCode 1000), arm64-v8a, targetSdk 37,
   signed CN=Hydro, O=Perseo, C=EC (apksigner verify). Desktop installer rebuilt (7.0 MB) with push + CORS PUT. Copies
   for the user in %USERPROFILE%\Desktop\Hydro\. Pending: user installs both, links the phone, end-to-end push.
+- L11 (user, testing the APK on a Samsung S23 FE): "en movil al abrir el teclado no puedo ver lo que estoy
+  escribiendo, en la tui tambien hay cosas que se dan clic entonces solo cuando se da clic en el teclado el teclado
+  deberia aparecer. 2. no sale los agents que estan ejecutando en mobile y en mi telefono un samsung s23 fe hay scroll
+  vertical y lateral en la app en el layout deberia solo ser el de la app. 3. cuando ingreso a un archivo y hago
+  scroll de la nada me regresa al inicio del archivo en mobile y para los MD deberia haber un preview"
+- L12 (parent hypotheses): S5 — the WebView is not resized by the soft keyboard (Activity windowSoftInputMode /
+  visualViewport not handled) and taps on the terminal focus the hidden input; S6 — the Agents tab lists only the
+  open machine's agents (T3 risk note); page overflow from an element wider/taller than the viewport; S7 — a
+  periodic refresh (git status poll / events / re-fetch) re-renders the Viewer and resets scroll; Markdown preview
+  must escape all raw HTML (repo content is untrusted) and load lazily (first-load budget ~90 B).
