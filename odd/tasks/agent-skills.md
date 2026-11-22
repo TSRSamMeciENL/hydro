@@ -68,3 +68,11 @@ mobile app and design standard. Written in English from the real code (path:line
   says Sprite.svelte fetches it (it is App.svelte:648); `--on-error` used with a fallback in Ask.svelte:49 but not
   defined in :root; index.html theme-color #0f1115 vs --surface #111418; phase 8 S2 said 19 file-type icons, code has 16
   (+ folder/git/file).
+- L9 (T2 hydro-daemon): SKILL.md ~1240 words (over target; trim in T6) + references/modules.md ~2250 + testing.md
+  ~1240. Facts added from code: consoles get hydrod's environment plus HKCU\Environment on top (portable-pty
+  get_base_env) — never print the environment inside a console either; `serve` installs hooks into the real home
+  unless HYDRO_HOOKS_HOME is set (main.rs:330-336); `hydrod stop` without --state-dir targets the user's daemon;
+  consoles keep GENTLE_PI_AGENTS_* (console.rs:198-206). Unverified in repo: GENTLE_SHELL_CONFIG,
+  GENTLE_SHELL_NO_AUTO_SETUP, ENGRAM_STARTUP_POLICY (from phase 12 L7 practice, flagged in testing.md). Code nits:
+  hooks/install.rs:31 says 2.5 s while main.rs:524-525 uses 500 ms connect / 2 s read; a misplaced doc comment in
+  lib.rs on log_hook_outcomes.
