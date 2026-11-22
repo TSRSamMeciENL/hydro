@@ -196,3 +196,8 @@ Branch `feat/phase13-android-app`, merged into `master` at the end.
   RED ((40,20) vs (160,45)) → GREEN; two existing tests reordered (same expectations). Writer: workspace 276/276;
   parent: consoles 17/17, devices 26/26, hooks 12/12. Note: a desktop socket that drops and reconnects takes the size
   until the phone types or taps again (accepted: single user, L19).
+- L23 (user): "Puedes crear un mejor isotipo y logo para la app que necesitarias?" — answers: concept "se me ocurria
+  jugar con la letra H y el concepto de que puedes hacer lo mismo en tu PC y tu dispositivo ovil sin perder fluides de
+  trabajo"; style "Con degradado"; color "Mantener el azul actual"; wordmark "Hydro". Brand directions go to
+  `design/hydro-brand/` (gentle-design), then the chosen one replaces the app icons (Windows .ico, Android adaptive
+  icon, tray, notification small icon, favicon, in-app mark).
