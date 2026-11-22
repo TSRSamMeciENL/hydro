@@ -27,6 +27,8 @@ export interface AgentInfo {
   activity?: AgentActivity | null;
   /** Whether the state came from the agent's hooks or was guessed from the terminal. */
   source?: "hook" | "terminal";
+  /** Pi, Claude Code and Codex only: whether its hooks reach the daemon; absent from older daemons (unknown). */
+  hooks?: "reporting" | "silent";
 }
 
 export interface Space {

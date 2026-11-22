@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  addPaired,
   CURRENT,
   currentMachine,
   homeSubtitle,
@@ -13,12 +12,11 @@ import {
   machineState,
   machineStatus,
   pairedMachine,
-  probeMachine,
-  removePaired,
   savePaired,
   type Machine,
   type PairedEntry,
 } from "../src/lib/machines.ts";
+import { addPaired, probeMachine, removePaired } from "../src/lib/probe.ts";
 import type { AgentState, Console, Space } from "../src/lib/api.ts";
 
 const loc = { hostname: "100.125.66.87", origin: "http://100.125.66.87:7420" };

@@ -29,8 +29,8 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
 ## Tasks
 
 - [x] T1 (S1, S2, S3) hydrod + Pi extension: main agent = innermost process of a launcher chain; subagents only real ones; session_start events; "waiting" only from explicit signals; hook diagnostics; live e2e with real gentle-shell and Claude — gentle-ai-worker (crates/**) — done (3d2d4b9)
-- [ ] T2 (S2) UI: show hook health per agent (reporting / not reporting) — gentle-ai-worker (ui/**) — pending
-- [x] T4 (S5, S6, S7) Frameless desktop window with Hydro title bar, compact center header, slimmer right rail — gentle-ai-worker (ui/**, apps/desktop/**) — done (commit: see L8)
+- [x] T2 (S2) UI: show hook health per agent (reporting / not reporting) — gentle-ai-worker (ui/**) — done (commit: see L9)
+- [x] T4 (S5, S6, S7) Frameless desktop window with Hydro title bar, compact center header, slimmer right rail — gentle-ai-worker (ui/**, apps/desktop/**) — done (842a80b)
 - [ ] T3 Rebuild installer, independent verify, merge into master — parent + gentle-ai-verify — pending
 
 ## Log
@@ -95,3 +95,9 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
   `tests/capabilities.rs`). Error page turns the system frame back on. Center header row removed; collapsed rail 46
   px, 18 px icons, 10 px labels. UI 147/147 (was 141), svelte-check 0/0, desktop crate 12 + 2; first-load 120.25 KiB
   (limit 120.27, margin 0.02).
+- L9 (T2 evidence): lazy `ui/src/lib/hooks.ts` (`hookHealth` reporting / silent / pending within a 30 s starting
+  grace / null for older daemons; texts "Reporting through hooks" and "Not reporting through hooks — state is guessed
+  from the terminal"); `hooks` carried from /api/spaces and /api/events; desktop drawer dot for silent agents; tab
+  tooltips; Processes chip "hooks: reporting / not reporting"; Settings › General "Agent hooks" with the restart
+  hint. Phone-only paired-machine helpers moved to lazy `probe.ts` to fit the budget: first-load 120.254 KiB (limit
+  120.27). UI 152/152 (was 147), svelte-check 0/0; ego lite with reporting and silent fake Pi consoles.

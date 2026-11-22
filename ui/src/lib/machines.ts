@@ -118,29 +118,6 @@ export function savePaired(store: Pick<Storage, "setItem">, list: readonly Paire
   store.setItem(KEY, JSON.stringify(list));
 }
 
-/** Adds a linked machine; linking the same address again replaces its old entry (and key) in place. */
-export function addPaired(list: readonly PairedEntry[], entry: PairedEntry): PairedEntry[] {
-  const at = list.findIndex((e) => e.url === entry.url);
-  return at < 0 ? [...list, entry] : list.map((e, i) => (i === at ? entry : e));
-}
-
-/** Forgets a machine and its key. */
-export function removePaired(list: readonly PairedEntry[], id: string): PairedEntry[] {
-  return list.filter((e) => e.device_id !== id);
-}
-
-/** Asks a paired machine about itself with its own key (Bearer header, never in the URL, no cookies). */
-export async function probeMachine(fetcher: typeof fetch, entry: PairedEntry): Promise<{ state: MachineState; info: MachineInfo | null }> {
-  try {
-    const res = await fetcher(`${entry.url}/api/machine`, { headers: { Authorization: `Bearer ${entry.key}` }, credentials: "omit" });
-    if (res.status === 401 || res.status === 403) return { state: "revoked", info: null };
-    if (!res.ok) return { state: "offline", info: null };
-    return { state: "online", info: (await res.json()) as MachineInfo };
-  } catch {
-    return { state: "offline", info: null };
-  }
-}
-
 export function machineState(state: MachineState): { text: string; dot: "done" | "off" | "error" } {
   if (state === "online") return { text: "Online", dot: "done" };
   if (state === "revoked") return { text: "Key revoked", dot: "error" };

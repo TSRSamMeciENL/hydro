@@ -12,6 +12,8 @@ export interface AgentEvent {
   state: AgentState | null;
   activity: AgentActivity | null;
   source: "hook" | "terminal" | null;
+  /** Absent from older daemons and for agents without hooks. */
+  hooks?: "reporting" | "silent" | null;
 }
 
 /** A main agent started waiting for the user or finished a turn. */
@@ -44,7 +46,7 @@ export function applyAgent(spaces: Space[], e: AgentEvent): Space[] {
             ...c,
             agent:
               e.kind && e.label && e.state
-                ? { kind: e.kind, label: e.label, pid: c.agent?.pid ?? 0, state: e.state, activity: e.activity, source: e.source ?? "terminal" }
+                ? { kind: e.kind, label: e.label, pid: c.agent?.pid ?? 0, state: e.state, activity: e.activity, source: e.source ?? "terminal", ...(e.hooks && { hooks: e.hooks }) }
                 : null,
           },
     ),

@@ -6,6 +6,7 @@
   import AgentIcon from "./AgentIcon.svelte";
   import Icon from "./Icon.svelte";
   import { consoleLabel, consoleStatus } from "./review";
+  import { hookHealth, hookTip, hookWords } from "./hooks";
 
   let {
     token,
@@ -113,6 +114,7 @@
   <div class="list">
     {#each rows as c (c.console_id)}
       {@const status = consoleStatus(c)}
+      {@const hooks = c.exited ? null : hookHealth(c.agent, c.console_id, Date.now())}
       <div class="card list-card" class:exited={c.exited}>
         <div class="row">
           <button class="icon-btn sm chev" class:open={expanded[c.console_id]} onclick={() => (expanded[c.console_id] = !expanded[c.console_id])} aria-label="Show processes" aria-expanded={!!expanded[c.console_id]}>
@@ -127,6 +129,7 @@
             <span class="title">{c.agent ? `${c.agent.label} · ${c.title}` : c.title} <span class="muted">· {c.space_name}</span></span>
             <span class="muted">PID {c.pid ?? "?"} · {c.processes.length} proc · CPU {c.cpu.toFixed(0)}% · {formatSize(c.memory)}</span>
           </div>
+          {#if hooks}<span class="chip hooks" class:silent={hooks === "silent"} title={hookTip(hooks)}>hooks: {hookWords(hooks)}</span>{/if}
           <span class="chip status {chip[status]}">{#if chip[status]}<span class="dot {chip[status]}"></span>{/if}{consoleLabel(c)}</span>
           {#if !c.exited}<button class="btn text sm" onclick={() => onopen(c.space_id, c.console_id)}>Open</button>{/if}
           <button class="btn outlined sm danger" onclick={() => kill(c)} disabled={busy}>{c.exited ? "Close" : "Kill"}</button>
@@ -160,6 +163,8 @@
   .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .muted { color: var(--on-surface-variant); font-size: 12px; }
   .chip.status:not(.working):not(.waiting) { background: var(--surface-highest); }
+  .chip.hooks { background: var(--surface-highest); color: var(--on-surface-variant); }
+  .chip.hooks.silent { color: var(--waiting); }
   .chev :global(svg) { transition: rotate 0.15s; }
   .chev.open :global(svg) { rotate: 90deg; }
   .tree { margin: 0 12px 0 52px; padding: 8px 0 12px; border-top: 1px solid var(--outline-variant); display: flex; flex-direction: column; gap: 4px; font: 12px/18px var(--mono); }

@@ -179,3 +179,13 @@ test("#console=<id> in the address names a console to open; anything else does n
   assert.equal(consoleFromHash("#x=1&console=abc"), "abc");
   for (const h of ["", "#", "#console=", "#console=<b>", "#other=abc", "console=abc"]) assert.equal(consoleFromHash(h), null, h);
 });
+
+test("an agent event carries whether the agent reports through hooks; an older daemon's event leaves it unknown", () => {
+  const silent = applyAgent(spaces(), event({ state: "idle", source: "terminal", hooks: "silent" }));
+  assert.equal(silent[0].consoles[0].agent?.hooks, "silent");
+  const reporting = applyAgent(spaces(), event({ hooks: "reporting" }));
+  assert.equal(reporting[0].consoles[0].agent?.hooks, "reporting");
+  const older = applyAgent(spaces(), event({}));
+  assert.equal("hooks" in older[0].consoles[0].agent!, false);
+  assert.deepEqual(parseEvent(JSON.stringify(event({ hooks: "silent" })))?.hooks, "silent");
+});

@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { MachineInfo } from "./machines";
+  import type { Space } from "./api";
+  import { hookHealth, hookTip, hookWords } from "./hooks";
 
   /** General (panels, connection) and, for the owner on desktop, Devices; a large modal on desktop, a page on phones. */
   let {
@@ -7,6 +9,7 @@
     owner,
     phone,
     machine,
+    spaces = [],
     panels,
     onreset,
     ondisconnect,
@@ -15,6 +18,8 @@
     owner: boolean;
     phone: boolean;
     machine: MachineInfo | null;
+    /** The live spaces, for the agents' hook health. */
+    spaces?: Space[];
     /** "Spaces 272 px · review 816 px": the side panel widths, desktop only. */
     panels: string;
     onreset: () => void;
@@ -23,6 +28,7 @@
   const loadDevices = () => import("./Devices.svelte");
   let tab = $state<"general" | "devices">("general");
   let devices = $derived(owner && !phone && tab === "devices");
+  let agents = $derived(spaces.flatMap((s) => s.consoles.filter((c) => c.agent && !c.exited).map((c) => ({ space: s, console: c, agent: c.agent! }))));
 </script>
 
 <div class="settings" class:full={devices} class:phone>
@@ -49,6 +55,18 @@
       <span class="text"><b>Connection</b><span>{location.host}</span></span>
       <button class="btn outlined sm" onclick={ondisconnect}>Disconnect</button>
     </div>
+    <div class="setting hooks">
+      <span class="text">
+        <b>Agent hooks</b>
+        <span>If an agent stays "not reporting", restart it so it loads Hydro's hooks.</span>
+        {#each agents as a (a.console.id)}
+          {@const h = hookHealth(a.agent, a.console.id, Date.now())}
+          <span class="agent" class:silent={h === "silent"} title={hookTip(h)}><b>{a.agent.label}</b> · {a.space.name} / {a.console.title} — {hookWords(h)}</span>
+        {:else}
+          <span class="agent">No agents running.</span>
+        {/each}
+      </span>
+    </div>
   {/if}
 </div>
 
@@ -65,4 +83,7 @@
   .setting .text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .setting .text b { font-weight: 500; }
   .setting .text span { font-size: 12px; color: var(--on-surface-variant); }
+  .setting.hooks .text { gap: 4px; }
+  .setting .agent b { color: var(--on-surface); }
+  .setting .agent.silent { color: var(--waiting); }
 </style>

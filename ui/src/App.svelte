@@ -6,7 +6,6 @@
   import { closeCenterTab, focusOnPick, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
   import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
-    addPaired,
     CURRENT,
     currentMachine,
     homeSubtitle,
@@ -18,8 +17,6 @@
     machineState,
     machineStatus,
     pairedMachine,
-    probeMachine,
-    removePaired,
     savePaired,
     type AgentRef,
     type Machine,
@@ -227,13 +224,7 @@
   });
 
   async function probeAll(list: PairedEntry[]) {
-    const found = await Promise.all(
-      list.map(async (e) => {
-        const p = await probeMachine((input, init) => fetch(input, init), e);
-        const spaces = p.state === "online" ? await api<Space[]>(e.key, "GET", "/spaces").catch(() => null) : null;
-        return [e.device_id, { ...p, spaces }] as const;
-      }),
-    );
+    const found = await (await import("./lib/probe")).probeAll(list, (k) => api<Space[]>(k, "GET", "/spaces").catch(() => null));
     probes = { ...probes, ...Object.fromEntries(found) };
   }
 
@@ -246,11 +237,11 @@
     return () => clearInterval(timer);
   });
 
-  function linked(entry: PairedEntry) {
+  async function linked(entry: PairedEntry) {
     const old = paired.find((e) => e.url === entry.url);
     if (old) forgetOrigin(old.key);
     useOrigin(entry.key, entry.url);
-    paired = addPaired(paired, entry);
+    paired = (await import("./lib/probe")).addPaired(paired, entry);
     savePaired(localStorage, paired);
     linking = null;
     probeAll([entry]);
@@ -271,7 +262,7 @@
     if (!entry) return;
     if (!(await ask((d) => d.forgetMachine(m.name)))) return;
     forgetOrigin(entry.key);
-    paired = removePaired(paired, entry.device_id);
+    paired = (await import("./lib/probe")).removePaired(paired, entry.device_id);
     savePaired(localStorage, paired);
     const { [entry.device_id]: _, ...rest } = probes;
     probes = rest;
@@ -406,9 +397,14 @@
   let banner = $derived(consoleShown ? waitingBanner(activeSpace, fileOn ? null : activeConsoleId, dismissed) : null);
   let activeAgent = $derived(activeSpace?.consoles.find((c) => c.id === activeConsoleId)?.agent ?? null);
   const agentsOf = (s: Space) => s.consoles.filter((c) => c.agent);
-  /** "Claude Code: waiting for you" and, when its hooks said what it does, that and how long ago. */
-  const agentTip = (a: AgentInfo, now: number) =>
-    [`${a.label}: ${agentLook(a.state).words}${a.source === "hook" ? " (reported by the agent)" : ""}`, activityLine(a.activity, now)].filter(Boolean).join("\n");
+  /** Hook health texts, loaded once the daemon reports it (older daemons do not). */
+  let hooks = $state<typeof import("./lib/hooks") | null>(null);
+  $effect(() => {
+    if (!hooks && allAgents.some((a) => a.agent.hooks)) import("./lib/hooks").then((m) => (hooks = m));
+  });
+  /** "Claude Code: waiting for you", what its hooks said it does and how long ago, and whether its hooks report. */
+  const agentTip = (a: AgentInfo, now: number, id: string) =>
+    [`${a.label}: ${agentLook(a.state).words}${a.source === "hook" ? " (reported by the agent)" : ""}`, activityLine(a.activity, now), hooks?.tip(a, id, now)].filter(Boolean).join("\n");
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   /** Every agent in every space, the ones waiting for you first. */
   let allAgents = $derived(machineAgents(spaces));
@@ -434,8 +430,9 @@
         clearToken();
         token = null;
       } else if (e instanceof Unauthorized) {
-        error = `${navMachine?.name ?? "That machine"} no longer accepts this phone's key (revoked). Link it again or forget it.`;
-        if (navMachine) probes = { ...probes, [navMachine.id]: { state: "revoked", info: probes[navMachine.id]?.info ?? null, spaces: null } };
+        const m = navMachine;
+        if (m) probes = { ...probes, [m.id]: { state: "revoked", info: probes[m.id]?.info ?? null, spaces: null } };
+        error = (await import("./lib/probe")).revokedText(m?.name);
       } else {
         error = errorMessage(e);
       }
@@ -895,11 +892,11 @@
             class="nav-item compact"
             class:active={a.console.id === activeConsoleId && onConsole}
             onclick={() => { openConsole(a.space.id, a.console.id); drawerOpen = false; }}
-            title="{agentTip(a.agent, now)}
+            title="{agentTip(a.agent, now, a.console.id)}
 {a.space.name} / {a.console.title}"
           >
             <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
-            <span class="text"><b>{a.agent.label}</b><span>{a.agent.activity?.text ?? `${a.space.name} · ${a.console.title}`}</span></span>
+            <span class="text" class:nohooks={hooks?.silent(a.agent, a.console.id, now)}><b>{a.agent.label}</b><span>{a.agent.activity?.text ?? `${a.space.name} · ${a.console.title}`}</span></span>
             <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
           </button>
         {:else}
@@ -1037,7 +1034,7 @@
           role="tab"
           aria-selected={c.id === activeConsoleId && !strip.file}
           onclick={() => pickConsole(c.id)}
-          title={c.agent ? agentTip(c.agent, now) : c.title}
+          title={c.agent ? agentTip(c.agent, now, c.id) : c.title}
         >
           {#if c.agent}
             <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{c.agent.label}<span class="sub label-m">{c.title}</span>
@@ -1065,7 +1062,7 @@
 {#snippet bannerBar(b: Banner)}
   <div class="banner" role="status">
     <AgentIcon kind={b.agent.kind} label={b.agent.label} size={24} />
-    <span class="msg" title={agentTip(b.agent, now)}><b>{waitingText(b.agent)}</b> · {b.active ? "it is waiting for your reply" : b.console.title}</span>
+    <span class="msg" title={agentTip(b.agent, now, b.console.id)}><b>{waitingText(b.agent)}</b> · {b.active ? "it is waiting for your reply" : b.console.title}</span>
     {#if b.active}
       {#if wide}<button class="btn text sm" onclick={() => openView("changes")}>Show diff</button>{/if}
       <button class="btn filled sm reply" onclick={() => terminal?.focus()}>Reply</button>
@@ -1094,7 +1091,7 @@
 
 {#snippet settings()}
   {#await loadSettings() then view}
-    <view.default token={token!} {owner} {phone} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
+    <view.default token={token!} {owner} {phone} {spaces} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
   {/await}
 {/snippet}
 
@@ -1151,6 +1148,8 @@
   .stack { display: flex; gap: 6px; }
   .divider { height: 1px; background: var(--outline-variant); margin: 8px 12px; flex: none; }
   .agents { overflow: auto; min-height: 0; flex-shrink: 1; }
+  /* Not reporting through hooks: a muted dot after the name; the row's tooltip says why. */
+  .nohooks b::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--outline); }
   .hint { margin: 0 16px 6px; font-size: 12px; color: var(--on-surface-variant); line-height: 1.4; }
   .bottom { margin-top: auto; flex: none; }
   .scrim { display: none; }
