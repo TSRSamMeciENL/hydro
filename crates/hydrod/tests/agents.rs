@@ -73,11 +73,29 @@ async fn agents_are_detected_by_executable_name_with_working_state() {
 
 #[tokio::test]
 async fn quiet_agents_wait_only_after_answering_and_package_paths_identify_them() {
+    let after = answered_and_quiet("node_modules/opencode-ai/bin/run.js", "opencode", "OpenCode").await;
+    assert_eq!(after, AgentState::Waiting, "an agent without hooks waits once it answered and went quiet");
+}
+
+#[tokio::test]
+async fn agents_with_hooks_never_wait_on_the_terminal_guess() {
+    // Only an agent's own hook says it needs the user: its terminal going quiet after an answer is idle.
+    let after = answered_and_quiet("node_modules/@openai/codex/bin/run.js", "codex", "Codex").await;
+    assert_eq!(after, AgentState::Idle);
+    let after = answered_and_quiet("node_modules/@anthropic-ai/claude-code/cli.js", "claude", "Claude").await;
+    assert_eq!(after, AgentState::Idle);
+    let after = answered_and_quiet("node_modules/gentle-pi/bin/gentle-shell.mjs", "pi", "Pi").await;
+    assert_eq!(after, AgentState::Idle);
+}
+
+/// Starts a quiet fake agent at `rel` through a shell, from an npm package path whose script name says nothing;
+/// checks it is `kind`, starting then idle, unmoved by terminal replies, working on an answered line; returns its
+/// state once it went quiet after answering.
+async fn answered_and_quiet(rel: &str, kind: &str, label: &str) -> AgentState {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
     let space = srv.create_space("s", &dir).await;
-    // Started through a shell, from an npm package path whose script name says nothing.
-    let script = fake_agent(&dir, "node_modules/@openai/codex/bin/run.js", false);
+    let script = fake_agent(&dir, rel, false);
     let shell: Vec<String> = if cfg!(windows) {
         vec!["cmd.exe".into(), "/C".into(), "node".into(), script]
     } else {
@@ -87,27 +105,28 @@ async fn quiet_agents_wait_only_after_answering_and_package_paths_identify_them(
     let url = format!("ws://{}/api/consoles/{}/ws?token={}", srv.addr, c.id, srv.token);
     let mut ws = tokio_tungstenite::connect_async(url).await.expect("ws connects").0;
     read_until(&mut ws, "ready> ").await;
-    let seen = wait_console(&srv, c.id, "codex starting", |c| {
-        c.agent.as_ref().is_some_and(|a| a.kind == "codex" && a.state == AgentState::Starting)
+    let seen = wait_console(&srv, c.id, "agent starting", |c| {
+        c.agent.as_ref().is_some_and(|a| a.kind == kind && a.state == AgentState::Starting)
     })
     .await;
     let agent = seen.agent.unwrap();
-    assert_eq!(agent.label, "Codex");
+    assert_eq!(agent.label, label);
     assert_ne!(Some(agent.pid), seen.pid, "the agent is a child of the console's shell");
     // Loaded and quiet, but nobody asked it anything: it does not need the user.
     srv.daemon.advance_clock(STARTUP_GRACE);
-    wait_console(&srv, c.id, "codex idle", |c| c.agent.as_ref().is_some_and(|a| a.state == AgentState::Idle)).await;
+    wait_console(&srv, c.id, "agent idle", |c| c.agent.as_ref().is_some_and(|a| a.state == AgentState::Idle)).await;
     // The terminal answering a query is not the user.
     send_input(&mut ws, "\x1b[1;1R").await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(agent_state(&srv, c.id).await, Some(AgentState::Idle));
-    // Asked something, it answers, then goes quiet: now it waits for the user.
+    // Asked something, it answers, then goes quiet.
     send_input(&mut ws, "go\r").await;
     read_until(&mut ws, "answered").await;
     assert_eq!(agent_state(&srv, c.id).await, Some(AgentState::Working));
     srv.daemon.advance_clock(INPUT_GRACE);
-    assert_eq!(agent_state(&srv, c.id).await, Some(AgentState::Waiting));
+    let after = agent_state(&srv, c.id).await.expect("agent");
     srv.delete(&format!("/api/consoles/{}", c.id)).send().await.unwrap();
+    after
 }
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;

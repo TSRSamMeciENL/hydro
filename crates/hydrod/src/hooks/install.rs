@@ -23,7 +23,9 @@ const EXTENSION: &str = include_str!("../../assets/pi-hooks.mjs");
 const EXTENSION_MARKER: &str = "// @hydro-hooks";
 const BACKUP_SUFFIX: &str = ".hydro-backup";
 
-const CLAUDE_EVENTS: [&str; 7] = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Notification", "Stop", "SessionEnd"];
+/// `SessionStart` reports a started Claude as idle, so its hooks are seen working before anyone prompts it.
+const CLAUDE_EVENTS: [&str; 8] =
+    ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Notification", "Stop", "SessionEnd"];
 /// Codex has no `Notification` event.
 const CODEX_EVENTS: [&str; 6] = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "SessionEnd"];
 /// Seconds an agent waits for `hydrod hook`, which itself gives up after 2.5 s.

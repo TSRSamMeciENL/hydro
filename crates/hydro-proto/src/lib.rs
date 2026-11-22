@@ -33,7 +33,8 @@ pub struct Console {
 pub enum AgentState {
     /// The agent is printing: thinking, running tools, streaming.
     Working,
-    /// The agent worked on what the user typed, then went quiet: it most likely waits for the user.
+    /// The agent waits for the user: its hooks said so (a permission request, a question). For agents without hooks,
+    /// guessed when it worked on what the user typed, then went quiet.
     Waiting,
     /// The agent was just started and is loading.
     Starting,
@@ -55,6 +56,18 @@ pub struct AgentInfo {
     pub activity: Option<AgentActivity>,
     #[serde(default)]
     pub source: AgentSource,
+    /// Whether its hooks reach the daemon, for agents that have hooks (pi, claude, codex); absent for the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hooks: Option<HookHealth>,
+}
+
+/// Whether an agent's hooks reach the daemon: `"reporting"` once the console's current main agent process sent a
+/// hook the daemon accepted, `"silent"` until then (not installed, not loaded, or dropped: see the daemon's log).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HookHealth {
+    Reporting,
+    Silent,
 }
 
 /// What an agent is doing, as its hooks reported it.
@@ -91,6 +104,9 @@ pub enum DaemonEvent {
         state: Option<AgentState>,
         activity: Option<AgentActivity>,
         source: Option<AgentSource>,
+        /// As [`AgentInfo::hooks`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hooks: Option<HookHealth>,
     },
     /// A main agent started waiting for the user or finished a turn.
     Notify { console_id: Uuid, space_id: Uuid, kind: String, title: String, body: String },

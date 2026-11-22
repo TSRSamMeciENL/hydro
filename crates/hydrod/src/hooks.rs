@@ -3,7 +3,10 @@
 //!
 //! Only the main agent counts: events of background subagents are dropped, so they neither change the state nor
 //! notify. Hooks name the process that sent them ([`PIDS_HEADER`]); the daemon drops those not sent by the console's
-//! main agent, such as a subagent or model bridge that inherited the console's environment.
+//! main agent (any process of its launcher chain, see [`crate::agents::main_chain`]), such as a subagent or model
+//! bridge that inherited the console's environment, and logs one line with the reason for each hook it drops.
+//!
+//! Only these signals make an agent wait for the user; for agents with hooks the terminal guess never does.
 
 pub mod install;
 
@@ -130,7 +133,8 @@ fn codex_notify(e: &Value) -> Signal {
 }
 
 /// Events the gentle-shell extension (`assets/pi-hooks.mjs`) forwards:
-/// `{ "event", "toolName"?, "args"?, "message"?, "last_message"?, "prompt"?, "mode"?, "child"? }`.
+/// `{ "event", "toolName"?, "args"?, "message"?, "last_message"?, "prompt"?, "mode"?, "child"? }`; `session_start`
+/// when its session starts (on load, `/new`, `/resume`).
 fn pi(e: &Value) -> Signal {
     let child = e.get("child").and_then(Value::as_bool).unwrap_or(false);
     let mode = str_of(e, "mode");
@@ -139,6 +143,7 @@ fn pi(e: &Value) -> Signal {
     }
     let message = || text(str_of(e, "message").or_else(|| str_of(e, "title")));
     match str_of(e, "event").or_else(|| str_of(e, "type")).unwrap_or_default() {
+        "session_start" => set(AgentState::Idle, None, false),
         "agent_start" => set(AgentState::Working, text(str_of(e, "prompt")), false),
         "tool_execution_start" => {
             let name = if e.get("toolName").is_some() { "toolName" } else { "tool_name" };
@@ -232,6 +237,14 @@ mod tests {
         let s = signal("pi", &json!({ "event": "ui_prompt_end", "mode": "tui" }));
         assert_eq!(s, Some(set(AgentState::Working, None, false)));
         assert_eq!(signal("pi", &json!({ "event": "ui_prompt_end", "mode": "rpc" })), Some(Signal::Ignore));
+    }
+
+    #[test]
+    fn a_starting_session_is_idle_and_does_not_notify() {
+        let idle = Some(set(AgentState::Idle, None, false));
+        assert_eq!(signal("pi", &json!({ "event": "session_start", "mode": "tui" })), idle);
+        assert_eq!(signal("pi", &json!({ "event": "session_start", "mode": "rpc" })), Some(Signal::Ignore));
+        assert_eq!(signal("claude", &json!({ "hook_event_name": "SessionStart", "source": "startup" })), idle);
     }
 
     #[test]

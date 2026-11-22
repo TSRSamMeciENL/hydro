@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use hydro_proto::{AgentActivity, AgentInfo, AgentSource, AgentState, ApiError, AuditEvent, Console, DaemonEvent, Space};
+use hydro_proto::{AgentActivity, AgentInfo, AgentSource, AgentState, ApiError, AuditEvent, Console, DaemonEvent, HookHealth, Space};
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
@@ -388,6 +388,10 @@ async fn codex_hooks_and_notify_report_like_claude() {
 #[tokio::test]
 async fn pi_events_report_state_and_child_or_non_tui_sessions_are_ignored() {
     let (_d, srv, h) = setup("pi").await;
+    // The extension reports its session on load: idle, from the hook, before anyone asks anything.
+    assert_eq!(seen(&srv, &h).await, (AgentState::Starting, None, Terminal));
+    assert_eq!(hook(&srv, &h, "pi", json!({ "event": "session_start", "mode": "tui" })).await, 204);
+    assert_eq!(seen(&srv, &h).await, (Idle, None, Hook));
     hook(&srv, &h, "pi", json!({ "event": "agent_start", "mode": "tui" })).await;
     assert_eq!(seen(&srv, &h).await, (Working, None, Hook));
     hook(&srv, &h, "pi", json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "bash", "args": { "command": "ls -la" } })).await;
@@ -516,6 +520,104 @@ async fn only_the_consoles_main_agent_reports_and_notifications_name_it() {
     hook_from(&srv, &h, "pi", &[main], json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
     let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
     assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "Routes mapped.".to_string())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launcher_chain_is_one_agent_whose_innermost_process_reports() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("hoteles", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    // gentle-shell's launcher runs the real Pi as its child, without `--mode rpc`: the same agent.
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let launcher = main_pid(&srv, &h).await;
+    let (inner_ctl, inner) = h.ctl.spawn(&dir, "pi", &[]).await;
+    let a = until(&srv, &h, "the inner Pi as main agent", |a| a.pid == inner).await;
+    assert_eq!((a.state, a.activity, a.source, a.hooks), (AgentState::Starting, None, Terminal, Some(HookHealth::Silent)), "not a subagent");
+    // The real Pi's extension reports with its own pid.
+    assert_eq!(hook_from(&srv, &h, "pi", &[inner], json!({ "event": "session_start", "mode": "tui" })).await, 204);
+    let a = agent(&srv, h.console.id).await.unwrap();
+    assert_eq!((a.pid, a.state, a.activity, a.source, a.hooks), (inner, Idle, None, Hook, Some(HookHealth::Reporting)));
+    // A hook run by the launcher's process is the same agent's.
+    hook_from(&srv, &h, "pi", &[launcher], json!({ "event": "agent_start", "mode": "tui", "prompt": "from the launcher" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("from the launcher"), Hook));
+    // Its gentle-agents subagent counts, and its hooks do not.
+    let (sub, sub_pid) = inner_ctl.spawn(&dir, "pi", &["--mode", "rpc"]).await;
+    until(&srv, &h, "one subagent", |a| a.activity.as_ref().is_some_and(|x| x.text == "1 subagent running")).await;
+    assert_eq!(hook_from(&srv, &h, "pi", &[sub_pid, inner, launcher], json!({ "event": "ui_prompt_start", "mode": "tui", "title": "sub asks" })).await, 204);
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 subagent running"), Hook));
+    sub.send(json!({ "kill": true })).await;
+    inner_ctl.send(json!({ "kill": true })).await;
+    until(&srv, &h, "no subagent", |a| a.state == Working && a.activity.as_ref().is_some_and(|x| x.text == "from the launcher")).await;
+    hook_from(&srv, &h, "pi", &[inner], json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert!(notifies(&got).is_empty(), "{got:#?}");
+    assert!(!got.iter().any(|e| matches!(e, DaemonEvent::Agent { state: Some(Waiting), .. })), "never waiting: {got:#?}");
+    let reporting = got.iter().find_map(|e| match e {
+        DaemonEvent::Agent { source: Some(Hook), hooks, .. } => Some(*hooks),
+        _ => None,
+    });
+    assert_eq!(reporting, Some(Some(HookHealth::Reporting)), "the events stream says the hooks report");
+}
+
+/// Everything `hydrod` logs while `f` runs on this thread.
+async fn logged<F: std::future::Future>(f: F) -> (F::Output, String) {
+    #[derive(Clone, Default)]
+    struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let buf = Buf::default();
+    let writer = buf.clone();
+    let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).with_env_filter("hydrod=info").finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let out = f.await;
+    let text = String::from_utf8_lossy(&buf.0.lock().unwrap()).into_owned();
+    (out, text)
+}
+
+#[tokio::test]
+async fn dropped_hooks_are_logged_with_their_reason_and_the_agent_says_whether_its_hooks_report() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("s", &dir).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let main = main_pid(&srv, &h).await;
+    assert_eq!(agent(&srv, h.console.id).await.unwrap().hooks, Some(HookHealth::Silent), "no hook yet");
+    let (codes, log) = logged(async {
+        let secret_text = json!({ "event": "agent_start", "mode": "tui", "prompt": "my password is hunter2" });
+        [
+            hook_from(&srv, &h, "pi", &[std::process::id()], secret_text).await,
+            hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop" })).await,
+        ]
+    })
+    .await;
+    assert_eq!(codes, [204, 204]);
+    let dropped: Vec<&str> = log.lines().filter(|l| l.contains("dropped")).collect();
+    assert_eq!(dropped.len(), 2, "one line per dropped hook: {log}");
+    let console = h.console.id;
+    assert!(dropped[0].contains(&format!("pi hook for console {console} dropped: sent by no agent process of this console (main agent pid {main})")), "{log}");
+    assert!(dropped[1].contains(&format!("claude hook for console {console} dropped: the console runs pi")), "{log}");
+    assert!(!log.contains("hunter2") && !log.contains(&h.secret), "no payload or secret is logged: {log}");
+    let a = agent(&srv, h.console.id).await.unwrap();
+    assert_eq!((a.source, a.hooks), (Terminal, Some(HookHealth::Silent)), "dropped hooks change nothing");
+    hook_from(&srv, &h, "pi", &[main], json!({ "event": "session_start", "mode": "tui" })).await;
+    assert_eq!(agent(&srv, h.console.id).await.unwrap().hooks, Some(HookHealth::Reporting));
+    // The JSON clients read.
+    let spaces: Value = srv.get("/api/spaces").send().await.unwrap().json().await.unwrap();
+    assert_eq!(spaces[0]["consoles"][0]["agent"]["hooks"], "reporting");
+    // Agents without hooks have no hook health.
+    let other = hooked(&srv, &space, &dir, "opencode").await;
+    let spaces: Value = srv.get("/api/spaces").send().await.unwrap().json().await.unwrap();
+    let console = spaces[0]["consoles"].as_array().unwrap().iter().find(|c| c["id"] == other.console.id.to_string()).unwrap().clone();
+    assert_eq!(console["agent"]["kind"], "opencode");
+    assert!(console["agent"].get("hooks").is_none(), "{console}");
 }
 
 /// How long the main agent must stay settled after its last subagent ended before it notifies (`lib::SETTLE`).

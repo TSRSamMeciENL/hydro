@@ -10,7 +10,7 @@ use hydro_proto::AuditEvent;
 use serde_json::{json, Value};
 
 const PI_EXTENSION: &str = include_str!("../assets/pi-hooks.mjs");
-const CLAUDE_EVENTS: [&str; 7] = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Notification", "Stop", "SessionEnd"];
+const CLAUDE_EVENTS: [&str; 8] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Notification", "Stop", "SessionEnd"];
 const CODEX_EVENTS: [&str; 6] = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "SessionEnd"];
 
 fn exe() -> &'static str {
@@ -214,6 +214,29 @@ fn installing_again_changes_nothing() {
     ])));
     let after: Vec<Vec<u8>> = files.iter().map(|p| read(p)).collect();
     assert_eq!(before, after);
+}
+
+#[test]
+fn an_install_from_before_session_start_gets_it_once() {
+    // What earlier versions installed: every event but SessionStart, next to the user's own SessionStart hook.
+    let h = Home::new(&[".claude"]);
+    let mut old = json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS[1..], |_| claude_handler(exe())) });
+    let mine = json!({ "hooks": [{ "type": "command", "command": "welcome.exe" }] });
+    old["hooks"]["SessionStart"] = json!([mine]);
+    h.write(".claude/settings.json", &old.to_string());
+    assert_eq!(stdout(&h.run("status")), lines(&[
+        ("claude", "outdated", &h.claude()),
+        ("codex", "skipped, not installed", &h.path(".codex")),
+        ("pi", "skipped, not installed", &h.path(".gentle-shell/agent")),
+    ]));
+    let o = h.run("install");
+    assert_eq!(o.status.code(), Some(0));
+    assert!(stdout(&o).starts_with(&lines(&[("claude", "updated", &h.claude())])), "{}", stdout(&o));
+    let got = read_json(&h.claude());
+    assert_eq!(got["hooks"]["SessionStart"], json!([mine, { "hooks": [claude_handler(exe())] }]), "the user's hook stays first");
+    assert_eq!(got["hooks"].as_object().unwrap().len(), CLAUDE_EVENTS.len());
+    let o = h.run("install");
+    assert!(stdout(&o).starts_with(&lines(&[("claude", "up to date", &h.claude())])), "{}", stdout(&o));
 }
 
 #[test]

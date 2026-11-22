@@ -65,6 +65,14 @@ test("sends the agent's events in the shape hydrod reads", () => {
 	assert.equal(sent[0].where.url, "http://127.0.0.1:7420/api/hooks/pi");
 });
 
+test("reports the main TUI session as soon as it starts", () => {
+	const { pi, sent } = loaded(HYDRO);
+	pi.fire("session_start", { type: "session_start", reason: "startup" }, { mode: "tui" });
+	pi.fire("session_start", { type: "session_start", reason: "startup" }, { mode: "rpc" });
+	assert.deepEqual(sent.map((s) => s.body), [{ event: "session_start", mode: "tui" }]);
+	assert.equal(sent[0].where.headers["x-hydro-pids"], String(process.pid));
+});
+
 test("a failing sender or odd events never throw", () => {
 	const pi = fakePi();
 	createHydroHooks({ env: HYDRO, send: () => { throw new Error("down"); } })(pi);

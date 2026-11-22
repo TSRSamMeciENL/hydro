@@ -9,7 +9,8 @@ const INPUT_KEYS = ["command", "cmd", "file_path", "path", "pattern", "url", "qu
 
 /**
  * Where and how to report, or null when this is not the main TUI agent of a Hydro console. hydrod checks that the
- * report comes from the console's main agent by its pid (`x-hydro-pids`).
+ * report comes from the console's main agent by its pid (`x-hydro-pids`): this process, the real Pi that
+ * gentle-shell's launcher runs.
  */
 export function target(env, mode, pid = process.pid) {
 	const value = (name) => (typeof env[name] === "string" ? env[name].trim() : "");
@@ -73,6 +74,10 @@ export function createHydroHooks({ env = process.env, send = post } = {}) {
 				// Reporting must never break the agent.
 			}
 		};
+		// Reported on load, before anyone prompts: hydrod shows the agent idle and its hooks reporting.
+		pi.on("session_start", (_event, ctx) => {
+			report(ctx, { event: "session_start" });
+		});
 		pi.on("before_agent_start", (event) => {
 			prompt = cut(event?.prompt);
 		});

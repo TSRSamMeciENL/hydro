@@ -28,7 +28,7 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
 
 ## Tasks
 
-- [ ] T1 (S1, S2, S3) hydrod + Pi extension: main agent = innermost process of a launcher chain; subagents only real ones; session_start events; "waiting" only from explicit signals; hook diagnostics; live e2e with real gentle-shell and Claude — gentle-ai-worker (crates/**) — pending
+- [x] T1 (S1, S2, S3) hydrod + Pi extension: main agent = innermost process of a launcher chain; subagents only real ones; session_start events; "waiting" only from explicit signals; hook diagnostics; live e2e with real gentle-shell and Claude — gentle-ai-worker (crates/**) — done (commit: see L7)
 - [ ] T2 (S2) UI: show hook health per agent (reporting / not reporting) — gentle-ai-worker (ui/**) — pending
 - [ ] T4 (S5, S6, S7) Frameless desktop window with Hydro title bar, compact center header, slimmer right rail — gentle-ai-worker (ui/**, apps/desktop/**) — pending
 - [ ] T3 Rebuild installer, independent verify, merge into master — parent + gentle-ai-verify — pending
@@ -76,3 +76,13 @@ Firebase moves to phase 13. Branch `fix/phase12-hooks-reliability`, merged into 
   `http://127.0.0.1:*` with only those window permissions (no shell, fs or other plugins); Windows snap keeps
   working; resize borders stay usable. Browser/phone layouts unchanged. First-load budget 120.27 KiB (now 120.21):
   keep the title bar tiny and lazy-load anything else.
+- L7 (T1 evidence): main agent = innermost process of a same-kind launcher chain (gentle-shell.mjs → pi cli.js;
+  codex npm wrapper → native binary), hooks accepted from any chain pid with a fresh-snapshot fallback; subagents
+  only `--mode` Pi children and non-bridge agents; pi/claude/codex never "waiting" from the terminal guess (idle);
+  Pi extension posts `{"event":"session_start","mode":"tui"}` → idle; Claude `SessionStart` added (8 events,
+  idempotent upgrade); dropped hooks logged with a reason, no payload/secret; `AgentInfo.hooks` and events `hooks`:
+  `"reporting"|"silent"` (pi/claude/codex only). Live e2e with real gentle-shell ×2 + Claude, scratch config, no
+  prompts, 75 s: Claude idle/hook/reporting at 2.4 s, both Pi at ~22 s; 0 waiting, 0 notify, 0 subagents. Codex not
+  installed (unit test only). Parent run 247/249: known flaky processes test + the 300 KB stdin hook test under load
+  (passes 3/3 alone in ~3 s) — both load-sensitive. Open: drop GENTLE_PI_AGENTS_* from console env (only matters when
+  hydrod itself starts inside a gentle-agents child).

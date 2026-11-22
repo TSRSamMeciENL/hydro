@@ -66,7 +66,9 @@ pub fn classify(row: &Row) -> Option<Kind> {
         return Some(kind);
     }
     if !INTERPRETERS.contains(&exe_stem.as_str()) {
-        return None;
+        // A native binary inside an agent's package, such as the one Codex's npm launcher runs.
+        let exe = exe.replace('\\', "/").to_ascii_lowercase();
+        return BY_PACKAGE.iter().find(|(p, _)| exe.contains(p)).map(|(_, k)| *k);
     }
     // Interpreter options come before the script; the first non-option argument is the script.
     let args: Vec<String> = row.cmd.iter().skip(1).map(|a| a.replace('\\', "/").to_ascii_lowercase()).collect();
@@ -80,9 +82,27 @@ pub fn classify(row: &Row) -> Option<Kind> {
     args.iter().find(|a| !a.starts_with('-')).and_then(|script| by_stem(&stem(script)))
 }
 
-/// The agent closest to the console's shell (tree order is parents first), with its pid.
-pub fn detect(tree: &[&Row]) -> Option<(Kind, u32)> {
-    tree.iter().find_map(|row| classify(row).map(|k| (k, row.pid)))
+/// The console's main agent and its processes, outermost first: the agent closest to the console's shell (tree order
+/// is parents first), then each launcher's only child agent of the same kind that does not work for another agent
+/// ([`runs_for_another`]), such as gentle-shell's launcher running the real Pi, or Codex's npm launcher running its
+/// native binary. The last one is the agent itself; its hooks may come from any of them.
+pub fn main_chain(tree: &[&Row]) -> Option<(Kind, Vec<u32>)> {
+    let (kind, outer) = tree.iter().find_map(|row| classify(row).map(|k| (k, row.pid)))?;
+    let mut chain = vec![outer];
+    loop {
+        let current = *chain.last().expect("never empty");
+        let children: Vec<&&Row> = tree.iter().filter(|r| r.parent == Some(current) && r.pid != current && classify(r) == Some(kind)).collect();
+        match children.as_slice() {
+            [only] if !runs_for_another(only) && !chain.contains(&only.pid) => chain.push(only.pid),
+            _ => return Some((kind, chain)),
+        }
+    }
+}
+
+/// An agent that works for another one rather than for the user: a Pi run with a `--mode` (gentle-agents runs its
+/// subagents as `--mode rpc`) or a Claude Code [`driven`] through the Agent SDK.
+fn runs_for_another(row: &Row) -> bool {
+    driven(row) || row.cmd.iter().any(|a| a == "--mode" || a.starts_with("--mode="))
 }
 
 /// Claude Code driven by another program through the Agent SDK (`--input-format stream-json`), such as Pi's Claude
@@ -124,6 +144,18 @@ pub fn nearest(chain: &[u32], rows: &[Row]) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The main agent's kind and pid: the last of its chain.
+    fn detect(tree: &[&Row]) -> Option<(Kind, u32)> {
+        main_chain(tree).map(|(kind, chain)| (kind, *chain.last().unwrap()))
+    }
+
+    /// The main agent's chain, checking it ends with `main`.
+    fn chain(tree: &[&Row], main: u32) -> Vec<u32> {
+        let (_, chain) = main_chain(tree).unwrap();
+        assert_eq!(chain.last(), Some(&main));
+        chain
+    }
 
     fn row(exe: &str, cmd: &[&str]) -> Row {
         Row {
@@ -173,6 +205,50 @@ mod tests {
         assert_eq!(nearest(&[6, 2, 1], &rows), Some(2));
         assert_eq!(nearest(&[5, 4, 2], &rows), Some(5), "a bridge's hook comes from the bridge");
         assert_eq!(nearest(&[1, 99], &rows), None);
+    }
+
+    #[test]
+    fn a_launcher_chain_is_one_agent_whose_main_is_its_innermost_process() {
+        // What `gentle-shell` runs: its .cmd, the launcher on gentle-pi, then the real Pi, which runs a session helper,
+        // its Claude bridge and a gentle-agents subagent (`--mode rpc`) with that subagent's own bridge.
+        let node = r"C:\gs\runtime\node.exe";
+        let launcher_js = r"C:\gs\versions\4.9.0\node_modules\gentle-pi\bin\gentle-shell.mjs";
+        let cli = r"C:\gs\versions\4.9.0\node_modules\.pnpm\x\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js";
+        let sdk = r"C:\u\.gentle-shell\agent\npm\node_modules\@anthropic-ai\claude-agent-sdk-win32-x64\claude.exe";
+        let at = |pid, parent, r: Row| Row { pid, parent: Some(parent), ..r };
+        let shell = at(1, 0, row(r"C:\Windows\System32\cmd.exe", &["cmd.exe", "/c", r"C:\gs\bin\gentle-shell.cmd"]));
+        let launcher = at(2, 1, row(node, &[node, launcher_js]));
+        let pi = at(3, 2, row(node, &[node, cli, "-e", r"C:\gs\versions\4.9.0\node_modules\gentle-pi"]));
+        let helper = at(4, 3, row(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", &["powershell.exe", "-File", "x.ps1"]));
+        let bridge = at(5, 3, row(sdk, &[sdk, "--output-format", "stream-json", "--input-format", "stream-json"]));
+        let sub = at(6, 3, row(node, &[node, cli, "--mode", "rpc", "--session-dir", "s"]));
+        let sub_bridge = at(7, 6, row(sdk, &[sdk, "--input-format", "stream-json"]));
+        let tree = [&shell, &launcher, &pi, &helper, &bridge, &sub, &sub_bridge];
+        let main = detect(&tree).map(|(k, pid)| (k.id, pid));
+        assert_eq!(main, Some(("pi", 3)), "the real Pi, not its launcher");
+        assert_eq!(chain(&tree, 3), vec![2, 3], "the launcher and the real Pi are one agent");
+        assert_eq!(subagents(&tree, 3), 1, "only the rpc child; never the launcher, a bridge or the helper");
+        // While only the launcher runs, it is the agent.
+        assert_eq!(detect(&tree[..2]).map(|(k, pid)| (k.id, pid)), Some(("pi", 2)));
+        assert_eq!(chain(&tree[..2], 2), vec![2]);
+        // A subagent started by the launcher's own process is never taken for the main agent.
+        let rpc_only = at(3, 2, row(node, &[node, cli, "--mode", "rpc"]));
+        assert_eq!(detect(&[&shell, &launcher, &rpc_only]).map(|(_, pid)| pid), Some(2));
+        // Two same-kind children are not a launcher chain.
+        let twin = at(8, 2, row(node, &[node, cli]));
+        assert_eq!(detect(&[&shell, &launcher, &pi, &twin]).map(|(_, pid)| pid), Some(2));
+
+        // Codex's npm launcher runs its native binary; Claude's npm shim is cmd running claude.exe.
+        let codex_js = r"C:\u\AppData\Roaming\npm\node_modules\@openai\codex\bin\codex.js";
+        let codex_exe = r"C:\u\AppData\Roaming\npm\node_modules\@openai\codex\vendor\x86_64-pc-windows-msvc\codex\codex-x86_64-pc-windows-msvc.exe";
+        let wrapper = at(2, 1, row(r"C:\Program Files\nodejs\node.exe", &["node", codex_js]));
+        let native = at(3, 2, row(codex_exe, &[codex_exe]));
+        let codex = [&shell, &wrapper, &native];
+        assert_eq!(detect(&codex).map(|(k, pid)| (k.id, pid)), Some(("codex", 3)));
+        assert_eq!(chain(&codex, 3), vec![2, 3]);
+        let claude_exe = r"C:\u\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe";
+        let claude = at(2, 1, row(claude_exe, &[claude_exe]));
+        assert_eq!(detect(&[&shell, &claude]).map(|(k, pid)| (k.id, pid)), Some(("claude", 2)));
     }
 
     #[test]
