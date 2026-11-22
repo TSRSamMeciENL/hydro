@@ -1,0 +1,168 @@
+# API contract (hydrod)
+
+Source of truth: `crates/hydrod/src/api.rs` (router `api.rs:68-112`) and `crates/hydro-proto/src/lib.rs` (types).
+Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together when the contract changes.
+
+## Conventions
+
+- Base: `http://<listen addr>/api`. Static UI at every other path, SPA fallback to `index.html` (`api.rs:108-111`).
+- Errors: JSON `{"error": "<text>"}` (`api.rs:60-64`). Shared texts (`api.rs:39-56`): 401 `unauthorized`,
+  403 `owner only` (`auth.rs:113`), 429 `too many attempts, try again later`, 404 `<thing> not found`
+  (`space`, `console`, `device`, `process`), 500 `internal error` (logged). Unknown `/api/*` → 404 `not found`
+  (`api.rs:105`).
+- Exceptions (axum plain text, not JSON): malformed JSON bodies on routes that take `Json<T>` directly
+  (spaces, consoles, rename device) and invalid UUID path segments (phase 1 L6 open follow-up); 413 from body limits.
+- Auth column: **any** = owner or device; **owner** = `auth::Owner` (device → 403 `owner only`); **device** = device
+  key only; **none**; **hook** = console hook secret. `auth::require_token` reads `Authorization: Bearer <key>` or
+  `?token=<key>` (`auth.rs:60-79`); `Bearer ` is case-sensitive (phase 7 L13).
+- Lockout: wrong keys count per IP; locked IP → 429, except the exact owner token (`auth.rs:74-78`).
+  Missing/empty keys → 401 and do not count (`auth.rs:61`).
+- CORS (`cors.rs:14-37`): with `Origin`, preflight `OPTIONS` → 204 `Access-Control-Allow-Origin: *`, methods
+  `GET, POST, PUT, PATCH, DELETE`, headers `authorization, content-type`, max-age 600, before auth; other responses
+  get `Access-Control-Allow-Origin: *`; never credentials.
+
+## Unauthenticated
+
+| Method path | Auth | Request → response | Errors | Code |
+|---|---|---|---|---|
+| `GET /api/health` | none | → 200 `ok`, header `x-hydrod-pid` | — | `api.rs:104`, `service.rs:99` |
+| `POST /api/pair` | none (lockout applies) | `{code, name, platform}` → 201 `{device_id, key, machine:{name,os,version,url}}` | 429; 413 over 4 KiB (`api.rs:31`); JSON rejection status with axum's text; 400 `name must not be empty`, `name too long`, `platform too long` (64 chars, checked before the code); 400 `missing Host header`; 400 `invalid or expired code` (counts as a failure, audited `pairing.failed`) | `api.rs:397-427` |
+| `POST /api/hooks/{agent}` | hook | see Hooks | see Hooks | `api.rs:527-560` |
+
+## Spaces and consoles (any)
+
+| Method path | Request → response | Errors | Code |
+|---|---|---|---|
+| `GET /api/spaces` | → `Space[]` `{id, name, cwd, consoles: Console[]}` | — | `api.rs:124` |
+| `POST /api/spaces` | `{name, cwd}` → 201 `Space` | 400 `name must not be empty`, `cwd must be an absolute path`, `cwd is not a directory` | `api.rs:146-167` |
+| `PATCH /api/spaces/{id}` | `{name}` → `Space` | 400 `name must not be empty`; 404 `space not found` | `api.rs:169-184` |
+| `DELETE /api/spaces/{id}` | → 204; kills every console tree | 404 `space not found` | `api.rs:194-213` |
+| `POST /api/spaces/{id}/consoles` | `{title?, command?: string[], cols?, rows?}` (default shell, 80×24) → 201 `Console` `{id, space_id, title, exited, pid, agent}` | 404 `space not found`; 400 `command must not be empty`; 400 `failed to start console: <e>` | `api.rs:215-250` |
+| `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:252-259` |
+| `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:501-520` |
+
+`Console.agent` = `AgentInfo` `{kind, label, pid, state, activity?: {text, since}, source: "hook"|"terminal",
+hooks?: "reporting"|"silent"}`; `state` ∈ `working | waiting | starting | idle`; `kind` ∈ `pi, claude, codex,
+opencode, gemini, aider` (`hydro-proto/src/lib.rs:31-92`).
+
+### Console WebSocket (`api.rs:612-658`, `hydro-proto/src/lib.rs:139-161`)
+
+- Server → client: binary scrollback (if any), then text `{"type":"replayed"}`, then `{"type":"exit","code":<n|null>}`
+  if already exited; then live binary output and `exit` when the process ends. Slow clients skip lagged output.
+- Client → server text: `{"type":"input","data":"..."}`; `{"type":"resize","cols":C,"rows":R,"in_use":true|false}`
+  (`in_use` optional: absent = only a client's first size claims the console). Sizes < 10 cols or < 3 rows are
+  ignored (`console.rs:24-25`). Unknown frames are ignored.
+- Revoked device → close 1008 `device revoked` (`api.rs:603-606`). Attach audited `console.attached`; keystrokes never.
+
+## Files (any) — `crates/hydrod/src/files.rs`
+
+Paths are relative to the space with `/`. Rooted paths, `..`, `:` → 400 `path escapes the space`; links leaving the
+space → same; forbidden characters → 400 `invalid path` (`files.rs:89-101`, `files.rs:104-114`).
+
+| Method path | Request → response | Errors | Code |
+|---|---|---|---|
+| `GET /api/spaces/{id}/tree?path=&all=1` | → `TreeEntry[]` `{name, path, dir, size}`, dirs first, `.git` hidden, ignored files hidden unless `all=1` | 404 `path not found`; 400 `not a directory` | `files.rs:146-189` |
+| `GET /api/spaces/{id}/file/view?path=` | → `{path, size, content}` with `content.kind` `text` (+`text`) \| `binary` \| `too_large` (> 2 MiB) | 400 `not a file` | `files.rs:197-225` |
+| `GET /api/spaces/{id}/file?path=` | → raw bytes, always `application/octet-stream` attachment, `nosniff`; audited `file.downloaded` | 400 `not a file` | `files.rs:227-251` |
+| `POST /api/spaces/{id}/upload?path=&overwrite=1` | multipart files (≤ 1 GiB request, `api.rs:29`) → 201 `TreeEntry[]`; all-or-nothing | 400 `not a directory`, `invalid file name`, `duplicate file name: <n>`, multipart text; 409 `file exists: <n>` (without `overwrite=1`), `cannot replace: <n>` | `files.rs:299-347`, `files.rs:46-60` |
+
+## Git (any) — `crates/hydrod/src/git.rs`
+
+Common errors (`git.rs:39-55`): 400 `not a git repository`; 400 `git refuses this repository (dubious ownership); add it
+to safe.directory`; 400 `invalid ref`; 400 `unknown ref: <ref>`; 500 `git failed: <git's fatal/error text ≤500>`
+or `git failed: timed out after 30 s`.
+
+| Method path | Query → response | Code |
+|---|---|---|
+| `GET /api/spaces/{id}/git/status` | → `{branch, head, files:[{path, old_path, kind, staged, unstaged}]}`; `kind` ∈ added, modified, deleted, renamed, copied, type_changed, untracked, conflicted. Paths are repo-relative. | `git.rs:202-206` |
+| `GET /api/spaces/{id}/git/branches` | → `{current, local[], remote[]}` | `git.rs:279-299` |
+| `GET /api/spaces/{id}/git/diff` | `source=worktree` (default; + untracked) \| `staged` \| `refs&base=&head=` (`base...head`), `path=` → `{files: FileDiff[], truncated}` (8 MiB / 200 000 lines cut) | `git.rs:319-365` |
+| `GET /api/spaces/{id}/git/log` | `ref=`, `base=`, `limit=` (1-200, default 50; else 400 `limit must be between 1 and 200`), `skip=` → `{commits: CommitInfo[], has_more}` | `git.rs:399-433` |
+| `GET /api/spaces/{id}/git/commit?rev=` | → `{commit: CommitInfo (with body), diff}` (first parent) | `git.rs:441-460` |
+
+## GitHub (any) — `crates/hydrod/src/github.rs`
+
+Errors (`github.rs:36-47`): 502 `gh CLI not found; install it from https://cli.github.com`; 502 `gh is not logged in;
+run \`gh auth login\``; 404 `not found on GitHub`; 400 GitHub's validation message; 502 other gh failures and
+`unexpected gh output: …`; 400 `no GitHub remote`; 400 `invalid pull request number`.
+
+| Method path | Request → response | Code |
+|---|---|---|
+| `GET /api/spaces/{id}/github/prs?state=open\|closed\|all` | → `{repo, prs: PullRequest[]}` (≤ 50, newest update first); 400 `invalid state` | `github.rs:254-277` |
+| `GET /api/spaces/{id}/github/prs/{n}` | → `{pr, diff}` | `github.rs:284-295` |
+| `GET /api/spaces/{id}/github/prs/{n}/comments` | → `PrComment[]` oldest first (review + conversation) | `github.rs:297-316` |
+| `POST /api/spaces/{id}/github/prs/{n}/comments` | `{body, path?, line?, side?: "LEFT"\|"RIGHT", in_reply_to?}` → 201 `PrComment`; audited `pr.commented` (never the text). 400 `invalid request body`, `comment must not be empty`, `comment is too long` (65 536 chars), `a reply takes no path, line or side`, `invalid comment id`, `path is required for a line comment`, `line and side are required for a line comment`, `side must be LEFT or RIGHT`, `invalid path` | `github.rs:328-395` |
+
+Never post to real GitHub from tests or verification (phase 4 L3); tests use `tests/fixtures/fake-gh.mjs`.
+
+## Processes and folders (any)
+
+| Method path | Request → response | Errors | Code |
+|---|---|---|---|
+| `GET /api/processes` | → `{consoles: ConsoleProcess[], orphans: Orphan[]}` | — | `api.rs:447-480` |
+| `DELETE /api/orphans/{pid}` | → 204, kills a recorded orphan's tree | 404 `process not found` | `api.rs:483-499` |
+| `GET /api/fs/dirs?path=` | → `DirListing` `{path, parent, roots, home, git, suggested_name, name_source: "git"\|"folder", entries:[{name,path,git}]}` (default: home) | 400 `path must be absolute`, `not a directory`, `cannot read directory`; 404 `path not found` | `browse.rs:24-56` |
+| `GET /api/machine` | → `{name, os, version, url}` (Tailscale URL while listening there, else `http://<Host>`) | 400 `missing Host header` | `api.rs:336-358` |
+
+## Owner only
+
+| Method path | Request → response | Errors | Code |
+|---|---|---|---|
+| `POST /api/shutdown` | → 202; daemon closes consoles and exits | — | `api.rs:262-266` |
+| `GET /api/devices` | → `Device[]` `{id, name, platform, paired_at, first_seen, last_seen, last_ip, revoked_at}` incl. revoked | — | `api.rs:269-271` |
+| `PATCH /api/devices/{id}` | `{name}` → `Device` | 400 `name too long`, `name must not be empty`; 404 `device not found` | `api.rs:273-285` |
+| `DELETE /api/devices/{id}` | → 204; key 401 at once, its WebSockets closed | 404 `device not found` | `api.rs:288-300` |
+| `POST /api/devices/pairing` | → 201 `{code: "HYD-XXXX-XXXX", expires_at, url, qr: "hydro://pair?url=<url>&code=<code>"}`; replaces the open code | 400 `missing Host header` | `api.rs:382-394` |
+| `GET /api/audit?limit=&before=&kind=` | → `AuditEvent[]` `{at, kind, actor, ip, detail}` newest first; limit 100, max 1000 | 400 `invalid limit`, `invalid before` | `api.rs:430-437`, `audit.rs:146-170` |
+| `GET /api/audit.csv` | → CSV `at,kind,actor,ip,detail` attachment; all events unless `limit` | same | `api.rs:440-445` |
+| `GET /api/network` | → `{tailscale:{installed, running, ip, dns_name, listening}, port}`; never runs `tailscale up` | — | `api.rs:361-363` |
+| `POST /api/network/tailscale` | → 200 network JSON + `"state":"ready"`, or 200 `{"state":"needs_login","login_url"}` | 409 `tailscale is not installed`; 502 `tailscale did not start: …` / `cannot listen on …` | `api.rs:368-379`, `lib.rs:765-808` |
+
+`actor` is `"owner"`, `"unknown"`, or `{id, name}` (`hydro-proto/src/lib.rs:535-572`). Audit detail never holds keys,
+tokens, codes, comment text or file contents.
+
+## Device only
+
+| Method path | Request → response | Errors | Code |
+|---|---|---|---|
+| `PUT /api/devices/self/push` | `{token}` (FCM) → 204 | 403 `owner cannot register a push token`; 400 `invalid push token` / JSON text; 401 if the device is gone | `api.rs:302-325` |
+| `DELETE /api/devices/self/push` | → 204 | 403 for owner | `api.rs:328-333` |
+
+## Events WebSocket — `GET /api/events` (any; `?token=`)
+
+Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:94-113`, `api.rs:563-600`); client frames ignored; revoked
+device → close 1008.
+
+```json
+{"type":"agent","console_id":"…","space_id":"…","kind":"pi","label":"Pi","state":"working",
+ "activity":{"text":"Bash: npm test","since":"2026-…Z"},"source":"hook","hooks":"reporting"}
+{"type":"notify","console_id":"…","space_id":"…","kind":"pi","title":"Pi is waiting in <space>","body":"…"}
+```
+
+`agent` fields other than the ids are `null` when the console has no agent; `hooks` is omitted for agents without
+hooks. Notify titles: `<Label> is waiting in <space>` / `<Label> finished in <space>`; default bodies
+`Waiting for your input` / `Finished its turn` (`lib.rs:385-398`). The push worker sends every `notify` to devices
+with push tokens (`lib.rs:911-927`).
+
+## Hooks — `POST /api/hooks/{agent}` (`api.rs:527-560`, `hooks.rs`)
+
+Sent by `hydrod hook <agent> [json]` (`main.rs:487-529`) or the Pi extension (`crates/hydrod/assets/pi-hooks.mjs`).
+
+- Headers: `Authorization: Bearer <HYDRO_HOOK_SECRET>`, `x-hydro-console: <HYDRO_CONSOLE_ID>`, optional
+  `x-hydro-pids: <pid>,<pid>,…` nearest first, ≤ 16 (`hooks.rs:27-34`).
+- Body > 64 KiB → 413 (`DefaultBodyLimit` on the route, `api.rs:103`, rejected while the body is read). Then, in
+  order (`api.rs:534-558`): non-local client → 403 `hooks are local only`; right secret for the named console passes even
+  from a locked IP; otherwise locked IP → 429; missing secret → 401; wrong secret or unknown console → 401 (counted
+  + audited `auth.failed`);
+  agent not `claude|codex|pi` → 404 `unknown agent`; invalid JSON → 400 `invalid JSON`; else 204 after the hook is
+  applied or after 1.5 s (`HOOK_REPLY`, `lib.rs:47`) while it is still applied in arrival order.
+- Hooks not from the console's main agent chain, or of another agent kind, are accepted (204) and dropped with a log
+  line.
+- Bodies: Claude/Codex hook JSON (`hook_event_name`, `tool_name`, `tool_input`, `notification_type`, `message`,
+  `last_assistant_message`, `agent_id` ⇒ subagent, ignored); Codex `notify` JSON with `type`
+  (`agent-turn-complete`, `approval-requested`); Pi `{event, mode?, child?, toolName?, args?, message?,
+  last_message?, prompt?}` (`child` or `mode != "tui"` ignored). Mapping in `hooks.rs:97-162`: only
+  PermissionRequest, permission/elicitation Notifications, Codex `approval-requested` and Pi `ui_prompt_start` make
+  an agent **waiting**; `SessionStart`/`session_start`/`idle_prompt` are idle reminders, never waiting.
+- Console env set by hydrod: `HYDRO_URL` (listen address, loopback when bound to 0.0.0.0), `HYDRO_CONSOLE_ID`,
+  `HYDRO_HOOK_SECRET` (`console.rs:197-205`, `lib.rs:812-816`). Never print them.

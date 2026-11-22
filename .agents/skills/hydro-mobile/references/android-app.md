@@ -1,0 +1,75 @@
+# Android app reference (`apps/mobile`)
+
+Tauri v2 Android app, package `ec.perseo.hydro`, minSdk 24, compile/targetSdk 37 (`tauri.conf.json:5,28`, `gen/android/app/build.gradle.kts:36-42`). Paths below are relative to `apps/mobile/` unless they start with `ui/` or `crates/`.
+
+## Files
+
+| File | Role |
+|---|---|
+| `package.json:5-10` | `ui` (builds `ui/dist` from the root workspace), `firebase`, `icons`, `tauri` scripts; only dev dep `@tauri-apps/cli` |
+| `scripts/prepare-firebase.mjs` | Validates and copies `google-services.json` into `src-tauri/gen/android/app/` |
+| `src-tauri/Cargo.toml:8-23` | Own `[workspace]`; `crate-type = ["staticlib","cdylib","rlib"]`; `tauri-plugin-barcode-scanner` 2, `tauri-plugin-notifications` 0.4 with `push-notifications` |
+| `src-tauri/src/lib.rs:6-12` | `mobile_entry_point`; both plugins registered only under `cfg(mobile)` |
+| `src-tauri/tauri.conf.json` | `frontendDist: ../../../ui/dist`, window `main`, `useHttpsScheme: false` → origin `http://tauri.localhost`; `csp: null`; no `beforeBuildCommand` |
+| `src-tauri/capabilities/mobile.json` | The only capability (see below) |
+| `src-tauri/tests/capabilities.rs` | Pins the capability: exact permission list, `local`, no `remote`, Android only, single file |
+| `gen/android/app/build.gradle.kts` | Signing, cleartext placeholder, conditional Google Services plugin, `checkReleaseInputs` |
+| `gen/android/build.gradle.kts:7-10` | AGP 9.3.1, Kotlin 2.2.10, `com.google.gms:google-services` 4.6.0 |
+| `gen/android/app/src/main/AndroidManifest.xml` | Permissions, network security, FCM defaults, `adjustResize` |
+| `gen/android/app/src/main/java/ec/perseo/hydro/MainActivity.kt` | Edge-to-edge, WebView insets, no overscroll, `agents` channel |
+| `gen/android/app/src/main/res/xml/network_security_config.xml` | Cleartext policy |
+| `gen/android/app/src/main/res/drawable/ic_stat_hydro.xml` | Push status-bar icon |
+
+`gen/android` is committed; generated files (`tauri.properties`, `tauri.build.gradle.kts`, `assets/tauri.conf.json`, `generated/` Kotlin, `.so`) are ignored (`gen/android/app/.gitignore`). `gen/schemas/` is regenerated each build (`.gitignore:3-5`).
+
+## Capability and IPC
+
+`capabilities/mobile.json:5-21`: windows `["main"]`, platforms `["android"]`, `local: true`, 12 permissions — scanner `allow-scan`, `allow-cancel`, `allow-check-permissions`, `allow-request-permissions`; notifications `allow-is-permission-granted`, `allow-request-permission`, `allow-register-for-push-notifications`, `allow-unregister-for-push-notifications`, `allow-register-listener`, `allow-remove-listener`, `allow-set-click-listener-active`, `allow-notify`. Pages from a paired hydrod get no IPC (`capabilities.rs:37-43`). Adding a command means editing both files.
+
+The UI uses Tauri's injected `window.__TAURI_INTERNALS__` directly — no npm plugin packages (`native.ts:1-2`, `events.ts:139-143`).
+
+Scanner (`ui/src/lib/LinkMachine.svelte:68-90`):
+1. `invoke("plugin:barcode-scanner|check_permissions")` → `{camera}`; if not `"granted"`, `request_permissions`.
+2. Add `html.scanning` (transparent page) and show frame + Cancel; `invoke("plugin:barcode-scanner|scan", {formats: ["QR_CODE"], windowed: true})` → `{content}`.
+3. Cancel: `invoke("plugin:barcode-scanner|cancel")`; the scan rejects with a "cancelled" message, which is not shown as an error.
+
+Notifications (`ui/src/lib/native.ts`):
+- Listener protocol (`native.ts:19-40`): `id = transformCallback(cb)`; `invoke("plugin:notifications|register_listener", {event, handler: "__CHANNEL__:" + id})`. Messages arrive as `{message, index, end?}`; deliver in `index` order. Stop with `remove_listener {event, channelId: id}` then `unregisterCallback(id)`.
+- Events: `push-token` (`{token}`, rotation), `notification` (foreground push; `source: "push"` vs own `"local"`), `notificationClicked` (`{data}`; also the cold-start tap, held until `set_click_listener_active {active: true}`).
+- Token: `register_for_push_notifications` (asks POST_NOTIFICATIONS itself; failure → Settings shows "Notifications off", `native.ts:136-145`, `Settings.svelte:60-66`).
+- Foreground notify: `invoke("plugin:notifications|notify", {options: {id, title, body, channelId: "agents", autoCancel: true, extra}})`; `id` is a hash of `console_id` so a console's next notice replaces the last (`native.ts:93-109`).
+- hydrod side: `PUT /api/devices/self/push` and `DELETE` (`crates/hydrod/src/api.rs:93`), CORS methods include PUT (`crates/hydrod/src/cors.rs:14`).
+
+## Manifest, insets, network
+
+- `INTERNET`, `POST_NOTIFICATIONS` (`AndroidManifest.xml:3-5`).
+- Activity: `windowSoftInputMode="adjustResize"` (keyboard resize before Android 11), `singleTask` (`AndroidManifest.xml:20-26`).
+- FCM defaults: channel `@string/agents_channel_id` (`agents`), icon `@drawable/ic_stat_hydro`, color `@color/notification_accent` `#FF00497D` (`AndroidManifest.xml:37-45`, `res/values/strings.xml:5-7`, `res/values/colors.xml:11`). FCM shows background/closed pushes itself.
+- `MainActivity.kt:16-23`: `enableEdgeToEdge` with dark bars, decor background `#111418` (UI `--surface`); `:26-28` `OVER_SCROLL_NEVER`; `:33-41` pads `android.R.id.content` by systemBars + displayCutout + ime insets (edge-to-edge no longer resizes for the keyboard); `:46-55` creates the `agents` channel (IMPORTANCE_HIGH) on every start.
+- Cleartext trade-off (`network_security_config.xml:2-18`): hydrods are plain http/ws over Tailscale (WireGuard encrypts). `base-config cleartextTrafficPermitted="true"` is required because 100.64.0.0/10 cannot be expressed (IP literals match exactly) and the WebView honours only the app-wide policy; `ts.net` domain-config is the narrow rule. Cost: cleartext allowed to any host; https trusts system CAs only. `usesCleartextTraffic` placeholder is `true` in debug and release, kept in step (`build.gradle.kts:39,60,72-73`). Do not tighten one without the other.
+
+## Signing and Firebase (never in git)
+
+- Ignored: `google-services.json`, `keystore.properties`, `*.jks`, `*.keystore` (`apps/mobile/.gitignore:7-12`). Never print, commit or quote their contents.
+- Firebase: `npm run firebase -- <path>` in `apps/mobile` (default `%USERPROFILE%\.hydro-signing\google-services.json`); it checks the file has an Android client for `ec.perseo.hydro` (`prepare-firebase.mjs:3,9-29`). The Google Services plugin applies only when the file exists (`build.gradle.kts:118-120`); debug builds without it work, push registration then fails at runtime (`:18-19`).
+- Keystore: `keystore.properties` at `$HYDRO_KEYSTORE_PROPERTIES` or `%USERPROFILE%\.hydro-signing\keystore.properties`, keys `storeFile` (absolute or relative to the properties file), `password`, `keyAlias`, optional `keyPassword` (`build.gradle.kts:22-33,46-56`). Do not read or echo it.
+- `checkReleaseInputs` fails every `pre*ReleaseBuild` when the Firebase file, the properties file or the keystore is missing (`build.gradle.kts:122-144`).
+- hydrod's service account is separate: `hydrod push setup <file>` → `<state>/fcm-service-account.json` (phase13 L6); `hydrod push status` never prints secrets.
+
+## Build
+
+Prerequisites (phase13 L3): Android SDK (platform 37, build-tools 36.0.0), NDK, JDK 17, Rust Android targets, `ANDROID_HOME`/`NDK_HOME` set. Do not print them to check; run the build and read its error.
+
+From `apps/mobile`:
+1. `npm run ui` — builds `ui/dist` (the app has no `beforeBuildCommand`, so a stale `ui/dist` ships otherwise).
+2. Debug APK: `npm run tauri -- android build --debug --apk --target aarch64` → `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`.
+3. Release APK (needs Firebase + keystore): `npm run tauri -- android build --apk --target aarch64` → `.../apk/universal/release/app-universal-release.apk`.
+4. Signature: `apksigner verify --print-certs <apk>` (build-tools); expect `CN=Hydro, O=Perseo, C=EC` (phase13 L10).
+5. Capability test: `cargo test --manifest-path src-tauri/Cargo.toml`.
+
+`versionName`/`versionCode` come from the generated `tauri.properties` (`build.gradle.kts:43-44`; 0.1.0 → 1000).
+
+## Icons
+
+- Launcher: `res/mipmap-*/ic_launcher*.png`, adaptive `mipmap-anydpi-v26/ic_launcher.xml`, plus `src-tauri/icons/*`; regenerate with `npm run icons` (`package.json:8` → `apps/desktop/scripts/icons.mjs`) from `apps/desktop/icons-src` (phase13 L32). iOS icons are ignored (`.gitignore:14-15`).
+- Push small icon: `res/drawable/ic_stat_hydro.xml`, 24 dp white silhouette of the 24 px master, the `>` cut as a hole (`ic_stat_hydro.xml:2-12`). Keep it monochrome; tint comes from `notification_accent`.

@@ -1,0 +1,110 @@
+# Hydro desktop app — reference
+
+Tauri v2 app for Windows in `apps/desktop`: its own npm package and its own Cargo workspace (`Cargo.toml:8-9`
+`[workspace]`), built by the Tauri CLI apart from the root crates.
+
+## Files
+
+| Path | Role |
+|---|---|
+| `apps/desktop/package.json` | scripts `sidecar`, `icons`, `tauri`; dev dep `@tauri-apps/cli` ^2.12.6 |
+| `apps/desktop/dist/index.html` | bundled start page: `#status` "Starting Hydro…", boot errors land here |
+| `src-tauri/src/main.rs` | `windows_subsystem = "windows"` in release (no console), calls `hydro_desktop_lib::run()` |
+| `src-tauri/src/lib.rs` | plugins, tray, window events, boot, autostart, events listener, quit |
+| `src-tauri/src/plan.rs` | side-effect-free decisions + 12 unit tests |
+| `src-tauri/src/daemon.rs` | `Hydrod`: runs the sidecar (`CREATE_NO_WINDOW`, `daemon.rs:23-34`), reads `daemon.json` and `token`, `/api/health` probe |
+| `src-tauri/capabilities/window.json` | the only capability (`title-bar`) |
+| `src-tauri/tests/capabilities.rs` | pins the capability (2 tests) |
+| `src-tauri/tauri.conf.json` | window, bundle, resources |
+| `src-tauri/binaries/hydrod-<triple>.exe` | sidecar copy (gitignored, `.gitignore:4`) |
+| `scripts/prepare-sidecar.mjs` | copies `target/release/hydrod.exe` → `src-tauri/binaries/hydrod-<host triple>.exe` |
+| `scripts/icons.mjs` | icon pipeline (also used by `apps/mobile`) |
+| `icons-src/` | SVG masters + `icons.json` (brand mark 14) |
+
+Gitignored: `node_modules/`, `src-tauri/target/`, `src-tauri/gen/`, `src-tauri/binaries/*.exe`,
+`src-tauri/icons/android/`, `src-tauri/icons/ios/` (`apps/desktop/.gitignore`).
+
+## Config keys (`src-tauri/tauri.conf.json`)
+
+- `productName` "Hydro", `version` 0.1.0, `identifier` `ec.perseo.hydro`, `build.frontendDist` `../dist`.
+- Window `main`: `url` index.html, 1280×820, min 360×480, `decorations:false`, `shadow:true`, `visible:false`
+  (shown by `show_main` unless `--minimized`, `lib.rs:35,49-51`). `security.csp` null.
+- `bundle.targets` `["nsis"]`, `publisher` Perseo, `externalBin` `["binaries/hydrod"]`,
+  `windows.nsis.installMode` `currentUser`.
+- `bundle.resources`: `../../../vendor/conpty/x64/conpty.dll` → `conpty.dll`, `…/OpenConsole.exe` →
+  `OpenConsole.exe`, `../../../ui/dist/` → `ui/dist/`.
+- Release profile: `codegen-units 1`, `lto`, `opt-level "s"`, `strip` (`Cargo.toml:28-32`).
+
+## Runtime layout
+
+`Hydrod::beside_app` expects `hydrod.exe` next to the app exe (`daemon.rs:16-21`). Installed (phase 10 L11) and in
+`src-tauri/target/release/`: `hydro-desktop.exe`, `hydrod.exe`, `conpty.dll`, `OpenConsole.exe`, `ui/dist/`.
+The UI dir is passed to hydrod only when `<resource dir>/ui/dist/index.html` exists, with the `\\?\` prefix stripped
+(`lib.rs:159`, `plan.rs:79-85`).
+
+## Capability and its tests
+
+`capabilities/window.json`: `windows ["main"]`, `local false`, `remote.urls ["http://127.0.0.1:*"]`, permissions
+`core:window:allow-minimize`, `allow-toggle-maximize`, `allow-internal-toggle-maximize`, `allow-is-maximized`,
+`allow-close`, `allow-start-dragging`. `tests/capabilities.rs:11-29` asserts exactly that list, `main` only and not
+local; `:31-41` asserts it matches `http://127.0.0.1:<any port>` and rejects the LAN IP, `https`,
+`127.0.0.1.evil.example` and `localhost`. UI side: `ui/src/lib/titlebar.ts` calls `plugin:window|minimize`,
+`close`, `is_maximized`, `toggle_maximize`; `TitleBar.svelte:23` uses `data-tauri-drag-region="deep"`.
+
+## Environment variables (read by the app)
+
+| Var | Effect | Code |
+|---|---|---|
+| `HYDRO_STATE_DIR` | hydrod state dir; default `<data dir>\hydro` (`%APPDATA%\hydro`) | `plan.rs:14-19`, `lib.rs:148` |
+| `HYDRO_PORT` | port for a started hydrod; default 7420; 0/garbage is an error | `plan.rs:22-31`, `lib.rs:158` |
+| `HYDRO_NO_AUTOSTART` | set → no login-entry changes | `lib.rs:173` |
+
+hydrod inherits the app's environment, so `HYDRO_HOOKS_HOME` (hydrod's hook-install home, phase 10 L9) also applies.
+Quit runs `hydrod stop --state-dir <same dir>` (`daemon.rs:56-62`): without a scratch `HYDRO_STATE_DIR` a test app
+attaches to — and on Quit stops — the user's hydrod.
+
+## Safe scratch run
+
+1. Scratch dirs outside the repo for state and hooks home; pick a free loopback port.
+2. Build with another identifier so the single-instance plugin, autostart entry and app config dir do not collide
+   with the installed app, e.g. `npm run tauri -- build --debug --config "{\"identifier\":\"ec.perseo.hydro.scratch\"}"`
+   (Tauri CLI `--config` merge; not scripted in the repo).
+3. Launch with `HYDRO_STATE_DIR`, `HYDRO_PORT`, `HYDRO_NO_AUTOSTART=1`, `HYDRO_HOOKS_HOME` set for that process only.
+   Never print them back.
+4. End it with tray Quit (stops only the scratch hydrod), or `hydrod stop --state-dir <scratch>`.
+
+## Icons pipeline (`npm run icons`, run in `apps/desktop` or `apps/mobile`)
+
+`scripts/icons.mjs`: `tauri icon icons-src/icons.json -o src-tauri/icons` for the full set, then rebuilds `icon.ico`
+from per-size masters: 16 from `hydro-16.svg`; 24 and 32 from `hydro-24.svg`; 48/64/256 from `hydro.svg` (512)
+(`icons.mjs:44-62`); also copies the 24-master `32x32.png` and `Square30x30Logo.png` (`:63-64`). In `apps/mobile`
+it renders legacy `ic_launcher`/`ic_launcher_round` into `gen/android` (`:66-75`). Never run plain `tauri icon`
+afterwards: it overwrites `icon.ico` with downscales of the 512 master. The tray uses the `.ico` small entry
+(`lib.rs:103-112`).
+
+## Release / installer steps
+
+At the repository root (README.md:15-23 and `prepare-sidecar.mjs:2`):
+
+1. `npm install && npm run ui:build` → `ui/dist`.
+2. `npm run conpty` → `vendor/conpty/x64/{conpty.dll,OpenConsole.exe}` (gitignored `/vendor`).
+3. `cargo build --release -p hydrod`.
+
+In `apps/desktop`:
+
+4. `npm run sidecar` (copies the fresh hydrod; a stale copy shipped once, phase 10 L7).
+5. `cargo test` in `src-tauri`.
+6. `npm run tauri -- build` → `src-tauri/target/release/bundle/nsis/Hydro_0.1.0_x64-setup.exe` (per-user NSIS).
+
+Native notifications only work from the installed build (phase 10 L4). Installing over the user's app is the user's
+call; do not run the installer yourself.
+
+## UI pieces the app relies on
+
+- `events.ts:126-135` `desktopClient`: `?client=desktop` → `sessionStorage hydro.client`, flag stripped from the URL
+  (`App.svelte:65-66`); `:140-143` `tauriInvoke`; `:153` `desktopChrome`; `:159-161` `showsToast`; `:164-168`
+  `consoleFromHash`.
+- `App.svelte:668-672` lazy TitleBar with `consoleTabs`; `:931` tabs in the center only without chrome;
+  `:1053` project name/path button (copies the path).
+- `app.css:56-58` `.chrome { --bar: 36px }`; `App.svelte:1126,1227` shell heights subtract `--bar`.
+- Drawer brand hidden under `.chrome` (`App.svelte:1134`).

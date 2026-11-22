@@ -1,0 +1,273 @@
+# hydrod modules
+
+All paths are relative to `crates/hydrod/` unless noted. Line numbers are from the current master at the time of writing; re-grep before
+you rely on one.
+
+## lib.rs — `Daemon`
+
+- Purpose: shared state, the 1 s monitor tick, applying hooks, notifications, Tailscale enablement, device and
+  push operations. It declares modules at `:3-24`. `pub` modules are `bind`, `service`, `hooks`, `push` and
+  `tailscale` (the CLI and tests use them); the rest are private.
+- Key items:
+  - `Config` (`:74`): `state_dir`, `ui_dir`, `default_shell`, `gh_command`, `tailscale: Arc<dyn tailscale::Cli>`,
+    `push: Arc<dyn push::Transport>`.
+  - `Daemon::open` (`:148`).
+  - `Found` (`:61`): main agent `kind`, `pid`, `chain`, `since`, `subagents`, `subagents_since`.
+  - `agent_of` (`:209`), `publish_agent` (`:235`), `queue_hook` (`:258`), `apply_hook` (`:280`), `notify`
+    (`:385`), `tick` (`:417`), `kill_console_tree` (`:519`), `shutdown` (`:537`).
+  - `enable_tailscale` (`:765`), `hook_url` (`:812`), `local_client` (`:820`), `enable_tailscale_on_start`
+    (`:826`), `install_hooks` (`:844`).
+  - Workers: `monitor_loop` (`:890`), `push_worker` (`:911`), `hook_worker` (`:931`).
+- Constants: `SETTLE` = 3 s (`:43`); `HOOK_REPLY` = 1500 ms (`:47`); events broadcast capacity 256.
+- Test hooks (`#[doc(hidden)]`): `advance_clock` (`:669`), `send_event` (`:675`), `delay_hook_checks` (`:681`),
+  `set_listen` (`:687`).
+- Contracts:
+  - `agent_of`: hook state (`Reported::of(kind, pid)`) wins while the same agent process lives. With no report,
+    it uses the terminal guess, which can never be `Waiting` for pi/claude/codex (`:219`). Subagents above 0
+    force `Working` with "N subagent(s) running" unless the agent is waiting (`:225`). `hooks` is
+    `reporting`/`silent` only for pi/claude/codex.
+  - `apply_hook` drops a hook with one `info!` line when no agent has been found yet, the kind differs, or the
+    sender is not in the main chain. Before dropping, it falls back to a fresh `tree_now` in case a launcher just
+    started the real agent. An accepted hook marks the console `hooked`. A settling `Set{Idle, notify}` recounts
+    subagents now.
+  - `tick` follows earlier pids that got re-parented (same pid and start time). It keeps `since` for the same
+    pid. It fires the held "finished" notices after `SETTLE`. It prunes `reported`, `hooked`, `hook_queues` and
+    `streamed` for closed consoles, and saves orphans to `processes.json`.
+  - `listens_on`/`is_local` (`:885`): hooks are accepted from loopback or any of the daemon's own listen
+    addresses. `0.0.0.0` counts as no address.
+  - `HYDRO_URL` is the first listen address, or `127.0.0.1:<port>` when listening on all interfaces.
+
+## api.rs — routes
+
+- `router` (`:68`). Routes inside the `auth::require_token` layer (`:101`): spaces, consoles, files, git, github,
+  processes, `fs/dirs`, shutdown, devices, `devices/self/push`, audit, orphans, machine, network, events. Routes
+  outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` (`hooks::BODY_LIMIT`) and `/health`
+  (header `x-hydrod-pid`). The fallback is a JSON 404 `not found`. `cors::cors` wraps all of `/api`. The UI is
+  served from `ui_dir` with an SPA fallback.
+- Constants: `UPLOAD_LIMIT` 1 GiB, `PAIR_LIMIT` 4096, `DEVICE_FIELD_MAX` 64 characters.
+- `ApiErr(StatusCode, String)` renders as `{"error": …}`. `ApiErr::internal` logs the error and returns
+  `internal error`, so use it only for real internal failures.
+- Owner-only routes take `auth::Owner`: shutdown, devices list/rename/revoke, pairing, audit, network. A device
+  gets 403 `owner only`.
+- `agent_hook` (`:527`) checks, in order: non-local → 403 `hooks are local only`. Then secret and console: a
+  correct secret passes even a locked IP; otherwise a locked IP gets 429, a missing secret 401, and a wrong secret
+  401 (audited `auth.failed` with the path only, and counted). Then unknown agent → 404 `unknown agent`, bad JSON
+  → 400 `invalid JSON`. An oversized body gets 413 from the route's body limit. Otherwise the hook is queued and
+  answered 204 within `HOOK_REPLY`.
+- `stream_console` (`:612`): `join` → scrollback as one binary frame → `{"type":"replayed"}` → `{"type":"exit"}`
+  if the console exited → live binary output. Text frames `ClientMsg::Input`/`Resize{cols, rows, in_use?}`.
+- `console_ws` and `events_ws` end when `auth::Session` is cancelled (device revoked), with close 1008
+  `device revoked` (`close_revoked`, `:603`). Every new WS route must watch `Extension<auth::Session>`.
+- `create_console` audits `console.created`. Default size 80×24 (`max(1)`).
+
+## console.rs — PTY
+
+- `Console::spawn` (`:181`) sets `TERM=xterm-256color`. With a hook URL it also sets `HYDRO_URL`,
+  `HYDRO_CONSOLE_ID` and `HYDRO_HOOK_SECRET` (64 hex, not an API key); without one it removes them. It does not
+  remove `GENTLE_PI_AGENTS_*`.
+- Constants: `SCROLLBACK_BYTES` 512 KiB, `READ_CHUNK` 16 KiB, `STARTUP_QUERIES` (`:22`, the first `ESC[6n` gets
+  `ESC[1;1R` and the first `ESC[c` gets `ESC[?1;2c`; both are stripped from the output), `MIN_COLS` 10,
+  `MIN_ROWS` 3.
+- `Sizes` / `Client` (`:45-145`): `Client::resize(cols, rows, in_use)`, `Client::input` (an interaction applies
+  the client's stored size first), and `Drop` (hand the PTY to the most recent remaining client). Each size
+  decision logs at debug level as `console size` (`RUST_LOG=hydrod=debug`).
+- Size rule: the PTY takes the size of the client in use. A resize with `in_use: true` claims the PTY, and so does
+  typing or a click (`activity::is_interaction`). Without `in_use`, only a client's first size claims it. Store
+  passive sizes but do not apply them. Ignore sizes below `MIN_COLS` 10 or `MIN_ROWS` 3 (`:24-25`). When the active
+  client leaves, the most recently used client takes over.
+- `attach` takes the snapshot and the subscription under one lock. `agent_state(since)` delegates to `Activity`.
+
+## activity.rs — terminal guess
+
+- Constants: `QUIET` 4 s, `STARTUP_GRACE` 30 s, `INPUT_GRACE` 8 s, `ECHO` 1 s (`:14-21`).
+- `Activity::output/input/state` (`:39,60,73`); `is_interaction` (`:103`), which also counts SGR mouse reports.
+- Rules:
+  - Only visible text counts as work. Titles, cursor moves, modes, queries, kitty graphics and identical
+    positioned repaints do not.
+  - `Starting` lasts until `STARTUP_GRACE` has passed with no Enter since the agent was found.
+  - Only Enter (`\r`, `\n`, kitty `CSI 13 u`) starts a turn. Output within `ECHO` after another key is echo.
+  - `Waiting` needs input, then visible output after it, then quiet.
+  - Terminal replies (CPR, DA, OSC color, focus, mouse) are not user input.
+
+## agents.rs — detection
+
+- `Kind {id, label}`: pi, claude, codex, opencode, gemini, aider. `BY_STEM` (`:20`, `gentle-shell` → Pi),
+  `BY_PACKAGE` (`:37`, matched inside install paths only), `INTERPRETERS` (`:47`).
+- `classify` (`:62`), `main_chain` (`:89`), `runs_for_another` (`:104`, any `--mode` or `driven`), `driven`
+  (`:110`, `--input-format stream-json`), `subagents` (`:116`, agent descendants through non-agent processes,
+  minus bridges), `nearest` (`:140`).
+
+## procs.rs — process trees
+
+- `TICK` 1 s, `TRACKED_FILE` `processes.json`. Every process is identified by pid and start time.
+- `Table::tree` (`:45`, children must start no earlier than their parent), `Monitor::refresh` (full, CPU and
+  memory, holds `sys`), `tree_now` (`:99`, Windows Toolhelp parent snapshot plus `lookup`, never waits for the
+  tick), `lookup` (`:134`, separate `looked_up` System), `kill` (`:145`, reverse order, start-time checked),
+  `ancestors(max)` (`:177`, Toolhelp on Windows).
+
+## hooks.rs, hooks/install.rs, assets/pi-hooks.mjs
+
+- `hooks.rs`:
+  - Constants: `AGENTS` = claude, codex, pi; `BODY_LIMIT` 64 KiB; `TEXT_MAX` 200; forward caps 1024 characters
+    and 64 array items; `CONSOLE_HEADER` `x-hydro-console`; `PIDS_HEADER` `x-hydro-pids`; `PIDS_MAX` 16.
+  - `Signal::{Ignore, Clear, Remind, Set{state,text,notify}}`, `Reported`, `Finish`, `signal(agent, event)`
+    (`:82`).
+  - Claude and Codex: events with `agent_id` → Ignore. `SessionStart` → Remind. `UserPromptSubmit`,
+    `PreToolUse` and `PostToolUse` → Working. `PermissionRequest` → Waiting + notify. `Notification`
+    `idle_prompt` (or an untyped "waiting for your input") → Remind. `permission_prompt`, `elicitation_dialog`,
+    `elicitation_url_dialog` and untyped → Waiting + notify. `Stop` → Idle + notify. `SessionEnd` → Clear.
+  - Codex `notify` (`type`): `agent-turn-complete` → Idle + notify, `approval-requested` → Waiting + notify.
+  - Pi: `child` or a mode other than `tui` → Ignore. `session_start` → Remind. `agent_start` and
+    `tool_execution_start` → Working. `ui_prompt_start` → Waiting + notify. `ui_prompt_end` → Working.
+    `agent_settled` → Idle + notify.
+  - `text` makes one line of at most 200 characters ending in `…`. `shrink` caps forwarded payloads.
+- `hooks/install.rs`:
+  - `HOME_OVERRIDE` `HYDRO_HOOKS_HOME` (`:18`; when set, every agent-dir variable is ignored).
+  - `CLAUDE_EVENTS` (8), `CODEX_EVENTS` (6, no Notification), `TIMEOUT` 5 s, Codex `SessionEnd` 3 s.
+  - `run(dirs, exe, op)` (`:185`) handles Claude `~/.claude/settings.json` (exec form `hydrod hook claude`), Codex
+    `hooks.json` plus `notify` in `config.toml` (only when the user has none), and Pi
+    `<agent dir>/extensions/hydro-hooks.js`. The agent dir comes from `~/.gentle-shell/config.json` `home`
+    (`isolated` by default, `link`, or a path), then the user's own Pi dir.
+  - Hydro's entries are recognized by `hydrod … hook <agent>`. The installer backs up `<file>.hydro-backup` once,
+    on install only. It leaves unparseable files alone and skips absent agents. It writes through `.hydro-tmp` and
+    a rename. Uninstall deletes a Hydro-created file once it is empty. Changes are audited as
+    `hooks.installed`/`hooks.removed`.
+- `assets/pi-hooks.mjs`:
+  - Starts with the marker `// @hydro-hooks`.
+  - `target()` returns null without the three `HYDRO_*` variables, when `GENTLE_PI_AGENTS_CHILD === "1"`, or
+    when mode ≠ `tui` (`:21`).
+  - Sends `x-hydro-pids: process.pid` and posts with a 2 s timeout, swallowing errors.
+  - Events: `session_start`, `agent_start`, `tool_execution_start`, `ui_prompt_start`, `ui_prompt_end`,
+    `agent_settled`. Tests: `assets/pi-hooks.test.mjs`.
+
+## auth.rs
+
+- `Principal::{Owner, Device{id,name}}`, `Who {actor, ip}`, `Session(CancellationToken)`, `client_ip`.
+- `require_token` (`:63`): `Authorization: Bearer <k>` or `?token=`. The owner token is matched in constant time
+  before the lockout. Device keys are authenticated under the devices lock, the session is taken there too, and
+  the request then counts as a `note_device_use`. Missing or empty keys get 401 and do not count toward the
+  lockout.
+- `Owner` extractor (`:105`); `constant_time_eq` (`:119`).
+
+## devices.rs
+
+- `devices.json`, with keys stored only as lowercase-hex SHA-256 and the key itself generated from 3 v4 UUIDs.
+  `PERSIST_EVERY` 60 s for use timestamps; `flush` on shutdown.
+- `register`, `rename`, `revoke` (sets `revoked_at` once and drops the push token), `set_push_token`,
+  `drop_push_token`, `push_targets`, `authenticate` (compares against every record).
+- Saves are atomic (`.json.tmp` + rename) and roll back in memory on failure. `rfc3339` (`:199`) gives
+  millisecond UTC.
+
+## pairing.rs
+
+- `CODE_TTL` 5 min. `ALPHABET` has 32 symbols without 0/O/1/I. Codes look like `HYD-XXXX-XXXX` (40 bits).
+- Only one code is open at a time. `take` is constant time. `restore` reopens a code after a failed
+  registration, unless a newer code exists.
+
+## limit.rs
+
+- `MAX_FAILURES` 10 within `WINDOW` 5 min → `LOCKOUT` 5 min. `fail` returns true once per lockout, which is when
+  `auth.locked` is audited.
+
+## audit.rs
+
+- `audit.jsonl`, rotated at 10 MiB to `audit.1.jsonl` (one generation). `SIGNIN_IDLE` 30 min. Pages default to
+  100 events, at most 1000. `MAX_DETAIL_CHARS` 1024 (`:29`).
+- `record` (`:45`) keeps `at` strictly increasing, sorts `detail` keys, and only warns on a write error (a failed write never fails the request). `read`
+  is lossy UTF-8 and skips bad lines.
+- `Filter::page/export`: `invalid limit` and `invalid before` errors. `to_csv` writes RFC 4180 with CRLF.
+
+## push.rs
+
+- `SERVICE_ACCOUNT_FILE` `fcm-service-account.json` (re-read when its mtime or size changes). `MESSAGE_MAX` 4000
+  bytes. `TITLE_MAX` 200. `TOKEN_MAX` 4096. `CONCURRENCY` 4. `TIMEOUT` 15 s. Access tokens renew 60 s before
+  expiry.
+- `Transport` trait (`:47`); `Google` uses reqwest with rustls. `ServiceAccount::parse` never quotes the file.
+  JWTs are RS256 signed with ring.
+- The message carries `android.priority HIGH`, `ttl 3600s`, `channel_id agents` and `tag` = console id, plus
+  data `{console_id, space_id, device_id}`.
+- 404 or `UNREGISTERED` → `Outcome::Unregistered`: the token is dropped and `push.removed` is audited. A 401
+  clears the cached access token.
+- `setup` copies the file through a temp file and a rename (mode 0600 on Unix; plain write on Windows, inside the
+  user's profile) and audits `push.configured`. `status` never shows secrets.
+
+## tailscale.rs
+
+- `Cli` trait (`:22`): `status() -> Status::{NotInstalled, Stopped, Running{ip, dns_name}}` and
+  `up() -> Up::{Started, NeedsLogin(url), Failed(why)}`. `System` is the real CLI: `tailscale.exe` on PATH, or
+  `C:\Program Files\Tailscale\tailscale.exe`, started without a window.
+- `STATUS_TIMEOUT` 3 s. `UP_TIMEOUT` 20 s. `LOGIN_WAIT` 10 min: an `up` that is waiting for a browser login keeps
+  running.
+- `Running` requires `BackendState: Running` plus an IPv4 address.
+- `lib.rs` `enable_tailscale` is serialized and idempotent and adds a listener on `<ts ip>:<port>`. API answers:
+  409 `tailscale is not installed`, `{"state":"needs_login","login_url"}`, network JSON plus `"state":"ready"`,
+  or 502 `tailscale did not start: …` / `cannot listen on …`.
+
+## git.rs
+
+- Read-only endpoints: `status`, `branches`, `diff` (`source=worktree|staged|refs`, refs compared from their merge
+  base), `log`,
+  `commit`. `TIMEOUT` 30 s. `DIFF_LIMIT` 8 MiB (cut at a file boundary). `UNTRACKED_LIMIT` 2 MiB.
+- `GitErr` maps to errors: `not a git repository`, a dubious-ownership hint, `invalid ref`, `unknown ref: <r>`,
+  `git failed: <msg>` (500, at most 500 characters).
+- Hardening (every call goes through `git()`/`Repo::run`, `src/git.rs:67`): fixed `-c` settings, with fsmonitor and
+  protocol off (`:74`), inherited `GIT_*` removed (`:79`), `GIT_NO_LAZY_FETCH=1` (`:86`), repo filter drivers
+  emptied (`:172`), refs passed after `--end-of-options` (`:156`), `--no-ext-diff --no-textconv
+  --ignore-submodules=all`, pathspecs after `--`. No write endpoints; return git's own error text (`:111`).
+
+## files.rs
+
+- `Sandbox` (`:65`): `components` (`:89`) rejects rooted paths, `..` and `:`. `resolve` canonicalizes and
+  rejects links that leave the space with 400 `path escapes the space`.
+- Constants: `VIEW_LIMIT` 2 MiB, `BINARY_SNIFF` 8000, `TEMP_SUFFIX` `.hydro-upload`.
+- Uploads are staged and committed together, with no overwrite unless `overwrite=1` (409 `file exists: …`).
+  Windows-reserved names are refused. Audits `file.downloaded`/`file.uploaded`.
+
+## browse.rs
+
+- `GET /api/fs/dirs?path=` (default: home) lists folder names only, never file contents. Marks git repos.
+  `suggested_name` comes from the git remote, else the folder.
+
+## github.rs
+
+- Calls `gh api` without a shell, with `GH_PROMPT_DISABLED`, `GH_HOST=github.com`, no `GH_REPO` and no
+  `GH_DEBUG`. Comment text goes only through stdin (`--input -`). `TIMEOUT` 30 s. `redact` removes `ghp_…`-style
+  tokens from errors.
+
+## service.rs
+
+- `RUN_FILE` `daemon.json`, `LOG_FILE` `hydrod.log`. `running` (`:103`) trusts the run file only when
+  `/api/health`'s `x-hydrod-pid` matches.
+- Autostart uses `HKCU\…\Run`, value `Hydro` (`:113-114`). `command_line` quotes arguments. `find_ui_dir`.
+
+## bind.rs, cors.rs, clock.rs, store.rs
+
+- `bind.rs`: `DEFAULT_PORT` 7420. Loopback by default, `--tailscale` (from `tailscale ip -4`), or an exact
+  `--bind`. Never all interfaces unless asked.
+- `cors.rs`: no `Origin` → untouched. A preflight gets 204 with `*`, `GET, POST, PUT, PATCH, DELETE`,
+  `authorization, content-type`, max-age 600. Never credentials.
+- `clock.rs`: `Clock` with an offset; `now`, `wall` and `advance` serve pairing expiry, lockouts, agent states,
+  push token expiry and audit times.
+- `store.rs`: `state.json` (spaces) and `token`. The token file must hold at least 32 characters from
+  `[A-Za-z0-9_-]`, else startup fails.
+
+## main.rs — CLI
+
+- Commands: `serve` (default), `start` (hidden, `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`, std handles made
+  non-inheritable, waits up to 20 s), `stop` (POST `/api/shutdown`, waits up to 20 s), `status` (exit 3 when not
+  running), `autostart on|off|status`, `hook <agent> [json]`, `hooks status|install|uninstall`,
+  `push setup <file>|status`.
+- `fill_profile_env` (`:228`) runs first, except for `hook`.
+- `serve` warns without the sideloaded `conpty.dll`, installs hooks in the background, enables Tailscale with
+  paired devices, and prints `open: …?token=<owner token>` (`:341`).
+- `hook` (`:487`): silent and always exit 0. No-op without `HYDRO_*`. Stdin capped at 16 MiB; the body must fit
+  `BODY_LIMIT` after `shrink`. Sends `x-hydro-pids` = ancestors. 500 ms connect, 2 s read.
+- `--shell`/`--gh` take every following value; `normalize` re-parses swallowed options.
+
+## crates/hydro-proto/src/lib.rs
+
+- Holds every wire type. `AgentState` (`:33`) is `working | waiting | starting | idle`. `AgentInfo` (`:47`) has
+  `activity`, `source` (`hook | terminal`) and `hooks` (`reporting | silent`, omitted for agents without hooks).
+- `DaemonEvent` (`:97`) is `{"type":"agent"|"notify",…}`. `ClientMsg` (`:142`) is `input | resize{in_use?}`.
+  `ServerMsg` is `replayed | exit`.
+- Add new fields with `#[serde(default)]` so older clients and daemons keep parsing.

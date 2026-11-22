@@ -1,0 +1,139 @@
+# Build and test (Windows dev machine)
+
+Shell: Git Bash on Windows (paths with `/`). Run from the repository root unless a `cd` is shown. Toolchain seen on
+this machine: Node 24, npm 11, Rust 1.100 MSVC (`x86_64-pc-windows-msvc`) with the four Android targets installed.
+Never print environment variables, `firebase/*`, `keystore.properties`, the keystore password, or a state dir `token`.
+
+## UI (`ui/`, npm workspace)
+
+```sh
+npm run build -w ui        # = npm run ui:build; vite build → ui/dist (served by hydrod, bundled by both apps)
+npm test -w ui             # node --test "tests/**/*.test.ts"
+npm run check -w ui        # svelte-check, must report 0 errors / 0 warnings
+```
+
+Do not use `npm run ui:dev` for checks: Vite proxies `/api` to `127.0.0.1:7420`, the user's own hydrod
+(`ui/vite.config.ts`). Serve `ui/dist` from a throwaway hydrod instead (below).
+
+### First-load JS budget: 120.40 KiB gzip (phase 13 L35)
+
+First-load JS = the JS files `ui/dist/index.html` references (entry `<script type="module">` + `<link
+rel="modulepreload">`), each gzipped at the default level (6), summed. After `npm run build -w ui`:
+
+```sh
+node -e 'const fs=require("fs"),z=require("zlib"),p=require("path");const h=fs.readFileSync("ui/dist/index.html","utf8");let t=0;for(const m of h.matchAll(/(?:src|href)="\/?([^"]+\.js)"/g)){const n=z.gzipSync(fs.readFileSync(p.join("ui/dist",m[1]))).length;t+=n;console.log(m[1],n)}console.log("first-load KiB",(t/1024).toFixed(3))'
+```
+
+This reproduces the logged 120.372 KiB on the current build. Over budget → move code to a lazy `import()` (pattern:
+`fileIcons.ts`, `probe.ts`, `transfer.ts`, `hooks.ts`, `sprite-lazy.svg`); raising the budget is the parent's call.
+
+## Daemon (Cargo workspace)
+
+```sh
+cargo test --workspace                         # all daemon + proto tests
+cargo test -p hydrod --test hooks              # one integration file (tests/<name>.rs)
+cargo test -p hydrod --test processes closing_a_console_kills_children_whose_parent_already_exited
+cargo clippy --workspace --all-targets
+node --test crates/hydrod/assets/pi-hooks.test.mjs   # Pi/gentle-shell extension; the directory form fails on Node 24
+```
+
+- `target/debug/hydrod.exe` locked by a running dev hydrod (the link step cannot replace it) → use an **absolute**
+  target dir outside the repo, e.g. `CARGO_TARGET_DIR=C:/hydro-target cargo test --workspace` (L5 of agent-skills.md).
+- ConPTY: `npm run conpty` (network download, once) fills `vendor/conpty/x64`; without it console mouse tests pass
+  silently unless `HYDRO_REQUIRE_CONPTY=1` (`crates/hydrod/tests/consoles.rs:220-221`).
+- Tests never reach Google or the real Tailscale (`tests/common/mod.rs` `NoGoogle`, `NoTailscale`) and use a fake gh.
+
+### Known flaky / load-sensitive tests
+
+| Test | Symptom | What to do |
+|---|---|---|
+| `tests/processes.rs:166` `closing_a_console_kills_children_whose_parent_already_exited` | fails under load (15 s wait, `processes.rs:30-37`); failed 2/3 on the base too (phase 9 L10) | rerun alone; report as known, not as your regression |
+| `tests/hooks.rs:840` `the_hook_command_posts_stdin_to_the_consoles_daemon` | 300 KB stdin hook under full-suite load (phase 12 L7, L11) | harness race fixed in phase 12 L12; if it fails, rerun alone (~3 s) |
+
+Never claim a full-suite pass while another failure exists; name each failing test exactly.
+
+## Release hydrod
+
+```sh
+npm run conpty                        # once, if vendor/conpty/x64 is missing
+npm run build -w ui
+cargo build --release -p hydrod       # target/release/hydrod.exe; build.rs copies conpty.dll + OpenConsole.exe beside it
+```
+
+## Desktop installer (`apps/desktop`, NSIS)
+
+Needs the release hydrod and `ui/dist` first (`tauri.conf.json` has no `beforeBuildCommand`; it bundles
+`../../../ui/dist/` and the vendored ConPTY as resources).
+
+```sh
+npm run build -w ui && cargo build --release -p hydrod
+cd apps/desktop
+npm run sidecar            # target/release/hydrod.exe → src-tauri/binaries/hydrod-x86_64-pc-windows-msvc.exe
+npx tauri build            # → src-tauri/target/release/bundle/nsis/Hydro_0.1.0_x64-setup.exe
+cargo test --manifest-path src-tauri/Cargo.toml     # desktop crate unit tests + tests/capabilities.rs
+```
+
+Do not install or launch the installed app yourself unless the parent asks; it attaches to the user's hydrod
+(`%APPDATA%\hydro`, port 7420). Env for a scratch app run: `HYDRO_STATE_DIR`, `HYDRO_PORT`, `HYDRO_NO_AUTOSTART=1`
+(`apps/desktop/src-tauri/src/lib.rs:5-6`).
+
+## Android APK (`apps/mobile`)
+
+Prerequisites (set for the user, phase 13 L3; check presence, never print values): `JAVA_HOME` → JDK 17,
+`ANDROID_HOME` → `%LOCALAPPDATA%\Android\Sdk`, `NDK_HOME` → an NDK under `<sdk>\ndk\`, Rust target
+`aarch64-linux-android`.
+
+```sh
+npm run build -w ui                                   # frontendDist is ../../../ui/dist
+cd apps/mobile
+npm run firebase -- ../../firebase/google-services.json   # validates package ec.perseo.hydro, copies into gen/android/app
+npx tauri android build --apk --target aarch64 --debug    # → src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+npx tauri android build --apk --target aarch64            # release → .../apk/universal/release/app-universal-release.apk
+cargo test --manifest-path src-tauri/Cargo.toml           # tests/capabilities.rs (3 tests per phase 13 L7)
+```
+
+- Release signing reads `keystore.properties` (`storeFile`, `password`, `keyAlias`) from `HYDRO_KEYSTORE_PROPERTIES`
+  or `%USERPROFILE%\.hydro-signing\keystore.properties`; release fails in `checkReleaseInputs` without it or without
+  `google-services.json` (`src-tauri/gen/android/app/build.gradle.kts:18-31`, `:123`). Never open or print them.
+- Debug builds work without Firebase (push registration fails at runtime).
+- hydrod's push side: `hydrod push setup <service-account.json> --state-dir <dir>`; `hydrod push status` never prints
+  secrets (`crates/hydrod/src/main.rs:553-582`). Do not run `push setup` against the user's state dir unasked.
+
+## Icons
+
+```sh
+cd apps/desktop && npm run icons     # sources: apps/desktop/icons-src (brand mark 14)
+cd apps/mobile && npm run icons      # same script, also Android adaptive + legacy mipmaps
+```
+
+## Throwaway hydrod (never the user's)
+
+The user's daemon is `127.0.0.1:7420` with state in `%APPDATA%\hydro`. A scratch daemon needs all three: its own
+`--state-dir`, a free loopback `--port`, and `HYDRO_HOOKS_HOME` (hydrod installs agent hooks into the home it sees on
+every start, `crates/hydrod/src/main.rs:330-336`, `hooks/install.rs:57-60`; without the override it rewrites the user's
+`~/.claude`, `~/.codex`, `~/.gentle-shell` to point at your binary).
+
+```sh
+SCRATCH=$(node -e 'const fs=require("fs"),os=require("os"),p=require("path");console.log(fs.mkdtempSync(p.join(os.tmpdir(),"hydro-")))')
+PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+HYDRO_HOOKS_HOME="$SCRATCH/home" target/debug/hydrod --state-dir "$SCRATCH/state" --port "$PORT" --ui-dir ui/dist \
+  > "$SCRATCH/hydrod.log" 2>&1 &
+# API calls: read the scratch token into the header without echoing it
+curl -s -H "Authorization: Bearer $(cat "$SCRATCH/state/token")" "http://127.0.0.1:$PORT/api/spaces"
+target/debug/hydrod stop --state-dir "$SCRATCH/state"   # closes its consoles and exits
+```
+
+- Build first with `cargo build -p hydrod` (or use the release binary). `hydrod` refuses to start when the state
+  dir already has a running daemon (`main.rs:303-305`).
+- The log contains `open: http://…/?token=<token>` (`main.rs:341`): never paste it into reports.
+- A scratch state dir has no paired devices, so hydrod never runs `tailscale up` (`lib.rs:826-836`).
+- `RUST_LOG=hydrod=debug` adds per-console size decisions (phase 13 L35).
+- Report the scratch dir path to the parent for removal; do not delete it yourself.
+
+## Browser checks: ego lite
+
+Use ego lite (ego-browser), never headless Edge (phase 9 L3). Open
+`http://127.0.0.1:<scratch port>/?token=<scratch token>` (the UI moves the token to localStorage and strips it from the
+URL, `ui/src/lib/api.ts:221-231`). Desktop layout ≥ 761 px, phone ≤ 760 px (phase 8 L10); phone checks at 390×844
+with touch. Add `&client=desktop` to emulate the desktop app (no in-app toasts, title bar needs Tauri IPC). An
+unfocused ego lite window paints about once a second; do not read that as a rendering bug (phase 9 L9).

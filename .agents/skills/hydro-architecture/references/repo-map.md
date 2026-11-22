@@ -1,0 +1,120 @@
+# Repo map
+
+One line per directory or important file. Paths are repository-relative. "Ignored" = in a `.gitignore`.
+
+## Top level
+
+| Path | What |
+|---|---|
+| `Cargo.toml` | Rust workspace: `crates/hydro-proto`, `crates/hydrod`; release profile `lto = "thin"`, `strip = true`. |
+| `package.json` | npm workspace (`ui`); scripts `ui:dev`, `ui:build`, `conpty`. No pnpm (phase 1 L3). |
+| `README.md` | Layout, dev commands, background mode (`hydrod start|stop|status|autostart`). |
+| `crates/` | Daemon and wire types (below). |
+| `ui/` | Svelte 5 + Vite web UI, served by hydrod and bundled by both apps. |
+| `apps/desktop/` | Tauri v2 Windows app (own Cargo workspace and npm package). |
+| `apps/mobile/` | Tauri v2 Android app (own Cargo workspace and npm package). |
+| `design/` | Approved HTML artboards: `hydro-material/` (UI system, 01-07), `hydro-brand/` (logo directions 01-16; chosen: `14-chorro-de-salida.html`, phase 13 L31). |
+| `odd/tasks/` | One ODD doc per phase: Specs, Tasks, Log (decisions and incidents). Read the relevant phase before changing an area. |
+| `scripts/fetch-conpty.mjs` | `npm run conpty`: downloads Microsoft ConPTY 1.25.261109001 (SHA-256 pinned) into `vendor/conpty/x64`. |
+| `vendor/conpty/x64/` | Ignored. `conpty.dll` + `OpenConsole.exe`; `crates/hydrod/build.rs` copies them beside the built binary. |
+| `firebase/` | Ignored. The user's `google-services.json` and Firebase service-account JSON. Never read, print or commit. |
+| `target/`, `node_modules/`, `ui/dist/` | Ignored build outputs. |
+
+## crates/hydro-proto
+
+| Path | What |
+|---|---|
+| `src/lib.rs` | Every JSON type on the wire: `Space`, `Console`, `AgentInfo`/`AgentState`/`HookHealth`, `DaemonEvent`, `ClientMsg`, `ServerMsg`, files, git, PR, process, device, pairing, network, audit types. |
+
+## crates/hydrod
+
+| Path | What |
+|---|---|
+| `src/main.rs` | CLI (clap): serve (default), `start`, `stop`, `status`, `autostart on|off|status`, `hook <agent> [json]`, `hooks status|install|uninstall`, `push setup|status`; `fill_profile_env` on Windows. |
+| `src/lib.rs` | `Daemon`: open state, consoles, monitor tick, agent state/publish, hook queue/apply, notify, push worker, Tailscale enable/listeners, `hook_url`, `local_client`. |
+| `src/api.rs` | Router and all HTTP/WebSocket handlers; `ApiErr` → `{"error": "..."}`. |
+| `src/auth.rs` | `require_token` middleware, `Principal` (owner/device), `Owner` extractor, `Session` (revocation), `constant_time_eq`. |
+| `src/cors.rs` | CORS on `/api/*`: `*`, no credentials, preflight 204. |
+| `src/limit.rs` | Per-IP lockout: 10 failures in 5 min → locked 5 min. |
+| `src/pairing.rs` | Single open `HYD-XXXX-XXXX` code, 5 min TTL. |
+| `src/devices.rs` | `devices.json`: hashed keys, rename, revoke, push tokens, last seen (persisted ≤ once a minute). |
+| `src/audit.rs` | `audit.jsonl` writer/reader, rotation at 10 MB to `audit.1.jsonl`, CSV export, query parsing. |
+| `src/store.rs` | `state.json` (spaces) and the owner `token` file. |
+| `src/console.rs` | PTY console: spawn with `HYDRO_*` env, 512 KiB scrollback, fan-out, startup query answers, per-client sizes. |
+| `src/activity.rs` | Terminal-guess agent state (visible text only, 4 s quiet, 30 s startup grace). |
+| `src/agents.rs` | Agent detection from process trees: kinds, launcher chains (`main_chain`), subagents, `nearest`. |
+| `src/procs.rs` | Process monitor (1 s tick), tree kill, `processes.json` for orphans of earlier runs, ancestor pids. |
+| `src/hooks.rs` | Hook event → `Signal` mapping for claude/codex/pi; headers `x-hydro-console`, `x-hydro-pids`; 64 KiB limit. |
+| `src/hooks/install.rs` | Installs/removes Hydro hooks in `~/.claude/settings.json`, `~/.codex/hooks.json` + `config.toml`, Pi `extensions/hydro-hooks.js`; `HYDRO_HOOKS_HOME` override. |
+| `src/files.rs` | Space sandbox (`path escapes the space`), tree, view (2 MiB), download (attachment), upload (staged, no overwrite). |
+| `src/git.rs` | Hardened git CLI: status, branches, diff (worktree/staged/refs), log, commit; diff parser. |
+| `src/github.rs` | `gh api` runner (30 s, `GH_HOST=github.com`), PR list/detail/comments/post. |
+| `src/browse.rs` | `/api/fs/dirs` folder picker with suggested space name. |
+| `src/tailscale.rs` | Tailscale CLI (`status --json`, `up`), never installs it. |
+| `src/push.rs` | FCM HTTP v1 sender (RS256 JWT with ring, token cache), `hydrod push setup|status`. |
+| `src/service.rs` | `daemon.json` run file, `hydrod.log`, tiny HTTP client, `x-hydrod-pid`, Windows Run-key autostart, UI dir lookup. |
+| `src/bind.rs` | Listen address: loopback 7420 default, `--tailscale`, `--bind`. |
+| `src/clock.rs` | Injectable clock for tests. |
+| `assets/pi-hooks.mjs` | The Pi/gentle-shell extension hydrod installs as `hydro-hooks.js`; `pi-hooks.test.mjs` tests it. |
+| `build.rs` | Copies vendored ConPTY next to the binary (x86_64 Windows only). |
+| `tests/*.rs` | Integration tests per area (spaces, consoles, files, git, github, agents, hooks, hooks_install, devices, pairing, audit, machine, network, push, processes, service, browse, static_ui). |
+| `tests/common/mod.rs` | `TestServer`, `NoGoogle`/`NoTailscale` fakes (tests never call Google or the real Tailscale), vendored ConPTY on PATH. |
+| `tests/fixtures/fake-gh.mjs` | Fake `gh` for GitHub tests (nothing is ever posted to GitHub). |
+
+## ui
+
+| Path | What |
+|---|---|
+| `package.json` | Scripts `dev`, `build`, `check` (svelte-check), `test` (`node --test "tests/**/*.test.ts"`). Deps: xterm (+fit, webgl), shiki only. |
+| `vite.config.ts` | xterm in its own chunk; dev proxy `/api` → `127.0.0.1:7420`. |
+| `index.html`, `public/` | Entry; `favicon.svg`, `sprite-lazy.svg` (lazy sprite symbols). |
+| `src/main.ts` | Mounts `App.svelte`. |
+| `src/App.svelte` | Whole shell: desktop drawer/panels/tabs, phone Machines → Projects → Project, events, lazy imports of every secondary view. |
+| `src/app.css` | Material-light tokens and base components (see hydro-design). |
+| `src/lib/api.ts` | Types mirroring hydro-proto, `api()` fetch wrapper, token in localStorage `hydro.token`, origin map for paired machines, WS URLs (`?token=`). |
+| `src/lib/events.ts` | `/api/events` socket per machine, backoff 1-30 s, polling 2.5 s/30 s, desktop/mobile client detection, toast rule. |
+| `src/lib/Terminal.svelte` | xterm.js console: WS attach, replay guard, resize with `in_use`, touch input. |
+| `src/lib/terminalSize.ts`, `directInput.ts`, `touch.ts`, `keyboard.ts` | Console sizing rule, phone typing diff, tap/swipe → mouse, phone keyboard/viewport. |
+| `src/lib/machines.ts`, `probe.ts`, `pairing.ts`, `pairingNetwork.ts`, `qr.ts`, `LinkMachine.svelte`, `Devices.svelte` | Multi-machine and pairing (phone link, desktop Devices + QR, Tailscale check). |
+| `src/lib/native.ts` | Android app IPC: QR scan, FCM token, system notifications (lazy, app only). |
+| `src/lib/Files.svelte`, `Viewer.svelte`, `FileTab.svelte`, `explorer.ts`, `viewerScroll.ts`, `markdown.ts`, `MarkdownView.svelte`, `highlight.ts` | Explorer, code viewer (Shiki), Markdown preview (escaped, in-house). |
+| `src/lib/Changes.svelte`, `DiffView.svelte`, `History.svelte`, `Pulls.svelte`, `PrView.svelte`, `review.ts` | Review views. |
+| `src/lib/Processes.svelte`, `AgentsList.svelte`, `Alerts.svelte`, `alerts.ts`, `agents.ts`, `agentState.ts`, `hooks.ts` | Processes, agents, alerts, state looks, hook health. |
+| `src/lib/Sheet.svelte`, `Ask.svelte`, `ask.ts`, `dialog.ts`, `Settings.svelte`, `NewSpace.svelte`, `SignIn.svelte`, `MachineMenu.svelte`, `Toasts.svelte` | Dialogs/sheets (no browser `confirm()`), settings, project picker. |
+| `src/lib/TitleBar.svelte`, `titlebar.ts` | Desktop-app frameless title bar (only with `client=desktop`). |
+| `src/lib/Sprite.svelte`, `Icon.svelte`, `AgentIcon.svelte`, `icons.ts`, `fileIcons.ts` | Inline SVG sprite and icon helpers. |
+| `src/lib/panels.ts`, `tabs.ts`, `mobile.ts`, `transfer.ts`, `text.ts` | Panel widths, tab logic, phone navigation, downloads/uploads. |
+| `tests/*.test.ts` | Node test runner tests of the plain-TS modules. |
+
+## apps/desktop
+
+| Path | What |
+|---|---|
+| `package.json` | Scripts `sidecar` (copy release hydrod), `icons`, `tauri`; dev dep `@tauri-apps/cli`. |
+| `scripts/prepare-sidecar.mjs` | `target/release/hydrod.exe` → `src-tauri/binaries/hydrod-<host triple>.exe` (ignored). |
+| `scripts/icons.mjs` | `npm run icons` for both apps: `tauri icon` + hand-built `icon.ico` from `icons-src/`. |
+| `icons-src/` | Brand mark 14 sources (512/24/16 masters, Android layers). |
+| `dist/index.html` | Boot/error page shown before hydrod's UI loads. |
+| `src-tauri/tauri.conf.json` | `ec.perseo.hydro`, frameless window, NSIS `currentUser`, sidecar `binaries/hydrod`, resources conpty + `ui/dist`. |
+| `src-tauri/src/lib.rs` | Boot (attach or `hydrod start`), tray, autostart, single instance, native notifications; env `HYDRO_STATE_DIR`, `HYDRO_PORT`, `HYDRO_NO_AUTOSTART`. |
+| `src-tauri/src/plan.rs` | Pure decisions (state dir, port 7420, URLs `?token=…&client=desktop`, backoff, toast text). |
+| `src-tauri/src/daemon.rs` | Calls to the bundled hydrod (`status`, `start`, `stop`, run file, token). |
+| `src-tauri/capabilities/window.json` | Only 6 window commands, remote `http://127.0.0.1:*`; pinned by `tests/capabilities.rs`. |
+
+## apps/mobile
+
+| Path | What |
+|---|---|
+| `package.json` | Scripts `ui` (build ui), `firebase`, `icons`, `tauri`. |
+| `scripts/prepare-firebase.mjs` | Validates and copies `google-services.json` into `src-tauri/gen/android/app/`. |
+| `src-tauri/tauri.conf.json` | `ec.perseo.hydro`, `frontendDist ../../../ui/dist`, `useHttpsScheme: false`, minSdk 24. |
+| `src-tauri/src/lib.rs` | Mobile entry: barcode-scanner + notifications plugins. |
+| `src-tauri/capabilities/mobile.json` | Local-only, scanner + notification commands; pinned by `tests/capabilities.rs`. |
+| `src-tauri/gen/android/` | Committed Android project: `app/build.gradle.kts` (signing from external `keystore.properties`, `checkReleaseInputs`), `AndroidManifest.xml`, `MainActivity.kt` (insets, channel "agents"). |
+
+## State dir
+
+`--state-dir`, default `<data dir>/hydro` = `%APPDATA%\hydro` (`crates/hydrod/src/main.rs:217-222`). Files: `token`,
+`state.json` (spaces), `devices.json`, `audit.jsonl` (+`audit.1.jsonl`), `daemon.json` (run file), `hydrod.log`,
+`processes.json`, `fcm-service-account.json` (all in `crates/hydrod/src/`: `store.rs:9-10`, `devices.rs:13`,
+`audit.rs:19-20`, `service.rs:11-12`, `procs.rs:15`, `push.rs:22`).

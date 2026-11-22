@@ -20,12 +20,12 @@ mobile app and design standard. Written in English from the real code (path:line
 
 ## Tasks
 
-- [ ] T1 (S1-S3) hydro-architecture: SKILL.md + references/repo-map.md, api-contract.md, build-and-test.md — gentle-ai-worker — pending
-- [ ] T2 (S1-S3) hydro-daemon: SKILL.md + references/modules.md, testing.md — gentle-ai-worker — pending
-- [ ] T3 (S1-S3) hydro-desktop: SKILL.md + references/tauri-app.md — gentle-ai-worker — pending
-- [ ] T4 (S1-S3) hydro-mobile: SKILL.md + references/android-app.md — gentle-ai-worker — pending
-- [ ] T5 (S1-S3) hydro-design: SKILL.md + references/tokens-and-components.md — gentle-ai-worker — pending
-- [ ] T6 (S2, S4) AGENTS.md + CLAUDE.md; independent accuracy verification of all skills; merge — parent + gentle-ai-verify — pending
+- [x] T1 (S1-S3) hydro-architecture: SKILL.md + references/repo-map.md, api-contract.md, build-and-test.md — gentle-ai-worker — done (see L12)
+- [x] T2 (S1-S3) hydro-daemon: SKILL.md + references/modules.md, testing.md — gentle-ai-worker — done (see L12)
+- [x] T3 (S1-S3) hydro-desktop: SKILL.md + references/tauri-app.md — gentle-ai-worker — done (see L12)
+- [x] T4 (S1-S3) hydro-mobile: SKILL.md + references/android-app.md — gentle-ai-worker — done (see L12)
+- [x] T5 (S1-S3) hydro-design: SKILL.md + references/tokens-and-components.md — gentle-ai-worker — done (see L12)
+- [x] T6 (S2, S4) AGENTS.md + CLAUDE.md; independent accuracy verification of all skills; merge — parent + gentle-ai-verify — done (see L12)
 
 ## Log
 
@@ -89,3 +89,11 @@ mobile app and design standard. Written in English from the real code (path:line
   where/how UI tests live (plain TS modules, node --test), and an end-to-end checklist for changing a wire type with
   backward compatibility. Safety: no secrets, no env printing; consistency: budget/breakpoints/routes agree. Fix
   writer launched for all items plus a doc consistency test `ui/tests/agentSkills.test.ts`.
+- L12 (T6 fixes): all review items fixed — M1 flaky test name (hooks.rs:840; :854 also timing-based), Pi extension
+  test uses the file path (directory form fails on Node 24.21, observed), mobile throwaway advice adds
+  HYDRO_HOOKS_HOME, 19 unit-test files listed, Devices tab = owner && !phone, line drifts (hooks.rs functions at
+  :928/:947 confirmed by the parent). Gaps closed in hydro-architecture: references/ui-code.md (Svelte 5 runes,
+  $effect/untrack self-loop from phase 2 L4, UI tests are plain TS modules under node --test, import limits) and
+  references/changing-contracts.md (7-step wire-type checklist). New `ui/tests/agentSkills.test.ts` (19 checks:
+  frontmatter, ≤950 words, reference links, flaky test names) RED on M1 → GREEN. SKILL.md words: architecture 931,
+  daemon 948, design 949, desktop 902, mobile 896. UI 231/231 (parent run).

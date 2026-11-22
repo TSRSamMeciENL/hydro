@@ -1,0 +1,27 @@
+# hydrod pitfalls (real incidents)
+
+Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and Log id. Paths are relative to
+`crates/hydrod/src/`.
+
+- Silence-based state flipped working/waiting 8 times in 40 s. Only visible text counts as work, and starting
+  lasts 30 s (phase 9 L7).
+- Claude bridges and subagents inherit `HYDRO_*` and fired the user's hooks as if they were the main agent.
+  `idle_prompt` read as waiting (phase 11 L7).
+- gentle-shell's launcher was taken for the main agent, so every Pi hook was dropped and the agent showed
+  "1 subagent". The fake agent had no launcher, so tests missed it. Test real tree shapes (phase 12 L3, L7).
+- `session_start` hid an open first-launch dialog (phase 12 L10 F1).
+- "finished" got lost when the client gave up, or overtook an earlier hook. The fix is the queue and
+  `HOOK_REPLY`. A half-written control line crashed the fake agent (phase 12 L11-L13).
+- Last resize wins: a passive desktop refit gave the phone PC columns. An auto-open sent "opened"; a hidden pane
+  sent 2x1 (phase 13 L18-L22, L35).
+- Lockout was checked before the owner token, so any web page could lock the desktop out. An unbounded
+  `/api/pair` name rotated the audit log away (phase 7 L10, L12).
+- Repo-defined filters and a partial-clone lazy fetch ran commands (phase 3 L5). "internal error" hid git's
+  message (phase 10 L13).
+- A stripped environment created a literal `%USERPROFILE%` folder in a project. See `fill_profile_env`
+  (phase 10 L14-L15).
+- A late reply to ConPTY's `ESC[c` was typed into the shell. See `STARTUP_QUERIES` and the `replayed` marker
+  (phase 6 L4).
+- `hydrod start` inherited the caller's stdout pipe and hung the caller. Closing a console missed re-parented
+  children (phase 5 L4-L5).
+- CORS lacked `PUT`, which broke push registration from the app (phase 13 L8).
