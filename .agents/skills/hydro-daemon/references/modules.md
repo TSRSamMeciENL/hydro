@@ -237,6 +237,14 @@ you rely on one.
 - Uploads are staged and committed together, with no overwrite unless `overwrite=1` (409 `file exists: …`).
   Windows-reserved names are refused. Audits `file.downloaded`/`file.uploaded`.
 
+## attachments.rs
+
+- `POST /api/consoles/{id}/attachments`: the phone hands the agent an image. One `file` part, image extensions only,
+  `LIMIT` 20 MiB; written to a temp name then renamed into `<state>/attachments/<console>/<8 hex>-<name>`; names keep
+  the base name, lose control/reserved characters, whitespace becomes `_`, device names fall back to `image.<ext>`.
+- Each attach prunes files older than 7 days; `forget(console)` runs on console and space delete. Audits
+  `file.attached` with `{console_id, size}` only.
+
 ## browse.rs
 
 - `GET /api/fs/dirs?path=` (default: home) lists folder names only, never file contents. Marks git repos.

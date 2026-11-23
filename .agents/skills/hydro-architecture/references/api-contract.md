@@ -64,6 +64,7 @@ space → same; forbidden characters → 400 `invalid path` (`files.rs:89-101`, 
 | `GET /api/spaces/{id}/tree?path=&all=1` | → `TreeEntry[]` `{name, path, dir, size}`, dirs first, `.git` hidden, ignored files hidden unless `all=1` | 404 `path not found`; 400 `not a directory` | `files.rs:146-189` |
 | `GET /api/spaces/{id}/file/view?path=` | → `{path, size, content}` with `content.kind` `text` (+`text`) \| `binary` \| `too_large` (> 2 MiB) | 400 `not a file` | `files.rs:197-225` |
 | `GET /api/spaces/{id}/file?path=` | → raw bytes, always `application/octet-stream` attachment, `nosniff`; audited `file.downloaded` | 400 `not a file` | `files.rs:227-251` |
+| `POST /api/consoles/{id}/attachments` | one multipart part `file`, png/jpg/jpeg/gif/webp (≤ 20 MiB) → 201 `{path, name, size}`; stored in `<state>/attachments/<console>/`, never the project; files > 7 days pruned on each attach; console/space delete clears its folder | 400 `only images can be attached (png, jpg, gif, webp)`, `attach one image in a part named "file"`, `attach one image at a time`; 404 `console not found`; 413 `image too large (max 20 MiB)` | `attachments.rs` |
 | `POST /api/spaces/{id}/upload?path=&overwrite=1` | multipart files (≤ 1 GiB request, `api.rs:29`) → 201 `TreeEntry[]`; all-or-nothing | 400 `not a directory`, `invalid file name`, `duplicate file name: <n>`, multipart text; 409 `file exists: <n>` (without `overwrite=1`), `cannot replace: <n>` | `files.rs:299-347`, `files.rs:46-60` |
 
 ## Git (any) — `crates/hydrod/src/git.rs`
