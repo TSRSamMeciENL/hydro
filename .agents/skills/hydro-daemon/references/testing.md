@@ -2,13 +2,13 @@
 
 ## Layout
 
-- Unit tests sit in `#[cfg(test)]` modules next to the code (21 files in `src/`): `activity.rs`, `agents.rs`,
-  `audit.rs`, `auth.rs`, `bind.rs`, `browse.rs`, `console.rs` (`Scrollback`), `devices.rs`, `files.rs`, `git.rs`,
-  `github.rs`, `hooks.rs`, `hooks/install.rs`, `lib.rs`, `main.rs`, `modes.rs`, `pairing.rs`, `procs.rs`, `push.rs`,
-  `service.rs`, `tailscale.rs`.
+- Unit tests sit in `#[cfg(test)]` modules next to the code (23 files in `src/`): `activity.rs`, `agents.rs`,
+  `attachments.rs`, `audit.rs`, `auth.rs`, `bind.rs`, `browse.rs`, `console.rs` (`Scrollback`), `devices.rs`,
+  `files.rs`, `git.rs`, `github.rs`, `hooks.rs`, `hooks/install.rs`, `lib.rs`, `main.rs`, `modes.rs`, `pairing.rs`,
+  `procs.rs`, `push.rs`, `service.rs`, `tailscale.rs`, `wsl.rs` (path translation, `wsl.exe` output parsing).
 - Integration tests use the public HTTP/WS API. There is one file per area in `crates/hydrod/tests/`: `agents`,
   `audit`, `browse`, `consoles`, `devices`, `files`, `git`, `github`, `hooks`, `hooks_install`, `machine` (CORS
-  and `/api/machine`), `network`, `pairing`, `processes`, `push`, `service`, `spaces`, `static_ui`.
+  and `/api/machine`), `network`, `pairing`, `processes`, `push`, `service`, `spaces`, `static_ui`, `wsl`.
 - The Pi extension has its own tests: `node --test crates/hydrod/assets/pi-hooks.test.mjs` (pass the file:
   the directory form `node --test crates/hydrod/assets` fails under Node 24).
 - Commands:
@@ -18,12 +18,13 @@
 
 ## common/mod.rs helpers
 
-- `common::start(state_dir)` / `start_with(config)` (`tests/common/mod.rs:65,85`) open a real `Daemon`, listen on
+- `common::start(state_dir)` / `start_with(config)` (`tests/common/mod.rs:66,86`) open a real `Daemon`, listen on
   `127.0.0.1:0` with connect info, and call `set_listen`. They return a `TestServer` with `base`, `addr`, `token`
   and `daemon`, plus the `get`/`post`/`patch`/`delete` builders, which carry the owner bearer token.
   `spaces()` and `create_space()` assert their status codes.
 - `common::config` (`:22`) uses default shell `cmd.exe /Q` (Windows) or `/bin/sh`, `gh`, `NoTailscale` (status
   `NotInstalled`; `up` panics) and `NoGoogle` (every push call fails). Tests never reach Tailscale or Google.
+  `wsl_command` is the real `wsl.exe`, so `/api/fs/dirs` lists real distros as roots; `tests/wsl.rs` swaps in a fake.
 - `common::tempdir()` returns a `TempDir` guard plus its path. Keep the guard alive for the whole test.
 - `use_vendored_conpty` puts `vendor/conpty/x64` first on PATH when it exists (`npm run conpty` fetches it, which
   needs network: ask first). With `HYDRO_REQUIRE_CONPTY=1`, the mouse and startup-query tests fail instead of
@@ -62,6 +63,11 @@
 - **Tailscale**: `tests/network.rs:18` `Fake` implements `tailscale::Cli`, with mutable `status`, a scripted `up`
   and an `ups()` counter. `127.0.0.2` stands in for the tailnet IP (`TS_IP`), so the runtime listener binds
   locally.
+- **WSL**: `tests/fixtures/fake-wsl.mjs` (via `with_wsl` in `tests/wsl.rs`) logs every call to `calls.jsonl`; `-l -v`
+  prints the scenario's `list.txt` in UTF-16 with a BOM, or fails like a PC without WSL when there is none; any other
+  call is a console that echoes its arguments. Real-WSL tests (`real_*`, `a_real_wsl_space…`) call
+  `real_default`, which skips (returns early with a `skipped:` line) when `wsl.exe -l -q` lists no distro; they
+  work in a scratch `/tmp/hydro-test-<uuid>` in the default distro, removed on drop.
 - **gh**: `tests/fixtures/fake-gh.mjs` reads `responses.json` and appends every call to `calls.jsonl`. Tests never
   post to real GitHub (phase 4 L3).
 - **Logs**: `tests/hooks.rs:584` `logged(f)` captures `hydrod=info` tracing, for example to assert the "dropped"
@@ -73,7 +79,7 @@
 
 - Any test that starts the `hydrod` binary sets `HYDRO_HOOKS_HOME` to a scratch home (`tests/service.rs:14`,
   `tests/hooks_install.rs:65`, `tests/consoles.rs:275,293`). Otherwise `serve` would rewrite your real
-  `~/.claude`, `~/.codex` and gentle-shell extension (`main.rs:330-336`). With `HYDRO_HOOKS_HOME` set, the
+  `~/.claude`, `~/.codex` and gentle-shell extension (`main.rs:331-337`). With `HYDRO_HOOKS_HOME` set, the
   `CODEX_HOME`/`PI_CODING_AGENT_DIR`/`GENTLE_SHELL_*` variables are ignored (`hooks/install.rs:57-61`).
 - Background daemons in tests use `--state-dir <tmp>` and a free port. A `StopOnDrop` guard runs
   `hydrod stop --state-dir <tmp>` even when an assertion panics (`tests/service.rs:32`,
@@ -128,7 +134,7 @@ L7, L10).
    (consoles inherit hydrod's environment), plus the gentle-shell variables the parent prescribes:
    `GENTLE_SHELL_CONFIG=<scratch config>`, `GENTLE_SHELL_NO_AUTO_SETUP=1` and `ENGRAM_STARTUP_POLICY=disabled`.
    This repository does not reference those three, so check them against gentle-shell's docs.
-3. Start hydrod with no `GENTLE_PI_AGENTS_*` variable. Consoles do not remove them (`console.rs:198-206`), and the
+3. Start hydrod with no `GENTLE_PI_AGENTS_*` variable. Consoles do not remove them (`console.rs:202-210`), and the
    extension ignores every event when `GENTLE_PI_AGENTS_CHILD=1` (`assets/pi-hooks.mjs:21`). A hydrod started from
    inside a gentle-agents subagent would look "silent" (phase 12 L7 open note).
 4. Create a space on a scratch folder and a console running `gentle-shell`. Never send it a prompt or keys.

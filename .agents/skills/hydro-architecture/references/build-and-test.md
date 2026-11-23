@@ -24,7 +24,8 @@ rel="modulepreload">`), each gzipped at the default level (6), summed. After `np
 node -e 'const fs=require("fs"),z=require("zlib"),p=require("path");const h=fs.readFileSync("ui/dist/index.html","utf8");let t=0;for(const m of h.matchAll(/(?:src|href)="\/?([^"]+\.js)"/g)){const n=z.gzipSync(fs.readFileSync(p.join("ui/dist",m[1]))).length;t+=n;console.log(m[1],n)}console.log("first-load KiB",(t/1024).toFixed(3))'
 ```
 
-This reproduces the logged 120.372 KiB on the current build. Over budget → move code to a lazy `import()` (pattern:
+It gave 120.372 KiB in phase 13 L35 and 120.397 KiB after phase 16 slice A (phase 16 L8-L9): about 2 bytes of
+headroom, so any new first-load byte needs a lazy move first. Over budget → move code to a lazy `import()` (pattern:
 `fileIcons.ts`, `probe.ts`, `transfer.ts`, `hooks.ts`, `sprite-lazy.svg`); raising the budget is the parent's call.
 
 ## Daemon (Cargo workspace)
@@ -97,7 +98,7 @@ cargo test --manifest-path src-tauri/Cargo.toml           # tests/capabilities.r
   `google-services.json` (`src-tauri/gen/android/app/build.gradle.kts:18-31`, `:123`). Never open or print them.
 - Debug builds work without Firebase (push registration fails at runtime).
 - hydrod's push side: `hydrod push setup <service-account.json> --state-dir <dir>`; `hydrod push status` never prints
-  secrets (`crates/hydrod/src/main.rs:553-582`). Do not run `push setup` against the user's state dir unasked.
+  secrets (`crates/hydrod/src/main.rs:555-583`). Do not run `push setup` against the user's state dir unasked.
 
 ## Icons
 
@@ -110,7 +111,7 @@ cd apps/mobile && npm run icons      # same script, also Android adaptive + lega
 
 The user's daemon is `127.0.0.1:7420` with state in `%APPDATA%\hydro`. A scratch daemon needs all three: its own
 `--state-dir`, a free loopback `--port`, and `HYDRO_HOOKS_HOME` (hydrod installs agent hooks into the home it sees on
-every start, `crates/hydrod/src/main.rs:330-336`, `hooks/install.rs:57-60`; without the override it rewrites the user's
+every start, `crates/hydrod/src/main.rs:331-337`, `hooks/install.rs:57-60`; without the override it rewrites the user's
 `~/.claude`, `~/.codex`, `~/.gentle-shell` to point at your binary).
 
 ```sh
@@ -125,8 +126,8 @@ target/debug/hydrod stop --state-dir "$SCRATCH/state"   # closes its consoles an
 
 - Build first with `cargo build -p hydrod` (or use the release binary). `hydrod` refuses to start when the state
   dir already has a running daemon (`main.rs:303-305`).
-- The log contains `open: http://…/?token=<token>` (`main.rs:341`): never paste it into reports.
-- A scratch state dir has no paired devices, so hydrod never runs `tailscale up` (`lib.rs:827-837`).
+- The log contains `open: http://…/?token=<token>` (`main.rs:342`): never paste it into reports.
+- A scratch state dir has no paired devices, so hydrod never runs `tailscale up` (`lib.rs:833-843`).
 - `RUST_LOG=hydrod=debug` adds per-console size decisions (phase 13 L35).
 - Report the scratch dir path to the parent for removal; do not delete it yourself.
 
@@ -134,6 +135,6 @@ target/debug/hydrod stop --state-dir "$SCRATCH/state"   # closes its consoles an
 
 Use ego lite (ego-browser), never headless Edge (phase 9 L3). Open
 `http://127.0.0.1:<scratch port>/?token=<scratch token>` (the UI moves the token to localStorage and strips it from the
-URL, `ui/src/lib/api.ts:221-231`). Desktop layout ≥ 761 px, phone ≤ 760 px (phase 8 L10); phone checks at 390×844
+URL, `ui/src/lib/api.ts:243-252`). Desktop layout ≥ 761 px, phone ≤ 760 px (phase 8 L10); phone checks at 390×844
 with touch. Add `&client=desktop` to emulate the desktop app (no in-app toasts, title bar needs Tauri IPC). An
 unfocused ego lite window paints about once a second; do not read that as a rendering bug (phase 9 L9).

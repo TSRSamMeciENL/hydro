@@ -30,28 +30,31 @@ and the phone. One Rust daemon owns everything; every client is the same Svelte 
 
 Flows (end to end):
 - **Request**: client → `/api/*` → CORS (`crates/hydrod/src/cors.rs:21`) → `auth::require_token`
-  (`crates/hydrod/src/auth.rs:63`) → handler (`crates/hydrod/src/api.rs:68-112`) → `{"error": "..."}` on failure;
-  hooks, `/pair`, `/health` sit outside the auth layer (`api.rs:101-104`).
+  (`crates/hydrod/src/auth.rs:63`) → handler (`crates/hydrod/src/api.rs:68-115`) → `{"error": "..."}` on failure;
+  hooks, `/pair`, `/health` sit outside the auth layer (`api.rs:103-106`).
 - **Console**: `POST /api/spaces/{id}/consoles` spawns a PTY with `HYDRO_URL`, `HYDRO_CONSOLE_ID`,
-  `HYDRO_HOOK_SECRET` (`crates/hydrod/src/console.rs:197-205`). WS sends the scrollback as binary, then
-  `{"type":"replayed"}`, then live binary output; client sends `input`/`resize` text frames (`api.rs:612-658`).
-- **Agent state**: the 1 s monitor tick (`procs.rs:14`, `lib.rs:418`, `lib.rs:891`) detects agents from process
-  trees; hook state wins over the terminal guess while the same agent pid lives (`lib.rs:210-233`, `apply_hook`
-  `lib.rs:281`); changes stream as `{"type":"agent",...}` on `/api/events`
-  (`lib.rs:236-255`).
-- **Notification**: a main-agent hook that becomes waiting or finished emits `{"type":"notify",...}` (`lib.rs:386-399`)
-  → in-app toast (browser), native toast (desktop app), FCM push to paired phones (`lib.rs:912-928`).
+  `HYDRO_HOOK_SECRET` (`crates/hydrod/src/console.rs:201-209`). WS sends the scrollback as binary, then
+  `{"type":"replayed"}`, then live binary output; client sends `input`/`resize` text frames (`api.rs:638-684`).
+- **Agent state**: the 1 s monitor tick (`procs.rs:14`, `lib.rs:424`, `lib.rs:897`) detects agents from process
+  trees; hook state wins over the terminal guess while the same agent pid lives (`lib.rs:216-239`, `apply_hook`
+  `lib.rs:287`); changes stream as `{"type":"agent",...}` on `/api/events`
+  (`lib.rs:242-260`).
+- **Notification**: a main-agent hook that becomes waiting or finished emits `{"type":"notify",...}` (`lib.rs:392-405`)
+  → in-app toast (browser), native toast (desktop app), FCM push to paired phones (`lib.rs:918-934`).
+- **WSL** (phase 16 slice A): a space whose `cwd` is `\\wsl.localhost\<distro>\…` (or `\\wsl$\…`) answers
+  `Space.wsl`; its consoles and git run through `wsl.exe -d <distro> --cd <linux path>` (`crates/hydrod/src/wsl.rs`). Agents and
+  hooks inside WSL (slice B) are not built yet.
 
 Auth model:
 - **Owner** = `<state>/token` (≥32 chars `[A-Za-z0-9_-]`, `store.rs:57-69`). Desktop opens `/?token=…&client=desktop`
   (`apps/desktop/src-tauri/src/plan.rs:58-60`). Owner-only routes use the `auth::Owner` extractor → 403 `owner only`.
 - **Device** = key from pairing, stored only as SHA-256 in `devices.json`; revocation cancels its WebSockets
-  (close 1008 `device revoked`, `api.rs:603-606`).
+  (close 1008 `device revoked`, `api.rs:629-632`).
 - **Pairing**: `HYD-XXXX-XXXX`, 5 min, single use, one open code (`pairing.rs:8`, `pairing.rs:51`).
 - **Lockout**: 10 failures/IP in 5 min → 429 for 5 min (`limit.rs:8-10`); the exact owner token bypasses it
   (`auth.rs:75-78`).
 - **CORS**: `*`, no credentials, `GET, POST, PUT, PATCH, DELETE` (`cors.rs:14`).
-- **Hooks**: per-console secret, local addresses only (`api.rs:527-560`).
+- **Hooks**: per-console secret, local addresses only (`api.rs:553-586`).
 - Bind: loopback `127.0.0.1:7420` by default, never `0.0.0.0` implicitly (`bind.rs:5-22`).
 
 State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/repo-map.md` (State dir).
@@ -62,10 +65,11 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
    phase 10 L15 and phase 12 L10). Test presence without echoing values.
 2. Never touch the user's running hydrod (`127.0.0.1:7420`, `%APPDATA%\hydro`) or its real hook files. Use a throwaway
    daemon: scratch `--state-dir`, free loopback `--port`, scratch `HYDRO_HOOKS_HOME` (see build-and-test.md).
-3. hydrod prints `open: …?token=<owner token>` on start (`main.rs:341`, `main.rs:408`): never paste that output into
+3. hydrod prints `open: …?token=<owner token>` on start (`main.rs:342`, `main.rs:409`): never paste that output into
    reports.
 4. `master` is the only long-lived branch; feature branches merge back and are deleted (phase 9 L1-L2).
-5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **120.40 KiB** gzip (phase 13 L35).
+5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **120.40 KiB** gzip (phase 13 L35);
+   120.397 KiB after phase 16 slice A: no headroom left (phase 16 L8).
 6. Browser checks use ego lite (ego-browser), not headless Edge (phase 9 L3, L5).
 7. Every new API error is a specific `{"error": "<text>"}`; never a bare `internal error` for a user-actionable
    failure (phase 10 L13).
@@ -80,12 +84,13 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
 
 | What | Path |
 |---|---|
-| Routes | `crates/hydrod/src/api.rs:68-112` |
+| Routes | `crates/hydrod/src/api.rs:68-115` |
 | Auth / roles | `crates/hydrod/src/auth.rs:63-117` |
 | Daemon core, tick, events, Tailscale | `crates/hydrod/src/lib.rs` |
 | Hook signals / install | `crates/hydrod/src/hooks.rs:82-162`, `hooks/install.rs:185` |
 | Wire types | `crates/hydro-proto/src/lib.rs` |
-| UI API client, token, origins | `ui/src/lib/api.ts:219-309` |
+| WSL paths, distros, console commands | `crates/hydrod/src/wsl.rs` |
+| UI API client, token, origins | `ui/src/lib/api.ts:240-330` |
 | Live events in UI | `ui/src/lib/events.ts` |
 | Desktop boot | `apps/desktop/src-tauri/src/lib.rs:155` |
 | Android entry | `apps/mobile/src-tauri/src/lib.rs` |

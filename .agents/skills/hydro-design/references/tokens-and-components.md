@@ -15,7 +15,7 @@ Every value below is copied from the code at the cited `path:line`. If the code 
 | `--secondary-container` | `#3b4858` | 8 | Selected nav item, `.segmented .on`, tonal button, active rail/nav pill |
 | `--on-secondary-container` | `#d7e3f8` | 9 | Text on `--secondary-container` |
 | `--surface` | `#111418` | 10 | Page background, inputs |
-| `--surface-lowest` | `#0b0e12` | 11 | Console card (`.viewport.card`, `App.svelte:1194`) |
+| `--surface-lowest` | `#0b0e12` | 11 | Console card (`.viewport.card`, `App.svelte:1227`) |
 | `--surface-low` | `#191c20` | 12 | Drawer, review panel, sheets, title bar, login card |
 | `--surface-container` | `#1d2024` | 13 | `.list-card`, `select`, key bar, phone bottom nav, Markdown code |
 | `--surface-high` | `#272a2f` | 14 | Default `button`, machine cards, Ask dialog |
@@ -73,8 +73,8 @@ Elevation is tonal (surface levels) plus these existing shadows — reuse them, 
 |---|---|
 | `0 8px 24px rgba(0, 0, 0, 0.5)` | Centered dialogs (`Sheet.svelte:47`, `Ask.svelte:45`) |
 | `0 4px 12px rgba(0, 0, 0, 0.4)` | Toasts (`Toasts.svelte:22`) |
-| `0 4px 10px rgba(0, 0, 0, 0.35)` | Phone FAB (`App.svelte:1259`) |
-| `0 2px 6px rgba(0, 0, 0, 0.4)` | Resize tooltip (`App.svelte:1159`) |
+| `0 4px 10px rgba(0, 0, 0, 0.35)` | Phone FAB (`App.svelte:1294`) |
+| `0 2px 6px rgba(0, 0, 0, 0.4)` | Resize tooltip (`App.svelte:1192`) |
 
 Scrims: sheets `rgba(0, 0, 0, 0.45)` (`Sheet.svelte:36`), Ask `rgba(0, 0, 0, 0.5)` (`Ask.svelte:43`).
 z-index: sheet 30/31, Ask 40/41, title bar 40, toasts 50.
@@ -83,11 +83,11 @@ z-index: sheet 30/31, Ask 40/41, title bar 40, toasts 50.
 
 | Value | Where | Why |
 |---|---|---|
-| `#2a1800` | `.app-badge.waiting` (`app.css:122`), banner/mini `.reply` (`App.svelte:1191,1258`) | Text on amber |
-| `#3a1d26` | `.alert` (`app.css:137`), `div.error` (`App.svelte:1187`) | Error surface |
+| `#2a1800` | `.app-badge.waiting` (`app.css:122`), banner/mini `.reply` (`App.svelte:1224,1293`) | Text on amber |
+| `#3a1d26` | `.alert` (`app.css:142`), `div.error` (`App.svelte:1220`) | Error surface |
 | `rgba(158, 202, 255, 0.14)` | `.chip.working` (`app.css:94`) | Tinted working chip |
-| `rgba(255, 185, 81, …)` | phone waiting mini card (`App.svelte:1256`) | Amber tint |
-| `#003258` | logo tile gradient end (`App.svelte:1128`, `TitleBar.svelte:38`) | Brand tile |
+| `rgba(255, 185, 81, …)` | phone waiting mini card (`App.svelte:1291`) | Amber tint |
+| `#003258` | logo tile gradient end (`App.svelte:1161`, `TitleBar.svelte:38`) | Brand tile |
 | `#c42b1c` / `#fff` | title bar Close hover (`TitleBar.svelte:44`) | Windows close convention |
 | `var(--on-error, #690005)` | Ask danger button text (`Ask.svelte:49`) | `--on-error` is not defined in `:root` |
 | Agent/file icon fills | `Sprite.svelte:56-72`, `fileIcons.ts:4-19` | Third-party brand colors |
@@ -98,7 +98,7 @@ z-index: sheet 30/31, Ask 40/41, title bar 40, toasts 50.
 |---|---|---|
 | `:focus-visible` | 59 | 2 px `--primary` outline, offset 2 px — keep |
 | `button` | 60-66 | `--surface-high`, `--r-sm`, 6×10 px; `.ghost`, `.danger` (hover red) |
-| `input`, `select` | 67-68, 124-125 | Border `--outline-variant`, focus `--primary`; `select` 32 px high |
+| `input`, `select` | 67-68, 129-130 | Border `--outline-variant`, focus `--primary`; `select` 32 px high |
 | `a.button` | 71 | Link styled as a button |
 | `@keyframes pulse` / reduced motion | 72-73 | Reduced motion disables all animation/transition |
 | `.btn` + `.filled/.tonal/.text/.outlined/.sm` | 84-89 | 40 px pill (`.sm` 32 px) |
@@ -109,27 +109,29 @@ z-index: sheet 30/31, Ask 40/41, title bar 40, toasts 50.
 | `.nav-item` / `.compact` / `.active` | 111-116 | 56 px (48 compact) pill row with `.text b` + `span` |
 | `.segmented` | 117-120 | 32 px, outlined, `button.on` = secondary container |
 | `.app-badge` / `.waiting` | 121-122 | Count badge on icons |
-| `.placeholder` | 123 | Centered empty state |
-| `.switch[aria-checked]` | 126-129 | 36×20 toggle; use `role="switch"` |
-| `.list-card` | 130 | `--r-md` on `--surface-container` |
-| `.st` + `.mod/.new/.del/.conflict` | 131-134 | Git status letter (mono 11 px) |
-| `.plus` / `.minus` | 135-136 | Diff counts |
-| `.alert`, `.note` | 137-138 | Error box / amber note |
-| `.login` | 141-144 | Sign-in card, `--r-xl` |
+| WSL badge (`::after`) | 123-127 | "WSL" chip, CSS only: `.tab.wsl` (a console with `Console.wsl`) and `.nav-item`/`.proj` whose `title` (the cwd) starts with `\\wsl.localhost\` or `\\wsl$\` (either slash; phase 16 L8) |
+| `.placeholder` | 128 | Centered empty state |
+| `.switch[aria-checked]` | 131-134 | 36×20 toggle; use `role="switch"` |
+| `.list-card` | 135 | `--r-md` on `--surface-container` |
+| `.st` + `.mod/.new/.del/.conflict` | 136-139 | Git status letter (mono 11 px) |
+| `.plus` / `.minus` | 140-141 | Diff counts |
+| `.alert`, `.note` | 142-143 | Error box / amber note |
+| `.login` | 146-149 | Sign-in card, `--r-xl` |
 
 ## 3. Svelte components
 
 | Component | Props | Behaviour |
 |---|---|---|
-| `ui/src/lib/Sheet.svelte` | `title: string`, `onclose()`, `dialog?=false`, `large?=false`, `children` (`:9-15`) | Bottom sheet over scrim, max 80dvh, top radius 28 (`:38`). `dialog`: 85dvh sheet on phone; ≥761 px centered `min(640px, 100vw-48px)` × `min(640px, 100dvh-96px)` with ✕ (`:46-51`); `large`: `min(960px, 92vw)` × `min(720px, 88dvh)` (`:48`). Escape/scrim close; focuses itself on mount. Used for machine/project menus, Open files, Open project (`dialog`), Settings (`dialog large`) (`App.svelte:741,1006,1018`). |
-| `ui/src/lib/dialog.ts` `ask(q)` | `{title, message, confirm?="OK", danger?=false}` → `Promise<boolean>` (`ask.ts:15-23`) | Mounts lazy `Ask.svelte` on first use (`dialog.ts:8-16`); one dialog at a time (newer cancels older); Escape cancels, Enter confirms (`ask.ts:34`); shared question texts `forgetMachine`, `deleteSpace`, `disconnect` (`dialog.ts:21-40`). |
+| `ui/src/lib/Sheet.svelte` | `title: string`, `onclose()`, `dialog?=false`, `large?=false`, `children` (`:9-15`) | Bottom sheet over scrim, max 80dvh, top radius 28 (`:38`). `dialog`: 85dvh sheet on phone; ≥761 px centered `min(640px, 100vw-48px)` × `min(640px, 100dvh-96px)` with ✕ (`:46-51`); `large`: `min(960px, 92vw)` × `min(720px, 88dvh)` (`:48`). Escape/scrim close; focuses itself on mount. Used for machine/project menus, Open files, Open project (`dialog`), Settings (`dialog large`) (`App.svelte:771,1036,1048`). |
+| `ui/src/lib/dialog.ts` `ask(q)` | `{title, message, confirm?="OK", danger?=false}` → `Promise<boolean>` (`ask.ts:15-23`) | Mounts lazy `Ask.svelte` on first use (`dialog.ts:8-16`); one dialog at a time (newer cancels older); Escape cancels, Enter confirms (`ask.ts:34`); shared question texts `forgetMachine`, `deleteSpace`, `disconnect` (`dialog.ts:24-43`). |
+| `ui/src/lib/ConsoleKind.svelte` | — (`open(name, cwd, distro)` from `consoleKind.ts`) | Windows or WSL for a new console; lazy (in the `dialog.ts` chunk). Scrim + `min(420px, 100vw-48px)` dialog, `--surface-high`, `--r-xl`; two 64 px options ("Windows console", "WSL console" + badge), Cancel `.btn.text`; Escape caught in the capture phase; restores focus. |
 | `ui/src/lib/Ask.svelte` | — (listens via `onAsk`) | `role="alertdialog"`, 420 px, `--surface-high`, `--r-xl`; Cancel `.btn.text` + confirm `.btn.filled` (`.danger` → `--error`); restores focus (`:19-25`). |
 | `ui/src/lib/Icon.svelte` | `name`, `size?: 16\|18\|20\|24 = 20`, `label?` (`:3`) | `<svg><use href="#name">`; with `label` → `role="img"` + `aria-label`, else `aria-hidden`. |
 | `ui/src/lib/AgentIcon.svelte` | `kind`, `label`, `state?: AgentState \| "done"`, `size? = 18` (`:8-13`) | Icon from `agentIcon(kind)` inside `.agent-ring <state>`; accessible label "`<label>`, `<words>`" (`:16`). |
-| `ui/src/lib/Toasts.svelte` | `toasts`, `phone`, `onopen(t)`, `ondismiss(id)` (`:5`) | Lazy (`App.svelte:58,1012`); bottom-center 560 px, 96 px from bottom on phone; `aria-live="polite"`. Shown only when `showsToast` allows (`App.svelte:500`); never inside the desktop app (phase 11 S2). |
+| `ui/src/lib/Toasts.svelte` | `toasts`, `phone`, `onopen(t)`, `ondismiss(id)` (`:5`) | Lazy (`App.svelte:59,1042`); bottom-center 560 px, 96 px from bottom on phone; `aria-live="polite"`. Shown only when `showsToast` allows (`App.svelte:501`); never inside the desktop app (phase 11 S2). |
 | `ui/src/lib/TitleBar.svelte` | `error: string \| null`, `children?` (`:10`) | Lazy, desktop app only; 36 px frameless bar: 16 px mark + "Hydro" + connection dot, tabs, min/max/close (close hides to tray); `data-tauri-drag-region="deep"`. |
 | `ui/src/lib/MarkdownView.svelte` | `source`, `path`, `onopen(path)` (`:5`) | Lazy from `Viewer.svelte:55`; `{@html renderMarkdown(...)}`; `data-path` links open project files, `data-anchor` scrolls. Code/Preview toggle saved in `hydro.markdown`; default Preview on touch or ≤760 px (`Viewer.svelte:43`). |
-| `ui/src/lib/Sprite.svelte` | — | Mounted once (`App.svelte:667`). |
+| `ui/src/lib/Sprite.svelte` | — | Mounted once (`App.svelte:697`). |
 | `ui/src/lib/Settings.svelte` | `token, owner, phone, machine, spaces, panels, app, push, onreset, ondisconnect…` (`:6-30`) | Large modal on desktop, a page on phones. |
 
 Helpers: `agentLook(state)` / `waitingText(agent)` (`agentState.ts:11-18`); `agentIcon(kind)` (`icons.ts:7-10`);
@@ -147,7 +149,7 @@ Helpers: `agentLook(state)` / `waitingText(agent)` (`agentState.ts:11-18`); `age
 | `done` (UI only, `AgentIcon`) | "done" | `--done-container` / `--done` | `--done` | `--done` |
 
 Waiting banner: `--waiting-container` row with the agent's question (`waitingText`), Reply on `--waiting`
-(`App.svelte:1188-1192`). Phone header shows a `chip status waiting` "Needs you" button (`App.svelte:693`).
+(`App.svelte:1221-1225`). Phone header shows a `chip status waiting` "Needs you" button (`App.svelte:723`).
 
 ## 5. Icon symbols
 
@@ -157,11 +159,11 @@ All are 24×24 viewBox; UI glyphs are 2 px round strokes in `currentColor`.
   `i-history`, `i-files`, `i-cpu`, `i-agent`, `i-tune`, `i-add`, `i-close`, `i-more`, `i-keyboard`, `i-bell`,
   `i-back`, `i-chev`, `i-home`; agents `a-pi`, `a-claude`, `a-codex`, `a-opencode`, `a-gemini` (uses gradient
   `#hy-gem`, `:10`), `a-aider`; files `f-folder`, `f-git`, `f-file`.
-- **Lazy sprite — `ui/public/sprite-lazy.svg`** (fetched in `App.svelte:648`, silent on failure): `i-branch`, `i-check`,
+- **Lazy sprite — `ui/public/sprite-lazy.svg`** (fetched in `App.svelte:678`, silent on failure): `i-branch`, `i-check`,
   `i-link`, `i-comment`, `i-upload`, `i-split`, `i-search`. A view that renders before this fetch completes must
   not depend on these.
 - **File types — `ui/src/lib/fileIcons.ts`** (inserted on import, `:21-23`; App imports it with the first file tab,
-  `App.svelte:398`): `f-ts`, `f-js`, `f-rs`, `f-py`, `f-go`, `f-md`, `f-json`, `f-css`, `f-html`, `f-toml`, `f-yaml`,
+  `App.svelte:399`): `f-ts`, `f-js`, `f-rs`, `f-py`, `f-go`, `f-md`, `f-json`, `f-css`, `f-html`, `f-toml`, `f-yaml`,
   `f-sh`, `f-vue`, `f-svelte`, `f-lock`, `f-folder-src`. Names win over extensions (`NAMES`, `:26-34`); unknown →
   `f-file`. Tests: `ui/tests/icons.test.ts`.
 
@@ -169,10 +171,10 @@ All are 24×24 viewBox; UI glyphs are 2 px round strokes in `currentColor`.
 
 | Width | Mode | Behaviour (evidence) |
 |---|---|---|
-| ≤ 760 px, or Android app | Phone | `phone = narrowScreen \|\| app` (`App.svelte:107,121`). Machines → Projects → Project; top bar 56 px (`:1228`); bottom nav 4 items with pills 64×32 (`:1260-1266`); key bar 36 px chips (`:1199-1201`, also on `pointer: coarse` `:1223`); FAB (`:1259`); shell height `--vh` from `keyboard.ts` (`:1227`); bottom sheets. |
-| 761–999 px | Narrow desktop | Drawer 240 px, padding 8, nav items 48 px (`:1219-1222`); no review panel; `.segmented.modes` row (Terminal + views) replaces the console (`:921-929`); `Sheet dialog` centered (`Sheet.svelte:46`). |
-| ≥ 1000 px | Wide | `wideQuery` (`App.svelte:106`). Drawer default 272 px (220–400), review default 540 px (≥ 360), console ≥ 320 px, 6 px handles, drag or arrow keys, widths saved (`panels.ts:8-15`; keys `hydro.leftWidth`, `hydro.panelWidth`). Clicking the active review tab collapses it to a 46 px rail with 18 px icons and 10 px labels (`panels.ts:13-14`, `App.svelte:1206-1208`); collapsed by default when unset (phase 10 L13). Files open as center tabs (phase 11 S1). |
-| Panel containers | — | Views get `compact={rightWidth < 760}` (`App.svelte:992`); `MarkdownView` `@container (max-width: 760px)` (`:58`). |
+| ≤ 760 px, or Android app | Phone | `phone = narrowScreen \|\| app` (`App.svelte:108,122`). Machines → Projects → Project; top bar 56 px (`:1263`); bottom nav 4 items with pills 64×32 (`:1295-1301`); key bar 36 px chips (`:1232-1234`, also on `pointer: coarse` `:1258`); FAB (`:1294`); shell height `--vh` from `keyboard.ts` (`:1262`); bottom sheets. |
+| 761–999 px | Narrow desktop | Drawer 240 px, padding 8, nav items 48 px (`:1254-1257`); no review panel; `.segmented.modes` row (Terminal + views) replaces the console (`:951-959`); `Sheet dialog` centered (`Sheet.svelte:46`). |
+| ≥ 1000 px | Wide | `wideQuery` (`App.svelte:107`). Drawer default 272 px (220–400), review default 540 px (≥ 360), console ≥ 320 px, 6 px handles, drag or arrow keys, widths saved (`panels.ts:8-15`; keys `hydro.leftWidth`, `hydro.panelWidth`). Clicking the active review tab collapses it to a 46 px rail with 18 px icons and 10 px labels (`panels.ts:13-14`, `App.svelte:1241-1243`); collapsed by default when unset (phase 10 L13). Files open as center tabs (phase 11 S1). |
+| Panel containers | — | Views get `compact={rightWidth < 760}` (`App.svelte:1022`); `MarkdownView` `@container (max-width: 760px)` (`:58`). |
 
 ## 7. Brand mark — "Chorro de salida" (brand 14)
 
@@ -196,12 +198,13 @@ then rebuilds `icon.ico` as 16 (16 master), 24/32 (24 master), 48/64/256 (512 ma
 (24 px silhouette, phase 13 L32).
 
 In the UI: `i-hydro` symbol (24 master, `Sprite.svelte:12-13`) in a 32 px `.logo` tile on drawer/phone header/sign-in
-(`App.svelte:803,859,1128`); 16 px path inlined in `TitleBar.svelte:25` on a 22 px tile (`:38`);
+(`App.svelte:833,889,1161`); 16 px path inlined in `TitleBar.svelte:25` on a 22 px tile (`:38`);
 `ui/public/favicon.svg` (copy of the 16 master).
 
 ## 8. Budget measurement
 
-Budget: first-load JS ≤ **120.40 KiB gzip** (phase 13 L35; earlier 120.27, phase 10-12). First load = the entry
+Budget: first-load JS ≤ **120.40 KiB gzip** (phase 13 L35; earlier 120.27, phase 10-12); 120.397 KiB after phase 16
+slice A (phase 16 L8), so there is no headroom. First load = the entry
 script plus its `modulepreload` chunks listed in `ui/dist/index.html` (today `index-*.js`, `disclose-version-*.js`,
 `xterm-*.js`). After `npm run build -w ui` (writes the gitignored `ui/dist`), measure with the
 single canonical method: the node one-liner in `../../hydro-architecture/references/build-and-test.md` (each JS file

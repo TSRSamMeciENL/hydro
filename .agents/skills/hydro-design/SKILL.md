@@ -33,10 +33,11 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
    `ui/src/lib/dialog.ts` for every confirmation — never `confirm/alert/prompt` (phase 10 S9), `Icon`/`AgentIcon`,
    `.btn` variants, `.icon-btn`, `.chip`, `.segmented`, `.nav-item`, `.list-card`, `.switch`, `Toasts`.
 6. **Icons from sprites.** `<Icon name="i-…">` only. First-load symbols live in `ui/src/lib/Sprite.svelte`; symbols
-   used only by lazy views go in `ui/public/sprite-lazy.svg` (fetched on mount, `ui/src/App.svelte:648`); file-type
+   used only by lazy views go in `ui/public/sprite-lazy.svg` (fetched on mount, `ui/src/App.svelte:678`); file-type
    icons in lazy `ui/src/lib/fileIcons.ts`. Without `label` an icon is decorative (`ui/src/lib/Icon.svelte:6`).
-7. **First-load JS ≤ 120.40 KiB gzip** (phase 13 L35). New UI goes in a lazy chunk: `const loadX = () =>
-   import("./lib/X.svelte")` + `{#await}` (`ui/src/App.svelte:33-60`).
+7. **First-load JS ≤ 120.40 KiB gzip** (phase 13 L35); 120.397 used after phase 16 slice A, no headroom (phase 16
+   L8). New UI goes in a lazy chunk: `const loadX = () =>
+   import("./lib/X.svelte")` + `{#await}` (`ui/src/App.svelte:33-61`).
 8. **Markdown is untrusted.** Render only through `renderMarkdown` (`ui/src/lib/markdown.ts:84`): all text escaped,
    links http/https/mailto only, images http/https with `referrerpolicy="no-referrer"`, heading ids prefixed `md-`
    (`:15-19`, `:474`). Never feed other HTML to `{@html}`; keep parsing linear (phase 13 L14).
@@ -48,9 +49,9 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 
 | What | Path |
 |---|---|
-| Tokens, base and shared components | `ui/src/app.css:3-138` |
-| Shell layout (drawer, rail, tabs, banner, phone) | `ui/src/App.svelte:1125-1276` |
-| Breakpoint queries | `ui/src/App.svelte:106-121`, `:1219`; `ui/src/lib/Sheet.svelte:46` |
+| Tokens, base and shared components | `ui/src/app.css:3-143` |
+| Shell layout (drawer, rail, tabs, banner, phone) | `ui/src/App.svelte:1158-1311` |
+| Breakpoint queries | `ui/src/App.svelte:107-122`, `:1254`; `ui/src/lib/Sheet.svelte:46` |
 | Panel widths / rail | `ui/src/lib/panels.ts:8-15` |
 | Sprites | `ui/src/lib/Sprite.svelte`, `ui/public/sprite-lazy.svg`, `ui/src/lib/fileIcons.ts`, `ui/src/lib/icons.ts` |
 | Dialogs | `ui/src/lib/Sheet.svelte`, `ui/src/lib/Ask.svelte`, `ui/src/lib/ask.ts`, `ui/src/lib/dialog.ts` |
@@ -70,13 +71,14 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 | Agent avatar | `<AgentIcon kind label state>` |
 | Notification while page visible (browser/phone only) | `Toasts` via `showsToast` (desktop app: native only, phase 11 S2) |
 | New glyph for a first-load view | add `<symbol>` to `Sprite.svelte`; for lazy views add to `sprite-lazy.svg` |
+| Mark a WSL space or console | the CSS "WSL" badge (`ui/src/app.css:123-127`, keyed on `.tab.wsl` and the cwd in `title`); no JS |
 | New file type | extend `SYMBOLS`/`EXTENSIONS` in `fileIcons.ts` + `ui/tests/icons.test.ts` |
 
 ## Breakpoints
 
-Phone ≤ 760 px or the Android app (`phone = narrowScreen || app`, `ui/src/App.svelte:107,121`); narrow desktop
-761–999 px (drawer 240 px `:1219-1222`, no review panel, `.segmented` row swaps the center `:921-929`); wide ≥ 1000 px
-(`wideQuery`, `:106`, drawer + console + review panel). Container queries and details: reference §6.
+Phone ≤ 760 px or the Android app (`phone = narrowScreen || app`, `ui/src/App.svelte:108,122`); narrow desktop
+761–999 px (drawer 240 px `:1254-1257`, no review panel, `.segmented` row swaps the center `:951-959`); wide ≥ 1000 px
+(`wideQuery`, `:107`, drawer + console + review panel). Container queries and details: reference §6.
 
 ## Accessibility
 
@@ -99,6 +101,8 @@ closes, focus back after (`Sheet.svelte:17-22`, `Ask.svelte:19-32`). Never open 
 All incidents with phase/Log ids: `references/pitfalls.md`.
 
 - Budget overflow forced late lazy-chunk moves (phase 11 L6, phase 12 L9, phase 13 L32): design lazy from the start.
+  With 2 bytes left, the WSL badge became CSS on the path and the WSL console choice rides the `dialog.ts` chunk
+  (phase 16 L8).
 - Narrow desktop modes squeezed at 761–999 px (phase 8 L12): test it.
 - Phone page scrolled sideways (phase 13 L11/L13): keep `html, body { overflow: hidden }` (`app.css:55`).
 - Idle agents shown as "Needs you" (phase 11 S3, phase 12 S1): never derive waiting in the UI.

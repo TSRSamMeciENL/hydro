@@ -102,9 +102,9 @@ call; do not run the installer yourself.
 ## UI pieces the app relies on
 
 - `events.ts:126-135` `desktopClient`: `?client=desktop` → `sessionStorage hydro.client`, flag stripped from the URL
-  (`App.svelte:65-66`); `:140-143` `tauriInvoke`; `:153` `desktopChrome`; `:159-161` `showsToast`; `:164-168`
+  (`App.svelte:66-67`); `:140-143` `tauriInvoke`; `:153` `desktopChrome`; `:159-161` `showsToast`; `:164-168`
   `consoleFromHash`.
-- `App.svelte:668-672` lazy TitleBar with `consoleTabs`; `:931` tabs in the center only without chrome;
-  `:1053` project name/path button (copies the path).
-- `app.css:56-58` `.chrome { --bar: 36px }`; `App.svelte:1126,1227` shell heights subtract `--bar`.
-- Drawer brand hidden under `.chrome` (`App.svelte:1134`).
+- `App.svelte:698-702` lazy TitleBar with `consoleTabs`; `:961` tabs in the center only without chrome;
+  `:1083` project name/path button (copies the path).
+- `app.css:56-58` `.chrome { --bar: 36px }`; `App.svelte:1159,1262` shell heights subtract `--bar`.
+- Drawer brand hidden under `.chrome` (`App.svelte:1167`).

@@ -24,7 +24,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 
 | Path | What |
 |---|---|
-| `src/lib.rs` | Every JSON type on the wire: `Space`, `Console`, `AgentInfo`/`AgentState`/`HookHealth`, `DaemonEvent`, `ClientMsg`, `ServerMsg`, files, git, PR, process, device, pairing, network, audit types. |
+| `src/lib.rs` | Every JSON type on the wire: `Space`, `Console`, `AgentInfo`/`AgentState`/`HookHealth`, `DaemonEvent`, `ClientMsg`, `ServerMsg`, files, git, PR, process, device, pairing, network, audit types; WSL: `WslLocation`, `WslDistro`, `Root`. |
 
 ## crates/hydrod
 
@@ -47,9 +47,10 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/hooks.rs` | Hook event → `Signal` mapping for claude/codex/pi; headers `x-hydro-console`, `x-hydro-pids`; 64 KiB limit. |
 | `src/hooks/install.rs` | Installs/removes Hydro hooks in `~/.claude/settings.json`, `~/.codex/hooks.json` + `config.toml`, Pi `extensions/hydro-hooks.js`; `HYDRO_HOOKS_HOME` override. |
 | `src/files.rs` | Space sandbox (`path escapes the space`), tree, view (2 MiB), download (attachment), upload (staged, no overwrite). |
-| `src/git.rs` | Hardened git CLI: status, branches, diff (worktree/staged/refs), log, commit; diff parser. |
+| `src/git.rs` | Hardened git CLI: status, branches, diff (worktree/staged/refs), log, commit; diff parser. WSL spaces run the distro's git. |
 | `src/github.rs` | `gh api` runner (30 s, `GH_HOST=github.com`), PR list/detail/comments/post. |
-| `src/browse.rs` | `/api/fs/dirs` folder picker with suggested space name. |
+| `src/browse.rs` | `/api/fs/dirs` folder picker with suggested space name; roots = drives, then WSL distros. |
+| `src/wsl.rs` | WSL: `\\wsl.localhost\<distro>\…` → distro + Linux path, `/mnt/<drive>/…` paths, `wsl.exe -l -v` distros (UTF-16), console commands. |
 | `src/tailscale.rs` | Tailscale CLI (`status --json`, `up`), never installs it. |
 | `src/push.rs` | FCM HTTP v1 sender (RS256 JWT with ring, token cache), `hydrod push setup|status`. |
 | `src/service.rs` | `daemon.json` run file, `hydrod.log`, tiny HTTP client, `x-hydrod-pid`, Windows Run-key autostart, UI dir lookup. |
@@ -57,9 +58,10 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/clock.rs` | Injectable clock for tests. |
 | `assets/pi-hooks.mjs` | The Pi/gentle-shell extension hydrod installs as `hydro-hooks.js`; `pi-hooks.test.mjs` tests it. |
 | `build.rs` | Copies vendored ConPTY next to the binary (x86_64 Windows only). |
-| `tests/*.rs` | Integration tests per area (spaces, consoles, files, git, github, agents, hooks, hooks_install, devices, pairing, audit, machine, network, push, processes, service, browse, static_ui). |
+| `tests/*.rs` | Integration tests per area (spaces, consoles, files, git, github, agents, hooks, hooks_install, devices, pairing, audit, machine, network, push, processes, service, browse, static_ui, wsl). |
 | `tests/common/mod.rs` | `TestServer`, `NoGoogle`/`NoTailscale` fakes (tests never call Google or the real Tailscale), vendored ConPTY on PATH. |
 | `tests/fixtures/fake-gh.mjs` | Fake `gh` for GitHub tests (nothing is ever posted to GitHub). |
+| `tests/fixtures/fake-wsl.mjs` | Fake `wsl.exe` for `tests/wsl.rs`: `-l -v` prints `list.txt` in UTF-16, else fails like a PC without WSL. |
 
 ## ui
 
@@ -81,6 +83,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/lib/Changes.svelte`, `DiffView.svelte`, `History.svelte`, `Pulls.svelte`, `PrView.svelte`, `review.ts` | Review views. |
 | `src/lib/Processes.svelte`, `AgentsList.svelte`, `Alerts.svelte`, `alerts.ts`, `agents.ts`, `agentState.ts`, `hooks.ts` | Processes, agents, alerts, state looks, hook health. |
 | `src/lib/Sheet.svelte`, `Ask.svelte`, `ask.ts`, `dialog.ts`, `Settings.svelte`, `NewSpace.svelte`, `SignIn.svelte`, `MachineMenu.svelte`, `Toasts.svelte` | Dialogs/sheets (no browser `confirm()`), settings, project picker. |
+| `src/lib/wsl.ts`, `wslConsole.ts`, `consoleKind.ts`, `ConsoleKind.svelte` | WSL: picker roots, Windows-or-WSL choice for a new console (lazy, in the `dialog.ts` chunk). |
 | `src/lib/TitleBar.svelte`, `titlebar.ts` | Desktop-app frameless title bar (only with `client=desktop`). |
 | `src/lib/Sprite.svelte`, `Icon.svelte`, `AgentIcon.svelte`, `icons.ts`, `fileIcons.ts` | Inline SVG sprite and icon helpers. |
 | `src/lib/panels.ts`, `tabs.ts`, `mobile.ts`, `transfer.ts`, `text.ts` | Panel widths, tab logic, phone navigation, downloads/uploads. |

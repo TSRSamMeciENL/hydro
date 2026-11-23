@@ -7,11 +7,11 @@ Applies to everything under `ui/src`. Styling rules are in `../../hydro-design/S
 The UI is Svelte 5 (`ui/package.json`, `svelte ^5`) written with runes. Copy the patterns already in the code:
 
 - Local state: `let x = $state(…)` (`ui/src/lib/Settings.svelte:35`).
-- Computed values: `$derived(…)` or `$derived.by(() => …)` (`Settings.svelte:36`, `ui/src/App.svelte:137`).
+- Computed values: `$derived(…)` or `$derived.by(() => …)` (`Settings.svelte:36`, `ui/src/App.svelte:138`).
 - Props: one `let { a, b = 1, onclose }: { … } = $props();` (`ui/src/lib/AgentIcon.svelte:13`); children report
   back through callback props (`bind:` is used only on elements; no component uses `$bindable`).
-- Side effects: `$effect(() => …)`, `$effect.pre` for work that must run before the DOM updates (`App.svelte:222`).
-- Reusable markup: `{#snippet name(arg)}…{/snippet}` + `{@render name(x)}` (`App.svelte:1017-1078`).
+- Side effects: `$effect(() => …)`, `$effect.pre` for work that must run before the DOM updates (`App.svelte:223`).
+- Reusable markup: `{#snippet name(arg)}…{/snippet}` + `{@render name(x)}` (`App.svelte:1047-1108`).
 - Events are plain props (`onclick={…}`, `onclose`), not `on:click` or `createEventDispatcher`.
 
 Never write Svelte 4 syntax: no `export let`, no `$:` statements, no stores (`writable`, `svelte/store`) for local
@@ -32,7 +32,7 @@ $effect(() => {
 });
 ```
 
-Examples: `ui/src/lib/Changes.svelte:72-90`, `ui/src/App.svelte:197-201` (key the effect on a `$derived` id string
+Examples: `ui/src/lib/Changes.svelte:72-90`, `ui/src/App.svelte:198-202` (key the effect on a `$derived` id string
 so a 5 s refresh that rebuilds the same objects does not re-run it, phase 2 L4).
 
 ## UI tests

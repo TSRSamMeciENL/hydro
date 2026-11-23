@@ -6,25 +6,25 @@ you rely on one.
 ## lib.rs — `Daemon`
 
 - Purpose: shared state, the 1 s monitor tick, applying hooks, notifications, Tailscale enablement, device and
-  push operations. It declares modules at `:3-25`. `pub` modules are `bind`, `service`, `hooks`, `push` and
+  push operations. It declares modules at `:3-27`. `pub` modules are `bind`, `service`, `hooks`, `push` and
   `tailscale` (the CLI and tests use them); the rest are private.
 - Key items:
-  - `Config` (`:75`): `state_dir`, `ui_dir`, `default_shell`, `gh_command`, `tailscale: Arc<dyn tailscale::Cli>`,
-    `push: Arc<dyn push::Transport>`.
-  - `Daemon::open` (`:149`).
-  - `Found` (`:62`): main agent `kind`, `pid`, `chain`, `since`, `subagents`, `subagents_since`.
-  - `agent_of` (`:210`), `publish_agent` (`:236`), `queue_hook` (`:259`), `apply_hook` (`:281`), `notify`
-    (`:386`), `tick` (`:418`), `kill_console_tree` (`:520`), `shutdown` (`:538`).
-  - `enable_tailscale` (`:766`), `hook_url` (`:813`), `local_client` (`:821`), `enable_tailscale_on_start`
-    (`:827`), `install_hooks` (`:845`).
-  - Workers: `monitor_loop` (`:891`), `push_worker` (`:912`), `hook_worker` (`:932`).
-- Constants: `SETTLE` = 3 s (`:44`); `HOOK_REPLY` = 1500 ms (`:48`); events broadcast capacity 256.
-- Test hooks (`#[doc(hidden)]`): `advance_clock` (`:670`), `send_event` (`:676`), `delay_hook_checks` (`:682`),
-  `set_listen` (`:688`).
+  - `Config` (`:77`): `state_dir`, `ui_dir`, `default_shell`, `gh_command`, `wsl_command` (`wsl.exe`; tests pass
+    a fake), `tailscale: Arc<dyn tailscale::Cli>`, `push: Arc<dyn push::Transport>`.
+  - `Daemon::open` (`:154`).
+  - `Found` (`:64`): main agent `kind`, `pid`, `chain`, `since`, `subagents`, `subagents_since`.
+  - `agent_of` (`:216`), `publish_agent` (`:242`), `queue_hook` (`:265`), `apply_hook` (`:287`), `notify`
+    (`:392`), `tick` (`:424`), `kill_console_tree` (`:526`), `shutdown` (`:544`).
+  - `enable_tailscale` (`:772`), `hook_url` (`:819`), `local_client` (`:827`), `enable_tailscale_on_start`
+    (`:833`), `install_hooks` (`:851`).
+  - Workers: `monitor_loop` (`:897`), `push_worker` (`:918`), `hook_worker` (`:938`).
+- Constants: `SETTLE` = 3 s (`:46`); `HOOK_REPLY` = 1500 ms (`:50`); events broadcast capacity 256.
+- Test hooks (`#[doc(hidden)]`): `advance_clock` (`:676`), `send_event` (`:682`), `delay_hook_checks` (`:688`),
+  `set_listen` (`:694`).
 - Contracts:
   - `agent_of`: hook state (`Reported::of(kind, pid)`) wins while the same agent process lives. With no report,
-    it uses the terminal guess, which can never be `Waiting` for pi/claude/codex (`:220`). Subagents above 0
-    force `Working` with "N subagent(s) running" unless the agent is waiting (`:226`). `hooks` is
+    it uses the terminal guess, which can never be `Waiting` for pi/claude/codex (`:226`). Subagents above 0
+    force `Working` with "N subagent(s) running" unless the agent is waiting (`:232`). `hooks` is
     `reporting`/`silent` only for pi/claude/codex.
   - `apply_hook` drops a hook with one `info!` line when no agent has been found yet, the kind differs, or the
     sender is not in the main chain. Before dropping, it falls back to a fresh `tree_now` in case a launcher just
@@ -33,15 +33,15 @@ you rely on one.
   - `tick` follows earlier pids that got re-parented (same pid and start time). It keeps `since` for the same
     pid. It fires the held "finished" notices after `SETTLE`. It prunes `reported`, `hooked`, `hook_queues` and
     `streamed` for closed consoles, and saves orphans to `processes.json`.
-  - `listens_on`/`is_local` (`:886`): hooks are accepted from loopback or any of the daemon's own listen
+  - `listens_on`/`is_local` (`:708,892`): hooks are accepted from loopback or any of the daemon's own listen
     addresses. `0.0.0.0` counts as no address.
   - `HYDRO_URL` is the first listen address, or `127.0.0.1:<port>` when listening on all interfaces.
 
 ## api.rs — routes
 
-- `router` (`:68`). Routes inside the `auth::require_token` layer (`:101`): spaces, consoles, files, git, github,
-  processes, `fs/dirs`, shutdown, devices, `devices/self/push`, audit, orphans, machine, network, events. Routes
-  outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` (`hooks::BODY_LIMIT`) and `/health`
+- `router` (`:68`). Routes inside the `auth::require_token` layer (`:103`): spaces, consoles, files, git, github,
+  processes, `fs/dirs`, `wsl/distros`, shutdown, devices, `devices/self/push`, audit, orphans, machine, network,
+  events. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` (`hooks::BODY_LIMIT`) and `/health`
   (header `x-hydrod-pid`). The fallback is a JSON 404 `not found`. `cors::cors` wraps all of `/api`. The UI is
   served from `ui_dir` with an SPA fallback.
 - Constants: `UPLOAD_LIMIT` 1 GiB, `PAIR_LIMIT` 4096, `DEVICE_FIELD_MAX` 64 characters.
@@ -49,23 +49,27 @@ you rely on one.
   `internal error`, so use it only for real internal failures.
 - Owner-only routes take `auth::Owner`: shutdown, devices list/rename/revoke, pairing, audit, network. A device
   gets 403 `owner only`.
-- `agent_hook` (`:527`) checks, in order: non-local → 403 `hooks are local only`. Then secret and console: a
+- `agent_hook` (`:553`) checks, in order: non-local → 403 `hooks are local only`. Then secret and console: a
   correct secret passes even a locked IP; otherwise a locked IP gets 429, a missing secret 401, and a wrong secret
   401 (audited `auth.failed` with the path only, and counted). Then unknown agent → 404 `unknown agent`, bad JSON
   → 400 `invalid JSON`. An oversized body gets 413 from the route's body limit. Otherwise the hook is queued and
   answered 204 within `HOOK_REPLY`.
-- `stream_console` (`:612`): `join` → trimmed modes + scrollback as one binary frame → `{"type":"replayed"}` →
+- `stream_console` (`:638`): `join` → trimmed modes + scrollback as one binary frame → `{"type":"replayed"}` →
   `{"type":"exit"}` if the console exited → live binary output. Text frames `ClientMsg::Input`/`Resize{cols, rows,
   in_use?}`.
 - `console_ws` and `events_ws` end when `auth::Session` is cancelled (device revoked), with close 1008
-  `device revoked` (`close_revoked`, `:603`). Every new WS route must watch `Extension<auth::Session>`.
-- `create_console` audits `console.created`. Default size 80×24 (`max(1)`).
+  `device revoked` (`close_revoked`, `:629`). Every new WS route must watch `Extension<auth::Session>`.
+- `create_console` audits `console.created`. Default size 80×24 (`max(1)`). An empty `command` is refused before any
+  WSL work. A WSL space always gets `wsl::console_command` with its Linux path; a Windows space only with
+  `wsl: true`, in `wsl::default_distro` with the Windows cwd (none → 400 `WSL is not installed on this machine`).
+  `space_view` derives `Space.wsl` from the cwd on every read (`:123`); nothing new is stored in `state.json`.
 
 ## console.rs — PTY
 
-- `Console::spawn` (`:181`) sets `TERM=xterm-256color`. With a hook URL it also sets `HYDRO_URL`,
+- `Console::spawn` (`:185`) sets `TERM=xterm-256color`. With a hook URL it also sets `HYDRO_URL`,
   `HYDRO_CONSOLE_ID` and `HYDRO_HOOK_SECRET` (64 hex, not an API key); without one it removes them. It does not
-  remove `GENTLE_PI_AGENTS_*`.
+  remove `GENTLE_PI_AGENTS_*`. `Console.wsl` (`:156`) is the distro of a console started as WSL; the PTY still runs
+  the Windows `wsl.exe`, so the `HYDRO_*` it sets stay on the Windows side.
 - Constants: `SCROLLBACK_BYTES` 512 KiB, `READ_CHUNK` 16 KiB, `STARTUP_QUERIES` (`:22`, the first `ESC[6n` gets
   `ESC[1;1R` and the first `ESC[c` gets `ESC[?1;2c`; both are stripped from the output), `MIN_COLS` 10,
   `MIN_ROWS` 3.
@@ -224,10 +228,14 @@ you rely on one.
   `commit`. `TIMEOUT` 30 s. `DIFF_LIMIT` 8 MiB (cut at a file boundary). `UNTRACKED_LIMIT` 2 MiB.
 - `GitErr` maps to errors: `not a git repository`, a dubious-ownership hint, `invalid ref`, `unknown ref: <r>`,
   `git failed: <msg>` (500, at most 500 characters).
-- Hardening (every call goes through `git()`/`Repo::run`, `src/git.rs:67`): fixed `-c` settings, with fsmonitor and
-  protocol off (`:74`), inherited `GIT_*` removed (`:79`), `GIT_NO_LAZY_FETCH=1` (`:86`), repo filter drivers
-  emptied (`:172`), refs passed after `--end-of-options` (`:156`), `--no-ext-diff --no-textconv
-  --ignore-submodules=all`, pathspecs after `--`. No write endpoints; return git's own error text (`:111`).
+- Hardening (every call goes through `git()`/`Repo::run`, `src/git.rs:73`): fixed `-c` settings, with fsmonitor and
+  protocol off (`:94`), inherited `GIT_*` removed (`:99`), `GIT_NO_LAZY_FETCH=1` (`:79`), repo filter drivers
+  emptied (`:199`), refs passed after `--end-of-options` (`:169`), `--no-ext-diff --no-textconv
+  --ignore-submodules=all`, pathspecs after `--`. No write endpoints; return git's own error text (`:124`).
+- WSL space (`wsl::locate` on the dir): `wsl.exe -d <d> --cd <linux path> --exec env <vars> git <-c …> <args>`, no
+  shell, the same `-c` settings and variables (set by `env` in Linux, `:87-91`); stderr decoded from UTF-16 when
+  `wsl.exe` itself fails (`:113`); no WSL program → `git failed: cannot run WSL`. Windows git would refuse the
+  folder (dubious ownership) and read it slowly over 9P. `remotes(dir, wsl)` serves `browse.rs` and `github.rs`.
 
 ## files.rs
 
@@ -244,11 +252,29 @@ you rely on one.
   the base name, lose control/reserved characters, whitespace becomes `_`, device names fall back to `image.<ext>`.
 - Each attach prunes files older than 7 days; `forget(console)` runs on console and space delete. Audits
   `file.attached` with `{console_id, size}` only.
+- `wsl_path` = `wsl::mnt_path(path)` when `runs_wsl`: the console was started as WSL, or a `wsl.exe` runs in its
+  process tree now (`Monitor::tree_now`, `:155-168`); absent for a non-drive state dir.
 
 ## browse.rs
 
 - `GET /api/fs/dirs?path=` (default: home) lists folder names only, never file contents. Marks git repos.
-  `suggested_name` comes from the git remote, else the folder.
+  `suggested_name` comes from the git remote (read with WSL git for a distro folder), else the folder.
+- `roots` (`:142`): drives, then `\\wsl.localhost\<distro>` per `wsl::distros`; `named_roots` names them
+  (`<distro> (WSL)`). Every listing runs `wsl.exe -l -v` once (up to 10 s on a cold WSL).
+
+## wsl.rs — WSL (phase 16 slice A)
+
+- `locate` (`:19`): `\\wsl.localhost\<d>\…` / `\\wsl$\<d>\…`, either slash, any case, also `\\?\UNC\…` →
+  `(distro, /linux/path)`; anything else → `None`. `mnt_path` (`:37`): `C:\a\b` → `/mnt/c/a/b`, `None` for UNC or
+  relative paths.
+- `distros` (`:77`): `<wsl> -l -v`, `LIST_TIMEOUT` 10 s, decoded by `decode` (UTF-16LE with or without BOM, or
+  UTF-8) and `parse_list` (skips the localized header, `*` marks the default); any failure → `[]`.
+  `default_distro` (`:87`): the default, else the first.
+- `command` (`:94`) builds a `wsl.exe` process with `CREATE_NO_WINDOW`. `console_command` (`:108`):
+  `[wsl…, -d, d, --cd, cd]` plus `--exec <command…>` when given (the login shell otherwise). `is_wsl_process`:
+  `wsl.exe`/`wsl`, any case (not `wslhost.exe`).
+- Not built (slice B, phase 16 T4): hooks installed inside the distro, `WSLENV` for `HYDRO_*`, hooks from Linux pids,
+  agent detection inside WSL.
 
 ## github.rs
 
@@ -281,15 +307,18 @@ you rely on one.
   `push setup <file>|status`.
 - `fill_profile_env` (`:228`) runs first, except for `hook`.
 - `serve` warns without the sideloaded `conpty.dll`, installs hooks in the background, enables Tailscale with
-  paired devices, and prints `open: …?token=<owner token>` (`:341`).
-- `hook` (`:487`): silent and always exit 0. No-op without `HYDRO_*`. Stdin capped at 16 MiB; the body must fit
+  paired devices, and prints `open: …?token=<owner token>` (`:342`).
+- `hook` (`:488`): silent and always exit 0. No-op without `HYDRO_*`. Stdin capped at 16 MiB; the body must fit
   `BODY_LIMIT` after `shrink`. Sends `x-hydro-pids` = ancestors. 500 ms connect, 2 s read.
 - `--shell`/`--gh` take every following value; `normalize` re-parses swallowed options.
 
 ## crates/hydro-proto/src/lib.rs
 
-- Holds every wire type. `AgentState` (`:33`) is `working | waiting | starting | idle`. `AgentInfo` (`:47`) has
+- Holds every wire type. `AgentState` (`:56`) is `working | waiting | starting | idle`. `AgentInfo` (`:70`) has
   `activity`, `source` (`hook | terminal`) and `hooks` (`reporting | silent`, omitted for agents without hooks).
-- `DaemonEvent` (`:97`) is `{"type":"agent"|"notify",…}`. `ClientMsg` (`:142`) is `input | resize{in_use?}`.
+- `DaemonEvent` (`:120`) is `{"type":"agent"|"notify",…}`. `ClientMsg` (`:169`) is `input | resize{in_use?}`.
   `ServerMsg` is `replayed | exit`.
+- WSL: `Space.wsl: Option<WslLocation{distro, path}>`, `Console.wsl: Option<String>`, `CreateConsole.wsl:
+  Option<bool>`, `Attachment.wsl_path`, `DirListing.named_roots: Option<Vec<Root{name, path}>>`, `WslDistro{name,
+  default}`; all `skip_serializing_if = "Option::is_none"` (`:640` pins the old shapes).
 - Add new fields with `#[serde(default)]` so older clients and daemons keep parsing.
