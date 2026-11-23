@@ -10,7 +10,7 @@ description: "Trigger: desktop app, Tauri, apps/desktop, Windows installer, tray
 Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelte` non-phone branch, `TitleBar.svelte`,
 `panels.ts`, `tabs.ts`, `FileTab.svelte`, `Settings.svelte`, `Sheet.svelte`, `ask.ts`/`dialog.ts`/`Ask.svelte`,
 `ConsoleKind.svelte`/`consoleKind.ts`/`wslConsole.ts`,
-`events.ts` client helpers). Details: `references/tauri-app.md`.
+`events.ts` client helpers). Details: `references/tauri-app.md`, `references/pitfalls.md`.
 
 ## How it works
 
@@ -89,16 +89,7 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 
 ## Pitfalls
 
-- Any 127.0.0.1 port in `main` gets the window commands — do not widen it further (phase 12 L10).
-- Native toasts work only from the installed build (phase 10 L4, L11).
-- In-app and native toasts both showed in the app (phase 11 L1, L6) — keep `showsToast`.
-- Browser `confirm()` looked bad (phase 10 L12, L13) — use `ask()`.
-- First-load budget margin was 0.02 KiB (phase 12 L8), about 2 bytes after phase 16 slice A (L8-L9); TitleBar,
-  FileTab, Settings, Ask, ConsoleKind stay lazy.
-- Error page has no title bar — `show_error` re-enables decorations (phase 12 L8).
-- First installer shipped a stale hydrod (phase 10 L7): rebuild `hydrod`, `npm run sidecar`, then build.
-- Alternating dev hydrod and installed app rewrites hook paths; Codex re-asks trust (phase 10 L9).
-- hydrod from a stripped env created a literal `%USERPROFILE%` folder (phase 10 L14, L15).
-- A desktop Terminal's resize took over the phone's console (phase 13 L35) — keep `in_use`.
-- Env dumps leaked a token twice (phase 10 L15, phase 12 L10).
-- Action Center toast clicks relaunch → single-instance handler only shows the window, not the console (`lib.rs:38,46-48`).
+All of them, with phase/Log ids: `references/pitfalls.md`. Top ones: keep the 6 window commands (any 127.0.0.1 port in
+`main` gets them, phase 12 L10); native toasts only from the installed build (phase 10 L4, L11); keep `showsToast`
+(phase 11 L1, L6); `ask()` instead of `confirm()` (phase 10 L12, L13); with about 2 bytes of budget left, TitleBar,
+FileTab, Settings, Ask and ConsoleKind stay lazy (phase 16 L8-L9).

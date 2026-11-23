@@ -76,9 +76,8 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 
 ## Breakpoints
 
-Phone ≤ 760 px or the Android app (`phone = narrowScreen || app`, `ui/src/App.svelte:108,122`); narrow desktop
-761–999 px (drawer 240 px `:1254-1257`, no review panel, `.segmented` row swaps the center `:951-959`); wide ≥ 1000 px
-(`wideQuery`, `:107`, drawer + console + review panel). Container queries and details: reference §6.
+Phone ≤ 760 px or the Android app, narrow desktop 761–999 px, wide ≥ 1000 px: `ui/src/App.svelte:107-122`; queries,
+details and the per-range layout are in `references/tokens-and-components.md` §6.
 
 ## Accessibility
 
@@ -98,11 +97,7 @@ closes, focus back after (`Sheet.svelte:17-22`, `Ask.svelte:19-32`). Never open 
 
 ## Pitfalls (real incidents)
 
-All incidents with phase/Log ids: `references/pitfalls.md`.
-
-- Budget overflow forced late lazy-chunk moves (phase 11 L6, phase 12 L9, phase 13 L32): design lazy from the start.
-  With 2 bytes left, the WSL badge became CSS on the path and the WSL console choice rides the `dialog.ts` chunk
-  (phase 16 L8).
-- Narrow desktop modes squeezed at 761–999 px (phase 8 L12): test it.
-- Phone page scrolled sideways (phase 13 L11/L13): keep `html, body { overflow: hidden }` (`app.css:55`).
-- Idle agents shown as "Needs you" (phase 11 S3, phase 12 S1): never derive waiting in the UI.
+All incidents with phase/Log ids: `references/pitfalls.md`. Four to keep in mind: budget overflow forced late
+lazy-chunk moves, so design lazy from the start (with 2 bytes left after phase 16 slice A, the WSL badge became CSS on
+the path, L8); narrow desktop modes squeezed at 761–999 px; the phone page scrolled sideways; idle agents shown as
+"Needs you".

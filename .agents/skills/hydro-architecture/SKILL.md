@@ -42,20 +42,10 @@ Flows (end to end):
 - **Notification**: a main-agent hook that becomes waiting or finished emits `{"type":"notify",...}` (`lib.rs:392-405`)
   → in-app toast (browser), native toast (desktop app), FCM push to paired phones (`lib.rs:918-934`).
 - **WSL** (phase 16 slice A): a space whose `cwd` is `\\wsl.localhost\<distro>\…` (or `\\wsl$\…`) answers
-  `Space.wsl`; its consoles and git run through `wsl.exe -d <distro> --cd <linux path>` (`crates/hydrod/src/wsl.rs`). Agents and
-  hooks inside WSL (slice B) are not built yet.
+  `Space.wsl`; its consoles and git run through `wsl.exe -d <distro> --cd <linux path>`
+  (`crates/hydrod/src/wsl.rs`). Agents and hooks inside WSL (slice B) are not built yet.
 
-Auth model:
-- **Owner** = `<state>/token` (≥32 chars `[A-Za-z0-9_-]`, `store.rs:57-69`). Desktop opens `/?token=…&client=desktop`
-  (`apps/desktop/src-tauri/src/plan.rs:58-60`). Owner-only routes use the `auth::Owner` extractor → 403 `owner only`.
-- **Device** = key from pairing, stored only as SHA-256 in `devices.json`; revocation cancels its WebSockets
-  (close 1008 `device revoked`, `api.rs:629-632`).
-- **Pairing**: `HYD-XXXX-XXXX`, 5 min, single use, one open code (`pairing.rs:8`, `pairing.rs:51`).
-- **Lockout**: 10 failures/IP in 5 min → 429 for 5 min (`limit.rs:8-10`); the exact owner token bypasses it
-  (`auth.rs:75-78`).
-- **CORS**: `*`, no credentials, `GET, POST, PUT, PATCH, DELETE` (`cors.rs:14`).
-- **Hooks**: per-console secret, local addresses only (`api.rs:553-586`).
-- Bind: loopback `127.0.0.1:7420` by default, never `0.0.0.0` implicitly (`bind.rs:5-22`).
+Auth model (owner token, device keys, pairing, lockout, CORS, hooks, bind): `references/api-contract.md` §Auth model.
 
 State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/repo-map.md` (State dir).
 

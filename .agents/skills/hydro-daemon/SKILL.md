@@ -57,20 +57,7 @@ Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a h
 
 ## Where things are
 
-| Area | Code |
-|---|---|
-| `Daemon`, monitor tick, hook apply, notify, Tailscale enable | `src/lib.rs:94,424,287,392,772` |
-| Routes and the auth layer (`/pair`, `/hooks`, `/health` are outside it) | `src/api.rs:68-115` |
-| PTY, scrollback + trimmed modes, startup queries, sizes | `src/console.rs:22,45,185`, `src/modes.rs` |
-| Terminal state guess | `src/activity.rs:14-21,73` |
-| Agent detection, launcher chain, subagents | `src/agents.rs:62,89,116` |
-| Hook signals; installer; Pi extension | `src/hooks.rs:82`, `src/hooks/install.rs:185`, `assets/pi-hooks.mjs` |
-| Process tree, kill, ancestors | `src/procs.rs:45,145,177` |
-| Auth, devices, pairing, lockout | `src/auth.rs:63`, `src/devices.rs:163`, `src/pairing.rs:26`, `src/limit.rs:8-10` |
-| Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/tailscale.rs:22` |
-| WSL paths, distros, console commands | `src/wsl.rs:19,37,77,108` |
-| Wire types | `crates/hydro-proto/src/lib.rs` (`AgentState:56`, `DaemonEvent:120`, `ClientMsg:169`) |
-| CLI (`serve`, `start`, `hook`, `hooks`, `push`) | `src/main.rs:249,370,488,533,555` |
+Per-area file:line index: `references/modules.md` (Where things are).
 
 ## Decision table
 
@@ -98,10 +85,6 @@ Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a h
 
 ## Pitfalls (real incidents)
 
-Top ones (lockout: rule 9); all: `references/pitfalls.md`.
-
-- The gentle-shell launcher was taken for the main agent; fakes had no launcher. Test real tree
-  shapes (phase 12 L3, L7).
-- "finished" got lost or overtook an earlier hook; fixed by the queue and `HOOK_REPLY` (phase 12 L11-L13).
-- Last resize wins: a passive desktop refit gave the phone PC columns (phase 13 L18-L22, L35).
-- Trimmed TUI modes: replays lost taps and swipes (phase 14 L4).
+All of them, with phase/Log ids: `references/pitfalls.md` (gentle-shell launcher taken for the main agent,
+phase 12 L3, L7; lost "finished", phase 12 L11-L13; last resize winning, phase 13 L18-L22, L35; trimmed TUI modes,
+phase 14 L4).

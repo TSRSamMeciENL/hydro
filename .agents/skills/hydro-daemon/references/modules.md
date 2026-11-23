@@ -3,6 +3,23 @@
 All paths are relative to `crates/hydrod/` unless noted. Line numbers are from the current master at the time of writing; re-grep before
 you rely on one.
 
+## Where things are (index)
+
+| Area | Code |
+|---|---|
+| `Daemon`, monitor tick, hook apply, notify, Tailscale enable | `src/lib.rs:94,424,287,392,772` |
+| Routes and the auth layer (`/pair`, `/hooks`, `/health` are outside it) | `src/api.rs:68-115` |
+| PTY, scrollback + trimmed modes, startup queries, sizes | `src/console.rs:22,45,185`, `src/modes.rs` |
+| Terminal state guess | `src/activity.rs:14-21,73` |
+| Agent detection, launcher chain, subagents | `src/agents.rs:62,89,116` |
+| Hook signals; installer; Pi extension | `src/hooks.rs:82`, `src/hooks/install.rs:185`, `assets/pi-hooks.mjs` |
+| Process tree, kill, ancestors | `src/procs.rs:45,145,177` |
+| Auth, devices, pairing, lockout | `src/auth.rs:63`, `src/devices.rs:163`, `src/pairing.rs:26`, `src/limit.rs:8-10` |
+| Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/tailscale.rs:22` |
+| WSL paths, distros, console commands | `src/wsl.rs:19,37,77,108` |
+| Wire types | `crates/hydro-proto/src/lib.rs` (`AgentState:56`, `DaemonEvent:120`, `ClientMsg:169`) |
+| CLI (`serve`, `start`, `hook`, `hooks`, `push`) | `src/main.rs:249,370,488,533,555` |
+
 ## lib.rs — `Daemon`
 
 - Purpose: shared state, the 1 s monitor tick, applying hooks, notifications, Tailscale enablement, device and
