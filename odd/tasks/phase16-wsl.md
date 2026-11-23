@@ -192,3 +192,20 @@ WSL installed on the dev PC (L6).
   config becomes a regular file (T5). `tests/hooks.rs dropped_hooks_are_logged_…` is a third load-sensitive test (it
   reads the log before the drop is applied): failed once in the full run, 5/5 alone. Suite: 343 passed, 1 failed
   (that one).
+- L22 (round 5c19b64 for R1-R6 and its verification). R1 closed (12 runs, hook at 0-5000 ms: never `claude`, no
+  notification; `linux_sender` looks at the console's Windows tree, `detect_agent` judges it first). R2 closed (the
+  local-address and secret checks run before the body is read; flood memory equals base; an oversized post without a
+  valid secret is now 401/404 instead of 413 and a wrong secret counts toward the lockout; an authenticated Windows
+  sender only sees the accepted JSON 413). R3 partly verified, R4 green in the suite only (WSL degraded: 16-31 s per
+  `wsl.exe` call under 70% host CPU). R5 NOT closed: with a hung `wsl -l --running -q` (`running_distros`, `lib.rs`
+  ~1270, a tokio process outside `kill_in_flight`) `hydrod stop` fails at 20 s and the daemon exits minutes later;
+  `hydrod hooks status` says nothing about WSL when that list hangs. New `hydrod start --wsl <program…>` (command line
+  only). Suite red in 3 of 3 runs (351-352 passed): (a) `a_hook_body_is_not_read_…` connection aborted because the
+  401 arrives while the client still sends (test problem); (b) `dropped_hooks_are_logged_…` captures other tests'
+  lines but not its own since `logged()` became a process-wide subscriber (test problem); (c)
+  `real_a_daemon_stops_with_hung_installs…` is R5; (d) `real_an_agent_in_a_windows_console_ends_…` undecided (15 s
+  window, slow WSL). The distro "restarts" seen during verification are WSL's idle shutdown (clean shutdowns in the
+  journal about 60 s after its last process ended, no crash, `/tmp` wiped): hydrod has no code that stops WSL.
+  User: "bAJO WSL YA ESTA INSTALADO GENTLE-SHELL TU MISION ES REVISAR CLAUDE Y OPENCODE INSTALALO TIENES DISPOSICION
+  ABSOLUTA BAJO WSL PARA QUE HAGAS TU ENTORNO DE RPUEBAS": claude 2.1.331 and codex-cli 0.171.0 installed with npm
+  under the user's nvm (Codex taken for "opencode"; Hydro has no OpenCode support); logins are the user's.
