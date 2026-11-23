@@ -25,6 +25,7 @@ pub fn config(state_dir: &Path) -> Config {
         ui_dir: None,
         default_shell: default_shell(),
         gh_command: vec!["gh".into()],
+        wsl_command: vec!["wsl.exe".into()],
         tailscale: std::sync::Arc::new(NoTailscale),
         push: std::sync::Arc::new(NoGoogle),
     }

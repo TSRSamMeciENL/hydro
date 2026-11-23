@@ -152,6 +152,8 @@ pub struct Console {
     pub pid: Option<u32>,
     /// What the console's agents authenticate their hooks with (`HYDRO_HOOK_SECRET`); random, never an API key.
     pub hook_secret: String,
+    /// The WSL distro it runs, when started as a WSL console.
+    pub wsl: Option<String>,
     /// Unix time in milliseconds of the last output; 0 before any.
     last_output: AtomicU64,
     /// What the console printed and the user typed, for its agent's state; timed by the daemon's clock.
@@ -175,6 +177,8 @@ pub struct Spawn {
     pub clock: Arc<Clock>,
     /// The daemon's loopback base URL, for the console's agent hooks (`HYDRO_URL`); hooks are off without it.
     pub hook_url: Option<String>,
+    /// The WSL distro `command` starts, for a WSL console.
+    pub wsl: Option<String>,
 }
 
 impl Console {
@@ -220,6 +224,7 @@ impl Console {
             title: req.title,
             pid,
             hook_secret,
+            wsl: req.wsl,
             last_output: AtomicU64::new(0),
             activity: Mutex::new(Activity::default()),
             clock: req.clock,
@@ -355,6 +360,7 @@ impl Console {
             exited: self.exited(),
             pid: self.pid,
             agent: None,
+            wsl: self.wsl.clone(),
         }
     }
 }

@@ -24,6 +24,7 @@ mod procs;
 pub mod push;
 mod store;
 pub mod tailscale;
+mod wsl;
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -81,6 +82,8 @@ pub struct Config {
     pub default_shell: Vec<String>,
     /// Program and leading arguments that run the GitHub CLI (normally `gh`).
     pub gh_command: Vec<String>,
+    /// Program and leading arguments that run WSL (normally `wsl.exe`).
+    pub wsl_command: Vec<String>,
     /// This machine's Tailscale client ([`tailscale::System`] outside tests).
     pub tailscale: Arc<dyn tailscale::Cli>,
     /// Firebase's endpoints for push notifications ([`push::Google`] outside tests).
@@ -97,6 +100,7 @@ struct Inner {
     ui_dir: Option<PathBuf>,
     default_shell: Vec<String>,
     gh_command: Vec<String>,
+    wsl_command: Vec<String>,
     tailscale: Arc<dyn tailscale::Cli>,
     store: tokio::sync::Mutex<Store>,
     devices: tokio::sync::Mutex<devices::Devices>,
@@ -160,6 +164,7 @@ impl Daemon {
                 ui_dir: config.ui_dir,
                 default_shell: config.default_shell,
                 gh_command: config.gh_command,
+                wsl_command: config.wsl_command,
                 tailscale: config.tailscale,
                 store: tokio::sync::Mutex::new(store),
                 devices: tokio::sync::Mutex::new(devices),

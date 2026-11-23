@@ -171,7 +171,7 @@ fn parse_github_url(url: &str) -> Option<GhRepo> {
 /// The space's GitHub repository: `origin` if it points at github.com, else the first remote that does.
 async fn gh_repo(d: &Daemon, space: Uuid) -> Result<GhRepo, ApiErr> {
     let sb = files::sandbox(d, space).await?;
-    let mut remotes = git::remotes(sb.root()).await?;
+    let mut remotes = git::remotes(sb.root(), &d.inner.wsl_command).await?;
     remotes.sort_by_key(|(name, _)| name != "origin");
     remotes
         .iter()

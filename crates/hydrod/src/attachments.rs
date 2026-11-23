@@ -111,7 +111,7 @@ pub async fn attach(
     UrlPath(console): UrlPath<Uuid>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<(StatusCode, Json<Attachment>), ApiErr> {
-    d.console(console).ok_or_else(|| ApiErr::not_found("console"))?;
+    let running = d.console(console).ok_or_else(|| ApiErr::not_found("console"))?;
     let mut multipart = multipart.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.body_text()))?;
     let one_part = || ApiErr(StatusCode::BAD_REQUEST, "attach one image in a part named \"file\"".into());
     // A body without any part does not even parse: it is a missing part too.
@@ -152,7 +152,19 @@ pub async fn attach(
     };
     d.audit("file.attached", who.actor, who.ip, json!({ "console_id": console, "size": size }));
     let path = target.to_string_lossy().into_owned();
-    Ok((StatusCode::CREATED, Json(Attachment { path, name, size })))
+    let wsl_path = runs_wsl(&d, &running).await.then(|| crate::wsl::mnt_path(&path)).flatten();
+    Ok((StatusCode::CREATED, Json(Attachment { path, name, size, wsl_path })))
+}
+
+/// Whether the console runs WSL: started as a WSL console, or `wsl.exe` runs in it now.
+async fn runs_wsl(d: &Daemon, console: &crate::console::Console) -> bool {
+    if console.wsl.is_some() {
+        return true;
+    }
+    let Some(pid) = console.pid else { return false };
+    let d = d.clone();
+    let found = tokio::task::spawn_blocking(move || d.inner.monitor.tree_now(pid).tree(pid).iter().any(|r| crate::wsl::is_wsl_process(&r.name)));
+    found.await.unwrap_or(false)
 }
 
 /// Streams a part into `temp` and returns its size.

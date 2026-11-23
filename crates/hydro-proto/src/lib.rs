@@ -11,6 +11,26 @@ pub struct Space {
     pub cwd: String,
     #[serde(default)]
     pub consoles: Vec<Console>,
+    /// Where the space lives inside WSL, when `cwd` is `\\wsl.localhost\<distro>\…` or `\\wsl$\<distro>\…`; absent
+    /// otherwise (and from older daemons).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl: Option<WslLocation>,
+}
+
+/// A folder inside a WSL distro: `{"distro": "Ubuntu-24.04", "path": "/home/user/proj"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WslLocation {
+    pub distro: String,
+    /// Absolute Linux path.
+    pub path: String,
+}
+
+/// An installed WSL distro (`GET /api/wsl/distros`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WslDistro {
+    pub name: String,
+    /// The distro `wsl.exe` starts without `-d`.
+    pub default: bool,
 }
 
 /// A live terminal process inside a space.
@@ -26,6 +46,9 @@ pub struct Console {
     /// The coding agent running in this console, if any.
     #[serde(default)]
     pub agent: Option<AgentInfo>,
+    /// The WSL distro the console runs, when it was started as a WSL console; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +157,10 @@ pub struct CreateConsole {
     pub cols: Option<u16>,
     #[serde(default)]
     pub rows: Option<u16>,
+    /// `true` starts a WSL console (the default distro, in the space's folder) in a Windows space. Spaces inside WSL
+    /// always get WSL consoles. Absent (older clients): a Windows console.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl: Option<bool>,
 }
 
 /// Text frames a client sends over a console WebSocket.
@@ -177,6 +204,10 @@ pub struct Attachment {
     /// The stored file name: a random prefix and the sanitized original name.
     pub name: String,
     pub size: u64,
+    /// The same file as the console's WSL sees it (`/mnt/c/…`), when the console runs WSL (started as a WSL console,
+    /// or `wsl.exe` runs in it); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl_path: Option<String>,
 }
 
 /// A file prepared for the code viewer.
@@ -397,8 +428,11 @@ pub struct DirEntry {
 pub struct DirListing {
     pub path: String,
     pub parent: Option<String>,
-    /// Drives on Windows, `/` elsewhere.
+    /// Drives on Windows, then one `\\wsl.localhost\<distro>` per WSL distro; `/` elsewhere.
     pub roots: Vec<String>,
+    /// `roots` with names to show: a drive is named by its path, a distro `<distro> (WSL)`. Absent from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_roots: Option<Vec<Root>>,
     pub home: Option<String>,
     /// The listed folder is the root of a git repository.
     pub git: bool,
@@ -407,6 +441,13 @@ pub struct DirListing {
     /// "git" or "folder".
     pub name_source: String,
     pub entries: Vec<DirEntry>,
+}
+
+/// A place to start browsing from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Root {
+    pub name: String,
+    pub path: String,
 }
 
 /// One commit in a branch's history.
@@ -593,5 +634,26 @@ mod tests {
         let json = serde_json::to_value(&info).unwrap();
         assert_eq!(json["state"], "waiting");
         assert_eq!((json["source"].as_str(), json["activity"].is_null()), (Some("terminal"), true));
+    }
+
+    #[test]
+    fn wire_types_from_before_wsl_parse_and_omit_the_wsl_fields() {
+        let id = "00000000-0000-0000-0000-000000000001";
+        let space: Space = serde_json::from_str(&format!(r#"{{"id":"{id}","name":"p","cwd":"C:\\p","consoles":[]}}"#)).unwrap();
+        assert_eq!(space.wsl, None);
+        assert!(serde_json::to_value(&space).unwrap().get("wsl").is_none());
+        let console: Console =
+            serde_json::from_str(&format!(r#"{{"id":"{id}","space_id":"{id}","title":"t","exited":false}}"#)).unwrap();
+        assert_eq!(console.wsl, None);
+        assert!(serde_json::to_value(&console).unwrap().get("wsl").is_none());
+        let create: CreateConsole = serde_json::from_str("{}").unwrap();
+        assert_eq!(create.wsl, None);
+        let attachment: Attachment = serde_json::from_str(r#"{"path":"C:\\a.png","name":"a.png","size":1}"#).unwrap();
+        assert_eq!(attachment.wsl_path, None);
+        assert!(serde_json::to_value(&attachment).unwrap().get("wsl_path").is_none());
+        let listing = r#"{"path":"C:\\","parent":null,"roots":["C:\\"],"home":null,"git":false,"suggested_name":"C","name_source":"folder","entries":[]}"#;
+        let listing: DirListing = serde_json::from_str(listing).unwrap();
+        assert_eq!(listing.named_roots, None);
+        assert!(serde_json::to_value(&listing).unwrap().get("named_roots").is_none());
     }
 }
