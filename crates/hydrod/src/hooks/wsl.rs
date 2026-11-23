@@ -69,10 +69,20 @@ pub enum Target {
 }
 
 impl Target {
-    /// What a command run outside the daemon writes into, from the environment: [`HOME_OVERRIDE`], else the distro
-    /// user's home.
+    /// What `hydrod` writes into, from the environment: [`HOME_OVERRIDE`], else the distro user's home, and nothing
+    /// when only the Windows hook home is overridden (see [`Target::chosen`]).
     pub fn from_env() -> Self {
-        home_override().map_or(Target::DistroHome, Target::Home)
+        Self::chosen(home_override(), std::env::var_os(install::HOME_OVERRIDE).is_some())
+    }
+
+    /// The target for an overridden distro home and whether the Windows hook home is overridden: that one alone
+    /// points Hydro at other files, as a test does, and must never reach a distro the user runs.
+    pub fn chosen(home: Option<String>, windows_overridden: bool) -> Self {
+        match home {
+            Some(home) => Target::Home(home),
+            None if windows_overridden => Target::Off,
+            None => Target::DistroHome,
+        }
     }
 
     /// The home directory to write into, `None` when there is nothing to do (`Off`).
@@ -252,6 +262,14 @@ pub fn parse_probe(text: &str) -> Vec<(Uuid, Row)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overriding_only_the_windows_hook_home_keeps_hydro_out_of_the_distros() {
+        assert_eq!(Target::chosen(None, true), Target::Off);
+        assert_eq!(Target::chosen(Some("/tmp/h".into()), true), Target::Home("/tmp/h".into()));
+        assert_eq!(Target::chosen(Some("/tmp/h".into()), false), Target::Home("/tmp/h".into()));
+        assert_eq!(Target::chosen(None, false), Target::DistroHome);
+    }
 
     #[test]
     fn the_script_is_hydros_own_fixed_text() {
