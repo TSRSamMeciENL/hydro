@@ -123,3 +123,9 @@ WSL installed on the dev PC (L6).
 - L15 (user decisions): hook in WSL "Script Linux con curl (recomendado)"; install "Al abrir una consola WSL
   (recomendado)"; detection "Hooks + sondeo liviano (recomendado)"; first-load budget "Subir el límite" (amount not
   given yet: ask with a measured number only if slice B needs first-load JS).
+- L16 (build, slice A code at b71e79e): `beta/Hydro_0.1.0_x64-setup-beta-wsl.exe` (7,121,004 bytes, sha256
+  f49e9063…) and `beta/hydro-beta-wsl-release.apk` (9,723,287 bytes, sha256 d34600f9…, signer CN=Hydro, O=Perseo,
+  C=EC, v2). The installer's hydrod holds the WSL strings and its `ui/dist` is this branch's build. 10 stable outputs
+  hashed before and after: identical (release APK and the desktop sidecar were overwritten by the build and restored
+  from backup). Incident: a `which` probe in Git Bash echoed `$PATH` in the worker's own output (no secret-named
+  variable); use `command -v` only.
