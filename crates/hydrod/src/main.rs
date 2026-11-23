@@ -56,6 +56,10 @@ enum Cmd {
     /// <file>.hydro-backup before Hydro first changes it; files that cannot be parsed are left untouched; agents
     /// that are not installed are skipped. The hooks do nothing outside a Hydro console. Codex runs new hooks only
     /// after you trust them in /hooks.
+    ///
+    /// WSL: the same for every distro that is already running, where Hydro's hooks are the `sh` script
+    /// ~/.hydro/hook.sh (<agent>) that a console starts them with. A stopped distro is never started; its hooks are
+    /// installed when one of its consoles starts.
     Hooks {
         #[command(subcommand)]
         action: HooksCmd,
@@ -317,6 +321,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         default_shell: args.shell.unwrap_or_else(hydrod::platform_shell),
         gh_command: args.gh.unwrap_or_else(|| vec!["gh".into()]),
         wsl_command: vec!["wsl.exe".into()],
+        wsl_hooks: hydrod::hooks::wsl::Target::DistroHome,
         tailscale: std::sync::Arc::new(hydrod::tailscale::System),
         push: std::sync::Arc::new(hydrod::push::Google::default()),
     })
@@ -538,7 +543,13 @@ fn hooks(action: HooksCmd) -> anyhow::Result<ExitCode> {
         HooksCmd::Install(s) => (HookOp::Install, Some(s)),
         HooksCmd::Uninstall(s) => (HookOp::Uninstall, Some(s)),
     };
-    let outcomes = hydrod::hooks::install::run(&dirs, &exe, op);
+    let mut outcomes = hydrod::hooks::install::run(&dirs, &exe, op);
+    // The same inside every distro that is already running: asking never starts a stopped one, whose hooks are
+    // installed when one of its consoles starts.
+    let target = hydrod::hooks::wsl::Target::from_env();
+    for distro in hydrod::hooks::wsl::covered_distros() {
+        outcomes.extend(hydrod::hooks::wsl::run(&["wsl.exe".to_string()], &distro, &target, op));
+    }
     for o in &outcomes {
         println!("{o}");
         if let Some(why) = o.detail() {

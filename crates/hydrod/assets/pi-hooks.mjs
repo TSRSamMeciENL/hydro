@@ -3,26 +3,59 @@
 // Outside a Hydro console (no HYDRO_URL, HYDRO_CONSOLE_ID, HYDRO_HOOK_SECRET), in subagents and outside the TUI it
 // does nothing, and it never throws or waits.
 
+import { existsSync, readFileSync } from "node:fs";
+
 const STRING_MAX = 1024;
 /** Tool arguments hydrod summarizes an activity from. */
 const INPUT_KEYS = ["command", "cmd", "file_path", "path", "pattern", "url", "query", "description", "prompt"];
 
+/** The /proc files a distro's process table is read through, replaceable for tests. */
+export const procFs = { exists: (path) => existsSync(path), read: (path) => readFileSync(path, "utf8") };
+
+function readOr(fs, path) {
+	try {
+		return fs.read(path);
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * This process and its Linux ancestors, nearest first, as `pid:name` pairs, or "" where there is no /proc (Windows).
+ * In a distro this is what hydrod judges the report by: a Linux pid means nothing in Windows' process table.
+ */
+export function linuxAncestors(start = process.pid, fs = procFs) {
+	if (!fs.exists("/proc/self/comm")) return "";
+	const out = [];
+	const seen = new Set();
+	let pid = start;
+	for (let i = 0; i < 16 && pid > 0 && !seen.has(pid); i++) {
+		seen.add(pid);
+		const name = readOr(fs, `/proc/${pid}/comm`).replace(/[^A-Za-z0-9._+-]/g, "").slice(0, 32);
+		out.push(`${pid}:${name}`);
+		const stat = readOr(fs, `/proc/${pid}/stat`);
+		const at = stat.lastIndexOf(") ");
+		// The fields after the parenthesized name: the state, then the parent id.
+		pid = at < 0 ? 0 : Number.parseInt(stat.slice(at + 2).split(" ")[1], 10) || 0;
+	}
+	return out.join(",");
+}
+
 /**
  * Where and how to report, or null when this is not the main TUI agent of a Hydro console. hydrod checks that the
- * report comes from the console's main agent by its pid (`x-hydro-pids`): this process, the real Pi that
- * gentle-shell's launcher runs.
+ * report comes from the console's main agent: by its pid (`x-hydro-pids`) here, and in a distro by the Linux
+ * process and ancestors in `x-hydro-linux`.
  */
-export function target(env, mode, pid = process.pid) {
+export function target(env, mode, pid = process.pid, linux = linuxAncestors()) {
 	const value = (name) => (typeof env[name] === "string" ? env[name].trim() : "");
 	const url = value("HYDRO_URL");
 	const consoleId = value("HYDRO_CONSOLE_ID");
 	const secret = value("HYDRO_HOOK_SECRET");
 	if (!url || !consoleId || !secret) return null;
 	if (env.GENTLE_PI_AGENTS_CHILD === "1" || mode !== "tui") return null;
-	return {
-		url: `${url.replace(/\/+$/, "")}/api/hooks/pi`,
-		headers: { "content-type": "application/json", authorization: `Bearer ${secret}`, "x-hydro-console": consoleId, "x-hydro-pids": String(pid) },
-	};
+	const headers = { "content-type": "application/json", authorization: `Bearer ${secret}`, "x-hydro-console": consoleId, "x-hydro-pids": String(pid) };
+	if (linux) headers["x-hydro-linux"] = linux;
+	return { url: `${url.replace(/\/+$/, "")}/api/hooks/pi`, headers };
 }
 
 function cut(s) {

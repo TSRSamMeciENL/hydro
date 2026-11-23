@@ -2,9 +2,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import hydroHooks, { createHydroHooks, lastAssistantText, summarize, target } from "./pi-hooks.mjs";
+import hydroHooks, { createHydroHooks, lastAssistantText, linuxAncestors, summarize, target } from "./pi-hooks.mjs";
 
 const HYDRO = { HYDRO_URL: "http://127.0.0.1:7420/", HYDRO_CONSOLE_ID: "c1", HYDRO_HOOK_SECRET: "s3" };
+
+/** A fake /proc: `stats` maps a pid to its command name and parent id. */
+function fakeProc(stats) {
+	return {
+		exists: (path) => path === "/proc/self/comm",
+		read: (path) => {
+			const [, pid, field] = path.match(/^\/proc\/(\d+)\/(comm|stat)$/) ?? [];
+			const entry = stats[Number(pid)];
+			if (!entry) throw new Error(`no such process: ${pid}`);
+			return field === "comm" ? `${entry.name}\n` : `${pid} (${entry.name}) S ${entry.ppid} 1 1 0 0\n`;
+		},
+	};
+}
 
 /** A fake Pi: records handlers, then fires events at them. */
 function fakePi() {
@@ -24,17 +37,31 @@ function loaded(env) {
 }
 
 test("reports only for the main TUI agent of a Hydro console", () => {
-	assert.deepEqual(target(HYDRO, "tui", 4321), {
+	assert.deepEqual(target(HYDRO, "tui", 4321, ""), {
 		url: "http://127.0.0.1:7420/api/hooks/pi",
 		headers: { "content-type": "application/json", authorization: "Bearer s3", "x-hydro-console": "c1", "x-hydro-pids": "4321" },
 	});
 	// hydrod accepts the report only from the console's main agent: this process.
-	assert.equal(target(HYDRO, "tui").headers["x-hydro-pids"], String(process.pid));
+	assert.equal(target(HYDRO, "tui", 4321, "").headers["x-hydro-pids"], "4321");
 	assert.equal(target({}, "tui"), null);
 	assert.equal(target({ ...HYDRO, HYDRO_HOOK_SECRET: " " }, "tui"), null);
 	assert.equal(target({ ...HYDRO, HYDRO_CONSOLE_ID: undefined }, "tui"), null);
 	assert.equal(target({ ...HYDRO, GENTLE_PI_AGENTS_CHILD: "1" }, "tui"), null);
 	for (const mode of ["rpc", "json", "print", undefined]) assert.equal(target(HYDRO, mode), null);
+});
+
+test("in a distro the report names this process and its Linux ancestors", () => {
+	const fs = fakeProc({ 900: { name: "node", ppid: 700 }, 700: { name: "bash", ppid: 1 }, 1: { name: "systemd", ppid: 0 } });
+	assert.equal(linuxAncestors(900, fs), "900:node,700:bash,1:systemd");
+	// Names hydrod could not read as one word are cut, and a loop cannot run away.
+	const odd = fakeProc({ 5: { name: "a)b c", ppid: 5 } });
+	assert.equal(linuxAncestors(5, odd), "5:abc");
+	// Windows has no /proc: the post is the one it always was.
+	const windows = { exists: () => false, read: () => "" };
+	assert.equal(linuxAncestors(1, windows), "");
+	const linux = target(HYDRO, "tui", 900, "900:node,700:bash");
+	assert.equal(linux.headers["x-hydro-linux"], "900:node,700:bash");
+	assert.equal(linux.headers["x-hydro-pids"], "900");
 });
 
 test("outside a Hydro console it registers nothing", () => {

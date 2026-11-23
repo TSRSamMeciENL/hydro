@@ -26,6 +26,9 @@ pub fn config(state_dir: &Path) -> Config {
         default_shell: default_shell(),
         gh_command: vec!["gh".into()],
         wsl_command: vec!["wsl.exe".into()],
+        // Nothing is installed into a distro's home unless a test points Hydro at a scratch one: a test daemon must
+        // never write into the distro user's real `~/.claude`, `~/.codex`, `~/.gentle-shell`, `~/.pi` or `~/.hydro`.
+        wsl_hooks: hydrod::hooks::wsl::Target::Off,
         tailscale: std::sync::Arc::new(NoTailscale),
         push: std::sync::Arc::new(NoGoogle),
     }

@@ -108,6 +108,30 @@ pub fn command(wsl: &[String]) -> Option<tokio::process::Command> {
     Some(cmd)
 }
 
+/// [`command`] for a blocking caller (`hydrod hooks …`).
+pub fn sync_command(wsl: &[String]) -> Option<std::process::Command> {
+    let (program, lead) = wsl.split_first()?;
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(lead);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    Some(cmd)
+}
+
+/// The distros `wsl.exe -l --running -q` lists: those already running, so asking never starts a stopped one. Blocking.
+pub fn running(wsl: &[String]) -> Vec<String> {
+    let Some(mut cmd) = sync_command(wsl) else { return Vec::new() };
+    cmd.args(["-l", "--running", "-q"]).stdin(std::process::Stdio::null());
+    match cmd.output() {
+        Ok(out) if out.status.success() => decode(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// What a console runs to start `distro` in `cd` (a Linux path, or a Windows one WSL translates): its login shell,
 /// or `exec` without a shell.
 pub fn console_command(wsl: &[String], distro: &str, cd: &str, exec: Option<Vec<String>>) -> Vec<String> {

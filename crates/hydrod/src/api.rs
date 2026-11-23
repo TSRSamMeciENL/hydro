@@ -266,6 +266,11 @@ async fn create_console(
         .map_err(|e| ApiErr::bad_request(format!("failed to start console: {e}")))?;
     d.inner.consoles.lock().unwrap().push(Arc::clone(&console));
     d.audit("console.created", who.actor, who.ip, console_detail(&console));
+    // A WSL console installs Hydro's Linux hooks in the background, every time it starts: an agent installed later
+    // is picked up.
+    if let Some(distro) = &console.wsl {
+        d.install_wsl_hooks(distro.clone());
+    }
     Ok((StatusCode::CREATED, Json(d.console_info(&console))))
 }
 
@@ -580,7 +585,9 @@ async fn agent_hook(
     let event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("invalid JSON"))?;
     let signal = hooks::signal(&agent, &event).ok_or_else(unknown)?;
     let sender = header(hooks::PIDS_HEADER).and_then(hooks::pids);
-    let applied = d.queue_hook(&console, kind, sender, signal);
+    // A hook from inside a distro names its Linux ancestors: the daemon judges it by them and never in Windows' table.
+    let linux = header(hooks::LINUX_HEADER).and_then(hooks::linux_pids);
+    let applied = d.queue_hook(&console, kind, sender, linux, signal);
     let _ = tokio::time::timeout(crate::HOOK_REPLY, applied).await;
     Ok(StatusCode::NO_CONTENT)
 }

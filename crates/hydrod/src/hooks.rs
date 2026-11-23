@@ -9,6 +9,7 @@
 //! Only these signals make an agent wait for the user; for agents with hooks the terminal guess never does.
 
 pub mod install;
+pub mod wsl;
 
 use std::time::Instant;
 
@@ -30,8 +31,19 @@ pub const CONSOLE_HEADER: &str = "x-hydro-console";
 /// ancestors (the agent that ran it among them), the Pi extension its own pid. Without it the hook is taken to come
 /// from the main agent, as from older clients.
 pub const PIDS_HEADER: &str = "x-hydro-pids";
+/// Header with the Linux ancestors of a hook sent from inside WSL, nearest first, as `pid:name` pairs: the script
+/// hydrod installs into the distro (`assets/wsl-hook.sh`) and the Pi extension there send it. A hook carrying it is
+/// judged by these pids alone, since a Linux pid means nothing in Windows' process table.
+pub const LINUX_HEADER: &str = "x-hydro-linux";
 /// Most pids read from [`PIDS_HEADER`] or sent by `hydrod hook`.
 pub const PIDS_MAX: usize = 16;
+
+/// One of a hook's Linux ancestors: a pid inside the distro and its process name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinuxPid {
+    pub pid: u32,
+    pub name: String,
+}
 
 /// What a hook event means for the console's agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +207,42 @@ pub fn pids(header: &str) -> Option<Vec<u32>> {
     (!pids.is_empty()).then_some(pids)
 }
 
+/// The ancestors in a [`LINUX_HEADER`] value (`<pid>:<name>`, comma separated), nearest first; `None` when it names
+/// none. A name is kept only if it is plain (letters, digits and `. _ + -`), so nothing else reaches a log line.
+pub fn linux_pids(header: &str) -> Option<Vec<LinuxPid>> {
+    let pids: Vec<LinuxPid> = header
+        .split(',')
+        .filter_map(|pair| {
+            let (pid, name) = pair.trim().split_once(':')?;
+            let pid: u32 = pid.trim().parse().ok().filter(|&p| p != 0)?;
+            let name: String = name.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-')).take(32).collect();            Some(LinuxPid { pid, name })
+        })
+        .take(PIDS_MAX)
+        .collect();
+    (!pids.is_empty()).then_some(pids)
+}
+
+/// The pids of a hook's Linux ancestors as the `Row`s `agents` reads, parents first: each one's parent is the next,
+/// since the header is nearest first and nothing else about a Linux process is known here.
+pub fn linux_rows(pids: &[LinuxPid]) -> Vec<crate::procs::Row> {
+    let mut rows: Vec<crate::procs::Row> = pids
+        .iter()
+        .enumerate()
+        .map(|(i, p)| crate::procs::Row {
+            pid: p.pid,
+            parent: pids.get(i + 1).map(|next| next.pid),
+            name: p.name.clone(),
+            exe: None,
+            cmd: vec![p.name.clone()],
+            cpu: 0.0,
+            memory: 0,
+            start_time: 0,
+        })
+        .collect();
+    rows.reverse();
+    rows
+}
+
 /// One line of at most [`TEXT_MAX`] characters; `None` when empty.
 pub fn text(s: Option<&str>) -> Option<String> {
     let line = s?.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -271,6 +319,21 @@ mod tests {
         assert_eq!(pids("a,b"), None);
         let many = (1..100).map(|p| p.to_string()).collect::<Vec<_>>().join(",");
         assert_eq!(pids(&many).unwrap().len(), PIDS_MAX);
+    }
+
+    #[test]
+    fn linux_ancestors_are_read_nearest_first_and_bounded() {
+        let parsed = linux_pids("12:claude, 7:sh, x:y, 0:init, 9:node --mode rpc").unwrap();
+        let want: Vec<(u32, &str)> = vec![(12, "claude"), (7, "sh"), (9, "node--moderpc")];
+        assert_eq!(parsed.iter().map(|p| (p.pid, p.name.as_str())).collect::<Vec<_>>(), want);
+        assert_eq!(linux_pids(""), None);
+        assert_eq!(linux_pids("a,b"), None);
+        let many = (1..100).map(|p| format!("{p}:sh")).collect::<Vec<_>>().join(",");
+        assert_eq!(linux_pids(&many).unwrap().len(), PIDS_MAX);
+        // Parents first, as a process tree is ordered: the header lists the nearest ancestor first.
+        let rows = linux_rows(&parsed);        assert_eq!(rows.iter().map(|r| r.pid).collect::<Vec<_>>(), vec![9, 7, 12]);
+        assert_eq!(rows[0].parent, None);
+        assert_eq!(rows[2].parent, Some(7));
     }
 
     #[test]
