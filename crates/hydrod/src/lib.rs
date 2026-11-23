@@ -53,6 +53,8 @@ pub const HOOK_REPLY: std::time::Duration = std::time::Duration::from_millis(150
 const WSL_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 /// `wsl.exe` may have to be started; the probe itself is quick.
 const WSL_POLL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long the list of running distros is kept before it is read again.
+const RUNNING_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A hook accepted for a console, waiting for the console's hook worker ([`Daemon::queue_hook`]).
 struct HookJob {
@@ -60,6 +62,8 @@ struct HookJob {
     sender: Option<Vec<u32>>,
     /// The hook's Linux ancestors, when it came from inside a distro.
     linux: Option<Vec<hooks::LinuxPid>>,
+    /// The distro the hook named, when it is safe to put on a `wsl.exe` command line.
+    distro: Option<String>,
     signal: hooks::Signal,
     /// Where its log lines go: the request's.
     log: tracing::Dispatch,
@@ -128,6 +132,10 @@ struct Inner {
     trees: Mutex<HashMap<Uuid, Vec<(ProcInfo, u64)>>>,
     /// Each WSL console's processes in its distro at the last poll, as the distro's own pids.
     linux_trees: Mutex<HashMap<Uuid, Vec<procs::Row>>>,
+    /// Each console whose agent lives in a distro named by its hooks: which distro to look in for its processes.
+    linux_distros: Mutex<HashMap<Uuid, String>>,
+    /// The distros `wsl.exe -l --running -q` listed, and when, so a console that typed `wsl` never starts a stopped one.
+    running_distros: Mutex<Option<(Vec<String>, std::time::Instant)>>,
     /// Processes from consoles of a previous run that are still alive.
     orphans: Mutex<Vec<procs::Tracked>>,
     /// The main agent found in each console at the last monitor tick.
@@ -201,6 +209,8 @@ impl Daemon {
                 monitor: procs::Monitor::new(),
                 trees: Mutex::new(HashMap::new()),
                 linux_trees: Mutex::new(HashMap::new()),
+                linux_distros: Mutex::new(HashMap::new()),
+                running_distros: Mutex::new(None),
                 orphans: Mutex::new(Vec::new()),
                 agents: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
@@ -297,11 +307,12 @@ impl Daemon {
         kind: agents::Kind,
         sender: Option<Vec<u32>>,
         linux: Option<Vec<hooks::LinuxPid>>,
+        distro: Option<String>,
         signal: hooks::Signal,
     ) -> tokio::sync::oneshot::Receiver<()> {
         let (applied, done) = tokio::sync::oneshot::channel();
         let log = tracing::dispatcher::get_default(Clone::clone);
-        let job = HookJob { kind, sender, linux, signal, log, applied };
+        let job = HookJob { kind, sender, linux, distro, signal, log, applied };
         let mut queues = self.inner.hook_queues.lock().unwrap();
         let queue = queues.entry(console.id).or_insert_with(|| {
             let (queue, jobs) = tokio::sync::mpsc::unbounded_channel();
@@ -327,6 +338,7 @@ impl Daemon {
         kind: agents::Kind,
         sender: Option<Vec<u32>>,
         linux: Option<Vec<hooks::LinuxPid>>,
+        distro: Option<String>,
         signal: hooks::Signal,
     ) {
         let dropped = |why: &str| tracing::info!("{} hook for console {} dropped: {why}", kind.id, console.id);
@@ -334,7 +346,7 @@ impl Daemon {
         // A hook carrying Linux ancestors is judged by those alone: a Linux pid is never looked up in Windows'
         // process table.
         let checked = match linux {
-            Some(pids) => self.linux_sender(console, kind, &pids, settles),
+            Some(pids) => self.linux_sender(console, kind, &pids, distro.as_deref(), settles),
             None => self.windows_sender(console, kind, sender, settles).await,
         };
         let accepted = match checked {
@@ -404,9 +416,15 @@ impl Daemon {
         settles: bool,
     ) -> Result<Accepted, Option<String>> {
         let dropped = |why: String| Err(Some(why));
-        let Some(main) = self.inner.agents.lock().unwrap().get(&console.id).cloned() else {
+        let found = self.inner.agents.lock().unwrap().get(&console.id).cloned();
+        let Some(main) = found else {
             return dropped("no agent found in the console yet".into());
         };
+        // A console whose agent lives in a distro is judged only by Linux ancestors: a Linux pid means nothing in
+        // Windows' process table, so a hook that names none (or a garbled header) is dropped.
+        if main.linux {
+            return dropped(format!("the console's agent runs inside a distro (pid {}), and this hook names no Linux ancestors", main.pid));
+        }
         if main.kind != kind {
             return dropped(format!("the console runs {}", main.kind.id));
         }
@@ -448,18 +466,26 @@ impl Daemon {
 
     /// Judges a hook from inside a distro by its Linux ancestors alone, and lets them establish the console's agent
     /// when nothing has found it yet, so the first hook is not lost before the first poll. Windows' process table is
-    /// never read: the pids are Linux ones.
+    /// never read: the pids are Linux ones. An agent found in this console's Windows process tree is never replaced:
+    /// such a hook is dropped, leaving its state, activity and notifications alone.
     fn linux_sender(
         &self,
         console: &Console,
         kind: agents::Kind,
         pids: &[hooks::LinuxPid],
+        distro: Option<&str>,
         settles: bool,
     ) -> Result<Accepted, Option<String>> {
         let rows = hooks::linux_rows(pids);
         let refs: Vec<&procs::Row> = rows.iter().collect();
-        let known = self.inner.agents.lock().unwrap().get(&console.id).cloned().filter(|found| found.linux);
+        let known = self.inner.agents.lock().unwrap().get(&console.id).cloned();
         let main = match known {
+            Some(found) if !found.linux => {
+                return Err(Some(format!(
+                    "the console's agent is a Windows process (pid {}); a hook from a distro does not replace it",
+                    found.pid
+                )))
+            }
             Some(main) if main.kind == kind => main,
             Some(main) => return Err(Some(format!("the console runs {}", main.kind.id))),
             None => {
@@ -491,6 +517,11 @@ impl Daemon {
             // inside the main agent's own processes when one of them is among its ancestors.
             None if pids.iter().any(|p| main.chain.contains(&p.pid)) => {}
             None => return Err(Some(format!("sent by no agent process of this console (main agent pid {})", main.pid))),
+        }
+        // The distro whose processes this console's agent lives among, so the poll covers it (a console where the
+        // user typed `wsl` is not a WSL console, so nothing else would).
+        if let Some(distro) = distro {
+            self.inner.linux_distros.lock().unwrap().insert(console.id, distro.to_string());
         }
         // Counted from the distro's last process list.
         let linux = self.inner.linux_trees.lock().unwrap();
@@ -569,11 +600,12 @@ impl Daemon {
                     }
                 }
             }
-            // A WSL console's agent lives in the distro: its Windows tree holds `wsl.exe` and no agent. The distro's
-            // own process list, from the last poll, says who runs there.
-            let linux_rows = console.wsl.is_some().then(|| self.inner.linux_trees.lock().unwrap().get(&console.id).cloned()).flatten();
+            // A console's agent may live in a distro: a WSL console's Windows tree holds only `wsl.exe`, and a Windows
+            // console where the user typed `wsl` has no agent there either. The distro's own process list, from the
+            // last poll (which covers the distros such an agent named), says who runs there.
+            let linux_rows = self.inner.linux_trees.lock().unwrap().get(&console.id).cloned();
             let detected = match &linux_rows {
-                Some(linux) if !linux.is_empty() => {
+                Some(linux) => {
                     let refs: Vec<&procs::Row> = linux.iter().collect();
                     agents::main_chain(&refs).map(|(kind, chain)| {
                         let pid = *chain.last().expect("never empty");
@@ -581,14 +613,11 @@ impl Daemon {
                     })
                 }
                 // Nothing from the distro yet: what a hook from inside it established stays.
-                Some(_) => known_agents.get(&console.id).map(|known| (known.kind, known.chain.clone(), known.subagents)),
                 None => agents::main_chain(&rows)
                     .map(|(kind, chain)| {
                         let pid = *chain.last().expect("never empty");
                         (kind, chain, agents::subagents(&rows, pid))
                     })
-                    // A hook from inside a distro established the agent of this Windows console (the user typed
-                    // `wsl` in it): its process list is in the distro.
                     .or_else(|| known_agents.get(&console.id).filter(|known| known.linux).map(|known| (known.kind, known.chain.clone(), known.subagents))),
             };
             if let Some((kind, chain, subagents)) = detected {
@@ -645,7 +674,10 @@ impl Daemon {
                 }
             }
         }
+        // A console whose agent is no longer a distro's is not asked about any more.
+        let linux_found: HashSet<Uuid> = found.iter().filter(|(_, agent)| agent.linux).map(|(id, _)| *id).collect();
         *self.inner.agents.lock().unwrap() = found;
+        self.inner.linux_distros.lock().unwrap().retain(|id, _| linux_found.contains(id));
         let live: HashSet<Uuid> = consoles.iter().map(|c| c.id).collect();
         self.inner.reported.lock().unwrap().retain(|id, _| live.contains(id));
         self.inner.hooked.lock().unwrap().retain(|id, _| live.contains(id));
@@ -1104,9 +1136,10 @@ async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Rec
     }
 }
 
-/// Reads each running distro's process list for the agents of the consoles running there, one query per distro every
-/// [`WSL_POLL`] and only while it has consoles, until the daemon is dropped. Never starts a stopped distro: a console
-/// in it runs there already.
+/// Reads each distro's process list for the agents of the consoles that live there, one query per distro every
+/// [`WSL_POLL`] and only while a console needs it, until the daemon is dropped. A WSL console runs in its distro, so
+/// that one is always asked; a distro named by a hook (a Windows console where the user typed `wsl`) is asked only
+/// when it is already running, since asking a stopped distro would start it.
 async fn linux_loop(inner: Weak<Inner>) {
     loop {
         tokio::time::sleep(WSL_POLL).await;
@@ -1114,48 +1147,108 @@ async fn linux_loop(inner: Weak<Inner>) {
         let daemon = Daemon { inner };
         let consoles = daemon.inner.consoles.lock().unwrap().clone();
         let live: HashSet<Uuid> = consoles.iter().map(|c| c.id).collect();
-        let mut by_distro: std::collections::BTreeMap<String, Vec<Uuid>> = std::collections::BTreeMap::new();
+        let mut spawned: std::collections::BTreeMap<String, Vec<Uuid>> = std::collections::BTreeMap::new();
+        let mut hooked: std::collections::BTreeMap<String, Vec<Uuid>> = std::collections::BTreeMap::new();
         for console in consoles.iter().filter(|c| !c.exited()) {
-            if let Some(distro) = &console.wsl {
-                by_distro.entry(distro.clone()).or_default().push(console.id);
+            match &console.wsl {
+                Some(distro) => spawned.entry(distro.clone()).or_default().push(console.id),
+                None => {
+                    let distro = daemon.inner.linux_distros.lock().unwrap().get(&console.id).cloned();
+                    if let Some(distro) = distro {
+                        hooked.entry(distro).or_default().push(console.id);
+                    }
+                }
             }
         }
-        if by_distro.is_empty() {
+        if spawned.is_empty() && hooked.is_empty() {
             daemon.inner.linux_trees.lock().unwrap().retain(|id, _| live.contains(id));
             continue;
         }
         let mut trees: HashMap<Uuid, Vec<procs::Row>> = HashMap::new();
-        for (distro, ids) in by_distro {
-            let mut per_console: HashMap<Uuid, Vec<procs::Row>> = HashMap::new();
-            for (console, row) in probe(&daemon.inner.wsl_command, &distro).await {
-                if ids.contains(&console) {
-                    per_console.entry(console).or_default().push(row);
+        let mut probed: HashSet<Uuid> = HashSet::new();
+        for (distro, ids) in spawned {
+            probed.extend(ids.iter().copied());
+            collect(&daemon, &distro, &ids, &mut trees).await;
+        }
+        if !hooked.is_empty() {
+            match running_distros(&daemon.inner).await {
+                Some(running) => {
+                    for (distro, ids) in hooked {
+                        probed.extend(ids.iter().copied());
+                        if running.iter().any(|d| d == &distro) {
+                            collect(&daemon, &distro, &ids, &mut trees).await;
+                        } else {
+                            // The distro is not running, so nothing of its agent is either.
+                            for id in ids {
+                                trees.insert(id, Vec::new());
+                            }
+                        }
+                    }
                 }
-            }
-            for id in ids {
-                trees.insert(id, per_console.remove(&id).unwrap_or_default());
+                // The distros could not be listed: leave their consoles' last process lists alone.
+                None => {}
             }
         }
         {
             let mut linux = daemon.inner.linux_trees.lock().unwrap();
-            linux.retain(|id, _| live.contains(id));
+            // Only the consoles asked about this time: a console whose agent ended keeps no stale process list.
+            linux.retain(|id, _| live.contains(id) && probed.contains(id));
             linux.extend(trees);
         }
     }
 }
 
-/// One distro's processes that belong to a Hydro console, from [`hooks::wsl::PROBE`].
-async fn probe(wsl: &[String], distro: &str) -> Vec<(Uuid, procs::Row)> {
-    let Some(mut cmd) = wsl::command(wsl) else { return Vec::new() };
+/// One distro's processes for `ids`, into `trees`; a distro that does not answer leaves them as they were.
+async fn collect(daemon: &Daemon, distro: &str, ids: &[Uuid], trees: &mut HashMap<Uuid, Vec<procs::Row>>) {
+    let Some(rows) = probe(&daemon.inner.wsl_command, distro).await else { return };
+    let mut per_console: HashMap<Uuid, Vec<procs::Row>> = HashMap::new();
+    for (console, row) in rows {
+        if ids.contains(&console) {
+            per_console.entry(console).or_default().push(row);
+        }
+    }
+    for id in ids {
+        trees.insert(*id, per_console.remove(id).unwrap_or_default());
+    }
+}
+
+/// The distros `wsl.exe -l --running -q` lists, kept for [`RUNNING_TTL`]; `None` when they cannot be listed. Asking
+/// this never starts a distro.
+async fn running_distros(inner: &Arc<Inner>) -> Option<Vec<String>> {
+    let fresh = inner.running_distros.lock().unwrap().as_ref().filter(|(_, at)| at.elapsed() < RUNNING_TTL).map(|(list, _)| list.clone());
+    if fresh.is_some() {
+        return fresh;
+    }
+    let wsl = inner.wsl_command.clone();
+    let listed = tokio::time::timeout(WSL_POLL_TIMEOUT, async move {
+        let mut cmd = wsl::command(&wsl)?;
+        cmd.args(["-l", "--running", "-q"]).stdin(std::process::Stdio::null()).kill_on_drop(true);
+        match cmd.output().await {
+            Ok(out) if out.status.success() => Some(wsl::decode(&out.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<String>>()),
+            _ => None,
+        }
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(list) = &listed {
+        *inner.running_distros.lock().unwrap() = Some((list.clone(), std::time::Instant::now()));
+    }
+    listed
+}
+
+/// One distro's processes that belong to a Hydro console, from [`hooks::wsl::PROBE`]; `None` when it cannot be read.
+async fn probe(wsl: &[String], distro: &str) -> Option<Vec<(Uuid, procs::Row)>> {
+    let Some(mut cmd) = wsl::command(wsl) else { return None };
     cmd.args(["-d", distro, "--exec", "sh", "-c", hooks::wsl::PROBE]);
     cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
     match tokio::time::timeout(WSL_POLL_TIMEOUT, cmd.output()).await {
-        Ok(Ok(out)) if out.status.success() => hooks::wsl::parse_probe(&String::from_utf8_lossy(&out.stdout)),
+        Ok(Ok(out)) if out.status.success() => Some(hooks::wsl::parse_probe(&String::from_utf8_lossy(&out.stdout))),
         Ok(Ok(out)) => {
             tracing::debug!("cannot list the processes of {distro}: {}", wsl::decode(&out.stderr).trim());
-            Vec::new()
+            None
         }
-        _ => Vec::new(),
+        _ => None,
     }
 }
 
@@ -1165,7 +1258,7 @@ async fn hook_worker(inner: Weak<Inner>, console: Arc<Console>, mut jobs: tokio:
     while let Some(job) = jobs.recv().await {
         let Some(inner) = inner.upgrade() else { return };
         let daemon = Daemon { inner };
-        daemon.apply_hook(&console, job.kind, job.sender, job.linux, job.signal).with_subscriber(job.log).await;
+        daemon.apply_hook(&console, job.kind, job.sender, job.linux, job.distro, job.signal).with_subscriber(job.log).await;
         let _ = job.applied.send(());
     }
 }

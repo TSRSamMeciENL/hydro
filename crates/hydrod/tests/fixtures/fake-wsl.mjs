@@ -2,7 +2,7 @@
 // arguments. `-l -v` prints list.txt in UTF-16LE with a BOM, as wsl.exe does, or, without list.txt, fails like
 // wsl.exe on a machine without WSL. Anything else is a console: it prints its arguments and stays open until its
 // input ends.
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [dir, ...args] = process.argv.slice(2);
@@ -20,6 +20,17 @@ if (args.includes("-l")) {
   process.exit(0);
 }
 
-process.stdout.write(`fake-wsl ${JSON.stringify(args)}\r\n`);
-process.stdin.on("data", () => {});
-process.stdin.on("end", () => process.exit(0));
+// A scenario where one file's call hangs: the script's own file never answers, and the call's pid is written for the
+// test to check it is killed. It gives up after a while, so a run that does not kill it still ends (and fails,
+// rather than hanging the suite). Every other call answers "nothing here".
+const path = args[7] ?? "";
+if (existsSync(join(dir, "hang.txt")) && path.endsWith("/.hydro/hook.sh")) {
+  writeFileSync(join(dir, "hang.pid"), String(process.pid));
+  setTimeout(() => process.exit(0), 12_000);
+} else if (existsSync(join(dir, "hang.txt"))) {
+  process.exit(1);
+} else {
+  process.stdout.write(`fake-wsl ${JSON.stringify(args)}\r\n`);
+  process.stdin.on("data", () => {});
+  process.stdin.on("end", () => process.exit(0));
+}

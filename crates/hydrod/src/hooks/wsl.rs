@@ -178,6 +178,8 @@ impl Files for WslFiles<'_> {
             "mkdir -p -- \"$d\" || exit 4\n",
             "umask 077\n",
             "cat > \"$1.hydro-tmp\" || exit 4\n",
+            // A file the user already had keeps its mode; one Hydro creates is private.
+            "if [ -f \"$1\" ]; then chmod --reference=\"$1\" \"$1.hydro-tmp\" 2>/dev/null || true; fi\n",
             "mv -f -- \"$1.hydro-tmp\" \"$1\"\n",
         );
         let out = self.sh(script, &[&linux_path(path), if backup { "1" } else { "0" }], Some(text.as_bytes()))?;
@@ -228,35 +230,91 @@ fn failure(out: &std::process::Output) -> String {
     }
 }
 
-/// Runs `sh -c <script> hydro <args…>` in `distro`, with `stdin` as its input. Blocking.
+/// Most a single `wsl.exe` call for install, uninstall or status may take before it is killed, so a hung `wsl.exe`
+/// can never hold up `hydrod hooks …` or `hydrod stop`.
+const EXEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Runs `sh -c <script> hydro <args…>` in `distro`, with `stdin` as its input; a call that does not answer within
+/// [`EXEC_TIMEOUT`] is killed. Blocking.
 fn exec(wsl: &[String], distro: &str, script: &str, args: &[&str], stdin: Option<&[u8]>) -> Result<std::process::Output, String> {
     let Some(mut cmd) = crate::wsl::sync_command(wsl) else { return Err("wsl.exe is not available".into()) };
     cmd.args(["-d", distro, "--exec", "sh", "-c", script, "hydro"]);
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    if let Some(input) = stdin {
+    // The pipes are read on their own threads, so neither a full pipe nor a slow writer can hold the call up.
+    let mut input = child.stdin.take().expect("piped");
+    let written = stdin.map(<[u8]>::to_vec);
+    let writer = std::thread::spawn(move || {
         use std::io::Write;
-        let mut pipe = child.stdin.take().expect("piped");
-        pipe.write_all(input).map_err(|e| e.to_string())?;
-    }
-    child.wait_with_output().map_err(|e| e.to_string())
+        if let Some(bytes) = written {
+            let _ = input.write_all(&bytes);
+        }
+    });
+    let reader = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                use std::io::Read;
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = reader(child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+    let stderr = reader(child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+    let deadline = std::time::Instant::now() + EXEC_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = writer.join();
+                let _ = (stdout.join(), stderr.join());
+                return Err(format!("wsl.exe did not answer within {} s", EXEC_TIMEOUT.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = writer.join();
+                return Err(e.to_string());
+            }
+        }
+    };
+    let _ = writer.join();
+    Ok(std::process::Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
 }
 
-/// The probe's lines as (console, process) pairs: `pid US ppid US console US name US arg0 US arg1 …`.
+/// The probe's lines as (console, process) pairs: `pid US ppid US console US name US arg0 US arg1 …`, each console's
+/// processes ordered by their parent ids ([`crate::procs::parents_first`]) and not by the order the distro printed.
 pub fn parse_probe(text: &str) -> Vec<(Uuid, Row)> {
-    text.lines()
-        .filter_map(|line| {
-            let mut fields = line.trim_end_matches('\r').splitn(5, FIELD);
-            let pid: u32 = fields.next()?.trim().parse().ok()?;
-            let ppid: u32 = fields.next()?.trim().parse().ok()?;
-            let console = Uuid::parse_str(fields.next()?.trim()).ok()?;
-            let name = fields.next()?.to_string();
-            let cmd: Vec<String> = fields.next().unwrap_or_default().split(FIELD).filter(|a| !a.is_empty()).map(str::to_string).collect();
-            // The program it runs, which tells an agent run on an interpreter apart from anything else.
-            let exe = cmd.first().map(PathBuf::from);
-            Some((console, Row { pid, parent: (ppid != 0).then_some(ppid), name, exe, cmd, cpu: 0.0, memory: 0, start_time: 0 }))
-        })
+    let mut by_console: std::collections::BTreeMap<Uuid, Vec<Row>> = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let mut fields = line.trim_end_matches('\r').splitn(5, FIELD);
+        let (Some(pid), Some(ppid), Some(console), Some(name)) = (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
+        let (Ok(pid), Ok(ppid), Ok(console)) = (pid.trim().parse::<u32>(), ppid.trim().parse::<u32>(), Uuid::parse_str(console.trim())) else { continue };
+        let cmd: Vec<String> = fields.next().unwrap_or_default().split(FIELD).filter(|a| !a.is_empty()).map(str::to_string).collect();
+        // The program it runs, which tells an agent run on an interpreter apart from anything else.
+        let exe = cmd.first().map(PathBuf::from);
+        let row = Row { pid, parent: (ppid != 0).then_some(ppid), name: name.to_string(), exe, cmd, cpu: 0.0, memory: 0, start_time: 0 };
+        by_console.entry(console).or_default().push(row);
+    }
+    by_console
+        .into_iter()
+        .flat_map(|(console, rows)| crate::procs::parents_first(rows).into_iter().map(move |row| (console, row)))
         .collect()
+}
+
+/// A distro name from a hook, when it is safe to put on a `wsl.exe` command line and worth asking about: the rules of
+/// [`crate::wsl::locate`] (no quotes, no leading `-`) and nothing but letters, digits, `.`, `_` and `-`. It still has to
+/// be one of the distros that is running before it is used ([`crate::Daemon`]).
+pub fn valid_distro(name: &str) -> Option<String> {
+    let name = name.trim();
+    let plain = !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    plain.then(|| name.to_string())
 }
 
 #[cfg(test)]
@@ -281,20 +339,46 @@ mod tests {
     }
 
     #[test]
-    fn a_probe_line_gives_its_console_and_process() {
+    fn a_distro_name_from_a_hook_is_validated_before_any_wsl_exe_call() {
+        assert_eq!(valid_distro("Ubuntu-24.04"), Some("Ubuntu-24.04".into()));
+        assert_eq!(valid_distro(" Debian_12.test "), Some("Debian_12.test".into()));
+        for bad in ["", " ", "-e", "a b", "a\"b", "a'b", "a/b", "a:1", "a\nb", &"x".repeat(65)] {
+            assert_eq!(valid_distro(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_probe_lines_are_ordered_by_parent_not_by_the_order_proc_listed_them() {
+        // `/proc` comes in pid-string order: the child (100001) before its parent (99904).
         let console = Uuid::new_v4();
         let text = format!(
-            "120\u{1f}1\u{1f}{console}\u{1f}claude\u{1f}/tmp/bin/claude\u{1f}/tmp/agent.sh\nbad line\n\n121\u{1f}120\u{1f}{}\u{1f}node\u{1f}/usr/bin/node\u{1f}/x/claude-code/cli.js\n",
-            Uuid::new_v4()
+            "100001\u{1f}99904\u{1f}{console}\u{1f}claude\u{1f}/tmp/bin/claude\n\
+             99904\u{1f}99000\u{1f}{console}\u{1f}pi\u{1f}/tmp/bin/pi\n"
+        );
+        let rows: Vec<Row> = parse_probe(&text).into_iter().map(|(_, row)| row).collect();
+        assert_eq!(rows.iter().map(|r| r.pid).collect::<Vec<_>>(), vec![99904, 100001], "parents first");
+        let refs: Vec<&Row> = rows.iter().collect();
+        let (kind, chain) = crate::agents::main_chain(&refs).expect("an agent");
+        assert_eq!((kind.id, chain), ("pi", vec![99904]));
+    }
+
+    #[test]
+    fn a_probe_line_gives_its_console_and_process() {
+        let console = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let text = format!(
+            "120\u{1f}1\u{1f}{console}\u{1f}claude\u{1f}/tmp/bin/claude\u{1f}/tmp/agent.sh\nbad line\n\n121\u{1f}120\u{1f}{other}\u{1f}node\u{1f}/usr/bin/node\u{1f}/x/claude-code/cli.js\n"
         );
         let rows = parse_probe(&text);
         assert_eq!(rows.len(), 2);
-        let (id, row) = &rows[0];
-        assert_eq!(*id, console);
-        assert_eq!((row.pid, row.parent, row.name.as_str()), (120, Some(1), "claude"));
+        // Each console's rows stay together; between consoles the order does not matter.
+        let of = |pid: u32| rows.iter().find(|(_, row)| row.pid == pid).expect("a row").clone();
+        let (id, row) = of(120);
+        assert_eq!(id, console);
+        assert_eq!((row.parent, row.name.as_str()), (Some(1), "claude"));
         assert_eq!(row.exe.as_deref(), Some(Path::new("/tmp/bin/claude")));
         assert_eq!(row.cmd, ["/tmp/bin/claude", "/tmp/agent.sh"]);
-        assert_eq!(rows[1].1.pid, 121);
-        assert_eq!(rows[1].1.cmd.len(), 2);
+        assert_eq!(of(121).0, other);
+        assert_eq!(of(121).1.cmd.len(), 2);
     }
 }

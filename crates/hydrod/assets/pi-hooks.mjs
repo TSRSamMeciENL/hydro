@@ -44,7 +44,8 @@ export function linuxAncestors(start = process.pid, fs = procFs) {
 /**
  * Where and how to report, or null when this is not the main TUI agent of a Hydro console. hydrod checks that the
  * report comes from the console's main agent: by its pid (`x-hydro-pids`) here, and in a distro by the Linux
- * process and ancestors in `x-hydro-linux`.
+ * process and ancestors in `x-hydro-linux`, plus the distro's own name (`x-hydro-distro`) so it knows where to look
+ * for that process. `WSL_DISTRO_NAME` is set by WSL itself inside the distro.
  */
 export function target(env, mode, pid = process.pid, linux = linuxAncestors()) {
 	const value = (name) => (typeof env[name] === "string" ? env[name].trim() : "");
@@ -55,6 +56,9 @@ export function target(env, mode, pid = process.pid, linux = linuxAncestors()) {
 	if (env.GENTLE_PI_AGENTS_CHILD === "1" || mode !== "tui") return null;
 	const headers = { "content-type": "application/json", authorization: `Bearer ${secret}`, "x-hydro-console": consoleId, "x-hydro-pids": String(pid) };
 	if (linux) headers["x-hydro-linux"] = linux;
+	// Plain only: hydrod puts it on a `wsl.exe` command line.
+	const distro = value("WSL_DISTRO_NAME");
+	if (linux && /^[A-Za-z0-9._-]{1,64}$/.test(distro) && !distro.startsWith("-")) headers["x-hydro-distro"] = distro;
 	return { url: `${url.replace(/\/+$/, "")}/api/hooks/pi`, headers };
 }
 

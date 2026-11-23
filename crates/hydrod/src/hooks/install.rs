@@ -273,7 +273,7 @@ pub fn run_via(files: &dyn Files, dirs: &Dirs, via: Via<'_>, op: Op) -> Vec<Outc
     if files.is_dir(&claude) {
         let handler = claude_handler(via);
         let wanted: Vec<(&str, Value)> = CLAUDE_EVENTS.iter().map(|e| (*e, handler.clone())).collect();
-        out.push(json_hooks(files, "claude", &claude.join("settings.json"), &wanted, &is_claude_hook, op));
+        out.push(json_hooks(files, "claude", &claude.join("settings.json"), &wanted, &|h| is_claude_hook(via, h), op));
     } else {
         out.push(Outcome::new("claude", &claude, State::Absent));
     }
@@ -287,7 +287,7 @@ pub fn run_via(files: &dyn Files, dirs: &Dirs, via: Via<'_>, op: Op) -> Vec<Outc
                 (*e, json!({ "type": "command", "command": codex_command(via), "timeout": timeout }))
             })
             .collect();
-        out.push(json_hooks(files, "codex", &codex.join("hooks.json"), &wanted, &is_codex_hook, op));
+        out.push(json_hooks(files, "codex", &codex.join("hooks.json"), &wanted, &|h| is_codex_hook(via, h), op));
         out.push(codex_notify(files, &codex.join("config.toml"), via, op));
     } else {
         out.push(Outcome::new("codex", &codex, State::Absent));
@@ -359,26 +359,32 @@ fn is_hydrod(program: &str) -> bool {
 
 /// `{ "type": "command", "command": "<…>/hydrod.exe", "args": ["hook", "claude"] }`, or the same running the
 /// `sh` script in a distro: `{ "command": "sh", "args": ["<…>/hook.sh", "claude"] }`.
-fn is_claude_hook(h: &Value) -> bool {
+fn is_claude_hook(via: Via<'_>, h: &Value) -> bool {
     if h.get("type").and_then(Value::as_str) != Some("command") {
         return false;
     }
     let args = h.get("args").and_then(Value::as_array);
     match h.get("command").and_then(Value::as_str) {
         Some(command) if is_hydrod(command) && args.is_some_and(|a| a.len() == 2 && a[0] == "hook" && a[1] == "claude") => true,
-        Some("sh") => args.is_some_and(|a| a.len() == 2 && a[1] == "claude" && is_script(a[0].as_str().unwrap_or_default(), "claude")),
+        // The distro's script is Hydro's only where Hydro installs it (a user's own entry of that shape stays theirs).
+        Some("sh") if matches!(via, Via::Script(_)) => {
+            args.is_some_and(|a| a.len() == 2 && a[1] == "claude" && is_script(a[0].as_str().unwrap_or_default(), "claude"))
+        }
         _ => false,
     }
 }
 
 /// `{ "type": "command", "command": "\"<…>/hydrod.exe\" hook codex" }`, or `"sh <…>/hook.sh codex"` in a distro.
-fn is_codex_hook(h: &Value) -> bool {
+fn is_codex_hook(via: Via<'_>, h: &Value) -> bool {
     if h.get("type").and_then(Value::as_str) != Some("command") {
         return false;
     }
     let Some(command) = h.get("command").and_then(Value::as_str).map(str::trim) else { return false };
     if let Some(program) = command.strip_suffix(" hook codex") {
         return is_hydrod(program.trim().trim_matches('"'));
+    }
+    if !matches!(via, Via::Script(_)) {
+        return false;
     }
     match command.split_whitespace().collect::<Vec<_>>().as_slice() {
         ["sh", script, "codex"] => is_script(script, "codex"),
@@ -490,11 +496,11 @@ fn json_hooks(files: &dyn Files, agent: &'static str, path: &Path, wanted: &[(&s
 }
 
 /// `notify = ["<…>/hydrod.exe", "hook", "codex"]`, or `["sh", "<…>/hook.sh", "codex"]` in a distro.
-fn is_codex_notify(item: &toml_edit::Item) -> bool {
+fn is_codex_notify(via: Via<'_>, item: &toml_edit::Item) -> bool {
     let Some(parts) = item.as_array().map(|a| a.iter().map(|v| v.as_str()).collect::<Vec<_>>()) else { return false };
     match parts.as_slice() {
         [Some(program), Some("hook"), Some("codex")] => is_hydrod(program),
-        [Some("sh"), Some(script), Some("codex")] => is_script(script, "codex"),
+        [Some("sh"), Some(script), Some("codex")] if matches!(via, Via::Script(_)) => is_script(script, "codex"),
         _ => false,
     }
 }
@@ -515,7 +521,7 @@ fn codex_notify(files: &dyn Files, path: &Path, via: Via<'_>, op: Op) -> Outcome
     let wanted = codex_notify_parts(via);
     let (present, current) = match doc.get("notify") {
         None => (false, false),
-        Some(item) if is_codex_notify(item) => {
+        Some(item) if is_codex_notify(via, item) => {
             let parts: Vec<&str> = item.as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect();
             (true, parts.len() == wanted.len() && parts.iter().zip(&wanted).all(|(a, b)| *a == b.as_str()))
         }
@@ -600,26 +606,34 @@ mod tests {
 
     #[test]
     fn recognizes_hydrod_and_the_distro_script_on_any_platform() {
+        let windows = Via::Exe(Path::new(r"C:\a b\hydrod.exe"));
+        let distro = Via::Script(Path::new("/home/u/.hydro/hook.sh"));
         assert!(is_hydrod(r"C:\a b\hydrod.exe") && is_hydrod("/usr/local/bin/hydrod") && is_hydrod("HYDROD.EXE"));
         assert!(!is_hydrod(r"C:\x\hydrod2.exe") && !is_hydrod("node"));
-        assert!(is_codex_hook(&json!({ "type": "command", "command": "\"C:\\a b\\hydrod.exe\" hook codex" })));
-        assert!(!is_codex_hook(&json!({ "type": "command", "command": "\"C:\\a b\\hydrod.exe\" hook claude" })));
+        assert!(is_codex_hook(windows, &json!({ "type": "command", "command": "\"C:\\a b\\hydrod.exe\" hook codex" })));
+        assert!(!is_codex_hook(windows, &json!({ "type": "command", "command": "\"C:\\a b\\hydrod.exe\" hook claude" })));
         // The same entries in a distro run `sh <home>/.hydro/hook.sh <agent>`, which a second install must recognize
         // (otherwise it duplicates them) as must an uninstall.
         let claude = json!({ "type": "command", "command": "sh", "args": ["/home/u/.hydro/hook.sh", "claude"], "timeout": 5 });
-        assert!(is_claude_hook(&claude), "{claude}");
-        assert!(is_codex_hook(&json!({ "type": "command", "command": "sh /home/u/.hydro/hook.sh codex" })));
+        assert!(is_claude_hook(distro, &claude), "{claude}");
+        assert!(is_codex_hook(distro, &json!({ "type": "command", "command": "sh /home/u/.hydro/hook.sh codex" })));
         let notify = "notify = [\"sh\", \"/home/u/.hydro/hook.sh\", \"codex\"]\n";
-        assert!(is_codex_notify(notify.parse::<toml_edit::DocumentMut>().unwrap().get("notify").unwrap()));
-        // Anything else that runs some other script is the user's own.
-        assert!(!is_claude_hook(&json!({ "type": "command", "command": "sh", "args": ["/home/u/bin/mine.sh", "claude"] })));
-        assert!(!is_claude_hook(&json!({ "type": "command", "command": "sh", "args": ["/home/u/.hydro/hook.sh", "codex"] })));
-        assert!(!is_codex_hook(&json!({ "type": "command", "command": "sh /home/u/.hydro/hook.sh pi" })));
+        assert!(is_codex_notify(distro, notify.parse::<toml_edit::DocumentMut>().unwrap().get("notify").unwrap()));
+        // A user's own entry of the script's shape on this machine is theirs: only a distro install adopts it.
+        assert!(!is_claude_hook(windows, &claude), "a Windows install leaves it alone");
+        assert!(!is_codex_hook(windows, &json!({ "type": "command", "command": "sh /home/u/.hydro/hook.sh codex" })));
+        assert!(!is_codex_notify(windows, notify.parse::<toml_edit::DocumentMut>().unwrap().get("notify").unwrap()));
+        // Anything else that runs some other script is the user's own everywhere.
+        for via in [windows, distro] {
+            assert!(!is_claude_hook(via, &json!({ "type": "command", "command": "sh", "args": ["/home/u/bin/mine.sh", "claude"] })));
+            assert!(!is_claude_hook(via, &json!({ "type": "command", "command": "sh", "args": ["/home/u/.hydro/hook.sh", "codex"] })));
+            assert!(!is_codex_hook(via, &json!({ "type": "command", "command": "sh /home/u/.hydro/hook.sh pi" })));
+        }
         // What a distro install writes is what it recognizes.
-        let handler = claude_handler(Via::Script(Path::new("/home/u/.hydro/hook.sh")));
+        let handler = claude_handler(distro);
         assert_eq!(handler, claude);
-        assert_eq!(codex_command(Via::Script(Path::new("/home/u/.hydro/hook.sh"))), "sh /home/u/.hydro/hook.sh codex");
-        assert_eq!(codex_notify_parts(Via::Script(Path::new("/home/u/.hydro/hook.sh"))), ["sh", "/home/u/.hydro/hook.sh", "codex"]);
+        assert_eq!(codex_command(distro), "sh /home/u/.hydro/hook.sh codex");
+        assert_eq!(codex_notify_parts(distro), ["sh", "/home/u/.hydro/hook.sh", "codex"]);
     }
 
     #[test]

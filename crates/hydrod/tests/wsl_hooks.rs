@@ -469,3 +469,209 @@ async fn real_a_test_daemon_whose_target_is_off_writes_nothing_into_a_distro() {
     assert!(!exists(&distro, &home.file(".claude/settings.json")), "no Claude hooks");
     assert!(!exists(&distro, &home.file(".gentle-shell/agent/extensions/hydro-hooks.js")), "no Pi extension");
 }
+
+// ---- phase 16 verification findings (L20) ----
+
+/// A fake `wsl.exe` over the scenario directory `dir` (see `tests/fixtures/fake-wsl.mjs`).
+fn fake_wsl(dir: &std::path::Path, list: Option<&str>) -> Vec<String> {
+    std::fs::create_dir_all(dir).unwrap();
+    if let Some(list) = list {
+        std::fs::write(dir.join("list.txt"), list).unwrap();
+    }
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-wsl.mjs");
+    vec!["node".into(), script.to_string_lossy().into_owned(), dir.to_string_lossy().into_owned()]
+}
+
+/// Runs `f` off this thread and fails (rather than hangs) when it does not return within `within`.
+fn within<T: Send + 'static>(within: Duration, what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    match rx.recv_timeout(within) {
+        Ok(value) => value,
+        Err(_) => panic!("{what} did not return within {within:?}"),
+    }
+}
+
+fn alive(pid: u32) -> bool {
+    let Ok(mut sys) = sysinfo::System::new() else { return false };
+    let pids = [sysinfo::Pid::from_u32(pid)];
+    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&pids), true, sysinfo::ProcessRefreshKind::nothing());
+    sys.process(sysinfo::Pid::from_u32(pid)).is_some()
+}
+
+#[test]
+fn a_hung_wsl_is_killed_and_never_holds_up_install_status_or_uninstall() {
+    // M1: install, status and uninstall all run `wsl.exe`; one that never answers must be killed, not waited on.
+    let (_d, dir) = common::tempdir();
+    let fake = fake_wsl(&dir.join("wsl"), None);
+    std::fs::write(dir.join("wsl").join("hang.txt"), "").unwrap();
+    for op in [Op::Install, Op::Status, Op::Uninstall] {
+        let home = hydrod::hooks::wsl::Target::Home("/tmp/hydro-m1-home".to_string());
+        let fake = fake.clone();
+        let outcomes = within(Duration::from_secs(45), "a hung wsl.exe", move || {
+            hydrod::hooks::wsl::run(&fake, "Ubuntu-24.04", &home, op)
+        });
+        assert!(outcomes.iter().any(|o| o.failed()), "{op:?}: {outcomes:?}");
+        let why = outcomes.iter().find_map(|o| o.detail()).unwrap_or_default().to_string();
+        assert!(why.contains("did not answer"), "{op:?}: {why}");
+        let pid: u32 = std::fs::read_to_string(dir.join("wsl").join("hang.pid")).unwrap().trim().parse().unwrap();
+        for _ in 0..50 {
+            if !alive(pid) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!alive(pid), "{op:?}: the hung wsl.exe (pid {pid}) was not killed");
+        std::fs::remove_file(dir.join("wsl").join("hang.pid")).ok();
+    }
+}
+
+#[tokio::test]
+async fn real_an_agent_in_a_windows_console_ends_when_its_distro_process_is_gone() {
+    // B3: `wsl` typed in a Windows console, its agent inside the distro: the agent ends with its process.
+    let Some(distro) = distro() else { return };
+    let home = Home::new(Scratch::new(&distro));
+    wsl_run(&distro, &["cp", "/bin/dash", &home.scratch.at("bin/claude")]);
+    write(
+        &distro,
+        &home.scratch.at("agent.sh"),
+        &format!(
+            "#!/bin/sh\nprintf '%s' '{{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Done.\"}}' | sh \"{}\" claude\nsleep 4\n",
+            home.script()
+        ),
+    );
+    assert!(home.run(Op::Install).iter().all(|o| !o.failed()));
+    let (_tmp, dir) = common::tempdir();
+    let srv = common::start_with(hydrod::Config {
+        wsl_hooks: hydrod::hooks::wsl::Target::Home(home.linux()),
+        ..common::config(&dir.join("state"))
+    })
+    .await;
+    let space = srv.create_space("win", &dir).await;
+    // A Windows console where the user runs an agent in the distro, kept alive by a long ping.
+    let script = format!(
+        "wsl.exe -d {distro} --cd / --exec {} {} & ping -n 120 127.0.0.1 >nul",
+        home.scratch.at("bin/claude"),
+        home.scratch.at("agent.sh")
+    );
+    let res = srv
+        .post(&format!("/api/spaces/{}/consoles", space.id))
+        .json(&json!({ "command": ["cmd.exe", "/c", script] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let console: Console = res.json().await.unwrap();
+    assert!(console.wsl.is_none(), "a Windows console: {console:?}");
+    // Found from its hook, then gone with its process.
+    let found = until(&srv, console.id, "the distro agent in the Windows console", |a| a.kind == "claude").await;
+    assert_eq!(found.source, AgentSource::Hook);
+    let mut last = Some(found);
+    for _ in 0..150 {
+        last = agent(&srv, console.id).await;
+        if last.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(last.is_none(), "the agent outlived its distro process: {last:#?}");
+    assert_eq!(srv.delete(&format!("/api/consoles/{}", console.id)).send().await.unwrap().status(), 204);
+}
+
+#[tokio::test]
+async fn real_a_large_hook_event_from_a_distro_still_reports() {
+    // B4: the Windows hook command reduces a large event before posting; the distro script cannot, so hydrod accepts
+    // a larger body from a hook carrying the Linux header and reduces it itself.
+    let Some(distro) = distro() else { return };
+    let home = Home::new(Scratch::new(&distro));
+    wsl_run(&distro, &["cp", "/bin/dash", &home.scratch.at("bin/claude")]);
+    write(
+        &distro,
+        &home.scratch.at("agent.sh"),
+        &format!(
+            "#!/bin/sh\nbig=$(head -c 100000 /dev/zero | tr '\\0' 'a')\nprintf '{{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{{\"command\":\"%s\"}}}}' \"$big\" | sh \"{}\" claude\nwhile :; do sleep 5; done\n",
+            home.script()
+        ),
+    );
+    assert!(home.run(Op::Install).iter().all(|o| !o.failed()));
+    let (_tmp, dir) = common::tempdir();
+    let srv = common::start_with(hydrod::Config {
+        wsl_hooks: hydrod::hooks::wsl::Target::Home(home.linux()),
+        ..common::config(&dir.join("state"))
+    })
+    .await;
+    let space = srv.create_space("wsl", &home.scratch.unc("proj")).await;
+    let command = json!([home.scratch.at("bin/claude"), home.scratch.at("agent.sh")]);
+    let res = srv.post(&format!("/api/spaces/{}/consoles", space.id)).json(&json!({ "command": command })).send().await.unwrap();
+    assert_eq!(res.status(), 201);
+    let console: Console = res.json().await.unwrap();
+    let waiting = until(&srv, console.id, "a 100 KiB event waiting", |a| a.state == AgentState::Waiting).await;
+    let text = waiting.activity.map(|a| a.text).unwrap_or_default();
+    assert!(text.starts_with("Permission: Bash: aaa"), "{text}");
+    assert!(text.chars().count() <= 200, "the activity text is capped: {} characters", text.chars().count());
+    assert_eq!(srv.delete(&format!("/api/consoles/{}", console.id)).send().await.unwrap().status(), 204);
+}
+
+#[tokio::test]
+async fn real_a_hook_without_linux_ancestors_never_takes_over_a_distro_agent() {
+    // M2: a console whose agent is a Linux one ignores hooks that do not carry valid Linux ancestors.
+    let Some(distro) = distro() else { return };
+    let home = Home::new(Scratch::new(&distro));
+    wsl_run(&distro, &["cp", "/bin/dash", &home.scratch.at("bin/claude")]);
+    let forged = |headers: &str| {
+        format!(
+            "curl -s -o /dev/null -m 3 -X POST -H \"content-type: application/json\" -H \"authorization: Bearer $HYDRO_HOOK_SECRET\" -H \"x-hydro-console: $HYDRO_CONSOLE_ID\" {headers} --data-binary '{{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{{\"command\":\"x\"}}}}' \"$HYDRO_URL/api/hooks/claude\""
+        )
+    };
+    let script = format!(
+        "#!/bin/sh\nprintf '%s' '{{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"build it\"}}' | sh \"{}\" claude\nsleep 3\n{}\nsleep 1\n{}\nwhile :; do sleep 5; done\n",
+        home.script(),
+        forged(""),
+        forged("-H \"x-hydro-linux: not-a-pid\"")
+    );
+    write(&distro, &home.scratch.at("agent.sh"), &script);
+    assert!(home.run(Op::Install).iter().all(|o| !o.failed()));
+    let (_tmp, dir) = common::tempdir();
+    let srv = common::start_with(hydrod::Config {
+        wsl_hooks: hydrod::hooks::wsl::Target::Home(home.linux()),
+        ..common::config(&dir.join("state"))
+    })
+    .await;
+    let space = srv.create_space("wsl", &home.scratch.unc("proj")).await;
+    let command = json!([home.scratch.at("bin/claude"), home.scratch.at("agent.sh")]);
+    let res = srv.post(&format!("/api/spaces/{}/consoles", space.id)).json(&json!({ "command": command })).send().await.unwrap();
+    assert_eq!(res.status(), 201);
+    let console: Console = res.json().await.unwrap();
+    until(&srv, console.id, "the working turn", |a| a.source == AgentSource::Hook && a.state == AgentState::Working).await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let last = agent(&srv, console.id).await.expect("the distro agent still runs");
+    assert_ne!(last.state, AgentState::Waiting, "a hook without Linux ancestors changed it: {last:#?}");
+    assert_eq!(last.source, AgentSource::Hook);
+    assert_eq!(srv.delete(&format!("/api/consoles/{}", console.id)).send().await.unwrap().status(), 204);
+}
+
+#[tokio::test]
+async fn real_rewriting_a_users_distro_config_keeps_its_mode() {
+    // M4: the write goes through a temporary file; the user's file must keep the mode it had.
+    let Some(distro) = distro() else { return };
+    let home = Home::new(Scratch::new(&distro));
+    let settings = home.file(".claude/settings.json");
+    write(&distro, &settings, "{\n  \"permissions\": {}\n}\n");
+    wsl_run(&distro, &["chmod", "640", &settings]);
+    assert_eq!(mode(&distro, &settings), "640");
+    let outcomes = home.run(Op::Install);
+    assert!(outcomes.iter().all(|o| !o.failed()), "{outcomes:?}");
+    let written: Value = serde_json::from_str(&cat(&distro, &settings).unwrap()).unwrap();
+    assert_eq!(written["permissions"], json!({}), "the user's own settings stay");
+    assert!(written["hooks"].is_object(), "Hydro's hooks were added");
+    assert_eq!(mode(&distro, &settings), "640", "the user's file keeps its mode");
+    // A file Hydro creates itself is private.
+    assert_eq!(mode(&distro, &home.file(".codex/hooks.json")), "600");
+}
+
+/// `stat -c %a` of a file in the distro.
+fn mode(distro: &str, path: &str) -> String {
+    let out = wsl_output(distro, &["stat", "-c", "%a", path]);
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}

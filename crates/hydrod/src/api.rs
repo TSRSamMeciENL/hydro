@@ -102,7 +102,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/events", get(events_ws))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/pair", post(pair).layer(DefaultBodyLimit::max(PAIR_LIMIT)))
-        .route("/hooks/{agent}", post(agent_hook).layer(DefaultBodyLimit::max(hooks::BODY_LIMIT)))
+        .route("/hooks/{agent}", post(agent_hook).layer(DefaultBodyLimit::max(hooks::LINUX_BODY_LIMIT)))
         .route("/health", get(|| async { ([(crate::service::PID_HEADER, std::process::id().to_string())], "ok") }))
         .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(middleware::from_fn(crate::cors::cors));
@@ -563,10 +563,17 @@ async fn agent_hook(
     body: bytes::Bytes,
 ) -> ApiResult<StatusCode> {
     let ip = auth::client_ip(&extensions);
+    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    // A hook from inside a distro names its Linux ancestors, and is judged by them alone. Its script cannot reduce a
+    // large event (the distro may have no node, jq or python), so a larger body is taken from it and reduced here;
+    // every other sender keeps the small limit.
+    let linux = header(hooks::LINUX_HEADER).and_then(hooks::linux_pids);
+    if linux.is_none() && body.len() > hooks::BODY_LIMIT {
+        return Err(ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "hook event too large".into()));
+    }
     if !d.local_client(ip) {
         return Err(ApiErr::forbidden("hooks are local only"));
     }
-    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
     let secret = header(AUTHORIZATION.as_str()).and_then(|v| v.strip_prefix("Bearer ")).filter(|s| !s.is_empty());
     let console = header(hooks::CONSOLE_HEADER).and_then(|v| Uuid::parse_str(v.trim()).ok()).and_then(|id| d.console(id));
     let console = match (secret, console) {
@@ -582,12 +589,16 @@ async fn agent_hook(
     };
     let unknown = || ApiErr(StatusCode::NOT_FOUND, "unknown agent".into());
     let kind = hooks::AGENTS.contains(&agent.as_str()).then(|| agents::by_id(&agent)).flatten().ok_or_else(unknown)?;
-    let event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("invalid JSON"))?;
+    let mut event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("invalid JSON"))?;
+    if linux.is_some() && body.len() > hooks::BODY_LIMIT {
+        hooks::shrink(&mut event);
+    }
     let signal = hooks::signal(&agent, &event).ok_or_else(unknown)?;
     let sender = header(hooks::PIDS_HEADER).and_then(hooks::pids);
-    // A hook from inside a distro names its Linux ancestors: the daemon judges it by them and never in Windows' table.
-    let linux = header(hooks::LINUX_HEADER).and_then(hooks::linux_pids);
-    let applied = d.queue_hook(&console, kind, sender, linux, signal);
+    // The distro the hook comes from, so the daemon knows where to look for the agent's processes (validated here: it
+    // reaches a `wsl.exe` command line only when it is one of the running distros).
+    let distro = header(hooks::DISTRO_HEADER).and_then(hooks::wsl::valid_distro);
+    let applied = d.queue_hook(&console, kind, sender, linux, distro, signal);
     let _ = tokio::time::timeout(crate::HOOK_REPLY, applied).await;
     Ok(StatusCode::NO_CONTENT)
 }

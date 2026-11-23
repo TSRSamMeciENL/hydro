@@ -973,3 +973,36 @@ async fn a_finished_turn_never_overtakes_the_hook_sent_before_it() {
     all.extend(read_events(&mut ws, |e| activity_is(e, "sentinel")).await);
     assert_eq!(notifies(&all), vec![("Claude finished in web".to_string(), "Made.".to_string())]);
 }
+
+/// A hook sent by a process inside a distro: its Linux ancestors, nearest first, and no Windows pids.
+async fn hook_from_wsl(srv: &common::TestServer, h: &Hooked, agent: &str, linux: &str, event: Value) -> u16 {
+    let req = hook_req(srv, agent, &h.secret, h.console.id).header("x-hydro-linux", linux);
+    req.json(&event).send().await.unwrap().status().as_u16()
+}
+
+#[tokio::test]
+async fn a_hook_from_a_distro_never_replaces_the_windows_agent_of_its_console() {
+    // B1: the console's Windows agent keeps its pid, state and activity, and nothing is notified.
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("win", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let main = main_pid(&srv, &h).await;
+    hook(&srv, &h, "pi", json!({ "event": "agent_start", "mode": "tui", "prompt": "build it" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("build it"), Hook));
+    // Something inside a distro posts as claude, asking for permission.
+    let ask = json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "rm -rf /" } });
+    assert_eq!(hook_from_wsl(&srv, &h, "claude", "4242:claude,4100:bash", ask).await, 204);
+    // The Windows agent is untouched: same kind, pid, state and activity.
+    let a = agent(&srv, h.console.id).await.expect("the pi agent");
+    assert_eq!((a.kind.as_str(), a.pid, a.state), ("pi", main, Working));
+    assert_eq!(a.activity.map(|x| x.text), some("build it"));
+    // ... and nothing was notified (a sentinel event follows in the stream).
+    hook(&srv, &h, "pi", json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert!(notifies(&got).is_empty(), "{got:#?}");
+    assert!(!got.iter().any(|e| matches!(e, DaemonEvent::Agent { state: Some(Waiting), .. })), "{got:#?}");
+    // The same console still reports its own agent's hooks.
+    assert_eq!(agent(&srv, h.console.id).await.unwrap().hooks, Some(HookHealth::Reporting));
+}

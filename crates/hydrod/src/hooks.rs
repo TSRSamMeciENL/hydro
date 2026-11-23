@@ -35,6 +35,13 @@ pub const PIDS_HEADER: &str = "x-hydro-pids";
 /// hydrod installs into the distro (`assets/wsl-hook.sh`) and the Pi extension there send it. A hook carrying it is
 /// judged by these pids alone, since a Linux pid means nothing in Windows' process table.
 pub const LINUX_HEADER: &str = "x-hydro-linux";
+/// Header naming the distro a hook comes from (`WSL_DISTRO_NAME`), so hydrod knows which distro to look in for the
+/// agent's processes. Validated before it reaches a `wsl.exe` command line ([`wsl::valid_distro`]).
+pub const DISTRO_HEADER: &str = "x-hydro-distro";
+/// Largest accepted hook request from inside a distro: the script cannot reduce an event (the distro may have no node,
+/// jq or python), so hydrod takes a larger one and reduces it itself ([`shrink`]). Every other sender keeps
+/// [`BODY_LIMIT`]; anything above this bound is refused for everybody.
+pub const LINUX_BODY_LIMIT: usize = 1024 * 1024;
 /// Most pids read from [`PIDS_HEADER`] or sent by `hydrod hook`.
 pub const PIDS_MAX: usize = 16;
 

@@ -18,6 +18,7 @@ esac
 url=$HYDRO_URL
 console=$HYDRO_CONSOLE_ID
 secret=$HYDRO_HOOK_SECRET
+distro=$WSL_DISTRO_NAME
 [ -n "$url" ] || exit 0
 [ -n "$console" ] || exit 0
 [ -n "$secret" ] || exit 0
@@ -33,6 +34,8 @@ safe "$url" || exit 0
 safe "$console" || exit 0
 safe "$secret" || exit 0
 safe "$agent" || exit 0
+# The distro's name is a hint for where to look for the agent's processes: sent only when it is plain.
+[ -z "$distro" ] || safe "$distro" || distro=
 
 # This process's Linux ancestors, nearest first, as `pid:name` pairs: hydrod judges the hook by them, since a Linux
 # pid means nothing in Windows' process table.
@@ -65,6 +68,9 @@ trap 'rm -f "$cfg"' EXIT HUP INT TERM
 	printf 'header = "content-type: application/json"\n'
 	printf 'header = "authorization: Bearer %s"\n' "$secret"
 	printf 'header = "x-hydro-console: %s"\n' "$console"
+	if [ -n "$distro" ]; then
+		printf 'header = "x-hydro-distro: %s"\n' "$distro"
+	fi
 	if [ -n "$pids" ]; then
 		printf 'header = "x-hydro-linux: %s"\n' "$pids"
 	fi

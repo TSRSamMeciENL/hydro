@@ -50,6 +50,17 @@ test("reports only for the main TUI agent of a Hydro console", () => {
 	for (const mode of ["rpc", "json", "print", undefined]) assert.equal(target(HYDRO, mode), null);
 });
 
+test("in a distro the report names the distro it comes from", () => {
+	// WSL sets WSL_DISTRO_NAME inside a distro; hydrod looks there for the agent's processes.
+	const where = target({ ...HYDRO, WSL_DISTRO_NAME: "Ubuntu-24.04" }, "tui", 900, "900:node");
+	assert.equal(where.headers["x-hydro-distro"], "Ubuntu-24.04");
+	// Never on this machine (no /proc), and never a name hydrod would put on a `wsl.exe` command line.
+	assert.equal(target(HYDRO, "tui", 900, "").headers["x-hydro-distro"], undefined);
+	for (const bad of ["-e", "a b", "a/b", "a\"b", "x".repeat(65), ""]) {
+		assert.equal(target({ ...HYDRO, WSL_DISTRO_NAME: bad }, "tui", 900, "900:node").headers["x-hydro-distro"], undefined, JSON.stringify(bad));
+	}
+});
+
 test("in a distro the report names this process and its Linux ancestors", () => {
 	const fs = fakeProc({ 900: { name: "node", ppid: 700 }, 700: { name: "bash", ppid: 1 }, 1: { name: "systemd", ppid: 0 } });
 	assert.equal(linuxAncestors(900, fs), "900:node,700:bash,1:systemd");
