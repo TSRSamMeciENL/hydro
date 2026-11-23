@@ -15,8 +15,13 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const HOSTS: [&str; 2] = ["wsl.localhost", "wsl$"];
 
 /// The distro and absolute Linux path of a Windows path inside WSL: `\\wsl.localhost\<distro>\…` or
-/// `\\wsl$\<distro>\…`, either slash, any case, also as `\\?\UNC\…` (what canonicalizing gives). `None` otherwise.
+/// `\\wsl$\<distro>\…`, either slash, any case, also as `\\?\UNC\…` (what canonicalizing gives). `None` otherwise,
+/// and for what `wsl.exe` would read as options of its own: a `"` anywhere (it does not honour `\"` in its
+/// arguments) or a distro starting with `-`.
 pub fn locate(path: &str) -> Option<(String, String)> {
+    if path.contains('"') {
+        return None;
+    }
     let path = path.replace('/', "\\");
     let unc = match path.strip_prefix(r"\\?\") {
         Some(verbatim) => verbatim.get(..4).filter(|p| p.eq_ignore_ascii_case(r"UNC\")).map(|_| &verbatim[4..])?,
@@ -27,7 +32,7 @@ pub fn locate(path: &str) -> Option<(String, String)> {
     if !HOSTS.iter().any(|h| h.eq_ignore_ascii_case(host)) {
         return None;
     }
-    let distro = parts.next().filter(|d| !d.is_empty())?;
+    let distro = parts.next().filter(|d| !d.is_empty() && !d.starts_with('-'))?;
     let rest: Vec<&str> = parts.filter(|p| !p.is_empty()).collect();
     Some((distro.to_string(), format!("/{}", rest.join("/"))))
 }
@@ -143,6 +148,18 @@ mod tests {
     #[test]
     fn other_paths_are_not_in_wsl() {
         for path in [r"C:\Users\u\p", r"\\server\share\p", r"\\wsl.localhost\", r"\\wsl.localhost", r"\\?\C:\p", "/home/u", "", "wsl.localhost/x"] {
+            assert_eq!(locate(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn paths_wsl_exe_would_split_are_not_in_wsl() {
+        for path in [
+            r#"\\wsl.localhost\Ubuntu\tmp\r" --exec touch x ""#,
+            r#"\\wsl.localhost\Ub" --exec x "\tmp"#,
+            r"\\wsl.localhost\--exec\tmp",
+            r"\\wsl$\-e\tmp",
+        ] {
             assert_eq!(locate(path), None, "{path}");
         }
     }
