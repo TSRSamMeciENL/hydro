@@ -43,7 +43,8 @@ WSL installed on the dev PC (L6).
   (command via interop `/mnt/c/.../hydrod.exe hook` or a Linux shim), `WSLENV` for `HYDRO_URL`, `HYDRO_CONSOLE_ID`,
   `HYDRO_HOOK_SECRET`, accept hooks from WSL consoles without Windows pids (secret-bound), detect the agent inside the
   distro. Verified against real claude/codex/pi in WSL. — design review before code (security: hooks)
-- [ ] T5 (slice C) Git over 9P performance, CRLF/filemode false diffs, anything found in real use.
+- [ ] T5 (slice C) Git over 9P performance, CRLF/filemode false diffs, anything found in real use; L11 A3 (badge on a
+  mixed-slash cwd) and A4 (`/fs/dirs` cost, root `suggested_name`, distro case).
 - [ ] T6 Docs/skills, verify (gentle-ai-verify), beta build into `beta/` (stable outputs preserved), merge.
 
 ## Log
@@ -72,3 +73,21 @@ WSL installed on the dev PC (L6).
   NEXT: gentle-ai-verify (Risk item 2: git hardening via `wsl --exec env`, console spawn; item 3: additive contract),
   browser check (ego lite, scratch hydrod) of picker distros / WSL console chooser / badges, first-load budget decision
   (2 bytes left), docs/skills (daemon modules, api-contract, mobile/desktop), beta build into `beta/`, then slice B.
+- L10 (user): "odd/tasks/phase16-wsl.md reanuda esa task". Commits so far: T1/T2 ab144b6, T3 6152632.
+- L11 (gentle-ai-verify, slice A, real `Ubuntu-24.04`, scratch daemon): no blocker. Every Contract bullet met; the
+  "WSL missing" cases (400, `[]`) only through the fake `wsl.exe` tests; real `gh` not run. `cargo test --workspace`
+  320 passed; svelte-check 0; first-load 120.397 KiB. Risk 3: Windows-space JSON byte-identical to 8d68d69. Risk 2:
+  repository-defined commands (filter, textconv, diff.external, fsmonitor, pager) never ran in a WSL space; args after
+  `--exec` reach git untouched. Browser (ego lite): picker lists `Ubuntu-24.04 (WSL)`, Windows/WSL console choice,
+  badges. Advisories: A1 `wsl.exe` does not honour `\"` in its own option values, so a cwd with `"` (only by
+  hand-editing `state.json`; `create_space` rejects it) injected `--exec`; A2 distro names like `--exec` accepted from
+  `state.json`; A3 a mixed-slash cwd (`\\WSL$/…`) gets no badge (the picker never writes one); A4 every `/fs/dirs` runs
+  `wsl.exe -l -v` (~187 ms vs 51 ms), a distro root's `suggested_name` is the whole UNC path, distro case is kept as
+  typed.
+- L12 (fix, 43ca487): `wsl::locate` answers `None` for a path with `"` and for a distro starting with `-` (A1, A2).
+  RED then GREEN: hydrod lib 68 passed, `tests/wsl.rs` 10 passed (3 real-WSL). A3 and A4 left for T5.
+- L13 (docs, 64a5873 + e2f6814): the five skills describe slice A and say slice B is not built; stale `path:line`
+  references from phase 15 re-anchored. `agentSkills.test.ts` caps SKILL.md at 950 words: architecture and daemon were
+  already over at 8d68d69, the docs commit pushed the other three over; detail moved to `references/`, `npm test -w ui`
+  256/256. Still out of range, older than this phase: `hydro-desktop/SKILL.md` refs `panels.ts:138-140`,
+  `panels.ts:143-145`, `tabs.ts:201-228`. Slice boundary: slice A ends at e2f6814 (about 1850 changed lines, 7 commits).
