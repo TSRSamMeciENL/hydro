@@ -27,6 +27,27 @@ WSL installed on the dev PC (L6).
 - `Attachment.wsl_path`: `/mnt/<drive lower>/…` (forward slashes) when the console runs WSL (spawned as WSL, or
   `wsl.exe` in its process tree); absent otherwise. The UI types `wsl_path ?? path`.
 
+## Contract (slice B; decided in L15)
+
+- Hook command inside a distro: a POSIX `sh` script hydrod writes into the distro user's home (run as
+  `sh <script> <agent>`, no exec bit needed). It does nothing without `HYDRO_URL`, `HYDRO_CONSOLE_ID` and
+  `HYDRO_HOOK_SECRET`; otherwise it posts its stdin with `curl` to `$HYDRO_URL/api/hooks/<agent>` with the console and
+  secret headers plus its Linux ancestors (`/proc`, nearest first, pid and name). It never fails, never waits more than
+  the Windows hook does, and the secret never appears in any process's arguments.
+- Install: when a WSL console starts (a WSL space, `CreateConsole.wsl`), once per distro per daemon run and without
+  delaying the console, into the default user's `~/.claude`, `~/.codex`, gentle-shell/Pi agent directories that exist,
+  with the same rules as Windows (backup once, unparseable files untouched, entries recognized and updated in place,
+  `hydrod hooks uninstall` removes them). Never at daemon start, never starting a stopped distro on its own.
+- Environment: every console passes the three `HYDRO_*` variables into WSL through `WSLENV` (appended to the user's
+  own value), so a PowerShell console where the user types `wsl` works too.
+- `POST /api/hooks/{agent}`: unchanged for Windows senders. A hook carrying Linux ancestors is judged by them: only
+  the console's main agent counts (subagents and bridges dropped), still bound to the console by its secret and to
+  this machine by the local-address check.
+- Detection: an agent in a WSL console is found from the distro's process list (one cheap query per distro every few
+  seconds, only while it has consoles; processes belong to the console whose `HYDRO_CONSOLE_ID` they inherited) and
+  from its hooks; it ends when its process is gone. Same `Agent` wire type, same events and notifications.
+- Mirrored networking only (S4): with NAT the hook cannot reach `127.0.0.1` and the state falls back to none.
+
 ## Tasks
 
 - [x] T1 (S1-S3, slice A) Daemon: a space whose cwd is `\\wsl.localhost\<d>\…` or `\\wsl$\<d>\…` is a WSL space
@@ -91,3 +112,14 @@ WSL installed on the dev PC (L6).
   already over at 8d68d69, the docs commit pushed the other three over; detail moved to `references/`, `npm test -w ui`
   256/256. Still out of range, older than this phase: `hydro-desktop/SKILL.md` refs `panels.ts:138-140`,
   `panels.ts:143-145`, `tabs.ts:201-228`. Slice boundary: slice A ends at e2f6814 (about 1850 changed lines, 7 commits).
+- L14 (exploration for T4; gentle-ai-explore unavailable, `invalid_request`, done inline): `apply_hook` drops every
+  hook of a console with no detected agent (`lib.rs` `apply_hook`, "no agent found in the console yet"), and a WSL
+  console's Windows tree holds only `wsl.exe`; the sender check needs Windows pids (`agents::nearest`, `main.chain`);
+  `agent_hook` itself only needs the secret and a local address (`api.rs` `agent_hook`). `install::run(dirs, exe, op)`
+  writes `exe hook <agent>` into `Dirs.home` and recognizes its entries by program name (`is_hydrod`). Consoles set the
+  three `HYDRO_*` variables (`console.rs:204-206`) and no `WSLENV`. In `Ubuntu-24.04` (user `francisco`): `curl`
+  present; node, codex, gh, pi, gentle-shell absent; `claude` resolves to the Windows npm shim through the interop
+  PATH (not a Linux install); no `~/.claude`, `~/.codex`, `~/.gentle-shell`.
+- L15 (user decisions): hook in WSL "Script Linux con curl (recomendado)"; install "Al abrir una consola WSL
+  (recomendado)"; detection "Hooks + sondeo liviano (recomendado)"; first-load budget "Subir el límite" (amount not
+  given yet: ask with a measured number only if slice B needs first-load JS).
