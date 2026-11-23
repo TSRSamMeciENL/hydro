@@ -34,8 +34,8 @@ WSL installed on the dev PC (L6).
   `HYDRO_HOOK_SECRET`; otherwise it posts its stdin with `curl` to `$HYDRO_URL/api/hooks/<agent>` with the console and
   secret headers plus its Linux ancestors (`/proc`, nearest first, pid and name). It never fails, never waits more than
   the Windows hook does, and the secret never appears in any process's arguments.
-- Install: when a WSL console starts (a WSL space, `CreateConsole.wsl`), once per distro per daemon run and without
-  delaying the console, into the default user's `~/.claude`, `~/.codex`, gentle-shell/Pi agent directories that exist,
+- Install: whenever a WSL console starts (a WSL space, `CreateConsole.wsl`), in the background without delaying the
+  console (idempotent, so agents installed later are picked up; L17), into the default user's `~/.claude`, `~/.codex`, gentle-shell/Pi agent directories that exist,
   with the same rules as Windows (backup once, unparseable files untouched, entries recognized and updated in place,
   `hydrod hooks uninstall` removes them). Never at daemon start, never starting a stopped distro on its own.
 - Environment: every console passes the three `HYDRO_*` variables into WSL through `WSLENV` (appended to the user's
@@ -129,3 +129,17 @@ WSL installed on the dev PC (L6).
   hashed before and after: identical (release APK and the desktop sidecar were overwritten by the build and restored
   from backup). Incident: a `which` probe in Git Bash echoed `$PATH` in the worker's own output (no secret-named
   variable); use `command -v` only.
+- L17 (gentle-ai-explore, retried at the user's request "reintenta el explore ya me reloguee con grok"; refinements
+  to the slice B contract): (a) the recognizers (`is_hydrod`, `is_claude_hook`, `is_codex_hook`, `is_codex_notify`,
+  `install.rs:246-265,363-367`) must also accept `sh <path ending in the fixed script name> <agent>`, or a second
+  install duplicates and uninstall leaves entries; the command holds the Linux path, never the UNC one. (b) Pi sends
+  through the extension (`assets/pi-hooks.mjs`, `fetch`, one pid), not the script: the same extension adds the Linux
+  ancestors when `/proc` exists, its Windows post unchanged. (c) `replace` (`install.rs:458-464`) renames over the
+  destination, which may fail on 9P: prove it against the real distro and fall back safely. (d) Touching
+  `\\wsl.localhost\<distro>` starts a stopped distro: install only after its console started. (e) Linux pids must
+  never go through `monitor.lookup`/`tree_now`/`Table::tree` (pid collisions with Windows, `start_time` rule); build
+  `Row`s and call `classify`/`main_chain`/`nearest`/`subagents` directly. (f) A hook with Linux ancestors may itself
+  establish the console's agent, so the first hook is not lost before the first poll. (g) The process probe reads
+  `/proc/*/environ` only to print console ids, never the block (it holds the secret). (h) `hydrod hooks uninstall`
+  and `status` also cover running distros, never starting a stopped one. (i) Install runs at every WSL console start
+  instead of once per run (the agent directories may appear later).
