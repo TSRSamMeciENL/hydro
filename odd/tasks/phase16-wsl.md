@@ -60,7 +60,7 @@ WSL installed on the dev PC (L6).
   `gh` likewise. — worker (crates/hydrod/src/git.rs, github.rs)
 - [x] T3 (S2, slice A) UI: distros as roots in the new-project picker, a "WSL console" choice for Windows spaces, a
   WSL badge on spaces/consoles, 📎 types `wsl_path ?? path`. — worker (ui/**)
-- [ ] T4 (S2, S4, slice B) Agents in WSL: install hooks into the distro's `~/.claude`, `~/.codex`, `~/.gentle-shell`
+- [ ] T4 (S2, S4, slice B; implemented in c027186, verification pending) Agents in WSL: install hooks into the distro's `~/.claude`, `~/.codex`, `~/.gentle-shell`
   (command via interop `/mnt/c/.../hydrod.exe hook` or a Linux shim), `WSLENV` for `HYDRO_URL`, `HYDRO_CONSOLE_ID`,
   `HYDRO_HOOK_SECRET`, accept hooks from WSL consoles without Windows pids (secret-bound), detect the agent inside the
   distro. Verified against real claude/codex/pi in WSL. — design review before code (security: hooks)
@@ -143,3 +143,18 @@ WSL installed on the dev PC (L6).
   `/proc/*/environ` only to print console ids, never the block (it holds the secret). (h) `hydrod hooks uninstall`
   and `status` also cover running distros, never starting a stopped one. (i) Install runs at every WSL console start
   instead of once per run (the agent directories may appear later).
+- L18 (T4 worker, c027186): hook script `assets/wsl-hook.sh` installed as `<home>/.hydro/hook.sh`, run as
+  `sh <path> <agent>`, posts with `curl --config` on a 0600 temp file plus `x-hydro-linux` (Linux ancestors); probe
+  `assets/wsl-probe.sh` every 3 s per distro with consoles; distro files written inside Linux through `wsl.exe`
+  (`cat > tmp && mv -f`), which sidesteps L17 (c); `hooks/install.rs` behind `Files`/`Via`; `apply_hook` split into
+  `windows_sender` (unchanged) and `linux_sender`; `WSLENV` on every console; `hydrod hooks` covers running distros.
+  `cargo test --workspace` 334 passed, 0 failed; pi-hooks node tests 7 passed. Not covered: `/api/processes` still
+  shows only `wsl.exe` for a WSL console (T5); real claude/codex/pi; an agent whose `/proc` name does not classify
+  waits for the poll and may lose its first hook.
+- L19 (incident): test daemons had no override for the distro home, so the existing real-WSL console tests installed
+  Hydro's hooks into the user's real `Ubuntu-24.04` home (`~/.hydro/hook.sh`, `hydro-hooks.js` in the gentle-shell and
+  Pi extension directories) and the worker's report wrongly said they were gone. Fixed at the root: `Config.wsl_hooks`
+  is a `hooks::wsl::Target` (`DistroHome` | `Home(path)` | `Off`), the test harness defaults to `Off`, production uses
+  `DistroHome`; full suite re-run with the real home's mtimes unchanged. User on the leftovers: "Borralos
+  (recomendado)"; the three files (Hydro's marker checked) and `~/.hydro` removed by the parent. Rule: any daemon or
+  `hydrod hooks` run for a check sets a scratch distro home (`HYDRO_WSL_HOOKS_HOME`) as well as `HYDRO_HOOKS_HOME`.
