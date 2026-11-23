@@ -20,11 +20,11 @@ to the agent in a console (plus upload images into the project from Files). Bran
 ## Tasks
 
 - [x] T1 (S2, S4) Daemon: `POST /api/consoles/{id}/attachments` stores one image under `<state>/attachments` and
-  returns its absolute path — gentle-ai-worker (crates/**) — Risk: item 2 (new authenticated write endpoint) — done (13 API tests; e2e 201 + CORS preflight 204 against a scratch hydrod)
+  returns its absolute path — gentle-ai-worker (crates/**) — Risk: item 2 (new authenticated write endpoint) — done (13 API tests; e2e 201 + CORS preflight 204 against a scratch hydrod) — 3c96bc0
 - [x] T2 (S1) Android: save downloads into Downloads through a WebMessageListener limited to the app origin;
   `transfer.ts` uses it in the app — gentle-ai-worker (apps/mobile/**, ui/src/lib/transfer.ts, ui/tests) — Risk:
-  item 2 (native bridge) — done (saveFile.ts tests; Kotlin compiles; real phone pending)
-- [x] T3 (S2) UI: key-bar attach button → upload → type the path — parent (after T1) — done (attach.test.ts)
+  item 2 (native bridge) — done (saveFile.ts tests; Kotlin compiles; real phone pending) — 7091913
+- [x] T3 (S2) UI: key-bar attach button → upload → type the path — parent (after T1) — done (attach.test.ts) — e33e712
 - [ ] T4 (S3) Files upload from the app: verify the picker path, fix if needed — parent — code path unchanged (Tauri's RustWebChromeClient.onShowFileChooser + CORS POST ok); needs a real phone
 - [ ] T5 Skills/docs update, verify (gentle-ai-verify for items 2), build — parent
 
