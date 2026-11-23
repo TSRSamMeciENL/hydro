@@ -41,6 +41,9 @@
   let status = $state<GitStatus | null>(null);
   let error = $state<string | null>(null);
   let busy = $state(false);
+  /** What a download from the open files sheet did (the Android app saves into Downloads), shown briefly. */
+  let saved = $state<{ text: string; failed: boolean } | null>(null);
+  let savedTimer: ReturnType<typeof setTimeout> | undefined;
   let picker: HTMLInputElement;
 
   let git = $derived(indexStatus(status));
@@ -163,6 +166,18 @@
     }
   }
 
+  async function download(e: MouseEvent, path: string) {
+    try {
+      const said = await downloadClick(e, token, space.id, path);
+      if (!said) return;
+      saved = { text: said, failed: false };
+    } catch (err) {
+      saved = { text: (err as Error).message, failed: true };
+    }
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => (saved = null), 5000);
+  }
+
   const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 </script>
 
@@ -250,11 +265,12 @@
     {/each}
     <div class="acts">
       {#if active}
-        <a href={downloadUrl(token, space.id, active)} onclick={(e) => downloadClick(e, token, space.id, active!)} download><span class="ci down"><Icon name="i-upload" /></span>Download</a>
+        <a href={downloadUrl(token, space.id, active)} onclick={(e) => download(e, active!)} download><span class="ci down"><Icon name="i-upload" /></span>Download</a>
         <button onclick={() => copyPath(active!)}><span class="ci"><Icon name="i-link" /></span>Copy path</button>
       {/if}
       <button onclick={() => apply({ type: "closeAll" })}><span class="ci"><Icon name="i-close" /></span>Close all</button>
     </div>
+    {#if saved}<div class="saved" class:error={saved.failed} role="status">{saved.text}</div>{/if}
   </Sheet>
 {/if}
 
@@ -322,4 +338,6 @@
   .acts > * { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; border-radius: var(--r-md); font-size: 12px; color: var(--on-surface-variant); background: transparent; text-decoration: none; }
   .ci { width: 48px; height: 48px; border-radius: 16px; background: var(--surface-high); display: grid; place-items: center; color: var(--on-surface); }
   .ci.down :global(svg) { rotate: 180deg; }
+  .saved { margin: 6px 12px 0; padding: 6px 10px; border-radius: var(--r-sm); background: var(--surface-high); color: var(--on-surface); font-size: 13px; overflow-wrap: anywhere; }
+  .saved.error { background: #3a1d26; color: var(--error); }
 </style>

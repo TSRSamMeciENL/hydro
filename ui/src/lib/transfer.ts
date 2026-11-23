@@ -1,5 +1,6 @@
 // Downloads, uploads and list formatting: only the lazily loaded views use them, so they stay out of the first load.
 import { credentials, isRemote, remote, Unauthorized, type TreeEntry } from "./api";
+import { saveBlob } from "./saveFile";
 
 /** "3h", "2d" — compact relative time for lists. */
 export function ago(iso: string): string {
@@ -17,17 +18,16 @@ export function downloadUrl(token: string, spaceId: string, path: string): strin
   return `${remote(token)}/api/spaces/${spaceId}/file?${q}`;
 }
 
-/** Downloads from a paired machine go through fetch with its key in the header; this machine's links just work. */
-export async function downloadClick(e: MouseEvent, token: string, spaceId: string, path: string) {
-  if (!isRemote(token)) return;
+/**
+ * Downloads from a paired machine go through fetch with its key in the header; this machine's links just work.
+ * Resolves with what to tell the user when the Android app saved the file (`saveBlob`), else null; throws on failure.
+ */
+export async function downloadClick(e: MouseEvent, token: string, spaceId: string, path: string): Promise<string | null> {
+  if (!isRemote(token)) return null;
   e.preventDefault();
   const res = await fetch(downloadUrl(token, spaceId, path), { headers: { Authorization: `Bearer ${token}` }, credentials: "omit" });
-  if (!res.ok) return;
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(await res.blob());
-  link.download = path.split("/").pop() || "download";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? res.statusText);
+  return saveBlob(await res.blob(), path.split("/").pop() || "download", res.headers.get("content-type") ?? "");
 }
 
 export class Conflict extends Error {}

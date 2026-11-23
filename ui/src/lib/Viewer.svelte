@@ -33,6 +33,9 @@
   let lines = $state<string[]>([]);
   let guides = $state<{ unit: number; levels: number[] }>({ unit: 4, levels: [] });
   let error = $state<string | null>(null);
+  /** What a download did (the Android app saves into Downloads), shown briefly under the bar. */
+  let saved = $state<{ text: string; failed: boolean } | null>(null);
+  let savedTimer: ReturnType<typeof setTimeout> | undefined;
   // Phones wrap by default (artboard 07); a choice once made is kept.
   let wrap = $state(stored("hydro.wrap", matchMedia("(pointer: coarse)").matches));
   let showChanges = $state(stored("hydro.marks", true));
@@ -109,6 +112,18 @@
     return on;
   }
 
+  async function download(e: MouseEvent) {
+    try {
+      const said = await downloadClick(e, token, spaceId, path);
+      if (!said) return;
+      saved = { text: said, failed: false };
+    } catch (err) {
+      saved = { text: (err as Error).message, failed: true };
+    }
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => (saved = null), 5000);
+  }
+
   function setMode(next: MarkdownMode) {
     localStorage.setItem("hydro.markdown", next);
     mode = next;
@@ -141,16 +156,17 @@
       </button>
       <button class="tg" class:on={wrap} aria-pressed={wrap} title="Wrap long lines" onclick={() => (wrap = toggle("hydro.wrap", !wrap))}>Wrap</button>
     {/if}
-    <a class="icon-btn sm download" href={downloadUrl(token, spaceId, path)} onclick={(e) => downloadClick(e, token, spaceId, path)} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
+    <a class="icon-btn sm download" href={downloadUrl(token, spaceId, path)} onclick={download} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
   </header>
+  {#if saved}<div class="saved" class:failed={saved.failed} role="status">{saved.text}</div>{/if}
   {#if error}
     <div class="notice error">{error}</div>
   {:else if !view}
     <div class="notice">Loading…</div>
   {:else if view.content.kind === "binary"}
-    <div class="notice">Binary file. <a href={downloadUrl(token, spaceId, path)} onclick={(e) => downloadClick(e, token, spaceId, path)} download>Download it</a>.</div>
+    <div class="notice">Binary file. <a href={downloadUrl(token, spaceId, path)} onclick={download} download>Download it</a>.</div>
   {:else if view.content.kind === "too_large"}
-    <div class="notice">Too large to display ({formatSize(view.size)}). <a href={downloadUrl(token, spaceId, path)} onclick={(e) => downloadClick(e, token, spaceId, path)} download>Download it</a>.</div>
+    <div class="notice">Too large to display ({formatSize(view.size)}). <a href={downloadUrl(token, spaceId, path)} onclick={download} download>Download it</a>.</div>
   {:else if preview && source !== null}
     <div class="preview">
       {#await loadMarkdown() then md}
@@ -193,6 +209,8 @@
   .download :global(svg) { rotate: 180deg; }
   .notice { padding: 24px; color: var(--on-surface-variant); }
   .notice.error { color: var(--error); }
+  .saved { padding: 6px 14px; background: var(--surface-high); color: var(--on-surface); font-size: 13px; overflow-wrap: anywhere; flex: none; }
+  .saved.failed { background: #3a1d26; color: var(--error); }
   .code { flex: 1; overflow: auto; padding-top: 6px; font: 13px/21px var(--mono); tab-size: 4; -moz-tab-size: 4; }
   table { border-collapse: collapse; min-width: 100%; }
   td { padding: 0; vertical-align: top; }

@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::console::{Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{agents, audit, auth, browse, files, git, github, hooks, pairing, push, Daemon};
+use crate::{agents, attachments, audit, auth, browse, files, git, github, hooks, pairing, push, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -84,6 +84,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces/{id}/upload", post(files::upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)))
         .route("/consoles/{id}", delete(delete_console))
         .route("/consoles/{id}/ws", get(console_ws))
+        .route("/consoles/{id}/attachments", post(attachments::attach).layer(DefaultBodyLimit::max(attachments::LIMIT)))
         .route("/processes", get(processes))
         .route("/fs/dirs", get(browse::dirs))
         .route("/shutdown", post(request_shutdown))
@@ -202,9 +203,13 @@ async fn delete_space(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uu
     let consoles: Vec<_> = d.consoles_of(id).into_iter().filter_map(|c| d.remove_console(c.id)).collect();
     let details: Vec<_> = consoles.iter().map(|c| console_detail(c)).collect();
     let d2 = d.clone();
+    let ids: Vec<_> = consoles.iter().map(|c| c.id).collect();
     tokio::task::spawn_blocking(move || consoles.iter().for_each(|c| d2.kill_console_tree(c)))
         .await
         .map_err(ApiErr::internal)?;
+    for id in ids {
+        attachments::forget(&d, id).await;
+    }
     for detail in details {
         d.audit("console.closed", who.actor.clone(), who.ip, detail);
     }
@@ -254,6 +259,7 @@ async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<
     let detail = console_detail(&console);
     let d2 = d.clone();
     tokio::task::spawn_blocking(move || d2.kill_console_tree(&console)).await.map_err(ApiErr::internal)?;
+    attachments::forget(&d, id).await;
     d.audit("console.closed", who.actor, who.ip, detail);
     Ok(StatusCode::NO_CONTENT)
 }

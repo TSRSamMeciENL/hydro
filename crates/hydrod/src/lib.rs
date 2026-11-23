@@ -3,6 +3,7 @@
 mod activity;
 mod agents;
 mod api;
+mod attachments;
 mod audit;
 mod auth;
 pub mod bind;

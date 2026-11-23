@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { api, clearToken, errorMessage, eventsSocketUrl, forgetOrigin, initToken, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
+  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, RAIL_ICON, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterTab, focusOnPick, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
@@ -639,6 +639,32 @@
     ["⌫", "\x7f"],
   ];
 
+  /** Key bar 📎: an image from the phone goes to the PC and its path into the console's input line. */
+  let attachPicker = $state<HTMLInputElement>();
+  let attaching = $state(false);
+  let attachNote = $state<string | null>(null);
+
+  async function onAttach() {
+    const file = attachPicker?.files?.[0];
+    const id = activeConsoleId;
+    if (!file || !id || !session) return;
+    attaching = true;
+    attachNote = null;
+    try {
+      const { attachImage, promptPath } = await import("./lib/attach");
+      const path = await attachImage(session, id, file, remote(session), credentials(session));
+      // A slow upload may finish after the user moved to another console: never type into that one.
+      if (activeConsoleId === id) terminal?.sendKey(promptPath(path));
+      else attachNote = "Image sent; its console is no longer open";
+    } catch (e) {
+      attachNote = errorMessage(e);
+    } finally {
+      attaching = false;
+      if (attachNote) setTimeout(() => (attachNote = null), 6000);
+      if (attachPicker) attachPicker.value = "";
+    }
+  }
+
   onMount(() => {
     refresh();
     loadMachine();
@@ -1082,6 +1108,9 @@
     {#each keys as [label, seq]}
       <button onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.sendKey(seq)}>{label}</button>
     {/each}
+    <button onpointerdown={(e) => e.preventDefault()} onclick={() => attachPicker?.click()} disabled={attaching} title={attaching ? "Sending image…" : "Send an image to the agent"} aria-label="Send an image to the agent"><Icon name="i-attach" size={18} /></button>
+    <input type="file" accept="image/*" hidden bind:this={attachPicker} onchange={onAttach} />
+    {#if attachNote}<span class="attach-note" role="alert">{attachNote}</span>{/if}
   </div>
 {/snippet}
 
@@ -1199,6 +1228,8 @@
   .keys { display: none; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--surface-container); overflow-x: auto; scrollbar-width: none; flex: none; }
   .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 10px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--font); }
   .keys .kbd { background: var(--primary-container); color: var(--on-primary-container); }
+  .keys button:disabled { opacity: 0.5; }
+  .keys .attach-note { flex: none; align-self: center; font-size: 12px; color: var(--error); white-space: nowrap; }
 
   /* Review panel */
   .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); border-left: 1px solid var(--outline-variant); }

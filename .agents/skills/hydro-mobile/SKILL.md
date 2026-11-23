@@ -24,7 +24,7 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
    - Typing goes through a hidden textarea; each change is diffed into DELs + new text; the field starts with a space sentinel so Backspace on an empty line still reaches the shell (`directInput.ts:10-33`).
    - xterm's textarea gets `inputmode="none"` and a no-op `focus`; taps become mouse clicks for the TUI and never open the keyboard; swipes are wheel notches for a TUI with the mouse, else `scrollLines` on the normal buffer (`Terminal.svelte:165-172`, `touch.ts:32-71`).
    - Only the key bar ⌨ toggles the keyboard (`Terminal.svelte:40-44`); key-bar buttons `preventDefault` on pointerdown so the keyboard stays (`App.svelte:1080-1083`). Reply / "Needs you" call `focus()`, a no-op on touch (`Terminal.svelte:35-37`).
-   - Key order: ↑ ↓ ← → ↵ Esc Tab ^C ^D ⌫ (`App.svelte:628-640`).
+   - Key order: ↑ ↓ ← → ↵ Esc Tab ^C ^D ⌫, then 📎 image → PC path (`App.svelte:628-640`, `attach.ts`).
    - Resize sends `in_use` = visible AND (user activation OR shown < 5 s) and re-claims on `visibilitychange`; never send < 10 cols or < 3 rows (`terminalSize.ts:8-22`, `Terminal.svelte:122-129,185-190`); hydrod ignores those too (`crates/hydrod/src/console.rs:24-25,79`).
    - No xterm WebGL on narrow/touch (`Terminal.svelte:99`).
 6. Layout: no page scroll — `html, body { overflow: hidden; overscroll-behavior: none }` (`app.css:55`); `.phone` height is `var(--vh, 100dvh)` (`App.svelte:1227`) set from `visualViewport` (`keyboard.ts:49-56`); top bars, key bar, bottom nav pad with `env(safe-area-inset-*)` (`App.svelte:1199,1228,1260`). Only panels scroll. Bottom nav hides while the keyboard field is focused (`App.svelte:710,730`). Breakpoint: phone ≤ 760 px, desktop ≥ 761 px.
@@ -37,6 +37,7 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 | New native plugin command | Add the permission to `capabilities/mobile.json` AND the pinned list in `src-tauri/tests/capabilities.rs` |
 | New cross-origin method from the app | Check hydrod CORS methods (`crates/hydrod/src/cors.rs:14`) |
 | New key-bar key | Append after ⌫; keep arrows first |
+| Save a file | `saveFile.ts`, `Downloads.kt` |
 | Agents across machines | Use `agentsByMachine` with probe spaces (`agents.ts:15-25`) |
 | Push data fields | hydrod sends `{console_id, space_id, device_id}`; parse via `clickTarget` (`native.ts:85-91`) |
 

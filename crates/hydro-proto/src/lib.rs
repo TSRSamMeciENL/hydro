@@ -169,6 +169,16 @@ pub struct TreeEntry {
     pub size: u64,
 }
 
+/// An image attached to a console: stored on the PC under the daemon's state dir, outside the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    /// Absolute path on the PC, for the agent in the console to read.
+    pub path: String,
+    /// The stored file name: a random prefix and the sanitized original name.
+    pub name: String,
+    pub size: u64,
+}
+
 /// A file prepared for the code viewer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileView {
