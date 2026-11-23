@@ -42,3 +42,12 @@ to the agent in a console (plus upload images into the project from Files). Bran
   public Downloads), S3 needs a phone. Fixed A1 (attached names whitelisted to ASCII `._-()`: no shell syntax or bidi,
   RED then GREEN) and A3 (the path is typed only if the same console is still open). Left A2 (extension-only check),
   A4-A6 (Downloads.kt edge cases) as advisories. Full suite: cargo workspace 0 failed, ui 250/250, first-load 120.359 KiB.
+- L7 (user): "dale me parece pero no generws donde siempre esos son los ultimos ejecutables estables y los quiero
+  conservar, genera una carpeta nueva llamada beta denreo de ahi los nuevos instaladores"
+- L8 (build): beta installers in `beta/` (git-ignored via `.git/info/exclude`): desktop NSIS built in a separate
+  CARGO_TARGET_DIR; release APK signed CN=Hydro, O=Perseo, C=EC, holds `hydroFiles` in its dex and a new UI `.so`
+  (same APK byte size as stable only by zip page alignment). All 9 stable outputs restored, SHA-256 identical.
+- L9 (incident): the first failed APK build's tail was printed unfiltered; Tauri's error embeds the child
+  environment (paths and build variables, no secret-named variable reported). Logs deleted. Next time filter `Env(`
+  lines and never tail a Tauri Android failure raw. Stale Gradle daemon (deleted temp dir) needs
+  `GRADLE_OPTS="-Dorg.gradle.daemon=false -Dkotlin.compiler.execution.strategy=in-process"`.
