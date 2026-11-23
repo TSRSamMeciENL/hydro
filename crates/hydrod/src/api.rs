@@ -102,7 +102,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/events", get(events_ws))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/pair", post(pair).layer(DefaultBodyLimit::max(PAIR_LIMIT)))
-        .route("/hooks/{agent}", post(agent_hook).layer(DefaultBodyLimit::max(hooks::LINUX_BODY_LIMIT)))
+        .route("/hooks/{agent}", post(agent_hook))
         .route("/health", get(|| async { ([(crate::service::PID_HEADER, std::process::id().to_string())], "ok") }))
         .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(middleware::from_fn(crate::cors::cors));
@@ -560,17 +560,15 @@ async fn agent_hook(
     Path(agent): Path<String>,
     extensions: Extensions,
     headers: HeaderMap,
-    body: bytes::Bytes,
+    body: axum::body::Body,
 ) -> ApiResult<StatusCode> {
     let ip = auth::client_ip(&extensions);
     let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
     // A hook from inside a distro names its Linux ancestors, and is judged by them alone. Its script cannot reduce a
-    // large event (the distro may have no node, jq or python), so a larger body is taken from it and reduced here;
-    // every other sender keeps the small limit.
+    // large event (the distro may have no node, jq or python), so a larger body is read from it and reduced here.
+    // Nothing is read from a sender that has not passed the checks below: a refused request is refused for the reason
+    // it is refused, whatever its size.
     let linux = header(hooks::LINUX_HEADER).and_then(hooks::linux_pids);
-    if linux.is_none() && body.len() > hooks::BODY_LIMIT {
-        return Err(ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "hook event too large".into()));
-    }
     if !d.local_client(ip) {
         return Err(ApiErr::forbidden("hooks are local only"));
     }
@@ -589,6 +587,10 @@ async fn agent_hook(
     };
     let unknown = || ApiErr(StatusCode::NOT_FOUND, "unknown agent".into());
     let kind = hooks::AGENTS.contains(&agent.as_str()).then(|| agents::by_id(&agent)).flatten().ok_or_else(unknown)?;
+    // Only now, with the sender checked and the agent known, is the body read; a distro's hook may be up to
+    // `LINUX_BODY_LIMIT`, anyone else's up to `BODY_LIMIT`.
+    let limit = if linux.is_some() { hooks::LINUX_BODY_LIMIT } else { hooks::BODY_LIMIT };
+    let body = axum::body::to_bytes(body, limit).await.map_err(|_| ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "hook event too large".into()))?;
     let mut event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("invalid JSON"))?;
     if linux.is_some() && body.len() > hooks::BODY_LIMIT {
         hooks::shrink(&mut event);

@@ -8,29 +8,34 @@ import { join } from "node:path";
 const [dir, ...args] = process.argv.slice(2);
 appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ args }) + "\n");
 
+const CRLF = Buffer.from([13, 10]);
 const utf16 = (text) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
+const line = (text) => Buffer.concat([Buffer.from(text, "utf8"), CRLF]);
 
-if (args.includes("-l")) {
+// Scenarios that hang, each for a bounded while so a run that does not kill the call still ends (and fails, rather
+// than hanging the suite). Their pid is written for the test to check they are killed.
+//   hang-list.txt: listing the distros (`-l`) never answers.
+//   hang.txt:     the call for the script's own file never answers; every other call answers "nothing here".
+const path = args[7] ?? "";
+if (existsSync(join(dir, "hang-list.txt")) && args.includes("-l")) {
+  writeFileSync(join(dir, "hang-list.pid"), String(process.pid));
+  setTimeout(() => process.exit(0), 60_000);
+} else if (existsSync(join(dir, "hang.txt")) && path.endsWith("/.hydro/hook.sh")) {
+  writeFileSync(join(dir, "hang.pid"), String(process.pid));
+  setTimeout(() => process.exit(0), 12_000);
+} else if (args.includes("-l")) {
+  // Listing works even in the hang scenario: only the script's own file hangs there.
   const list = join(dir, "list.txt");
   if (!existsSync(list)) {
-    process.stdout.write(utf16("Windows Subsystem for Linux is not installed.\r\n"));
+    process.stdout.write(utf16("Windows Subsystem for Linux is not installed." + String.fromCharCode(13, 10)));
     process.exit(1);
   }
   process.stdout.write(utf16(readFileSync(list, "utf8")));
   process.exit(0);
-}
-
-// A scenario where one file's call hangs: the script's own file never answers, and the call's pid is written for the
-// test to check it is killed. It gives up after a while, so a run that does not kill it still ends (and fails,
-// rather than hanging the suite). Every other call answers "nothing here".
-const path = args[7] ?? "";
-if (existsSync(join(dir, "hang.txt")) && path.endsWith("/.hydro/hook.sh")) {
-  writeFileSync(join(dir, "hang.pid"), String(process.pid));
-  setTimeout(() => process.exit(0), 12_000);
 } else if (existsSync(join(dir, "hang.txt"))) {
   process.exit(1);
 } else {
-  process.stdout.write(`fake-wsl ${JSON.stringify(args)}\r\n`);
+  process.stdout.write(line(`fake-wsl ${JSON.stringify(args)}`));
   process.stdin.on("data", () => {});
   process.stdin.on("end", () => process.exit(0));
 }

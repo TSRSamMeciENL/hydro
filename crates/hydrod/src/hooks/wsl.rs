@@ -32,28 +32,47 @@ pub const PROBE: &str = include_str!("../../assets/wsl-probe.sh");
 /// The marker a process line of [`PROBE`] separates its fields with (and its arguments too).
 const FIELD: char = '\u{1f}';
 
+/// Why a distro that stopped answering is reported.
+const NOT_ANSWERING: &str = "the distro did not answer";
+
 /// Installs, checks or removes Hydro's hooks in `distro`, for the home `target` names. Nothing is written for
 /// [`Target::Off`].
 pub fn run(wsl: &[String], distro: &str, target: &Target, op: Op) -> Vec<Outcome> {
     let Some(home) = target.home() else { return Vec::new() };
-    let Some(home) = home.map(str::to_string).or_else(|| distro_home(wsl, distro)) else {
-        let why = format!("cannot find the home directory of {distro}");
-        return vec![Outcome::new("wsl", Path::new(distro), State::Failed(why))];
+    let files = WslFiles { wsl, distro, hung: std::cell::Cell::new(false) };
+    let Some(home) = home.map(str::to_string).or_else(|| files.distro_home()) else {
+        // A distro that does not answer is reported once, for the distro, and not asked again.
+        let outcome = Outcome::new("wsl", Path::new(distro), State::Failed(format!("{NOT_ANSWERING}: cannot find the home directory of {distro}")));
+        return vec![outcome];
     };
-    let files = WslFiles { wsl, distro };
     let home = Path::new(&home);
     let mut out = vec![script(&files, home, op)];
+    if files.hung() {
+        let why = out.first().and_then(|o| o.detail()).unwrap_or(NOT_ANSWERING).to_string();
+        let outcome = Outcome::new("wsl", Path::new(distro), State::Failed(why));
+        return vec![outcome];
+    }
     out.extend(install::run_via(&files, &Dirs::at(home.to_path_buf()), Via::Script(&Via::script(home)), op));
     // Every path the distro has is written with `/` separators, whichever platform built it.
     for outcome in &mut out {
         outcome.path = PathBuf::from(linux_display(&outcome.path));
+    }
+    if files.hung() {
+        let why = out.iter().find_map(|o| o.detail()).unwrap_or(NOT_ANSWERING).to_string();
+        let outcome = Outcome::new("wsl", Path::new(distro), State::Failed(why));
+        return vec![outcome];
     }
     out
 }
 
 /// The distros a command run outside the daemon covers: those already running, so asking never starts a stopped one.
 pub fn running_distros() -> Vec<String> {
-    crate::wsl::running(&["wsl.exe".to_string()])
+    running_with(&["wsl.exe".to_string()])
+}
+
+/// [`running_distros`] for the `wsl` a caller runs (the daemon's configured one, a test's fake).
+pub fn running_with(wsl: &[String]) -> Vec<String> {
+    crate::wsl::running(wsl)
 }
 
 /// Where Hydro's hooks go inside a distro.
@@ -110,12 +129,6 @@ pub fn home_override() -> Option<String> {
     std::env::var(HOME_OVERRIDE).ok().map(|h| h.trim().to_string()).filter(|h| !h.is_empty())
 }
 
-/// The distro user's home, from the distro's own `$HOME`.
-fn distro_home(wsl: &[String], distro: &str) -> Option<String> {
-    let out = exec(wsl, distro, "printf %s \"$HOME\"", &[], None).ok()?;
-    let home = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (home.starts_with('/') && !home.contains('"') && !home.contains('\n')).then_some(home)
-}
 
 /// The script itself: a file of Hydro's own, so it is replaced or removed whole (no backup), recognized by its marker.
 fn script(files: &dyn Files, home: &Path, op: Op) -> Outcome {
@@ -144,11 +157,32 @@ fn script(files: &dyn Files, home: &Path, op: Op) -> Outcome {
 struct WslFiles<'a> {
     wsl: &'a [String],
     distro: &'a str,
+    /// The distro stopped answering: further calls are not made (one timeout per distro, not one per file).
+    hung: std::cell::Cell<bool>,
 }
 
 impl WslFiles<'_> {
     fn sh(&self, script: &str, args: &[&str], stdin: Option<&[u8]>) -> Result<std::process::Output, String> {
-        exec(self.wsl, self.distro, script, args, stdin)
+        if self.hung.get() {
+            return Err(NOT_ANSWERING.to_string());
+        }
+        let out = exec(self.wsl, self.distro, script, args, stdin);
+        if out.as_ref().is_err_and(|why| why.contains("did not answer")) {
+            self.hung.set(true);
+        }
+        out
+    }
+
+    /// The distro user's home, from the distro's own `$HOME`.
+    fn distro_home(&self) -> Option<String> {
+        let out = self.sh("printf %s \"$HOME\"", &[], None).ok()?;
+        let home = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (home.starts_with('/') && !home.contains('"') && !home.contains('\n')).then_some(home)
+    }
+
+    /// Whether the distro stopped answering.
+    fn hung(&self) -> bool {
+        self.hung.get()
     }
 
     /// Whether the fixed `script` succeeds for `path` (a `test` of its own).
@@ -168,26 +202,28 @@ impl Files for WslFiles<'_> {
     }
 
     fn write(&self, path: &Path, text: &str, backup: bool) -> Result<(), String> {
-        // The user's file is copied once, then the content goes through a temporary file beside it, so an agent never
-        // reads half a file.
+        // The user's file is copied once, then the content goes through a temporary file of its own beside it (two
+        // installs at once never share one), so an agent never reads half a file. A directory in the way is reported
+        // and left alone: `mv` would otherwise move the temporary file inside it.
         let script = concat!(
+            "if [ -d \"$1\" ]; then echo 'a directory is in the way' >&2; exit 5; fi\n",
+            "tmp=\"$1.hydro-tmp.$$\"\n",
+            "trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\n",
             "d=${1%/*}\n",
             "if [ \"$2\" = 1 ] && [ -f \"$1\" ] && [ ! -f \"$1.hydro-backup\" ]; then\n",
             "\tcp -p -- \"$1\" \"$1.hydro-backup\" || exit 4\n",
             "fi\n",
             "mkdir -p -- \"$d\" || exit 4\n",
             "umask 077\n",
-            "cat > \"$1.hydro-tmp\" || exit 4\n",
+            "cat > \"$tmp\" || exit 4\n",
             // A file the user already had keeps its mode; one Hydro creates is private.
-            "if [ -f \"$1\" ]; then chmod --reference=\"$1\" \"$1.hydro-tmp\" 2>/dev/null || true; fi\n",
-            "mv -f -- \"$1.hydro-tmp\" \"$1\"\n",
+            "if [ -f \"$1\" ]; then chmod --reference=\"$1\" \"$tmp\" 2>/dev/null || true; fi\n",
+            "mv -f -- \"$tmp\" \"$1\"\n",
         );
         let out = self.sh(script, &[&linux_path(path), if backup { "1" } else { "0" }], Some(text.as_bytes()))?;
         if out.status.success() {
             Ok(())
         } else {
-            // A write that could not replace the file leaves nothing of its own behind.
-            let _ = self.sh("rm -f -- \"$1.hydro-tmp\"", &[&linux_path(path)], None);
             Err(failure(&out))
         }
     }
@@ -234,19 +270,46 @@ fn failure(out: &std::process::Output) -> String {
 /// can never hold up `hydrod hooks …` or `hydrod stop`.
 const EXEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The `wsl.exe` processes in flight, so a daemon shutting down leaves none behind.
+static IN_FLIGHT: std::sync::Mutex<Vec<std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>>> = std::sync::Mutex::new(Vec::new());
+
+/// Kills every `wsl.exe` still in flight: a daemon shutting down does not wait for them, so none may be left behind.
+pub fn kill_in_flight() {
+    let handles = std::mem::take(&mut *IN_FLIGHT.lock().unwrap());
+    for handle in handles {
+        if let Some(mut child) = handle.lock().unwrap().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// Runs `sh -c <script> hydro <args…>` in `distro`, with `stdin` as its input; a call that does not answer within
 /// [`EXEC_TIMEOUT`] is killed. Blocking.
 fn exec(wsl: &[String], distro: &str, script: &str, args: &[&str], stdin: Option<&[u8]>) -> Result<std::process::Output, String> {
     let Some(mut cmd) = crate::wsl::sync_command(wsl) else { return Err("wsl.exe is not available".into()) };
     cmd.args(["-d", distro, "--exec", "sh", "-c", script, "hydro"]);
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    // The pipes are read on their own threads, so neither a full pipe nor a slow writer can hold the call up.
-    let mut input = child.stdin.take().expect("piped");
+    let child = cmd.spawn().map_err(|e| e.to_string())?;
+    let handle = std::sync::Arc::new(std::sync::Mutex::new(Some(child)));
+    IN_FLIGHT.lock().unwrap().push(std::sync::Arc::clone(&handle));
+    let finished = run_and_wait(&handle, stdin);
+    IN_FLIGHT.lock().unwrap().retain(|h| !std::sync::Arc::ptr_eq(h, &handle));
+    finished
+}
+
+/// Waits for a started call, reading its pipes on their own threads so neither a full pipe nor a slow writer can hold
+/// it up, and killing it at [`EXEC_TIMEOUT`].
+fn run_and_wait(handle: &std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>, stdin: Option<&[u8]>) -> Result<std::process::Output, String> {
+    let (stdout, stderr, mut input) = {
+        let mut guard = handle.lock().unwrap();
+        let child = guard.as_mut().ok_or("wsl.exe is gone")?;
+        (child.stdout.take(), child.stderr.take(), child.stdin.take())
+    };
     let written = stdin.map(<[u8]>::to_vec);
     let writer = std::thread::spawn(move || {
         use std::io::Write;
-        if let Some(bytes) = written {
+        if let (Some(mut input), Some(bytes)) = (input.take(), written) {
             let _ = input.write_all(&bytes);
         }
     });
@@ -260,10 +323,12 @@ fn exec(wsl: &[String], distro: &str, script: &str, args: &[&str], stdin: Option
             bytes
         })
     };
-    let stdout = reader(child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
-    let stderr = reader(child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+    let stdout = reader(stdout.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+    let stderr = reader(stderr.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
     let deadline = std::time::Instant::now() + EXEC_TIMEOUT;
     let status = loop {
+        let mut guard = handle.lock().unwrap();
+        let Some(child) = guard.as_mut() else { return Err("wsl.exe was stopped".into()) };
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if std::time::Instant::now() >= deadline => {
@@ -273,13 +338,15 @@ fn exec(wsl: &[String], distro: &str, script: &str, args: &[&str], stdin: Option
                 let _ = (stdout.join(), stderr.join());
                 return Err(format!("wsl.exe did not answer within {} s", EXEC_TIMEOUT.as_secs()));
             }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Ok(None) => {}
             Err(e) => {
                 let _ = child.kill();
                 let _ = writer.join();
                 return Err(e.to_string());
             }
         }
+        drop(guard);
+        std::thread::sleep(std::time::Duration::from_millis(20));
     };
     let _ = writer.join();
     Ok(std::process::Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })

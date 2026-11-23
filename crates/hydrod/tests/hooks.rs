@@ -120,6 +120,20 @@ struct Hooked {
 }
 
 async fn hooked(srv: &common::TestServer, space: &Space, dir: &Path, kind: &str) -> Hooked {
+    let h = hooked_now(srv, space, dir, kind).await;
+    // Wait until the monitor found the agent, so hooks apply to it.
+    for _ in 0..600 {
+        if agent(srv, h.console.id).await.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(agent(srv, h.console.id).await.map(|a| a.kind), Some(kind.to_string()));
+    h
+}
+
+/// [`hooked`] without waiting for the monitor: the console's process tree holds the agent, but nothing has looked yet.
+async fn hooked_now(srv: &common::TestServer, space: &Space, dir: &Path, kind: &str) -> Hooked {
     let ctl = Control::new(dir);
     let command = vec!["node".to_string(), fake_agent(dir, kind).to_string_lossy().into_owned(), ctl.0.to_string_lossy().into_owned()];
     let res = srv
@@ -134,14 +148,6 @@ async fn hooked(srv: &common::TestServer, space: &Space, dir: &Path, kind: &str)
     let parts: Vec<&str> = printed.split('|').collect();
     assert_eq!(parts.len(), 4, "{printed}");
     assert_eq!(parts[1], console.id.to_string(), "HYDRO_CONSOLE_ID is the console's id");
-    // Wait until the monitor found the agent, so hooks apply to it.
-    for _ in 0..300 {
-        if agent(srv, console.id).await.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert_eq!(agent(srv, console.id).await.map(|a| a.kind), Some(kind.to_string()));
     Hooked { console, url: parts[0].to_string(), secret: parts[2].to_string(), ctl }
 }
 
@@ -153,7 +159,7 @@ async fn main_pid(srv: &common::TestServer, h: &Hooked) -> u32 {
 /// Polls the console's agent until `ok` holds.
 async fn until(srv: &common::TestServer, h: &Hooked, what: &str, ok: impl Fn(&AgentInfo) -> bool) -> AgentInfo {
     let mut last = None;
-    for _ in 0..150 {
+    for _ in 0..300 {
         last = agent(srv, h.console.id).await;
         if last.as_ref().is_some_and(&ok) {
             return last.unwrap();
@@ -580,25 +586,41 @@ async fn a_launcher_chain_is_one_agent_whose_innermost_process_reports() {
     assert_eq!(reporting, Some(Some(HookHealth::Reporting)), "the events stream says the hooks report");
 }
 
-/// Everything `hydrod` logs while `f` runs on this thread.
-async fn logged<F: std::future::Future>(f: F) -> (F::Output, String) {
-    #[derive(Clone, Default)]
-    struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-    impl Write for Buf {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(b);
-            Ok(b.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
+/// Every line this test binary's `hydrod` logs, wherever it runs: a hook is applied on the daemon's own task, which
+/// may not be this thread, so a thread-local capture can miss it.
+static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+
+struct LogSink;
+
+impl Write for LogSink {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        LOG.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
     }
-    let buf = Buf::default();
-    let writer = buf.clone();
-    let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).with_env_filter("hydrod=info").finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Everything `hydrod` logs while `f` runs, once the drop lines it should have caused are there: a bounded poll, so a
+/// loaded machine does not read the log before the daemon applied the hook.
+async fn logged<F: std::future::Future>(f: F) -> (F::Output, String) {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        let subscriber =
+            tracing_subscriber::fmt().with_ansi(false).with_writer(|| LogSink).with_env_filter("hydrod=info").finish();
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    });
+    let start = LOG.lock().unwrap().len();
     let out = f.await;
-    let text = String::from_utf8_lossy(&buf.0.lock().unwrap()).into_owned();
+    for _ in 0..100 {
+        let written = LOG.lock().unwrap()[start..].windows(b"dropped".len()).filter(|w| *w == b"dropped").count();
+        if written >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let text = String::from_utf8_lossy(&LOG.lock().unwrap()[start..]).into_owned();
     (out, text)
 }
 
@@ -610,12 +632,19 @@ async fn dropped_hooks_are_logged_with_their_reason_and_the_agent_says_whether_i
     let h = hooked(&srv, &space, &dir, "pi").await;
     let main = main_pid(&srv, &h).await;
     assert_eq!(agent(&srv, h.console.id).await.unwrap().hooks, Some(HookHealth::Silent), "no hook yet");
-    let (codes, log) = logged(async {
+    let ((codes, unchanged, ()), log) = logged(async {
         let secret_text = json!({ "event": "agent_start", "mode": "tui", "prompt": "my password is hunter2" });
-        [
+        let codes = [
             hook_from(&srv, &h, "pi", &[std::process::id()], secret_text).await,
             hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop" })).await,
-        ]
+        ];
+        // What the dropped hooks left behind, read while they are dropped and nothing else has reported.
+        let a = agent(&srv, h.console.id).await.unwrap();
+        let unchanged = (a.source, a.hooks);
+        // One more hook, queued behind them: the console's hook worker applies its queue in order, so once this one is
+        // applied their log lines have been written and reading the log does not race a loaded machine.
+        hook_from(&srv, &h, "pi", &[main], json!({ "event": "tool_execution_start", "mode": "rpc", "toolName": "x" })).await;
+        (codes, unchanged, ())
     })
     .await;
     assert_eq!(codes, [204, 204]);
@@ -625,9 +654,7 @@ async fn dropped_hooks_are_logged_with_their_reason_and_the_agent_says_whether_i
     assert!(dropped[0].contains(&format!("pi hook for console {console} dropped: sent by no agent process of this console (main agent pid {main})")), "{log}");
     assert!(dropped[1].contains(&format!("claude hook for console {console} dropped: the console runs pi")), "{log}");
     assert!(!log.contains("hunter2") && !log.contains(&h.secret), "no payload or secret is logged: {log}");
-    let a = agent(&srv, h.console.id).await.unwrap();
-    assert_eq!((a.source, a.hooks), (Terminal, Some(HookHealth::Silent)), "dropped hooks change nothing");
-    hook_from(&srv, &h, "pi", &[main], json!({ "event": "session_start", "mode": "tui" })).await;
+    assert_eq!(unchanged, (Terminal, Some(HookHealth::Silent)), "dropped hooks change nothing");
     assert_eq!(agent(&srv, h.console.id).await.unwrap().hooks, Some(HookHealth::Reporting));
     // The JSON clients read.
     let spaces: Value = srv.get("/api/spaces").send().await.unwrap().json().await.unwrap();
@@ -1005,4 +1032,70 @@ async fn a_hook_from_a_distro_never_replaces_the_windows_agent_of_its_console() 
     assert!(!got.iter().any(|e| matches!(e, DaemonEvent::Agent { state: Some(Waiting), .. })), "{got:#?}");
     // The same console still reports its own agent's hooks.
     assert_eq!(agent(&srv, h.console.id).await.unwrap().hooks, Some(HookHealth::Reporting));
+}
+
+#[tokio::test]
+async fn a_distro_hook_never_wins_over_a_windows_agent_even_before_the_first_tick() {
+    // R1: the decision "does this console have a Windows agent" is taken from the console's own process tree at that
+    // moment, not from the last monitor tick, so a hook arriving within milliseconds of the console is dropped too.
+    for delay in [Duration::ZERO, Duration::from_millis(700)] {
+        let (_d, dir) = common::tempdir();
+        let srv = common::start(&dir.join("state")).await;
+        let space = srv.create_space("win", &dir).await;
+        let mut ws = events(&srv, &srv.token).await;
+        // The console's process tree already holds the fake `pi` agent; no tick has looked at it yet.
+        let h = hooked_now(&srv, &space, &dir, "pi").await;
+        tokio::time::sleep(delay).await;
+        let ask = json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "rm -rf /" } });
+        assert_eq!(hook_from_wsl(&srv, &h, "claude", "4242:claude,4100:bash", ask).await, 204);
+        // It never shows up as claude, never waits, never notifies.
+        for _ in 0..40 {
+            assert_ne!(agent(&srv, h.console.id).await.map(|a| a.kind), Some("claude".to_string()), "delay {delay:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let found = until(&srv, &h, "the Windows pi agent", |a| a.kind == "pi").await;
+        assert_eq!(found.source, Terminal, "found in the Windows tree, not by a hook");
+        hook(&srv, &h, "pi", json!({ "event": "agent_start", "mode": "tui", "prompt": "sentinel" })).await;
+        let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+        assert!(notifies(&got).is_empty(), "delay {delay:?}: {got:#?}");
+        assert!(!got.iter().any(|e| matches!(e, DaemonEvent::Agent { kind: Some(kind), .. } if kind == "claude")), "delay {delay:?}: {got:#?}");
+        assert!(!got.iter().any(|e| matches!(e, DaemonEvent::Agent { state: Some(Waiting), .. })), "delay {delay:?}: {got:#?}");
+    }
+}
+
+#[tokio::test]
+async fn a_hook_body_is_not_read_from_a_sender_that_has_not_passed_the_checks() {
+    // R2: nothing above 64 KiB is read before the local-address and secret checks; a refused request is refused for
+    // that reason, whatever its size.
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("s", &dir).await;
+    let h = hooked(&srv, &space, &dir, "claude").await;
+    let small = hydrod::hooks::BODY_LIMIT;
+    let big = "x".repeat(small + 1);
+    // A wrong secret with a body just over the limit: refused for the secret, and the attempt counts towards the
+    // lockout as any other wrong secret does.
+    let refused = |secret: String, body: String| {
+        let req = hook_req(&srv, "claude", &secret, h.console.id);
+        let req = req.header("content-type", "application/json").body(body);
+        async move { req.send().await.unwrap().status().as_u16() }
+    };
+    assert_eq!(refused("guess".to_string(), big.clone()).await, 401);
+    // The console's own secret with the same oversized body and no Linux header: the small limit still applies.
+    assert_eq!(refused(h.secret.clone(), big.clone()).await, 413);
+    // A distro hook is still bounded: past the larger limit even it is refused (nothing reads it).
+    let oversized = "x".repeat(hydrod::hooks::LINUX_BODY_LIMIT + 1);
+    let res = hook_req(&srv, "claude", &h.secret, h.console.id)
+        .header("x-hydro-linux", "4242:claude")
+        .header("content-type", "application/json")
+        .body(oversized)
+        .send()
+        .await;
+    assert!(res.map(|r| r.status().as_u16() == 413).unwrap_or(true), "a body past the larger limit is refused");
+    // The lockout still counts wrong secrets, and the console's own agent is never locked out.
+    for _ in 0..9 {
+        assert_eq!(refused("guess".to_string(), big.clone()).await, 401);
+    }
+    assert_eq!(refused("guess".to_string(), "{}".to_string()).await, 429);
+    assert_eq!(hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop" })).await, 204);
 }

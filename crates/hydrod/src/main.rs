@@ -140,6 +140,9 @@ struct ServeArgs {
     /// GitHub CLI program and leading arguments [default: gh]. Put it last.
     #[arg(long, num_args = 1.., allow_hyphen_values = true)]
     gh: Option<Vec<String>>,
+    /// Program and leading arguments that run WSL [default: wsl.exe]. Put it last.
+    #[arg(long, num_args = 1.., allow_hyphen_values = true)]
+    wsl: Option<Vec<String>>,
 }
 
 /// Parses serve options alone (the tail of a multi-value option that swallowed other options).
@@ -149,7 +152,7 @@ struct ServeOnly {
     args: ServeArgs,
 }
 
-const SERVE_FLAGS: &[&str] = &["--bind", "--tailscale", "--port", "--state-dir", "--ui-dir", "--shell", "--gh"];
+const SERVE_FLAGS: &[&str] = &["--bind", "--tailscale", "--port", "--state-dir", "--ui-dir", "--shell", "--gh", "--wsl"];
 
 /// Splits off the first serve option found among a multi-value option's values, with everything after it.
 fn take_options(values: &mut Option<Vec<String>>) -> Vec<String> {
@@ -173,6 +176,9 @@ impl ServeArgs {
                 tail = take_options(&mut self.gh);
             }
             if tail.is_empty() {
+                tail = take_options(&mut self.wsl);
+            }
+            if tail.is_empty() {
                 return Ok(self);
             }
             let more = ServeOnly::try_parse_from(std::iter::once("hydrod".to_string()).chain(tail))?.args;
@@ -183,6 +189,7 @@ impl ServeArgs {
             self.ui_dir = self.ui_dir.or(more.ui_dir);
             self.shell = self.shell.or(more.shell);
             self.gh = self.gh.or(more.gh);
+            self.wsl = self.wsl.or(more.wsl);
         }
     }
 
@@ -213,6 +220,10 @@ impl ServeArgs {
         if let Some(gh) = &self.gh {
             a.push("--gh".into());
             a.extend(gh.iter().cloned());
+        }
+        if let Some(wsl) = &self.wsl {
+            a.push("--wsl".into());
+            a.extend(wsl.iter().cloned());
         }
         a
     }
@@ -320,7 +331,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         ui_dir,
         default_shell: args.shell.unwrap_or_else(hydrod::platform_shell),
         gh_command: args.gh.unwrap_or_else(|| vec!["gh".into()]),
-        wsl_command: vec!["wsl.exe".into()],
+        wsl_command: args.wsl.unwrap_or_else(|| vec!["wsl.exe".into()]),
         wsl_hooks: hydrod::hooks::wsl::Target::from_env(),
         tailscale: std::sync::Arc::new(hydrod::tailscale::System),
         push: std::sync::Arc::new(hydrod::push::Google::default()),

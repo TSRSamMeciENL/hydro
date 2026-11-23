@@ -122,12 +122,39 @@ pub fn sync_command(wsl: &[String]) -> Option<std::process::Command> {
     Some(cmd)
 }
 
-/// The distros `wsl.exe -l --running -q` lists: those already running, so asking never starts a stopped one. Blocking.
+/// How long a `wsl.exe` call hydrod makes for itself (listing the running distros) may take before it is killed.
+pub const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The output of `cmd`, or `None` when it does not answer within `limit`: such a call is killed, so a hung `wsl.exe`
+/// can never hold hydrod up. Blocking.
+pub fn output_with_timeout(mut cmd: std::process::Command, limit: std::time::Duration) -> Option<std::process::Output> {
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().ok()?;
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return child.wait_with_output().ok(),
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(_) => {
+                let _ = child.kill();
+                return None;
+            }
+        }
+    }
+}
+
+/// The distros `wsl.exe -l --running -q` lists: those already running, so asking never starts a stopped one, and a
+/// call that hangs is killed ([`CALL_TIMEOUT`]). Blocking.
 pub fn running(wsl: &[String]) -> Vec<String> {
     let Some(mut cmd) = sync_command(wsl) else { return Vec::new() };
-    cmd.args(["-l", "--running", "-q"]).stdin(std::process::Stdio::null());
-    match cmd.output() {
-        Ok(out) if out.status.success() => decode(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect(),
+    cmd.args(["-l", "--running", "-q"]);
+    match output_with_timeout(cmd, CALL_TIMEOUT) {
+        Some(out) if out.status.success() => decode(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect(),
         _ => Vec::new(),
     }
 }
