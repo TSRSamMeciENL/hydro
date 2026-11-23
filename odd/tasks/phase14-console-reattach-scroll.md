@@ -16,7 +16,7 @@ into `master`.
 
 - [x] T1 (S1) UI half: phone swipes scroll shell history (touch.ts) — gentle-ai-worker — done (c43bb7a)
 - [x] T3 (S1) Daemon half: replay the TUI modes trimmed from the 512 KiB scrollback on attach — gentle-ai-worker (crates/**) — done (commit: see L5)
-- [ ] T2 Verify, rebuild installers, merge into master — parent — pending
+- [x] T2 Verify, rebuild installers, merge into master — parent — done (merged into master)
 
 ## Log
 
@@ -55,3 +55,5 @@ into `master`.
   mouse reports live, after a console switch and after a reload (L4: 0 after a switch). hydro-daemon skill updated;
   the parent bumped hydro-architecture's hydrod lib.rs refs by +1 (new `mod modes;` at line 20). Parent run: Rust
   287/287, UI 237/237. Open: OSC/DCS payloads are not tracked as strings (a mode sequence inside one would count).
+- L6 (user): "perfexto ya esta rodo mergea todo a main y elimina worktrees" — confirmed working on the S23 FE;
+  merged into master (the main branch) and the branch deleted; no extra worktrees remain.
