@@ -2,7 +2,7 @@
 
 Make every Hydro feature work when projects or agents live in WSL on a Windows machine. Done in slices: A (WSL
 projects and consoles, attach path), B (agents and hooks inside WSL), C (polish). Branch `feat/wsl-projects`.
-Blocked until WSL is installed on the dev PC (L5).
+WSL installed on the dev PC (L6).
 
 ## Specs
 
@@ -12,6 +12,20 @@ Blocked until WSL is installed on the dev PC (L5).
 - S3. Usage "Ambos": projects whose code lives in the Linux filesystem (`\\wsl.localhost\<distro>\home\...`) AND
   projects in `C:\...` whose agent runs inside WSL (`/mnt/c/...`).
 - S4. WSL2 networking is "Mirrored" (Linux reaches Windows' 127.0.0.1).
+
+## Contract (slice A; all new fields optional, omitted when absent, so older clients/daemons keep working)
+
+- `Space.wsl`: `{"distro": "Ubuntu-24.04", "path": "/home/francisco/proj"}` when `cwd` is
+  `\\wsl.localhost\<distro>\…` or `\\wsl$\<distro>\…` (case-insensitive, either slash); absent otherwise.
+- `Console.wsl`: the distro name when the console runs WSL; absent otherwise.
+- `CreateConsole.wsl`: `true` asks for a WSL console in a Windows space (default distro, `--cd <Windows cwd>`); WSL
+  spaces always get WSL consoles. A Windows space with `wsl:true` when WSL is missing → 400
+  `{"error":"WSL is not installed on this machine"}`.
+- `GET /api/wsl/distros` → `[{"name": "Ubuntu-24.04", "default": true}]`; `[]` when WSL is absent (never an error).
+- `GET /api/fs/dirs` roots: after drive letters, one root per distro with path `\\wsl.localhost\<distro>` and
+  name `<distro> (WSL)`.
+- `Attachment.wsl_path`: `/mnt/<drive lower>/…` (forward slashes) when the console runs WSL (spawned as WSL, or
+  `wsl.exe` in its process tree); absent otherwise. The UI types `wsl_path ?? path`.
 
 ## Tasks
 
@@ -47,3 +61,5 @@ Blocked until WSL is installed on the dev PC (L5).
 - L4 (user answers): usage "Ambos"; networking "Mirrored"; order "Primero mergear la fase 15" (merged 8d68d69).
 - L5 (blocker): WSL is not installed on the dev PC ("El Subsistema de Windows para Linux no está instalado"). User:
   "Yo te aviso cuando esté instalado".
+- L6 (user): "Ya esta instalado WSL". Checked: `Ubuntu-24.04` (default, WSL2, user `francisco`), `networkingMode=mirrored`,
+  `/usr/bin/git` present; claude/codex/node/gh not installed inside WSL yet (needed for slice B checks).
