@@ -1,0 +1,49 @@
+# Phase 16 — Hydro with WSL
+
+Make every Hydro feature work when projects or agents live in WSL on a Windows machine. Done in slices: A (WSL
+projects and consoles, attach path), B (agents and hooks inside WSL), C (polish). Branch `feat/wsl-projects`.
+Blocked until WSL is installed on the dev PC (L5).
+
+## Specs
+
+- S1. "Hay un tema, con windows toca hacer compatible con el uso de WSL porque no detecta las rutas de wsl"
+- S2. "Necesito que todas las funcionalidades de la app funcionen en WSL" — all of: the path the 📎 button types,
+  projects in WSL, agents inside WSL, anything else.
+- S3. Usage "Ambos": projects whose code lives in the Linux filesystem (`\\wsl.localhost\<distro>\home\...`) AND
+  projects in `C:\...` whose agent runs inside WSL (`/mnt/c/...`).
+- S4. WSL2 networking is "Mirrored" (Linux reaches Windows' 127.0.0.1).
+
+## Tasks
+
+- [ ] T1 (S1-S3, slice A) Daemon: a space whose cwd is `\\wsl.localhost\<d>\…` or `\\wsl$\<d>\…` is a WSL space
+  (`Space.wsl {distro, path}`, optional field); `GET /api/wsl/distros`; `/fs/dirs` roots list the distros; consoles of a
+  WSL space start `wsl.exe -d <d> --cd <linux path>`; `CreateConsole.wsl` opens a WSL console in a Windows space
+  (`--cd C:\…`); `Console.wsl` distro; attachments answer `wsl_path` (`/mnt/<drive>/…`) when the console is WSL
+  (spawned so, or `wsl.exe` in its process tree). Unit tests for path translation; WSL integration tests skip when
+  WSL is absent. — worker (crates/**)
+- [ ] T2 (S1-S3, slice A) Git for WSL spaces through `wsl.exe -d <d> --cd <path> -- git …` (same hardening args);
+  `gh` likewise. — worker (crates/hydrod/src/git.rs, github.rs)
+- [ ] T3 (S2, slice A) UI: distros as roots in the new-project picker, a "WSL console" choice for Windows spaces, a
+  WSL badge on spaces/consoles, 📎 types `wsl_path ?? path`. — worker (ui/**)
+- [ ] T4 (S2, S4, slice B) Agents in WSL: install hooks into the distro's `~/.claude`, `~/.codex`, `~/.gentle-shell`
+  (command via interop `/mnt/c/.../hydrod.exe hook` or a Linux shim), `WSLENV` for `HYDRO_URL`, `HYDRO_CONSOLE_ID`,
+  `HYDRO_HOOK_SECRET`, accept hooks from WSL consoles without Windows pids (secret-bound), detect the agent inside the
+  distro. Verified against real claude/codex/pi in WSL. — design review before code (security: hooks)
+- [ ] T5 (slice C) Git over 9P performance, CRLF/filemode false diffs, anything found in real use.
+- [ ] T6 Docs/skills, verify (gentle-ai-verify), beta build into `beta/` (stable outputs preserved), merge.
+
+## Log
+
+- L1 (user): "Hay un tema, con windows toca hacer compatible con el uso de WSL porque no detecta las rutas de wsl"
+- L2 (user): "Necesito que todas las funcionalidades de la app funcionen en WSL" (selected: 📎 path, WSL projects,
+  agents in WSL, other).
+- L3 (exploration, gentle-ai-explore): no WSL handling exists. `create_space` accepts UNC (`api.rs:153-159`);
+  `browse.rs roots()` only drive letters (`:139-145`); consoles spawn `powershell.exe` with `cwd` (`console.rs:181-207`,
+  `lib.rs:963-969`); git is Windows git (`git.rs:67-96`, dubious ownership on 9P); agents only from the Windows
+  process tree (`agents.rs:62-84`) — Linux processes are invisible; hooks installed only in Windows homes
+  (`hooks/install.rs:188-192`), env not in `WSLENV`, pids are Linux/interop so `apply_hook` drops them
+  (`lib.rs:285-307`), loopback-only check passes with mirrored networking (`api.rs:541-543`); attachments return a
+  Windows path (`attachments.rs:143`).
+- L4 (user answers): usage "Ambos"; networking "Mirrored"; order "Primero mergear la fase 15" (merged 8d68d69).
+- L5 (blocker): WSL is not installed on the dev PC ("El Subsistema de Windows para Linux no está instalado"). User:
+  "Yo te aviso cuando esté instalado".
