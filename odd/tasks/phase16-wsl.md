@@ -175,3 +175,20 @@ WSL installed on the dev PC (L6).
   `HYDRO_CONSOLE_ID` shows an agent in that console (same Linux user, accepted); cost: 20 `wsl.exe` per minute per
   distro with consoles, a probe 0.26-0.35 s (1.1-1.5 s with 445 processes). Unverified: stopped distro, NAT, real
   agents, Pi inside the distro (no Linux node), full scan for the secrets (blocked by the guard).
+- L21 (fix round 7c5b991 and its re-verification by gentle-ai-verify). Fixes: B1 a Linux hook is dropped when the
+  console has a Windows agent; B2 `procs::parents_first`; B3 the script sends `x-hydro-distro` (`WSL_DISTRO_NAME`),
+  validated and used only if it is a running distro; B4 hooks with `x-hydro-linux` may be 1 MiB and are reduced
+  server-side with `hooks::shrink` (same result as the Windows `hydrod hook`, checked with 300 KiB); M1 a 10 s
+  timeout on install/status/uninstall `wsl.exe`; M2, M3, M4. Verdict: S3 met, S4 met (Mirrored only); B2, B3, B4, M2,
+  M3 closed; S2 not fully met. Open: R1 B1 timing variant, a Linux subagent's hook arriving before the first tick
+  finds the Windows agent establishes a Linux agent, notifies, and the distro list wins in the tick (`lib.rs:606`);
+  R2 up to 1 MiB is buffered before the local-address and secret checks (`api.rs:105`, `:571`); R3 a wrong, missing or
+  no-longer-running distro name makes a live agent vanish or a dead one stay (`lib.rs:523`, `:621`); R4 concurrent
+  installs in one daemon share `<file>.hydro-tmp` ("mv: cannot stat"), and a directory named `hooks.json` reports
+  "installed"; R5 `wsl::running` has no timeout (`wsl.rs:126`), `hydrod stop` still fails after 21 s with hung
+  installs, `hydrod hooks status` takes 61 s. Accepted: the 413 body for an oversized hook is now
+  `{"error":"hook event too large"}` instead of axum's plain text (status unchanged; the API's errors are JSON);
+  events over 1 MiB from a distro are lost; about 17-20 `wsl.exe` per minute per distro with consoles; a symlinked
+  config becomes a regular file (T5). `tests/hooks.rs dropped_hooks_are_logged_…` is a third load-sensitive test (it
+  reads the log before the drop is applied): failed once in the full run, 5/5 alone. Suite: 343 passed, 1 failed
+  (that one).
