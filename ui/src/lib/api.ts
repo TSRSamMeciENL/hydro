@@ -5,6 +5,21 @@ export interface Console {
   exited: boolean;
   pid: number | null;
   agent: AgentInfo | null;
+  /** The distro when the console runs WSL; absent for Windows consoles and from older daemons. */
+  wsl?: string;
+}
+
+/** `POST /spaces/{id}/consoles`; `wsl: true` asks for a WSL console in a Windows space (WSL spaces always get one). */
+export interface CreateConsole {
+  wsl?: boolean;
+}
+
+/** `POST /consoles/{id}/attachments`: `wsl_path` (`/mnt/<drive>/…`) only when the console runs WSL. */
+export interface Attachment {
+  path: string;
+  name: string;
+  size: number;
+  wsl_path?: string;
 }
 
 /** working: printing output; waiting: quiet, most likely waiting for you (the only state that alerts); starting:
@@ -36,6 +51,9 @@ export interface Space {
   name: string;
   cwd: string;
   consoles: Console[];
+  /** When `cwd` is in a distro's filesystem (`\\wsl.localhost\<distro>\…`): the distro and the Linux path; absent
+   * otherwise and from older daemons. */
+  wsl?: { distro: string; path: string };
 }
 
 export interface TreeEntry {
@@ -188,7 +206,10 @@ export interface DirEntry {
 export interface DirListing {
   path: string;
   parent: string | null;
+  /** Drives, then one `\\wsl.localhost\<distro>` per WSL distro. */
   roots: string[];
+  /** `roots` with the names to show (a distro reads `<distro> (WSL)`); absent from older daemons. */
+  named_roots?: { name: string; path: string }[];
   home: string | null;
   git: boolean;
   suggested_name: string;

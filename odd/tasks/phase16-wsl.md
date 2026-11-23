@@ -22,22 +22,22 @@ WSL installed on the dev PC (L6).
   spaces always get WSL consoles. A Windows space with `wsl:true` when WSL is missing → 400
   `{"error":"WSL is not installed on this machine"}`.
 - `GET /api/wsl/distros` → `[{"name": "Ubuntu-24.04", "default": true}]`; `[]` when WSL is absent (never an error).
-- `GET /api/fs/dirs` roots: after drive letters, one root per distro with path `\\wsl.localhost\<distro>` and
-  name `<distro> (WSL)`.
+- `GET /api/fs/dirs`: `roots` stay plain paths (drives, then `\\wsl.localhost\<distro>`); new optional
+  `named_roots: [{name, path}]` names them (`<distro> (WSL)`). The UI derives names itself when absent.
 - `Attachment.wsl_path`: `/mnt/<drive lower>/…` (forward slashes) when the console runs WSL (spawned as WSL, or
   `wsl.exe` in its process tree); absent otherwise. The UI types `wsl_path ?? path`.
 
 ## Tasks
 
-- [ ] T1 (S1-S3, slice A) Daemon: a space whose cwd is `\\wsl.localhost\<d>\…` or `\\wsl$\<d>\…` is a WSL space
+- [x] T1 (S1-S3, slice A) Daemon: a space whose cwd is `\\wsl.localhost\<d>\…` or `\\wsl$\<d>\…` is a WSL space
   (`Space.wsl {distro, path}`, optional field); `GET /api/wsl/distros`; `/fs/dirs` roots list the distros; consoles of a
   WSL space start `wsl.exe -d <d> --cd <linux path>`; `CreateConsole.wsl` opens a WSL console in a Windows space
   (`--cd C:\…`); `Console.wsl` distro; attachments answer `wsl_path` (`/mnt/<drive>/…`) when the console is WSL
   (spawned so, or `wsl.exe` in its process tree). Unit tests for path translation; WSL integration tests skip when
   WSL is absent. — worker (crates/**)
-- [ ] T2 (S1-S3, slice A) Git for WSL spaces through `wsl.exe -d <d> --cd <path> -- git …` (same hardening args);
+- [x] T2 (S1-S3, slice A) Git for WSL spaces through `wsl.exe -d <d> --cd <path> -- git …` (same hardening args);
   `gh` likewise. — worker (crates/hydrod/src/git.rs, github.rs)
-- [ ] T3 (S2, slice A) UI: distros as roots in the new-project picker, a "WSL console" choice for Windows spaces, a
+- [x] T3 (S2, slice A) UI: distros as roots in the new-project picker, a "WSL console" choice for Windows spaces, a
   WSL badge on spaces/consoles, 📎 types `wsl_path ?? path`. — worker (ui/**)
 - [ ] T4 (S2, S4, slice B) Agents in WSL: install hooks into the distro's `~/.claude`, `~/.codex`, `~/.gentle-shell`
   (command via interop `/mnt/c/.../hydrod.exe hook` or a Linux shim), `WSLENV` for `HYDRO_URL`, `HYDRO_CONSOLE_ID`,
@@ -63,3 +63,12 @@ WSL installed on the dev PC (L6).
   "Yo te aviso cuando esté instalado".
 - L6 (user): "Ya esta instalado WSL". Checked: `Ubuntu-24.04` (default, WSL2, user `francisco`), `networkingMode=mirrored`,
   `/usr/bin/git` present; claude/codex/node/gh not installed inside WSL yet (needed for slice B checks).
+- L7 (T1/T2 worker): roots kept as strings plus `named_roots` (additive). Consoles and git use `wsl -d <d> --cd <p>
+  --exec …` (no Linux shell between, args reach git untouched); git env set via `env` inside WSL. gh unchanged: it only
+  calls `gh api repos/<owner>/<name>`, and owner/name now come from WSL git. Real-WSL tests skip without a distro.
+- L8 (T3 worker): first-load JS 120.397 KiB of 120.40 — no headroom left; the space badge is CSS on the path.
+- L9 (evidence): together, `cargo test --workspace` 0 failed (incl. 3 real-WSL tests), ui 256/256, svelte-check 0,
+  first-load 120.397 KiB. User: "aprnas termines para porque reaudamos despues" — paused here.
+  NEXT: gentle-ai-verify (Risk item 2: git hardening via `wsl --exec env`, console spawn; item 3: additive contract),
+  browser check (ego lite, scratch hydrod) of picker distros / WSL console chooser / badges, first-load budget decision
+  (2 bytes left), docs/skills (daemon modules, api-contract, mobile/desktop), beta build into `beta/`, then slice B.

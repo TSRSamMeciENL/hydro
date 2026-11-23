@@ -120,6 +120,11 @@ a.button { background: var(--surface-high); color: var(--on-surface); border-rad
 .segmented button.on { background: var(--secondary-container); color: var(--on-secondary-container); }
 .app-badge { position: absolute; top: 2px; right: 0; min-width: 18px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
 .app-badge.waiting { background: var(--waiting); color: #2a1800; }
+/* WSL consoles (`.tab.wsl`, from `Console.wsl`) and WSL spaces (their rows' title is the cwd, `\\wsl.localhost\…` or
+   `\\wsl$\…`, the daemon's own test for `Space.wsl`): a badge drawn in CSS, so it costs (almost) no first-load JS. */
+.tab.wsl > [role="tab"]::after,
+:is(.nav-item, .proj):is([title^="\\\\wsl.localhost\\" i], [title^="\\\\wsl$\\" i], [title^="//wsl.localhost/" i], [title^="//wsl$/" i])::after { content: "WSL"; flex: none; padding: 0 5px; border-radius: var(--r-sm); background: var(--surface-highest); color: var(--on-surface-variant); font-size: 10px; font-weight: 600; line-height: 16px; letter-spacing: 0.04em; }
+.proj:is([title^="\\\\wsl.localhost\\" i], [title^="\\\\wsl$\\" i], [title^="//wsl.localhost/" i], [title^="//wsl$/" i]) > :last-child { order: 1; }
 .placeholder { display: grid; place-items: center; height: 100%; color: var(--on-surface-variant); padding: 16px; text-align: center; }
 select { font: inherit; font-size: 13px; color: var(--on-surface); background: var(--surface-container); border: 1px solid var(--outline-variant); border-radius: var(--r-sm); height: 32px; padding: 0 8px; min-width: 0; }
 select:focus { border-color: var(--primary); outline: none; }
