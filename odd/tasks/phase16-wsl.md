@@ -158,3 +158,20 @@ WSL installed on the dev PC (L6).
   `DistroHome`; full suite re-run with the real home's mtimes unchanged. User on the leftovers: "Borralos
   (recomendado)"; the three files (Hydro's marker checked) and `~/.hydro` removed by the parent. Rule: any daemon or
   `hydrod hooks` run for a check sets a scratch distro home (`HYDRO_WSL_HOOKS_HOME`) as well as `HYDRO_HOOKS_HOME`.
+- L20 (gentle-ai-verify on 8f159b0, real `Ubuntu-24.04`, fake agents; early finding fixed in 8f159b0: `hydrod
+  start/serve` now uses `Target::from_env`, and only `HYDRO_HOOKS_HOME` set means no distro is touched). Suites green
+  (`cargo test --workspace` 335 passed, node 7 passed); Windows senders and Windows install byte-identical to base;
+  no injection; secret never in arguments; real home untouched. S4 met. S2 unmet, four reproduced blockers:
+  B1 a hook with Linux ancestors replaces a Windows console's main agent and notifies (`lib.rs:461`, `:482`);
+  B2 the probe lists `/proc` in text order but `main_chain` expects parents first, so a child with a longer pid
+  becomes the main agent (`assets/wsl-probe.sh:4`); B3 an agent started by typing `wsl` in a Windows console stays
+  forever after its process ends (the probe only covers `console.wsl`, `lib.rs:1119`, `:592`); B4 events over 64 KiB
+  get 413 from the script (`wsl-hook.sh:71`, `hooks.rs:22`) while the Windows `hydrod hook` reduces them first.
+  Advisories: M1 a hung `wsl.exe` makes every install hang forever and `hydrod stop` fail (`hooks/wsl.rs:242`, no
+  timeout); M2 a hook without or with a garbled `x-hydro-linux` to a console whose agent is Linux goes through the
+  Windows process lookups (`lib.rs:419`, `:435`); M3 on Windows a user's own `sh …/.hydro/hook.sh <agent>` entry is
+  taken for Hydro's; M4 rewritten distro files become mode 0600 and a symlinked `settings.json` becomes a regular
+  file; M5 SIGKILL leaves the script's 0600 config file in `$TMPDIR`; M6 a same-user process with a forged
+  `HYDRO_CONSOLE_ID` shows an agent in that console (same Linux user, accepted); cost: 20 `wsl.exe` per minute per
+  distro with consoles, a probe 0.26-0.35 s (1.1-1.5 s with 445 processes). Unverified: stopped distro, NAT, real
+  agents, Pi inside the distro (no Linux node), full scan for the secrets (blocked by the guard).
