@@ -40,6 +40,14 @@ Notifications (`ui/src/lib/native.ts`):
 - Foreground notify: `invoke("plugin:notifications|notify", {options: {id, title, body, channelId: "agents", autoCancel: true, extra}})`; `id` is a hash of `console_id` so a console's next notice replaces the last (`native.ts:93-109`).
 - hydrod side: `PUT /api/devices/self/push` and `DELETE` (`crates/hydrod/src/api.rs:93`), CORS methods include PUT (`crates/hydrod/src/cors.rs:14`).
 
+Downloads (`Downloads.kt`, `ui/src/lib/saveFile.ts`): Android's WebView drops `blob:` links, so in the app
+`transfer.ts downloadClick` fetches the file (key in the header, as always) and hands only the bytes to native.
+`MainActivity.onWebViewCreate` registers `WebViewCompat.addWebMessageListener(webView, "hydroFiles",
+{"http://tauri.localhost"})`, main frame only — paired hydrods' pages never see it. Protocol: `begin {id,name,mime}` →
+`chunk {id,data:base64 512 KiB}` → `end {id}` (each waits for `{id,ok}`), `abort {id}`; `end` answers `{name,folder}`.
+Android 10+: MediaStore Downloads with `IS_PENDING`, name read back (MediaStore renames duplicates); 7–9: app folder
+`Android/data/ec.perseo.hydro/files/Download`, no permission. Without the feature the old link path runs (no-op).
+
 ## Manifest, insets, network
 
 - `INTERNET`, `POST_NOTIFICATIONS` (`AndroidManifest.xml:3-5`).

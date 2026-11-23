@@ -11,8 +11,12 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
+  private var downloads: Downloads? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // Light status and navigation icons over the UI's dark surface, whatever the system theme.
     enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
@@ -25,6 +29,23 @@ class MainActivity : TauriActivity() {
   // The UI is an app, not a page: no stretch or glow when a drag reaches an edge (it looked like the page scrolling).
   override fun onWebViewCreate(webView: WebView) {
     webView.overScrollMode = View.OVER_SCROLL_NEVER
+    addDownloads(webView)
+  }
+
+  // `window.hydroFiles` saves downloads into Downloads (Downloads.kt). Only the bundled UI's origin gets it: a page
+  // from a paired hydrod never can. Without WebMessageListener (very old WebViews) the UI keeps its plain link.
+  private fun addDownloads(webView: WebView) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+    val bridge = Downloads(applicationContext)
+    WebViewCompat.addWebMessageListener(webView, "hydroFiles", setOf(APP_ORIGIN), bridge)
+    downloads?.close()
+    downloads = bridge
+  }
+
+  override fun onDestroy() {
+    downloads?.close()
+    downloads = null
+    super.onDestroy()
   }
 
   // Edge to edge (enforced from Android 15) the soft keyboard no longer resizes the window, so it covered the line
@@ -57,5 +78,7 @@ class MainActivity : TauriActivity() {
   private companion object {
     // The UI's --surface (ui/src/app.css), behind the bars.
     const val SURFACE = 0xFF111418.toInt()
+    // tauri.conf.json: useHttpsScheme false.
+    const val APP_ORIGIN = "http://tauri.localhost"
   }
 }
