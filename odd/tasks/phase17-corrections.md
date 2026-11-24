@@ -1,0 +1,32 @@
+# Phase 17 — Corrections after the beta test
+
+Six corrections from the user's beta test of phase 16, in the current design system (Material ligero). The Material 3
+redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-corrections`, from master after the phase 16 merge.
+
+## Specs
+
+- S1. «Files ignored by `.gitignore` are not shown; must be configurable in Settings (mobile or PC).» Decision: a global
+  daemon preference, shown in Settings on PC and phone.
+- S2. «Must allow modifying (editing) files.» Decision: a text editor in the viewer plus create, rename and delete from
+  the tree.
+- S3. «Mobile: inside an agent, the bottom navbar must show Agents as quick access.»
+- S4. «Inside an agent the project must be visible (entering from a notification you can't tell).»
+- S5. «Agents view must be grouped by machine and project.»
+- S6. «PC: switching between agents tends to break the console layout.»
+
+## Tasks
+
+- [ ] T1 (S1) Daemon preference `show_ignored` + `GET/PUT` endpoint, Settings toggle, Files uses it.
+- [ ] T2 (S2) File write/create/rename/delete endpoints (Sandbox path safety, audit) + editor UI. Risk item 2: independent verify.
+- [ ] T3 (S3) Agents tab in the phone project navbar.
+- [ ] T4 (S4) Project name visible in the agent/console header on the phone.
+- [ ] T5 (S5) Agents list grouped machine → project (phone and desktop).
+- [ ] T6 (S6) Desktop console layout on agent switch.
+- [ ] T7 Docs, verify, beta, merge.
+
+## Log
+
+- L1 (user, verbatim, beta test of phase 16): «Vamos con correcciones. Observaciones Hydro» — items 1–6 above are the
+  non-WSL ones; 7–9 were fixed in phase 16 T7.
+- L2 (user, verbatim, parking the redesign): «El rediseño para otro dia mejor dejalo asi solo sigmaos con lo que tenemos de correcciones»
+- L3 (user): «Todo perfecto integra y arranca la fase 17». Phase 16 merged to master as `27e547c` (local, not pushed).
