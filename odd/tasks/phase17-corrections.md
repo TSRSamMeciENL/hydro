@@ -69,3 +69,11 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
   "changed on disk" conflict; the pressed Edit toggle is inert; A1 → 409 `the file is in use by another program`.
   `files_write.rs` 23/23, `files.rs` 16/16, ui 285/285, check 0/0, first-load 120.808 of 121.00 KiB. Known: a draft of a
   deleted file stays in `sessionStorage` until the path is opened again; not seen in a browser yet.
+- L9 (third verify of `ee18aff`, with a real browser check against a scratch daemon) Everything in L8 held (pressed Edit inert; restore after
+  Processes, tab close, reload, phone tab switch; Discard/Save/Cancel leave nothing; stale draft ends in "changed on
+  disk"; A1 409). Blocker B1: drafts were found by key prefix, so `notes@old.md`'s draft was restored into `notes` and
+  then lost. Fix by the parent: one exact key per file, `hydro.draft:["<space>","<path>"]`, the base mtime only in the
+  value; saving overwrites in place (also keeps the older draft when the storage is full, advisory A-1). Tests added
+  (the verifier's two), ui 287/287, check 0/0. Advisories left: a discard answered while the viewer is re-mounted by a
+  resize returns the draft (A-2); a draft of a deleted file stays stored (A-3); permission-denied on open reads as
+  "in use by another program" (A-4). Not seen: desktop console-tab click, rename of a dirty open file in a browser.

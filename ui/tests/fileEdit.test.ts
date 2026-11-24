@@ -130,7 +130,7 @@ test("deleting a folder says how many entries go with it", () => {
 
 test("a draft is keyed by its space, path and base mtime, and comes back with both", () => {
   const storage = new FakeStorage();
-  assert.equal(draftKey("sp-1", "src/main.rs", 1700000000000), "hydro.draft:sp-1:src/main.rs@1700000000000");
+  assert.equal(draftKey("sp-1", "src/main.rs"), 'hydro.draft:["sp-1","src/main.rs"]');
   assert.equal(loadDraft(storage, "sp-1", "src/main.rs"), null, "nothing is stored yet");
 
   saveDraft(storage, "sp-1", "src/main.rs", 1700000000000, "fn main() {}\n");
@@ -167,8 +167,28 @@ test("a draft based on another version of the file is stale, so a save must not 
 
 test("a damaged draft is no draft instead of a crash", () => {
   const storage = new FakeStorage();
-  storage.setItem(draftKey("sp-1", "a.txt", 1), "{not json");
+  storage.setItem(draftKey("sp-1", "a.txt"), "{not json");
   assert.equal(loadDraft(storage, "sp-1", "a.txt"), null);
-  storage.setItem(draftKey("sp-1", "a.txt", 1), JSON.stringify({ modified: 1 }));
+  storage.setItem(draftKey("sp-1", "a.txt"), JSON.stringify({ modified: 1 }));
   assert.equal(loadDraft(storage, "sp-1", "a.txt"), null, "a draft without text is not restorable");
+});
+
+test("a draft of `notes@old.md` is never the draft of `notes`", () => {
+  const s = new FakeStorage();
+  saveDraft(s, "sp", "notes@old.md", 5, "B text");
+  assert.equal(loadDraft(s, "sp", "notes"), null);
+  clearDraft(s, "sp", "notes");
+  saveDraft(s, "sp", "notes", 7, "A text");
+  assert.deepEqual(loadDraft(s, "sp", "notes@old.md"), { text: "B text", modified: 5 });
+  assert.deepEqual(loadDraft(s, "sp", "notes"), { text: "A text", modified: 7 });
+});
+
+test("a full storage keeps the previous draft of the file", () => {
+  const s = new FakeStorage();
+  saveDraft(s, "sp", "a.txt", 1, "older");
+  s.setItem = () => {
+    throw new DOMException("quota", "QuotaExceededError");
+  };
+  saveDraft(s, "sp", "a.txt", 1, "newer");
+  assert.deepEqual(loadDraft(s, "sp", "a.txt"), { text: "older", modified: 1 });
 });

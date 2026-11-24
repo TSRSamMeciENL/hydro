@@ -85,50 +85,36 @@ export interface DraftStorage {
 
 const DRAFT_PREFIX = "hydro.draft:";
 
-/** One draft per space and path, tagged with the mtime it was based on. */
-export function draftKey(spaceId: string, path: string, base?: number): string {
-  return `${DRAFT_PREFIX}${spaceId}:${path}@${base ?? "-"}`;
+/** One exact key per space and path (a JSON pair, so no file name can collide with another's key). */
+export function draftKey(spaceId: string, path: string): string {
+  return `${DRAFT_PREFIX}${JSON.stringify([spaceId, path])}`;
 }
 
-function draftKeysOf(storage: DraftStorage, spaceId: string, path: string): string[] {
-  const prefix = draftKey(spaceId, path, undefined).slice(0, -1);
-  const found: string[] = [];
-  for (let i = 0; i < storage.length; i++) {
-    const key = storage.key(i);
-    if (key?.startsWith(prefix)) found.push(key);
-  }
-  return found;
-}
-
-/** Stores the text of an unsaved file, replacing any older draft of the same file. */
+/** Stores the text of an unsaved file with the mtime it was based on, replacing its older draft only once the new one is stored. */
 export function saveDraft(storage: DraftStorage, spaceId: string, path: string, base: number | undefined, text: string): void {
-  for (const key of draftKeysOf(storage, spaceId, path)) storage.removeItem(key);
   try {
-    storage.setItem(draftKey(spaceId, path, base), JSON.stringify({ text, modified: base }));
+    storage.setItem(draftKey(spaceId, path), JSON.stringify({ text, modified: base }));
   } catch {
-    // A full sessionStorage only costs the restore; the editor still holds the text.
+    // A full sessionStorage only costs the restore (the older draft stays); the editor still holds the text.
   }
 }
 
 /** The draft of a file, or null when there is none (or what is stored cannot be read). */
 export function loadDraft(storage: DraftStorage, spaceId: string, path: string): Draft | null {
-  for (const key of draftKeysOf(storage, spaceId, path)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(storage.getItem(key) ?? "null");
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== "object" || typeof (parsed as Draft).text !== "string") continue;
-    const draft = parsed as Draft;
-    return { text: draft.text, modified: typeof draft.modified === "number" ? draft.modified : undefined };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(storage.getItem(draftKey(spaceId, path)) ?? "null");
+  } catch {
+    return null;
   }
-  return null;
+  if (!parsed || typeof parsed !== "object" || typeof (parsed as Draft).text !== "string") return null;
+  const draft = parsed as Draft;
+  return { text: draft.text, modified: typeof draft.modified === "number" ? draft.modified : undefined };
 }
 
 /** Forgets the draft of a file: after a save, after the user drops it, or when it no longer applies. */
 export function clearDraft(storage: DraftStorage, spaceId: string, path: string): void {
-  for (const key of draftKeysOf(storage, spaceId, path)) storage.removeItem(key);
+  storage.removeItem(draftKey(spaceId, path));
 }
 
 /** Whether the file changed on disk after the draft was based on it, so restoring must not overwrite what is there. */
