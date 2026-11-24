@@ -348,3 +348,13 @@ WSL installed on the dev PC (L6).
     without `source=hook`. When the TUI stays the main agent, such a child counts as a subagent instead.
   - Two earlier runs were void (console creation answered 400 once, unexplained and not seen again; prompt typed
     before gentle-shell had loaded).
+- L32 (fix `b601ad8`, worker `mwuv1xg8-3-89nr`): in a distro tree (`agents::Origin::Distro`) the main chain follows
+  only a script launcher (an interpreter row) into the agent it runs, and an unmarked Pi row is never a subagent;
+  Windows trees are read as before. Worker's suite: 380 passed, 0 failed. Real check repeated by the parent (same
+  setup and prompt as L31): one `notify`, at the end (+411 s); "1 subagent running" / "2 subagents running" only
+  while the two background subagents ran; after the prompt the agent never left `source=hook`,
+  `hooks=reporting` (0 `terminal`/`starting` frames); idle at the end. Before the first hook (startup) the state
+  is still the terminal guess, as on Windows. Not explained by evidence: why hooks stayed silent for 270 s in the
+  L31 diagnostic run (the worker's reading: the report was bound to a helper's pid that then died; not proven).
+  Known limit: the distro count is the last probe's (3 s), so a subagent started just before a turn end can be
+  missed. Hooks removed from the real Ubuntu home afterwards (checked).
