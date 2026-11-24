@@ -38,7 +38,8 @@ Each `SKILL.md` is short and points to `references/` for detail. History, decisi
    `ui/tests`), watch it fail, then fix.
 8. `master` is the only long-lived branch; work on a short branch and merge back. Browser checks use ego lite.
 9. English for code, comments, commit messages and docs; Conventional Commits.
-10. **Worktrees**: before starting and before closing a task, run `git worktree list`. For every extra worktree check
+10. **Worktrees and branches**: before starting and before closing a task, run `git worktree list`. For every extra worktree check
     its pending work (`git -C <path> status --short`, commits not in `master`). If anything is pending, ask the user
     what to do; never discard it. Once its task is finished and its branch is merged into `master`, remove the
     worktree (`git worktree remove <path>`) and report it. Never remove one with pending work or unmerged commits.
+    The same goes for a feature branch: once merged into `master` and unused, delete it (`git branch -d`).
