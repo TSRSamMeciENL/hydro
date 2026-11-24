@@ -37,6 +37,8 @@
   /** Open files in tab order and the one on screen. */
   /** The open file's editor holds text that differs from disk; closing its tab must ask first. */
   let editDirty = $state(false);
+  /** The viewer on screen, so a discard answered here also drops the editor's stored draft. */
+  let viewer = $state<{ dropDraft: () => void } | undefined>(undefined);
   let tabs = $state<string[]>([]);
   let active = $state<string | null>(null);
   /** Narrow layouts show the tree or the open file; this is the file. */
@@ -177,6 +179,8 @@
 
   async function closeWithGuard(path: string) {
     if (path === active && editDirty && !(await ask(unsavedMessage(baseName(path))))) return;
+    // The user answered: the text goes with the tab, and so does the draft it was kept in.
+    if (path === active) viewer?.dropDraft();
     editDirty = false;
     apply({ type: "close", path });
   }
@@ -298,7 +302,10 @@
     try {
       await fsOp(call, space.id, { op: "delete", path: entry.path, ...(entry.dir ? { recursive: true } : {}) });
       // The deletion was already confirmed; its own confirmation does not cover unsaved text, but the file is gone.
-      if (entry.path === active) editDirty = false;
+      if (entry.path === active) {
+        viewer?.dropDraft();
+        editDirty = false;
+      }
       for (const path of [...tabs]) {
         if (path === entry.path || path.startsWith(`${entry.path}/`)) close(path);
       }
@@ -378,7 +385,7 @@
     {/if}
     <div class="view">
       {#if active}
-        <Viewer {token} spaceId={space.id} path={active} change={kinds.get(active) ?? null} onback={() => (viewing = false)} onopen={(path) => apply({ type: "open", path })} oneditdirty={(dirty) => (editDirty = dirty)} />
+        <Viewer bind:this={viewer} {token} spaceId={space.id} path={active} change={kinds.get(active) ?? null} onback={() => (viewing = false)} onopen={(path) => apply({ type: "open", path })} oneditdirty={(dirty) => (editDirty = dirty)} />
       {:else}
         <div class="placeholder">Select a file to view it.</div>
       {/if}

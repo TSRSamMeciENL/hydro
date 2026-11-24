@@ -217,6 +217,20 @@ async fn a_file_that_is_not_utf8_is_never_rewritten() {
     assert!(raw.get("editable").is_none());
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn a_file_another_program_holds_exclusively_is_a_conflict_not_an_internal_error() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (_d, srv, space, root) = project().await;
+    // Windows `share_mode(0)` is what another program holding a file for itself looks like to the daemon.
+    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join("README.md")).unwrap();
+    let res = write(&srv, &space, "README.md", "x", None).await;
+    assert_eq!(error(res).await, (StatusCode::CONFLICT, "the file is in use by another program".into()));
+    drop(lock);
+    assert_eq!(std::fs::read_to_string(root.join("README.md")).unwrap(), "# proj\n");
+}
+
 #[tokio::test]
 async fn git_is_refused_through_short_names_and_links() {
     let (_d, srv, space, root) = project().await;
@@ -475,6 +489,58 @@ async fn write_never_touches_hydro_s_own_state_inside_a_space() {
     // The rejections themselves are audited in that same folder, so only the files that matter are compared.
     assert_eq!(std::fs::read_to_string(dir.join("state/token")).unwrap(), token);
     assert!(!dir.join("state/new.txt").exists(), "nothing new was created in the state dir");
+    drop(d);
+}
+
+#[tokio::test]
+async fn the_state_dir_is_refused_through_short_names_casing_and_junctions() {
+    // A space on the user's home: the state dir sits inside it, under a folder whose name is not spelled the way the
+    // request spells it. A different case, an 8.3 short name and a junction all have to land on the same refusal.
+    let (d, dir) = common::tempdir();
+    let root = dir.join("home");
+    let state = root.join("LongStateFolder/hydrostate");
+    std::fs::create_dir_all(&state).unwrap();
+    let srv = common::start(&state).await;
+    let space = srv.create_space("home", &root).await;
+    let token = std::fs::read_to_string(state.join("token")).unwrap();
+    let refused = (StatusCode::FORBIDDEN, "refusing to write Hydro's own state".to_string());
+
+    for (op, path) in [
+        ("delete", "longstatefolder"),
+        ("delete", "LONGSTATEFOLDER/HYDROSTATE"),
+        ("rename", "LONGSTATEFOLDER"),
+    ] {
+        let body = if op == "rename" {
+            json!({ "op": op, "path": path, "to": "Moved" })
+        } else {
+            json!({ "op": op, "path": path, "recursive": true })
+        };
+        assert_eq!(error(fs(&srv, &space, body).await).await, refused.clone(), "{op} {path}");
+    }
+    // The 8.3 name only exists on volumes that generate short names.
+    if root.join("LONGST~1").is_dir() {
+        let body = json!({ "op": "rename", "path": "LONGST~1", "to": "Moved" });
+        assert_eq!(error(fs(&srv, &space, body).await).await, refused.clone(), "rename LONGST~1");
+    } else {
+        eprintln!("note: this volume has no 8.3 short names, so the LONGST~1 case did not run");
+    }
+    // A junction whose name says nothing about where it lands.
+    if make_dir_link(&root.join("LongStateFolder"), &root.join("al")) {
+        for (op, path) in [("create", "al/hydrostate/new.txt"), ("delete", "al/hydrostate/token")] {
+            let res = fs(&srv, &space, json!({ "op": op, "path": path })).await;
+            assert_eq!(error(res).await, refused.clone(), "{op} {path}");
+        }
+        let res = write(&srv, &space, "al/hydrostate/token", "pwned", None).await;
+        assert_eq!(error(res).await, refused.clone(), "write through the junction");
+        // Only the link goes away: removing it keeps the real folder.
+        std::fs::remove_dir(root.join("al")).unwrap();
+    } else {
+        eprintln!("skipping: cannot create a junction here");
+    }
+
+    assert_eq!(std::fs::read_to_string(state.join("token")).unwrap(), token, "the token is intact");
+    assert!(state.is_dir(), "the state dir is still there");
+    assert!(!root.join("Moved").exists());
     drop(d);
 }
 

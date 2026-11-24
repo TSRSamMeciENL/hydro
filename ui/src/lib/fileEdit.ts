@@ -62,6 +62,80 @@ export function isDirty(original: string, edited: string): boolean {
   return forEdit(original) !== forEdit(edited);
 }
 
+/**
+ * Unsaved text outlives the component that holds it. Leaving the editor (a phone tab switch, a console tab, a space
+ * switch, a closed center tab) unmounts it, and no guard in the app shell can ask first, so the draft lives in
+ * `sessionStorage` instead: it is restored the next time that file is opened, never lost.
+ */
+export interface Draft {
+  /** The editor's text, newlines already normalized to LF (what a `<textarea>` holds). */
+  text: string;
+  /** The mtime of the file the draft was based on; a save sends it, so a file changed since conflicts instead. */
+  modified?: number;
+}
+
+/** What a draft needs of `sessionStorage`, so the helpers are testable without a browser. */
+export interface DraftStorage {
+  readonly length: number;
+  key(index: number): string | null;
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+const DRAFT_PREFIX = "hydro.draft:";
+
+/** One draft per space and path, tagged with the mtime it was based on. */
+export function draftKey(spaceId: string, path: string, base?: number): string {
+  return `${DRAFT_PREFIX}${spaceId}:${path}@${base ?? "-"}`;
+}
+
+function draftKeysOf(storage: DraftStorage, spaceId: string, path: string): string[] {
+  const prefix = draftKey(spaceId, path, undefined).slice(0, -1);
+  const found: string[] = [];
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (key?.startsWith(prefix)) found.push(key);
+  }
+  return found;
+}
+
+/** Stores the text of an unsaved file, replacing any older draft of the same file. */
+export function saveDraft(storage: DraftStorage, spaceId: string, path: string, base: number | undefined, text: string): void {
+  for (const key of draftKeysOf(storage, spaceId, path)) storage.removeItem(key);
+  try {
+    storage.setItem(draftKey(spaceId, path, base), JSON.stringify({ text, modified: base }));
+  } catch {
+    // A full sessionStorage only costs the restore; the editor still holds the text.
+  }
+}
+
+/** The draft of a file, or null when there is none (or what is stored cannot be read). */
+export function loadDraft(storage: DraftStorage, spaceId: string, path: string): Draft | null {
+  for (const key of draftKeysOf(storage, spaceId, path)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(storage.getItem(key) ?? "null");
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || typeof (parsed as Draft).text !== "string") continue;
+    const draft = parsed as Draft;
+    return { text: draft.text, modified: typeof draft.modified === "number" ? draft.modified : undefined };
+  }
+  return null;
+}
+
+/** Forgets the draft of a file: after a save, after the user drops it, or when it no longer applies. */
+export function clearDraft(storage: DraftStorage, spaceId: string, path: string): void {
+  for (const key of draftKeysOf(storage, spaceId, path)) storage.removeItem(key);
+}
+
+/** Whether the file changed on disk after the draft was based on it, so restoring must not overwrite what is there. */
+export function draftIsStale(draft: Draft, modified?: number): boolean {
+  return draft.modified === undefined || draft.modified !== modified;
+}
+
 /** The question before unsaved text is dropped by leaving the file; `name` says which file it is. */
 export function unsavedMessage(name: string): Asked {
   return {

@@ -60,3 +60,12 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
   (omitted unless false). `files_write.rs` 21/21, `files.rs` 16/16, ui 279/279, check 0/0, first-load 120.801 KiB.
   Known: desktop center-tab close in `App.svelte` can still unmount a dirty editor without asking; hard links; WSL
   spaces; a 1.5 MiB control-character body drops the connection. Re-verify of the fix pending.
+- L8 (re-verify of `206981f`; S2 still unmet) Backend attacks all refused (B1 short names/junction chains/`.git` files, B2 state dir
+  by casing/short names/junctions, B3 non-UTF-8 and size limits, malformed bodies audited). Unmet only for B4 (unsaved
+  text: pressed Edit toggle disarmed the guard; phone tab switch, console tab click, center tab close, space switch unmounted
+  a dirty editor) and A1 (locked file write gave 500). Fix (worker mwv4mlbp-7-0ztf), without touching `App.svelte`/`api.ts`
+  (first-load budget): the editor keeps its draft in `sessionStorage` (key space + path + base mtime), restores it on
+  reopen with "Restored your unsaved changes" + Discard, a draft based on an older mtime is restored but Save shows the
+  "changed on disk" conflict; the pressed Edit toggle is inert; A1 → 409 `the file is in use by another program`.
+  `files_write.rs` 23/23, `files.rs` 16/16, ui 285/285, check 0/0, first-load 120.808 of 121.00 KiB. Known: a draft of a
+  deleted file stays in `sessionStorage` until the path is opened again; not seen in a browser yet.

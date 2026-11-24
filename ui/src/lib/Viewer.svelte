@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { downloadClick, downloadUrl, formatSize } from "./transfer";
   import { api, type ChangeKind, type Diff, type FileDiff, type FileView } from "./api";
-  import { baseName, unsavedMessage } from "./fileEdit";
+  import { baseName, forEdit, loadDraft, unsavedMessage, type DraftStorage } from "./fileEdit";
   import { ask } from "./dialog";
   import { gutterMarks, indentLevels, isMarkdown, markdownMode, type MarkdownMode } from "./explorer";
   import { escapeHtml, HIGHLIGHT_LIMIT } from "./text";
@@ -73,6 +73,24 @@
   const loadMarkdown = () => import("./MarkdownView.svelte");
   const loadEditor = () => import("./FileEditor.svelte");
 
+  /** The rendered editor, so a parent that already got the user's answer can settle its draft before it unmounts. */
+  let editor = $state<{ dropDraft: () => void } | undefined>(undefined);
+
+  /** Forgets the draft of the file being edited: the user chose to drop the unsaved text (a switch, a closed tab, a
+   * deleted file). Without this the editor would write it back while unmounting. */
+  export function dropDraft() {
+    editor?.dropDraft();
+  }
+
+  /** `sessionStorage`, or null where the browser refuses it: then nothing was ever stored to restore. */
+  function storage(): DraftStorage | null {
+    try {
+      return sessionStorage;
+    } catch {
+      return null;
+    }
+  }
+
   $effect(() => {
     const next = key;
     if (keepsScroll(shown, next)) return;
@@ -124,6 +142,7 @@
     asking = false;
     if (!discard) return;
     deferred = false;
+    editor?.dropDraft();
     endEdit();
     load();
   }
@@ -143,6 +162,7 @@
 
   function load() {
     const target = path;
+    const sid = spaceId;
     view = null;
     lines = [];
     source = null;
@@ -153,6 +173,17 @@
         view = v;
         if (v.content.kind !== "text") return;
         source = v.content.text;
+        // Unsaved text from an editor an unmount took away (tab switch, space switch, closed center tab) reopens the
+        // editor with it, marked as restored, instead of being dropped.
+        if (editingPath === null && v.editable !== false) {
+          const store = storage();
+          const draft = store ? loadDraft(store, sid, target) : null;
+          if (draft && draft.text !== forEdit(v.content.text)) {
+            editingPath = target;
+            editingRaw = v.content.text;
+            editingModified = v.modified;
+          }
+        }
         const text = v.content.text.replace(/\r\n/g, "\n").replace(/\n$/, "");
         const raw = text.split("\n");
         guides = indentLevels(raw);
@@ -234,7 +265,9 @@
       <button class="tg" class:on={wrap} aria-pressed={wrap} title="Wrap long lines" onclick={() => (wrap = toggle("hydro.wrap", !wrap))}>Wrap</button>
     {/if}
     {#if view?.content.kind === "text" && view?.editable !== false}
-      <button class="tg" class:on={editingPath !== null} aria-pressed={editingPath !== null} title="Edit this file" onclick={startEdit}>Edit</button>
+      <!-- The pressed toggle does nothing: leaving edit mode is the editor's own Cancel, which knows whether there is
+           unsaved text and asks before dropping it. -->
+      <button class="tg" class:on={editingPath !== null} aria-pressed={editingPath !== null} title="Edit this file" onclick={() => editingPath === null && startEdit()}>Edit</button>
     {/if}
     <a class="icon-btn sm download" href={downloadUrl(token, spaceId, path)} onclick={download} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
   </header>
@@ -242,19 +275,22 @@
   {#if editingPath !== null && editingRaw !== null}
     {#await loadEditor() then ed}
       <div class="editpane">
-        <ed.default
-          {token}
-          {spaceId}
-          path={editingPath}
-          raw={editingRaw}
-          modified={editingModified}
-          onclose={closeEdit}
-          onsaved={savedEdit}
-          ondirty={(dirty: boolean) => {
-            draftDirty = dirty;
-            oneditdirty?.(dirty);
-          }}
-        />
+        {#key editingPath}
+          <ed.default
+            bind:this={editor}
+            {token}
+            {spaceId}
+            path={editingPath}
+            raw={editingRaw}
+            modified={editingModified}
+            onclose={closeEdit}
+            onsaved={savedEdit}
+            ondirty={(dirty: boolean) => {
+              draftDirty = dirty;
+              oneditdirty?.(dirty);
+            }}
+          />
+        {/key}
       </div>
     {:catch e}
       <div class="notice error">{(e as Error).message}</div>

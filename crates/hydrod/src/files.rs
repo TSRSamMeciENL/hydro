@@ -653,7 +653,7 @@ fn write_text(sb: &Sandbox, req: &FileWrite) -> Result<FileWritten, FsErr> {
             return Err(FsErr::TooLarge);
         }
         let mut bytes = Vec::new();
-        std::fs::File::open(&target)?.take(VIEW_LIMIT + 1).read_to_end(&mut bytes).map_err(io_err)?;
+        std::fs::File::open(&target).map_err(io_err)?.take(VIEW_LIMIT + 1).read_to_end(&mut bytes).map_err(io_err)?;
         if bytes.len() as u64 > VIEW_LIMIT {
             return Err(FsErr::TooLarge);
         }
