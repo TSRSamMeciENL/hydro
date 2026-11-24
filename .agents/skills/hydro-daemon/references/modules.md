@@ -335,9 +335,22 @@ you rely on one.
 
 - `Sandbox` (`:65`): `components` (`:89`) rejects rooted paths, `..` and `:`. `resolve` canonicalizes and
   rejects links that leave the space with 400 `path escapes the space`.
-- Constants: `VIEW_LIMIT` 2 MiB, `BINARY_SNIFF` 8000, `TEMP_SUFFIX` `.hydro-upload`.
+- Constants: `VIEW_LIMIT` 2 MiB, `BINARY_SNIFF` 8000, `TEMP_SUFFIX` `.hydro-upload`, `EDIT_SUFFIX` `.hydro-edit`,
+  `WRITE_BODY_LIMIT` 8 MiB.
 - Uploads are staged and committed together, with no overwrite unless `overwrite=1` (409 `file exists: …`).
   Windows-reserved names are refused. Audits `file.downloaded`/`file.uploaded`.
+- Writing (phase 17 T2) never resolves a path the read side would accept blindly: `entry` (`entry()`) splits the
+  client path, refuses `.git` at any depth and a name `valid_upload_name` rejects, canonicalizes only the *parent*
+  (must exist, be a directory and stay inside the space) and keeps the last component unresolved, so `rename` and
+  `delete` act on a link itself. `write_target` follows that last link while it stays inside the space and refuses a
+  directory; `protect` refuses the daemon's state dir even when it sits inside a space.
+- `PUT …/file` (`write`, `write_text`): 2 MiB of text, `modified` compared to the file's mtime (409 `file changed on
+  disk`, nothing written), binary content and binary targets refused, written to `.<uuid>.hydro-edit` in the same
+  directory and renamed over the target. Newlines are never normalized: bytes as sent.
+- `POST …/fs` (`fs_change`, `fs_apply`): `create`, `mkdir`, `rename` (never over an existing target), `delete`
+  (a non-empty directory only with `recursive`). Audits `file.created`, `file.dir_created`, `file.renamed`,
+  `file.deleted` and, for both routes, `file.rejected` `{space_id, op, path, reason}` — never contents.
+- `GET …/file/view` gains `modified` (mtime ms, `mtime_ms`): additive, and what the editor sends back with a save.
 
 ## attachments.rs
 

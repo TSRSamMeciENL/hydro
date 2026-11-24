@@ -7,8 +7,9 @@
   `files.rs`, `git.rs`, `github.rs`, `hooks.rs`, `hooks/install.rs`, `lib.rs`, `main.rs`, `modes.rs`, `pairing.rs`,
   `procs.rs`, `push.rs`, `service.rs`, `tailscale.rs`, `wsl.rs` (path translation, `wsl.exe` output parsing).
 - Integration tests use the public HTTP/WS API. There is one file per area in `crates/hydrod/tests/`: `agents`,
-  `audit`, `browse`, `consoles`, `devices`, `files`, `git`, `github`, `hooks`, `hooks_install`, `machine` (CORS
-  and `/api/machine`), `network`, `pairing`, `processes`, `push`, `service`, `spaces`, `static_ui`, `wsl`.
+  `audit`, `browse`, `consoles`, `devices`, `files`, `files_write`, `git`, `github`, `hooks`, `hooks_install`,
+  `machine` (CORS and `/api/machine`), `network`, `pairing`, `preferences`, `processes`, `push`, `service`, `spaces`,
+  `static_ui`, `wsl`, `wsl_hooks`, `wsl_paths`.
 - The Pi extension has its own tests: `node --test crates/hydrod/assets/pi-hooks.test.mjs` (pass the file:
   the directory form `node --test crates/hydrod/assets` fails under Node 24).
 - Commands:
@@ -26,6 +27,10 @@
   `NotInstalled`; `up` panics) and `NoGoogle` (every push call fails). Tests never reach Tailscale or Google.
   `wsl_command` is the real `wsl.exe`, so `/api/fs/dirs` lists real distros as roots; `tests/wsl.rs` swaps in a fake.
 - `common::tempdir()` returns a `TempDir` guard plus its path. Keep the guard alive for the whole test.
+- Hostile paths are proved, not assumed: `tests/files_write.rs` writes through `PUT …/file` and `POST …/fs` and, for
+  every rejection, asserts the exact status, the exact `{"error"}` and that a `snapshot` of the whole project (paths
+  and sizes) did not change. Junctions are made with `mklink /J` (no admin rights) and the test skips with a message
+  when the OS refuses; they live inside the test's temp dir, so nothing is left behind.
 - `use_vendored_conpty` puts `vendor/conpty/x64` first on PATH when it exists (`npm run conpty` fetches it, which
   needs network: ask first). With `HYDRO_REQUIRE_CONPTY=1`, the mouse and startup-query tests fail instead of
   passing when the vendor dir is missing (`tests/consoles.rs:220,248`).

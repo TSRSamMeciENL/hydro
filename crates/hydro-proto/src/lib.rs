@@ -216,6 +216,43 @@ pub struct FileView {
     pub path: String,
     pub size: u64,
     pub content: FileContent,
+    /// The file's modification time in milliseconds since the epoch, so an editor can send it back with
+    /// `PUT /api/spaces/{id}/file` and be refused when the file changed meanwhile; absent from older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<u64>,
+}
+
+/// The text an editor sends back (`PUT /api/spaces/{id}/file`): exactly what it shows, no normalization.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileWrite {
+    /// Relative to the space, `/` separators.
+    pub path: String,
+    pub content: String,
+    /// The `modified` the viewer was given; when present and the file changed since, the write is refused.
+    #[serde(default)]
+    pub modified: Option<u64>,
+}
+
+/// What a write left on disk: the file's size and its new modification time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileWritten {
+    pub path: String,
+    pub size: u64,
+    pub modified: u64,
+}
+
+/// One file-system change from the tree (`POST /api/spaces/{id}/fs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FsRequest {
+    /// `create` (an empty file), `mkdir`, `rename` (needs `to`) or `delete`.
+    pub op: String,
+    pub path: String,
+    /// The new relative path of `rename`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// `delete`: also remove a directory with everything inside it.
+    #[serde(default)]
+    pub recursive: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

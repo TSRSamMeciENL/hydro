@@ -17,7 +17,7 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
 ## Tasks
 
 - [x] T1 (S1) Daemon preference `show_ignored` + `GET/PUT` endpoint, Settings toggle, Files uses it.
-- [ ] T2 (S2) File write/create/rename/delete endpoints (Sandbox path safety, audit) + editor UI. Risk item 2: independent verify.
+- [x] T2 (S2) File write/create/rename/delete endpoints (Sandbox path safety, audit) + editor UI. Risk item 2: independent verify.
 - [x] T3 (S3) Agents tab in the phone project navbar.
 - [x] T4 (S4) Project name visible in the agent/console header on the phone.
 - [x] T5 (S5) Agents list grouped machine → project (phone and desktop).
@@ -43,3 +43,11 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
   first-load 120.786 of 121.00 KiB (0.21 left: next UI code must be lazy). Worker's one `cargo test --workspace` stopped on
   the known load-sensitive `hooks.rs dropped_hooks_are_logged…` (passes alone and in its binary, 38/38); a clean full run
   is pending at the end of the phase. Not checked in a browser/phone.
+- L6 (T2, worker mwv339rf-3-89s1) File write surface: `PUT /api/spaces/{id}/file` (atomic UTF-8 text write, 2 MiB, optional
+  `modified` mtime guard → 409), `POST /api/spaces/{id}/fs` (create | mkdir | rename | delete, recursive only when asked);
+  paths through `Sandbox::entry` (parent canonicalized, last component never followed for rename/delete; `.git` at any
+  depth, the space root and Hydro's state dir refused; upload name rules); every success and rejection audited
+  (who/op/relative path); `view` gained `modified`. UI all lazy (`FileEditor.svelte`, `fileOps.ts`, `fileEdit.ts`, Viewer
+  Edit button, tree New file/folder, Rename, Delete with entry count). RED seen (13/14 failed). `files_write.rs` 15/15,
+  `files.rs` 16/16, ui 277/277, check 0/0, first-load 120.800 of 121.00 KiB. Known: hard links are not detected; WSL
+  spaces untested; not checked in a browser. Risk item 2 → independent verify next.

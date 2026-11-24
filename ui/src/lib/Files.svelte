@@ -4,6 +4,8 @@
   import { Conflict, downloadClick, downloadUrl, formatSize, upload } from "./transfer";
   import { ask } from "./dialog";
   import { ignoredPaths, indexStatus, rowStatus, treeRows } from "./explorer";
+  import { deleteMessage, joinPath, parentPath, validName } from "./fileEdit";
+  import { countTree, fsOp } from "./fileOps";
   import { fileIcon } from "./fileIcons";
   import { openFileRows, openFiles, type OpenFilesAction } from "./tabs";
   import Icon from "./Icon.svelte";
@@ -46,6 +48,14 @@
   let saved = $state<{ text: string; failed: boolean } | null>(null);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   let picker: HTMLInputElement;
+  /** New file / new folder / rename, each answered with one name in a small sheet. */
+  type Prompt =
+    | { kind: "create" | "mkdir"; dir: string; value: string; error: string | null }
+    | { kind: "rename"; from: string; value: string; error: string | null };
+  /** The add menu (new file or folder) and the actions menu of one row. */
+  let add = $state<{ dir: string } | null>(null);
+  let actions = $state<TreeEntry | null>(null);
+  let prompt = $state<Prompt | null>(null);
 
   let git = $derived(indexStatus(status));
   let kinds = $derived(new Map<string, ChangeKind>((status?.files ?? []).map((f) => [f.path, f.kind])));
@@ -207,6 +217,87 @@
   }
 
   const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+  /** `api` bound to this panel's machine, for the write calls of the lazy `fileOps` module. */
+  function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return api<T>(token, method, path, body);
+  }
+
+  /** Reads a folder again after a change; the folder it happened in opens.
+   */
+  async function reloadDir(dir: string) {
+    expanded[dir] = true;
+    await load(dir);
+    loadStatus(space.id);
+  }
+
+  function startNew(kind: "create" | "mkdir", dir: string) {
+    add = null;
+    actions = null;
+    prompt = { kind, dir, value: "", error: null };
+  }
+
+  function startRename(entry: TreeEntry) {
+    actions = null;
+    prompt = { kind: "rename", from: entry.path, value: entry.name, error: null };
+  }
+
+  async function submit() {
+    const p = prompt;
+    if (!p || busy) return;
+    const name = p.value.trim();
+    const bad = validName(name);
+    if (bad) {
+      prompt = { ...p, error: bad };
+      return;
+    }
+    busy = true;
+    try {
+      if (p.kind === "rename") {
+        const to = joinPath(parentPath(p.from), name);
+        await fsOp(call, space.id, { op: "rename", path: p.from, to });
+        prompt = null;
+        for (let i = 0; i < tabs.length; i++) if (tabs[i] === p.from) tabs[i] = to;
+        if (active === p.from) active = to;
+        await reloadDir(parentPath(p.from));
+      } else {
+        await fsOp(call, space.id, { op: p.kind, path: joinPath(p.dir, name) });
+        prompt = null;
+        await reloadDir(p.dir);
+      }
+    } catch (e) {
+      prompt = { ...p, error: (e as Error).message };
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function remove(entry: TreeEntry) {
+    actions = null;
+    let entries: number | null = null;
+    if (entry.dir) {
+      try {
+        entries = await countTree(call, space.id, entry.path);
+      } catch (e) {
+        // Never delete a folder without being able to say how much goes with it.
+        error = `Could not count what ${entry.name} holds: ${(e as Error).message}`;
+        return;
+      }
+    }
+    if (!(await ask(deleteMessage(entry.name, entries)))) return;
+    busy = true;
+    try {
+      await fsOp(call, space.id, { op: "delete", path: entry.path, ...(entry.dir ? { recursive: true } : {}) });
+      for (const path of [...tabs]) {
+        if (path === entry.path || path.startsWith(`${entry.path}/`)) close(path);
+      }
+      await reloadDir(parentPath(entry.path));
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 <div class="files" class:solo={!!onopen} class:viewing={viewing && active !== null}>
@@ -218,6 +309,7 @@
     <div class="tools">
       <span class="grow label-s" title={currentDir || space.name}>EXPLORER</span>
       <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Show ignored files" aria-label="Show ignored files" onclick={toggleIgnored}><Icon name="i-tune" size={16} /></button>
+      <button class="icon-btn sm" title="New file or folder in /{currentDir}" aria-label="New file or folder" onclick={() => (add = { dir: currentDir })}><Icon name="i-add" size={16} /></button>
       <button class="icon-btn sm" title={busy ? "Uploading…" : `Upload to /${currentDir}`} aria-label="Upload files" disabled={busy} onclick={() => picker.click()}><Icon name="i-upload" size={16} /></button>
       <button class="icon-btn sm" title="Collapse all" aria-label="Collapse all" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
       <input type="file" multiple hidden bind:this={picker} onchange={onPick} />
@@ -227,26 +319,29 @@
       {#each rows as row (row.entry.path)}
         {@const e = row.entry}
         {@const st = rowStatus(row, git)}
-        <button
-          class="row {st.tone ?? ''}"
-          class:open={openPaths.includes(e.path)}
-          class:active={e.path === shownPath}
-          role="treeitem"
-          aria-level={row.depth + 1}
-          aria-expanded={e.dir ? row.expanded : undefined}
-          aria-selected={e.path === shownPath}
-          style:padding-left="{10 + row.depth * 14}px"
-          title={e.path}
-          onclick={() => (e.dir ? toggle(e) : open(e))}
-        >
-          {#each { length: row.depth } as _, i}<span class="guide" style:left="{17 + i * 14}px"></span>{/each}
-          <span class="chev">{e.dir ? (row.expanded ? "▾" : "▸") : ""}</span>
-          <Icon name={fileIcon(e.path, e.dir)} size={16} />
-          <span class="name">{e.name}</span>
-          {#if st.dot}<span class="g {st.tone}" aria-label="has changes">●</span>
-          {:else if st.letter}<span class="g {st.tone}">{st.letter}</span>
-          {:else if compact && !e.dir}<span class="size">{formatSize(e.size)}</span>{/if}
-        </button>
+        <div class="rowline">
+          <button
+            class="row {st.tone ?? ''}"
+            class:open={openPaths.includes(e.path)}
+            class:active={e.path === shownPath}
+            role="treeitem"
+            aria-level={row.depth + 1}
+            aria-expanded={e.dir ? row.expanded : undefined}
+            aria-selected={e.path === shownPath}
+            style:padding-left="{10 + row.depth * 14}px"
+            title={e.path}
+            onclick={() => (e.dir ? toggle(e) : open(e))}
+          >
+            {#each { length: row.depth } as _, i}<span class="guide" style:left="{17 + i * 14}px"></span>{/each}
+            <span class="chev">{e.dir ? (row.expanded ? "▾" : "▸") : ""}</span>
+            <Icon name={fileIcon(e.path, e.dir)} size={16} />
+            <span class="name">{e.name}</span>
+            {#if st.dot}<span class="g {st.tone}" aria-label="has changes">●</span>
+            {:else if st.letter}<span class="g {st.tone}">{st.letter}</span>
+            {:else if compact && !e.dir}<span class="size">{formatSize(e.size)}</span>{/if}
+          </button>
+          <button class="icon-btn sm more" title="Actions for {e.name}" aria-label="Actions for {e.name}" onclick={() => (actions = e)}><Icon name="i-more" size={16} /></button>
+        </div>
       {:else}
         <div class="empty">{filter.trim() ? "No loaded file matches." : "Empty folder."}</div>
       {/each}
@@ -301,6 +396,43 @@
     {#if saved}<div class="saved" class:error={saved.failed} role="status">{saved.text}</div>{/if}
   </Sheet>
 {/if}
+{#if add}
+  <Sheet title="New in /{add.dir || space.name}" onclose={() => (add = null)}>
+    <button class="menu" onclick={() => startNew("create", add!.dir)}>New file</button>
+    <button class="menu" onclick={() => startNew("mkdir", add!.dir)}>New folder</button>
+  </Sheet>
+{/if}
+{#if actions}
+  <Sheet title={actions.name} onclose={() => (actions = null)}>
+    {#if actions.dir}
+      <button class="menu" onclick={() => startNew("create", actions!.path)}>New file in this folder</button>
+      <button class="menu" onclick={() => startNew("mkdir", actions!.path)}>New folder in this folder</button>
+    {/if}
+    <button class="menu" onclick={() => startRename(actions!)}>Rename</button>
+    <button class="menu danger" onclick={() => remove(actions!)}>Delete</button>
+  </Sheet>
+{/if}
+{#if prompt}
+  <Sheet
+    title={prompt.kind === "rename" ? "Rename" : prompt.kind === "mkdir" ? "New folder" : "New file"}
+    onclose={() => (prompt = null)}
+  >
+    <form
+      class="prompt"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <input bind:value={prompt.value} aria-label="Name" placeholder="name.txt" autocomplete="off" spellcheck="false" />
+      {#if prompt.error}<p class="prompt-error" role="alert">{prompt.error}</p>{/if}
+      <div class="prompt-actions">
+        <button type="button" class="btn text" onclick={() => (prompt = null)}>Cancel</button>
+        <button type="submit" class="btn filled" disabled={busy}>{prompt.kind === "rename" ? "Rename" : "Create"}</button>
+      </div>
+    </form>
+  </Sheet>
+{/if}
 
 <style>
   .files { display: grid; grid-template-columns: minmax(220px, 290px) 1fr; height: 100%; min-height: 0; }
@@ -313,6 +445,16 @@
   .tools .grow { flex: 1; font-weight: 600; letter-spacing: 0.06em; }
   .tools .on { background: var(--secondary-container); color: var(--on-secondary-container); }
   .tree { overflow: auto; flex: 1; padding-bottom: 8px; }
+  .rowline { display: flex; align-items: center; min-width: 0; }
+  .rowline .row { flex: 1; min-width: 0; }
+  /* One row's actions: hidden until the row is hovered or focused, always there on the phone. */
+  .rowline .more { display: none; }
+  .rowline:hover .more, .rowline:focus-within .more { display: inline-grid; }
+  .menu { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 20px; border-radius: 0; background: transparent; text-align: left; font-size: 14px; color: var(--on-surface); }
+  .menu.danger { color: var(--error); }
+  .prompt { display: grid; gap: 10px; padding: 4px 20px 8px; }
+  .prompt-error { margin: 0; font-size: 12px; color: var(--error); }
+  .prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
   .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 10px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font-size: 13px; white-space: nowrap; color: var(--on-surface); }
   .row .chev { width: 14px; color: var(--on-surface-variant); font-size: 10px; text-align: center; flex: none; }
   .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -343,7 +485,8 @@
   @container (max-width: 760px) {
     .files { grid-template-columns: 1fr; }
     .explorer { border-right: 0; }
-    .row { height: 34px; gap: 7px; font-size: 13.5px; }
+    .row { height: 40px; gap: 7px; font-size: 13.5px; }
+    .rowline .more { display: inline-grid; width: 40px; height: 40px; }
     .editor { display: none; }
     .viewing .explorer { display: none; }
     .viewing .editor { display: flex; }

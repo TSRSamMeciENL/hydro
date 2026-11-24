@@ -39,6 +39,8 @@
   // Phones wrap by default (artboard 07); a choice once made is kept.
   let wrap = $state(stored("hydro.wrap", matchMedia("(pointer: coarse)").matches));
   let showChanges = $state(stored("hydro.marks", true));
+  /** The editor replaces the code view while it is open; saving reloads the file. */
+  let editing = $state(false);
   let fileDiff = $state<FileDiff | null>(null);
   let lang = $state("text");
   /** The file's text, for the Markdown preview. */
@@ -56,11 +58,13 @@
   let shown: string | null = null;
 
   const loadMarkdown = () => import("./MarkdownView.svelte");
+  const loadEditor = () => import("./FileEditor.svelte");
 
   $effect(() => {
     const next = key;
     if (keepsScroll(shown, next)) return;
     shown = next;
+    editing = false;
     untrack(load);
   });
 
@@ -140,7 +144,7 @@
     </span>
     {#if view}
       <span class="meta">
-        {#if lines.length}{lines.length} lines{:else}{formatSize(view.size)}{/if}<span class="ro">{" · read-only"}</span>{#if fileDiff}{" · "}<span class="plus">+{fileDiff.additions}</span> <span class="minus">−{fileDiff.deletions}</span>{/if}
+        {#if lines.length}{lines.length} lines{:else}{formatSize(view.size)}{/if}<span class="ro">{view.content.kind === "text" ? "" : " · read-only"}</span>{#if fileDiff}{" · "}<span class="plus">+{fileDiff.additions}</span> <span class="minus">−{fileDiff.deletions}</span>{/if}
       </span>
     {/if}
     <span class="grow"></span>
@@ -156,10 +160,32 @@
       </button>
       <button class="tg" class:on={wrap} aria-pressed={wrap} title="Wrap long lines" onclick={() => (wrap = toggle("hydro.wrap", !wrap))}>Wrap</button>
     {/if}
+    {#if view?.content.kind === "text"}
+      <button class="tg" class:on={editing} aria-pressed={editing} title="Edit this file" onclick={() => (editing = true)}>Edit</button>
+    {/if}
     <a class="icon-btn sm download" href={downloadUrl(token, spaceId, path)} onclick={download} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
   </header>
   {#if saved}<div class="saved" class:failed={saved.failed} role="status">{saved.text}</div>{/if}
-  {#if error}
+  {#if editing && source !== null}
+    {#await loadEditor() then ed}
+      <div class="editpane">
+        <ed.default
+          {token}
+          {spaceId}
+          {path}
+          raw={source}
+          modified={view?.modified}
+          onclose={() => (editing = false)}
+          onsaved={() => {
+            editing = false;
+            load();
+          }}
+        />
+      </div>
+    {:catch e}
+      <div class="notice error">{(e as Error).message}</div>
+    {/await}
+  {:else if error}
     <div class="notice error">{error}</div>
   {:else if !view}
     <div class="notice">Loading…</div>
@@ -206,6 +232,7 @@
   .seg button + button { border-left: 1px solid var(--outline-variant); }
   .seg button.on { background: var(--secondary-container); color: var(--on-secondary-container); }
   .preview { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .editpane { flex: 1; min-height: 0; }
   .download :global(svg) { rotate: 180deg; }
   .notice { padding: 24px; color: var(--on-surface-variant); }
   .notice.error { color: var(--error); }
