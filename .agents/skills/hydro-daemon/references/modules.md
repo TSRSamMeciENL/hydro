@@ -156,7 +156,10 @@ you rely on one.
   `BY_PACKAGE` (`:37`, matched inside install paths only), `INTERPRETERS` (`:47`).
 - `classify` (`:62`), `main_chain` (`:89`), `runs_for_another` (`:104`, any `--mode` or `driven`), `driven`
   (`:110`, `--input-format stream-json`), `subagents` (`:116`, agent descendants through non-agent processes,
-  minus bridges), `nearest` (`:140`).
+  minus bridges), `nearest` (`:140`). `main_chain_in`/`subagents_in` take an `Origin`: in a `Distro` tree the
+  chain follows only an interpreter row into the agent it runs, a Pi subagent is a probe-marked row (counted
+  once, whatever it starts) and unmarked Pi helpers are transparent; `Windows` reads as before. The daemon
+  keeps each distro's last list for `LINUX_TREE_TTL` (30 s) and holds a turn end while the count is unknown.
 
 ## procs.rs — process trees
 
@@ -181,7 +184,10 @@ you rely on one.
     `elicitation_url_dialog` and untyped → Waiting + notify. `Stop` → Idle + notify. `SessionEnd` → Clear.
   - Codex `notify` (`type`): `agent-turn-complete` → Idle + notify, `approval-requested` → Waiting + notify.
   - Pi: `child` or a mode other than `tui` → Ignore. `session_start` → Remind. `agent_start` and
-    `tool_execution_start` → Working. `ui_prompt_start` → Waiting + notify. `ui_prompt_end` → Working.
+    `tool_execution_start` → Working. `ui_prompt_start` → Waiting + notify, except an untitled `kind: "custom"`
+    prompt (Pi never titles `ctx.ui.custom`; gentle-shell's Panel is one): Ignore unless `tool_asks`, that is a
+    tool in `tools` is named `ask_user…` or exactly `gentle_review`. `ui_prompt_end` → `PromptEnd`: Working
+    only when the last report was Waiting.
     `agent_settled` → Idle + notify.
   - `text` makes one line of at most 200 characters ending in `…`. `shrink` (`:266`) reduces a payload to the
     forward caps, the same way `hydrod hook` does, so a hook from a distro may be up to `LINUX_BODY_LIMIT`.
@@ -223,7 +229,8 @@ you rely on one.
     runs (phase 16 L19).
   - `covered_distros_with` (`:128`): `hydrod hooks install|status|uninstall` cover the distros that are already
     running and never start a stopped one; a list that does not answer becomes one failed `wsl` line (`exit 1`).
-  - `PROBE` (`:30`, `assets/wsl-probe.sh`) prints `pid US ppid US console US name US arg0 US arg1 …` for every
+  - `PROBE` (`:30`, `assets/wsl-probe.sh`) prints `pid US ppid US console US name US mark US arg0 US arg1 …` (`mark` is `1` for a gentle-agents child,
+    `GENTLE_PI_AGENTS_CHILD=1`, since Pi overwrites its argv on Linux; it becomes `Row.subagent`) for every
     process that inherited a console's `HYDRO_CONSOLE_ID` (`/proc/*/environ` is filtered, never printed);
     `parse_probe` (`:415`) orders each console's processes parents first (`procs::parents_first`).
     `valid_distro` (`:436`) accepts only plain names (no quotes, no leading `-`, ≤ 64 characters).
@@ -233,8 +240,8 @@ you rely on one.
     when mode ≠ `tui` (`:21`).
   - Sends `x-hydro-pids: process.pid` (and `x-hydro-linux` from its Linux ancestors when `/proc` exists) and posts
     with a 2 s timeout, swallowing errors.
-  - Events: `session_start`, `agent_start`, `tool_execution_start`, `ui_prompt_start`, `ui_prompt_end`,
-    `agent_settled`. Tests: `assets/pi-hooks.test.mjs`.
+  - Events: `session_start`, `agent_start`, `tool_execution_start`, `ui_prompt_start` (with Pi's `kind` and
+    `tools`, the tools running then, tracked by call id), `ui_prompt_end`, `agent_settled`. Tests: `assets/pi-hooks.test.mjs`.
 
 ## auth.rs
 

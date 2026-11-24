@@ -203,7 +203,7 @@ Sent by `hydrod hook <agent> [json]` (`main.rs:488-530`) or the Pi extension (`c
 - Bodies: Claude/Codex hook JSON (`hook_event_name`, `tool_name`, `tool_input`, `notification_type`, `message`,
   `last_assistant_message`, `agent_id` ⇒ subagent, ignored); Codex `notify` JSON with `type`
   (`agent-turn-complete`, `approval-requested`); Pi `{event, mode?, child?, toolName?, args?, message?,
-  last_message?, prompt?}` (`child` or `mode != "tui"` ignored). Mapping in `hooks.rs:97-162`: only
+  kind?, tools?, last_message?, prompt?}` (`child` or `mode != "tui"` ignored). Mapping in `hooks.rs:97-162`: only
   PermissionRequest, permission/elicitation Notifications, Codex `approval-requested` and Pi `ui_prompt_start` make
   an agent **waiting**; `SessionStart`/`session_start`/`idle_prompt` are idle reminders, never waiting.
 - Console env set by hydrod: `HYDRO_URL` (listen address, loopback when bound to 0.0.0.0), `HYDRO_CONSOLE_ID`,

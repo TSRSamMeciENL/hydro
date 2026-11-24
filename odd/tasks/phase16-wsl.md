@@ -71,14 +71,14 @@ WSL installed on the dev PC (L6).
   `gh` likewise. — worker (crates/hydrod/src/git.rs, github.rs)
 - [x] T3 (S2, slice A) UI: distros as roots in the new-project picker, a "WSL console" choice for Windows spaces, a
   WSL badge on spaces/consoles, 📎 types `wsl_path ?? path`. — worker (ui/**)
-- [ ] T4 (S2, S4, slice B; implemented in c027186, verification pending) Agents in WSL: install hooks into the distro's `~/.claude`, `~/.codex`, `~/.gentle-shell`
+- [x] T4 (S2, S4, slice B; c027186, real-agent check L28/L29; codex and claude interactive unverified) Agents in WSL: install hooks into the distro's `~/.claude`, `~/.codex`, `~/.gentle-shell`
   (command via interop `/mnt/c/.../hydrod.exe hook` or a Linux shim), `WSLENV` for `HYDRO_URL`, `HYDRO_CONSOLE_ID`,
   `HYDRO_HOOK_SECRET`, accept hooks from WSL consoles without Windows pids (secret-bound), detect the agent inside the
   distro. Verified against real claude/codex/pi in WSL. — design review before code (security: hooks)
 - [ ] T5 (slice C) Git over 9P performance, CRLF/filemode false diffs, anything found in real use; L11 A3 (badge on a
   mixed-slash cwd) and A4 (`/fs/dirs` cost, root `suggested_name`, distro case).
 - [ ] T6 Docs/skills, verify (gentle-ai-verify), beta build into `beta/` (stable outputs preserved), merge.
-- [ ] T7 (S5-S8, after the user tried beta wsl3) Agent state parity in WSL: count a distro agent's subagents as
+- [x] T7 (S5-S8, after the user tried beta wsl3; f4de682, b601ad8, 7b150f2, c54c2bb; verified L33-L35) Agent state parity in WSL: count a distro agent's subagents as
   Windows does (map in L30), hold the turn-end notification while they run, show "N subagent(s) running"; a passive
   overlay (gentle-shell Panel) is not a question; no stale `working` once the agent waits for input.
 
@@ -388,3 +388,10 @@ WSL installed on the dev PC (L6).
   `gentle_review_run` (instead of `gentle_review`) is not seen as a question; neither is another extension's
   tool that asks through `custom`. After the fix: `pi-hooks.test.mjs` 10/10, lib 85/85, `tests/hooks.rs` 38/38
   (full suite not re-run after this narrowing).
+- L35 (independent verify of `c54c2bb`, read-only) S7 met, no blocker: the Panel beside `gentle_review_run`,
+  `_capture`, `_scope`, `codemode` or `gentle_guide` asks nothing; `ask_user_question`, `ask_user_choice` (also
+  from codemode) and `gentle_review` still ask; clearing the extension's running tools at `session_start` and
+  `agent_settled` drops nothing live (Pi awaits every tool call before `agent_settled`; reload refuses while
+  streaming). Verifier found no `ui.custom` call in `gentle_review_run` itself (L34's first limit may not exist;
+  deeper helpers not traced). Names now match case-sensitively. Not verified by anyone: a real gentle-shell
+  Panel and a real `ask_user_question` in a Hydro console. Skills updated for T7 (daemon modules, api-contract).
