@@ -209,16 +209,17 @@ pub fn output_with_timeout(mut cmd: std::process::Command, limit: std::time::Dur
     }
 }
 
-/// The distros `wsl.exe -l --running -q` lists, so asking never starts a stopped one, or why it cannot be asked (WSL
-/// missing, a call that fails, or no answer within [`CALL_TIMEOUT`]). Blocking.
+/// The distros `wsl.exe -l --running -q` lists, so asking never starts a stopped one: none when WSL is missing or the
+/// call fails (which is also how it says that no distro runs), and `Err` only when it does not answer within
+/// [`CALL_TIMEOUT`]. Blocking.
 pub fn running_list(wsl: &[String]) -> Result<Vec<String>, String> {
-    let Some(mut cmd) = sync_command(wsl) else { return Err("wsl.exe is not available".into()) };
+    let Some(mut cmd) = sync_command(wsl) else { return Ok(Vec::new()) };
     cmd.args(["-l", "--running", "-q"]);
     match output_with_timeout(cmd, CALL_TIMEOUT) {
         Some(out) if out.status.success() => {
             Ok(decode(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
         }
-        Some(out) => Err(format!("wsl.exe exited with {:?}: {}", out.status.code(), decode(&out.stderr).trim())),
+        Some(_) => Ok(Vec::new()),
         None => Err(format!("wsl.exe did not answer within {} s", CALL_TIMEOUT.as_secs())),
     }
 }

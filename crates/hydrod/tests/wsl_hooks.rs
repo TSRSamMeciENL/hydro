@@ -1274,3 +1274,13 @@ fn hydrod_hooks_status_says_so_when_the_running_distros_cannot_be_listed() {
     assert_eq!(outcome.to_string(), "wsl: failed: the running distros");
     assert_eq!(outcome.detail(), Some("wsl.exe did not answer within 20 s"));
 }
+
+#[test]
+fn hydrod_hooks_without_wsl_covers_no_distro_and_does_not_fail() {
+    // A machine without WSL answers "not installed" (the fake without `list.txt`), and so does one with no distro
+    // running: no distro to cover, not a failure. Only a list that does not answer is one.
+    let (_d, dir) = common::tempdir();
+    let fake = fake_wsl(&dir.join("wsl"), None);
+    assert_eq!(hydrod::hooks::wsl::covered_distros_with(&fake), Ok(Vec::new()));
+    assert_eq!(hydrod::hooks::wsl::covered_distros_with(&[]), Ok(Vec::new()));
+}
