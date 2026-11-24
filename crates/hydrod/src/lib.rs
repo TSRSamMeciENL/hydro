@@ -542,7 +542,7 @@ impl Daemon {
             Some(main) if main.kind == kind => main,
             Some(main) => return Err(Some(format!("the console runs {}", main.kind.id))),
             None => {
-                let Some((found, chain)) = agents::main_chain(&refs) else {
+                let Some((found, chain)) = agents::main_chain_in(&refs, agents::Origin::Distro) else {
                     return Err(Some("sent by no agent process of this console (no agent found in the console yet)".into()));
                 };
                 if found != kind {
@@ -580,7 +580,7 @@ impl Daemon {
         let linux = self.inner.linux_trees.lock().unwrap();
         let counted = linux.get(&console.id).filter(|tree| tree.at.elapsed() <= LINUX_TREE_TTL).map(|tree| {
             let refs: Vec<&procs::Row> = tree.rows.iter().collect();
-            agents::subagents(&refs, main.pid)
+            agents::subagents_in(&refs, main.pid, agents::Origin::Distro)
         });
         let unknown = settles && counted.is_none();
         Ok(Accepted { pid: main.pid, subagents: main.subagents, counted: settles.then_some(counted).flatten(), unknown })
@@ -1182,17 +1182,21 @@ impl Daemon {
 
 /// The agent a console runs and whether it was found in a distro: the console's own Windows process tree is judged
 /// first, so an agent it holds always wins; the distro's list is used only when that tree holds no agent. `None` when
-/// neither does (or there is no distro list yet).
+/// neither does (or there is no distro list yet). Each list is read as what it is: a distro's rows overwrite an
+/// agent's arguments and mark its subagents, this machine's do neither ([`agents::Origin`]).
 fn detect_agent(windows: &[&procs::Row], linux: Option<&[procs::Row]>) -> Option<((agents::Kind, Vec<u32>, usize), bool)> {
-    let of = |refs: &[&procs::Row]| {
-        agents::main_chain(refs).map(|(kind, chain)| {
+    let of = |refs: &[&procs::Row], origin: agents::Origin| {
+        agents::main_chain_in(refs, origin).map(|(kind, chain)| {
             let pid = *chain.last().expect("never empty");
-            (kind, chain, agents::subagents(refs, pid))
+            (kind, chain, agents::subagents_in(refs, pid, origin))
         })
     };
-    match of(windows) {
+    match of(windows, agents::Origin::Windows) {
         Some(agent) => Some((agent, false)),
-        None => linux.map(|rows| rows.iter().collect::<Vec<&procs::Row>>()).and_then(|refs| of(&refs)).map(|agent| (agent, true)),
+        None => linux
+            .map(|rows| rows.iter().collect::<Vec<&procs::Row>>())
+            .and_then(|refs| of(&refs, agents::Origin::Distro))
+            .map(|agent| (agent, true)),
     }
 }
 
@@ -1310,7 +1314,7 @@ async fn linux_loop(inner: Weak<Inner>) {
                             let Some(Some(rows)) = seen.get(distro) else { continue };
                             let mine: Vec<procs::Row> = rows.iter().filter(|(id, _)| *id == console).map(|(_, row)| row.clone()).collect();
                             let refs: Vec<&procs::Row> = mine.iter().collect();
-                            let holds = known_pid.is_some_and(|pid| mine.iter().any(|row| row.pid == pid)) || agents::main_chain(&refs).is_some();
+                            let holds = known_pid.is_some_and(|pid| mine.iter().any(|row| row.pid == pid)) || agents::main_chain_in(&refs, agents::Origin::Distro).is_some();
                             if holds {
                                 chosen = Some(mine);
                                 break;

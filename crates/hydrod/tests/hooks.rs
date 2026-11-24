@@ -1307,3 +1307,204 @@ async fn a_closed_passive_overlay_never_leaves_the_agent_working() {
     hook(&srv, &h, "pi", json!({ "event": "ui_prompt_end", "mode": "tui" })).await;
     assert_eq!(seen(&srv, &h).await, (Working, None, Hook));
 }
+
+// ---- the distro agent against the short-lived children Pi starts (phase 16 L31) ----
+
+/// The pids of the L31 rows: gentle-shell's launcher, the Pi TUI its hooks name, and the two helpers Pi starts while
+/// it runs a tool or a subagent (a native `gentle-ai` inside the gentle-pi package, an unmarked fork of the TUI).
+const L31_LAUNCHER: u32 = 652;
+const L31_TUI: u32 = 2581;
+const L31_GENTLE_AI: u32 = 18251;
+const L31_FORK: u32 = 19957;
+
+/// The probe rows of that console: `node …/bin/gentle-shell` -> `pi [pi]` (the TUI), plus the helper pids asked for.
+fn l31_rows(console: Uuid, helpers: &[u32]) -> Vec<String> {
+    let shell = "/home/francisco/.local/share/gentle-shell/versions/4.9.0";
+    let launcher = format!("{shell}/bin/gentle-shell");
+    let helper = format!("{shell}/node_modules/gentle-pi/.gentle-ai/agent.js");
+    let mut rows = vec![
+        probe_line(L31_LAUNCHER, 1, console, "node-MainThread", false, &["/usr/bin/node", &launcher]),
+        probe_line(L31_TUI, L31_LAUNCHER, console, "pi", false, &["pi"]),
+    ];
+    for pid in helpers {
+        rows.push(match *pid {
+            L31_GENTLE_AI => probe_line(L31_GENTLE_AI, L31_TUI, console, "gentle-ai", false, &[&helper]),
+            _ => probe_line(L31_FORK, L31_TUI, console, "pi", false, &["pi"]),
+        });
+    }
+    rows
+}
+
+/// A daemon over the fake `wsl.exe`, a Windows space and a console where the user typed `wsl`: its Windows tree holds
+/// no agent, so the distro's process list and the distro's hooks alone decide what its agent is.
+async fn distro_setup(dir: &Path, fake: &Path) -> (common::TestServer, Space, Hooked) {
+    let srv = common::start_with(hydrod::Config { wsl_command: fake_wsl(fake, RUNNING), ..common::config(&dir.join("state")) }).await;
+    std::fs::create_dir_all(dir.join("proj")).unwrap();
+    let space = srv.create_space("hoteles", &dir.join("proj")).await;
+    let h = console_without_agent(&srv, &space, dir).await;
+    (srv, space, h)
+}
+
+/// Waits until the daemon asked the distro for its processes twice more after `before` (the poll runs every 3 s, and
+/// a poll already in flight may still read the previous `probe.txt`) and its next monitor pass has read that answer,
+/// so the console's agent saw the new process list.
+async fn waits_probe(fake: &Path, before: usize) {
+    for _ in 0..300 {
+        if probes(fake) > before + 1 {
+            tokio::time::sleep(Duration::from_millis(1400)).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the daemon never probed the distro again");
+}
+
+/// Looks at the console's agent every 100 ms for `within`: every look must hold `ok`, so a main agent that changed,
+/// fell back to the terminal guess or lost its hook state is caught.
+async fn steady(srv: &common::TestServer, id: Uuid, what: &str, within: Duration, ok: impl Fn(&AgentInfo) -> bool) {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        let a = agent(srv, id).await;
+        assert!(a.as_ref().is_some_and(&ok), "{what}: {a:#?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// [`until`] for a console no fake agent prints for: nothing to send it hooks with, so only its id is needed.
+async fn console_until(srv: &common::TestServer, id: Uuid, what: &str, ok: impl Fn(&AgentInfo) -> bool) -> AgentInfo {
+    let mut last = None;
+    for _ in 0..300 {
+        last = agent(srv, id).await;
+        if last.as_ref().is_some_and(&ok) {
+            return last.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("never {what}: {last:#?}");
+}
+
+/// The TUI as the console's agent, with the hook state it reported.
+fn is_the_reporting_tui(text: &str) -> impl Fn(&AgentInfo) -> bool + '_ {
+    move |a| {
+        a.kind == "pi"
+            && a.pid == L31_TUI
+            && a.source == Hook
+            && a.state == Working
+            && a.hooks == Some(HookHealth::Reporting)
+            && a.activity.as_ref().is_some_and(|x| x.text == text)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distro_agent_is_the_tui_from_the_start_never_a_helper_it_starts() {
+    // S8 (L31): before any hook has reported, the chain `652 node …/bin/gentle-shell` -> `2581 pi` is already the
+    // agent; a short-lived child Pi starts must not be taken for one (the descent stopped at the deepest same-kind
+    // child, so a helper became the main agent and `starting` until it went away). A WSL console is probed from its
+    // start, before any hook.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let srv = common::start_with(hydrod::Config { wsl_command: fake_wsl(&fake, RUNNING), ..common::config(&dir.join("state")) }).await;
+    std::fs::create_dir_all(dir.join("proj")).unwrap();
+    let space = srv.create_space("hoteles", &dir.join("proj")).await;
+    let res = srv.post(&format!("/api/spaces/{}/consoles", space.id)).json(&json!({ "wsl": true })).send().await.unwrap();
+    assert_eq!(res.status(), 201);
+    let console: Console = res.json().await.unwrap();
+    assert_eq!(console.wsl.as_deref(), Some("Ubuntu-24.04"), "a WSL console, probed from its start");
+    let id = console.id;
+    write_probe(&fake, &l31_rows(id, &[L31_GENTLE_AI]));
+    let a = console_until(&srv, id, "the distro's agent", |a| a.kind == "pi").await;
+    assert_eq!(a.pid, L31_TUI, "the TUI is the agent, not a helper it starts");
+    // Every helper, alone or together: still the TUI.
+    for helpers in [&[L31_FORK][..], &[L31_GENTLE_AI, L31_FORK][..]] {
+        let before = probes(&fake);
+        write_probe(&fake, &l31_rows(id, helpers));
+        waits_probe(&fake, before).await;
+        steady(&srv, id, &format!("the TUI as the agent with helpers {helpers:?}"), Duration::from_millis(1500), |a| a.kind == "pi" && a.pid == L31_TUI).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distro_agents_short_lived_helpers_never_replace_the_tui_its_hooks_report() {
+    // S8 (L31): once a hook has reported, the agent keeps that pid, `source=hook`, `hooks=reporting` and the state
+    // the hook gave it through its helpers appearing and disappearing: never `starting`, never the terminal guess.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let (srv, _space, h) = distro_setup(&dir, &fake).await;
+    write_probe(&fake, &l31_rows(h.console.id, &[]));
+    let linux = format!("{L31_TUI}:pi,{L31_LAUNCHER}:node-MainThread");
+    // The first hook from inside the distro establishes the console's agent: the TUI.
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "agent_start", "mode": "tui", "prompt": "create the odd" })).await, 204);
+    let a = until(&srv, &h, "the TUI reporting", |a| a.pid == L31_TUI && a.hooks == Some(HookHealth::Reporting)).await;
+    assert_eq!((a.state, a.source), (Working, Hook));
+    for helpers in [&[L31_GENTLE_AI][..], &[L31_FORK][..], &[L31_GENTLE_AI, L31_FORK][..]] {
+        let before = probes(&fake);
+        write_probe(&fake, &l31_rows(h.console.id, helpers));
+        waits_probe(&fake, before).await;
+        steady(&srv, h.console.id, &format!("the reporting TUI with helpers {helpers:?}"), Duration::from_millis(1500), is_the_reporting_tui("create the odd")).await;
+        let before = probes(&fake);
+        write_probe(&fake, &l31_rows(h.console.id, &[]));
+        waits_probe(&fake, before).await;
+        steady(&srv, h.console.id, &format!("the reporting TUI after helpers {helpers:?}"), Duration::from_millis(1500), is_the_reporting_tui("create the odd")).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distro_hook_that_arrives_while_a_helper_runs_is_not_lost() {
+    // S8 (L31): a hook that arrives while a helper lives must land on the TUI, and keep it the agent once the helper
+    // is gone: a hook accepted for the helper is lost with it, and the console falls back to the terminal guess.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let (srv, _space, h) = distro_setup(&dir, &fake).await;
+    write_probe(&fake, &l31_rows(h.console.id, &[]));
+    let linux = format!("{L31_TUI}:pi,{L31_LAUNCHER}:node-MainThread");
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "agent_start", "mode": "tui", "prompt": "create the odd" })).await, 204);
+    until(&srv, &h, "the TUI reporting", |a| a.pid == L31_TUI && a.hooks == Some(HookHealth::Reporting)).await;
+    // A helper appears while the TUI works.
+    let before = probes(&fake);
+    write_probe(&fake, &l31_rows(h.console.id, &[L31_GENTLE_AI]));
+    waits_probe(&fake, before).await;
+    // A hook that arrives while it lives lands on the TUI.
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await, 204);
+    let a = until(&srv, &h, "the TUI with the tool's activity", |a| a.pid == L31_TUI && a.hooks == Some(HookHealth::Reporting)).await;
+    assert_eq!((a.activity.map(|x| x.text), a.source), (some("sentinel"), Hook));
+    // The helper goes: the same agent keeps what its hooks reported, without a new agent's startup grace.
+    let before = probes(&fake);
+    write_probe(&fake, &l31_rows(h.console.id, &[]));
+    waits_probe(&fake, before).await;
+    steady(&srv, h.console.id, "the reporting TUI after its helper", Duration::from_millis(1500), is_the_reporting_tui("sentinel")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distro_agents_helpers_are_never_counted_as_subagents() {
+    // S6/S8: the helpers Pi starts are not delegations. Counting them showed "2 subagents running" before anything
+    // was delegated, forced `working` on an idle agent and held the turn end back. Only the row the probe marked is
+    // a subagent, and it still counts exactly once.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let (srv, _space, h) = distro_setup(&dir, &fake).await;
+    let mut ws = events(&srv, &srv.token).await;
+    write_probe(&fake, &l31_rows(h.console.id, &[]));
+    let linux = format!("{L31_TUI}:pi,{L31_LAUNCHER}:node-MainThread");
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "agent_start", "mode": "tui", "prompt": "create the odd" })).await, 204);
+    // Both helpers are alive while it works on its prompt.
+    let before = probes(&fake);
+    write_probe(&fake, &l31_rows(h.console.id, &[L31_GENTLE_AI, L31_FORK]));
+    waits_probe(&fake, before).await;
+    // Nothing was delegated: the agent is working on its prompt, with no subagent count at all.
+    steady(&srv, h.console.id, "no subagent", Duration::from_millis(1500), |a| {
+        a.pid == L31_TUI && a.state == Working && a.activity.as_ref().is_some_and(|x| x.text == "create the odd")
+    })
+    .await;
+    // The turn ends with only helpers alive: it notifies, exactly once.
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "agent_settled", "mode": "tui", "last_message": "the odd is created" })).await, 204);
+    until(&srv, &h, "the turn end", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "the odd is created")).await;
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "the odd is created".to_string())]);
+    // A marked subagent is still counted, with Windows' text, and the helpers are not added to it.
+    let mut rows = l31_rows(h.console.id, &[L31_GENTLE_AI, L31_FORK]);
+    rows.push(probe_line(4243, L31_TUI, h.console.id, "pi-rpc", true, &["pi-rpc"]));
+    let before = probes(&fake);
+    write_probe(&fake, &rows);
+    waits_probe(&fake, before).await;
+    until(&srv, &h, "one subagent", |a| a.activity.as_ref().is_some_and(|x| x.text == "1 subagent running")).await;
+}

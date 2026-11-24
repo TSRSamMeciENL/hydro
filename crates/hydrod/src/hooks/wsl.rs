@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.pid).collect::<Vec<_>>(), vec![99904, 100001], "parents first");
         assert_eq!(rows.iter().map(|r| r.subagent).collect::<Vec<_>>(), vec![false, true], "the mark is read, the TUI is not one");
         let refs: Vec<&Row> = rows.iter().collect();
-        let (kind, chain) = crate::agents::main_chain(&refs).expect("an agent");
+        let (kind, chain) = crate::agents::main_chain_in(&refs, crate::agents::Origin::Distro).expect("an agent");
         assert_eq!((kind.id, chain), ("pi", vec![99904]));
     }
 

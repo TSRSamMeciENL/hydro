@@ -46,6 +46,17 @@ const BY_PACKAGE: &[(&str, Kind)] = &[
 
 const INTERPRETERS: &[&str] = &["node", "bun", "deno", "python", "python3", "pythonw", "py"];
 
+/// Which process list a tree is: this machine's own, or a distro's `/proc` list as
+/// [`crate::hooks::wsl::parse_probe`] read it. The two differ in what a row can say about an agent (phase 16 L31).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// This machine: a row names its executable and its whole command line, and no row is ever marked.
+    Windows,
+    /// A distro: an agent may overwrite its own arguments and title (`process.title`), so all a row says can be its
+    /// name, and only a row the probe marked is a subagent.
+    Distro,
+}
+
 /// File stem without extension, lowercase: `C:\x\claude.exe` → `claude`, `cli.mjs` → `cli`.
 fn stem(path: &str) -> String {
     let file = path.rsplit(['/', '\\']).next().unwrap_or(path).to_ascii_lowercase();
@@ -59,8 +70,18 @@ fn by_stem(s: &str) -> Option<Kind> {
     BY_STEM.iter().find(|(name, _)| *name == s).map(|(_, k)| *k)
 }
 
+/// The executable a row runs, or its name when it does not say.
+fn exe_of(row: &Row) -> String {
+    row.exe.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| row.name.clone())
+}
+
+/// Whether `row` is an interpreter: the only process that can be a launcher of a separate agent process.
+fn interprets(row: &Row) -> bool {
+    INTERPRETERS.contains(&stem(&exe_of(row)).as_str())
+}
+
 pub fn classify(row: &Row) -> Option<Kind> {
-    let exe = row.exe.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| row.name.clone());
+    let exe = exe_of(row);
     let exe_stem = stem(&exe);
     if let Some(kind) = by_stem(&exe_stem) {
         return Some(kind);
@@ -87,13 +108,22 @@ pub fn classify(row: &Row) -> Option<Kind> {
 /// ([`runs_for_another`]), such as gentle-shell's launcher running the real Pi, or Codex's npm launcher running its
 /// native binary. The last one is the agent itself; its hooks may come from any of them.
 pub fn main_chain(tree: &[&Row]) -> Option<(Kind, Vec<u32>)> {
+    main_chain_in(tree, Origin::Windows)
+}
+
+/// [`main_chain`] over rows of `origin`. In a distro only a launcher — an interpreter running an agent's package,
+/// such as `node …/bin/gentle-shell` — is followed into its same-kind child: the agent that child runs starts
+/// short-lived helpers that look like one itself (Pi's `gentle-ai` inside its package and an unmarked fork of `pi`,
+/// phase 16 L31), and following those would make each of them the console's main agent.
+pub fn main_chain_in(tree: &[&Row], origin: Origin) -> Option<(Kind, Vec<u32>)> {
     let (kind, outer) = tree.iter().find_map(|row| classify(row).map(|k| (k, row.pid)))?;
     let mut chain = vec![outer];
     loop {
         let current = *chain.last().expect("never empty");
         let children: Vec<&&Row> = tree.iter().filter(|r| r.parent == Some(current) && r.pid != current && classify(r) == Some(kind)).collect();
+        let follows = origin == Origin::Windows || tree.iter().find(|r| r.pid == current).is_some_and(|row| interprets(row));
         match children.as_slice() {
-            [only] if !runs_for_another(only) && !chain.contains(&only.pid) => chain.push(only.pid),
+            [only] if follows && !runs_for_another(only) && !chain.contains(&only.pid) => chain.push(only.pid),
             _ => return Some((kind, chain)),
         }
     }
@@ -117,9 +147,20 @@ fn driven(row: &Row) -> bool {
 /// agent often overwrites its own arguments, so a process its environment marks as a subagent counts as one there
 /// even when nothing in it names an agent ([`Row::subagent`]).
 pub fn subagents(tree: &[&Row], main: u32) -> usize {
+    subagents_in(tree, main, Origin::Windows)
+}
+
+/// [`subagents`] over rows of `origin`. In a distro a Pi row counts only when the probe marked it: the Pi agent
+/// itself and the short-lived helpers it starts (`gentle-ai` inside its package, an unmarked fork of `pi`, phase 16
+/// L31) are never delegations. Every other kind of agent there is counted as on this machine.
+pub fn subagents_in(tree: &[&Row], main: u32, origin: Origin) -> usize {
+    let counted = |row: &Row| match origin {
+        Origin::Windows => classify(row).is_some(),
+        Origin::Distro => row.subagent || classify(row).is_some_and(|kind| kind != PI),
+    };
     let by_pid: std::collections::HashMap<u32, &Row> = tree.iter().map(|r| (r.pid, *r)).collect();
     tree.iter()
-        .filter(|r| r.pid != main && (classify(r).is_some() || r.subagent) && !driven(r))
+        .filter(|r| r.pid != main && (counted(r) || r.subagent) && !driven(r))
         .filter(|r| {
             let mut parent = r.parent;
             // Bounded: parent links can loop when pids are reused.
@@ -127,7 +168,7 @@ pub fn subagents(tree: &[&Row], main: u32) -> usize {
                 match parent {
                     Some(p) if p == main => return true,
                     Some(p) => match by_pid.get(&p) {
-                        Some(row) if classify(row).is_none() && !row.subagent => parent = row.parent.filter(|&pp| pp != p),
+                        Some(row) if !counted(row) && !row.subagent => parent = row.parent.filter(|&pp| pp != p),
                         _ => return false,
                     },
                     None => return false,
@@ -209,6 +250,48 @@ mod tests {
         assert_eq!(nearest(&[6, 2, 1], &rows), Some(2));
         assert_eq!(nearest(&[5, 4, 2], &rows), Some(5), "a bridge's hook comes from the bridge");
         assert_eq!(nearest(&[1, 99], &rows), None);
+    }
+
+    #[test]
+    fn a_distro_chain_is_followed_only_from_a_launcher_into_the_agent_it_runs() {
+        // L31: `node …/bin/gentle-shell` -> `pi [pi]`: the launcher is followed into the agent it runs, and the
+        // short-lived children that agent starts (`gentle-ai` inside its package, an unmarked fork of `pi`) are not
+        // launchers of it, so the agent keeps its pid whatever they do.
+        let shell = "/home/francisco/.local/share/gentle-shell/versions/4.9.0";
+        let at = |pid: u32, parent: u32, r: Row| Row { pid, parent: Some(parent), ..r };
+        let script = format!("{shell}/bin/gentle-shell");
+        let helper_js = format!("{shell}/node_modules/gentle-pi/.gentle-ai/agent.js");
+        let launcher = at(652, 1, Row { name: "node-MainThread".into(), ..row("/usr/bin/node", &["/usr/bin/node", &script]) });
+        let pi = at(2581, 652, row("pi", &["pi"]));
+        let helper = at(18251, 2581, Row { name: "gentle-ai".into(), ..row(&helper_js, &[&helper_js]) });
+        let fork = at(19957, 2581, row("pi", &["pi"]));
+        let distro = |tree: &[&Row]| main_chain_in(tree, Origin::Distro).map(|(kind, chain)| (kind.id, chain));
+        assert_eq!(distro(&[&launcher, &pi, &helper]), Some(("pi", vec![652, 2581])), "the TUI, not a helper it starts");
+        assert_eq!(distro(&[&launcher, &pi, &fork]), Some(("pi", vec![652, 2581])));
+        assert_eq!(distro(&[&launcher, &pi, &helper, &fork]), Some(("pi", vec![652, 2581])));
+        // This machine is read as before: the deepest same-kind only child is the agent there.
+        assert_eq!(main_chain(&[&launcher, &pi, &helper]).map(|(_, chain)| chain), Some(vec![652, 2581, 18251]));
+        // A distro's launcher is still followed: Codex's npm launcher runs its native binary.
+        let js = "/usr/lib/node_modules/@openai/codex/bin/codex.js";
+        let native = "/usr/lib/node_modules/@openai/codex/vendor/codex";
+        let wrapper = at(2, 1, row("/usr/bin/node", &["/usr/bin/node", js]));
+        let real = at(3, 2, row(native, &[native]));
+        assert_eq!(distro(&[&wrapper, &real]), Some(("codex", vec![2, 3])));
+    }
+
+    #[test]
+    fn a_distro_counts_a_pi_row_only_when_the_probe_marked_it() {
+        // L31: the helpers Pi starts look like Pi rows; only a process whose environment says it is a subagent is one.
+        let at = |pid: u32, parent: u32, r: Row| Row { pid, parent: Some(parent), ..r };
+        let js = "/x/node_modules/gentle-pi/.gentle-ai/agent.js";
+        let tui = at(2581, 652, row("pi", &["pi"]));
+        let helper = at(18251, 2581, row(js, &[js]));
+        let fork = at(19957, 2581, row("pi", &["pi"]));
+        let marked = at(4243, 2581, Row { subagent: true, ..row("pi", &["pi"]) });
+        let claude = at(4300, 2581, row("/usr/bin/claude", &["claude"]));
+        let tree = [&tui, &helper, &fork, &marked, &claude];
+        assert_eq!(subagents_in(&tree, 2581, Origin::Distro), 2, "the marked Pi row and the other agent kind, never the helpers");
+        assert_eq!(subagents(&tree, 2581), 4, "this machine counts every row that names an agent, as before");
     }
 
     #[test]
