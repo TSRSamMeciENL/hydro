@@ -222,3 +222,12 @@ WSL installed on the dev PC (L6).
   `hydrod stop` took 11.8 s once and failed twice with "did not stop" at 20.3 s — R5 survives only with a hung
   `wsl.exe` AND a heavily loaded machine; `dropped_hooks_are_logged_…` failed 1 of 10 runs of the `hooks` binary,
   cause undiagnosed. The worker's report named these failures "left behind"; its own logs say otherwise.
+- L24 (independent verification of d70d705, Risk item 4). Shutdown: met with the accepted residual; no panic path
+  from `block_on` (reached only from `spawn_blocking`), spawn-after-stop windows are theoretical. Blocker found and
+  fixed: `hydrod hooks …` exited 1 on a machine without WSL or when `wsl -l --running -q` fails; now only a list that
+  does not answer is a failure (`wsl::running_list`; RED `left: Err("wsl.exe exited with Some(1): ")`, test
+  `hydrod_hooks_without_wsl_covers_no_distro_and_does_not_fail`). Verifier's suite: 358/359, the failure being the
+  known load-sensitive `closing_a_console_kills_children_whose_parent_already_exited` (not re-run alone). Open
+  advisories → T5: git and `gh` in a WSL space keep their own 30 s timeout and ignore the stop (`git.rs:27,88,105`,
+  `github.rs:22`), so a hung git `wsl.exe` can outlast `hydrod stop`; `kill_in_flight` blocks an async worker up to
+  5 s (`main.rs:369`); the stop flag is process-wide (tests only).
