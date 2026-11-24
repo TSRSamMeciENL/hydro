@@ -92,3 +92,13 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
   switch at 1440 and 900 px. H2/H3/H4 not observed. Could NOT reproduce a break by switching alone in ego lite (it only
   broke on the first mount of a document); WebView2 (the installed app) not checked. RED seen (missing export); ui
   293/293, check 0/0, first-load 120.896 of 121.00 KiB (0.104 KiB left). Daemon untouched.
+- L12 (T7, beta wsl5 and suite) Beta built from `29d6843`: `beta/Hydro_0.1.0_x64-setup-beta-wsl5.exe` (sha256 6b02f489…) and
+  `beta/hydro-beta-wsl5-release.apk` (4108ab5e…); the four stable outputs hashed before and after: identical. Neither was
+  installed or run. `cargo test --workspace --no-fail-fast` (no `HYDRO_HOOKS_HOME`): 409 passed, 2 failed, both in
+  `wsl_hooks.rs` (`a_daemon_leaves_no_wsl_exe_behind_when_it_stops_during_a_hung_install`,
+  `a_daemon_stops_in_seconds_when_the_distro_list_hangs_…`: the accepted shutdown residual of phase 16 L23, "did not stop"
+  after ~20 s); ui 293/293. `processes.rs closing_a_console_kills_children_whose_parent_already_exited` failed 3 times
+  alone with target dir `hydro-target-bs` but passed in the full suite, at master (7.8 s) and on this branch with a
+  fresh target dir `hydro-target-m` (8.1 s): environmental to the old target dir/its processes, not a regression. The
+  temporary worktree used for the comparison was removed. (A plain `cargo test --workspace` stops at the first failing
+  binary: use `--no-fail-fast`.) Pending: the user's beta test, then the merge.
