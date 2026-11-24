@@ -263,3 +263,25 @@ WSL installed on the dev PC (L6).
   installer's hydrod holds `x-hydro-linux` and `linux_processes`; 15 existing outputs hashed before and after:
   identical. Neither was installed or run. Still open before the merge: the real-agent check of slice B (claude,
   codex, gentle-shell inside Ubuntu), waiting for the user's logins.
+- L28 (user: «listo ya esta en todos opencode tiene modelos gratuitos pero gentle-shell claude y codex principalmente
+  ya estan logueados en wsl haz las priebas», then «algo importante no interrumpas mi trabajo rn mi pc acrual proaue
+  estoy usando hydro»). Real-agent check of slice B in `Ubuntu-24.04`, against a scratch hydrod (own state dir and
+  port, scratch `HYDRO_HOOKS_HOME`, `HYDRO_WSL_HOOKS_HOME=/home/francisco`); the user's daemon was not touched.
+  Every console was a WSL console in a WSL space under `/tmp`, and `linux_processes` listed the distro's processes.
+  - claude 2.1.331, `claude -p`: detected; hooks reported (working with the prompt, then idle with the answer).
+  - gentle-shell, interactive: detected as pi; hooks reported (source hook, idle at the end of the turn). In `-p` the
+    extension stays silent by design.
+  - opencode 1.19.6, `opencode run`: detected (no hooks exist for it).
+  - codex-cli 0.171.0, `codex exec`: detected, hooks silent. Cause: Codex passes the `notify` event as an argument
+    with nothing on stdin and `wsl-hook.sh` forwarded only stdin, so it posted an empty body. Fixed test-first in
+    `f006ec6` (`real_the_script_posts_the_event_codex_notify_passes_as_an_argument`); re-run with the real agent:
+    idle from its hook with the answer.
+  - Not verified: codex interactive (it asks the user to review hooks before running them, "Continue without
+    trusting (hooks won't run)"; the check did not get past that dialog, and `hooks.json` events never fired in
+    `codex exec` either) and claude interactive (the check's answer to the folder-trust dialog made claude exit).
+  - Seen, not fixed: a Codex waiting in a first-run dialog showed "working, 2 subagents running" from the terminal
+    guess; one empty name in a console's `linux_processes`.
+  - Afterwards the hooks were uninstalled from the real Ubuntu home (`hydrod hooks uninstall`): script, both
+    extensions, `~/.codex/hooks.json` and the entries in `~/.claude/settings.json` and `~/.codex/config.toml` gone.
+    Left behind: an empty `~/.hydro`, a 22-byte `~/.claude/settings.json`, Codex's own trust entries for the `/tmp`
+    test folders in `~/.codex/config.toml`.
