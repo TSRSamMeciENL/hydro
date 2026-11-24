@@ -395,3 +395,9 @@ WSL installed on the dev PC (L6).
   streaming). Verifier found no `ui.custom` call in `gentle_review_run` itself (L34's first limit may not exist;
   deeper helpers not traced). Names now match case-sensitively. Not verified by anyone: a real gentle-shell
   Panel and a real `ask_user_question` in a Hydro console. Skills updated for T7 (daemon modules, api-contract).
+- L36 (T7 closed; beta wsl4) `cargo test --workspace` at `9f0abc6` without `HYDRO_HOOKS_HOME`: 381 passed, 0 failed;
+  ui 258/258. Beta built from `9f0abc6`: `beta/Hydro_0.1.0_x64-setup-beta-wsl4.exe` (7,219,620 bytes, sha256
+  e010510b…); no new APK (no `ui/` or `apps/` change since wsl3, the fixes are in hydrod). Four stable outputs
+  hashed before and after: identical. Not installed or run. `beta/` was found empty before the build (earlier
+  betas gone, not removed by the agent). Left for the user's test: the real gentle-shell Panel and a real agent
+  question in a console, background subagents and stale Working, in WSL and Windows.
