@@ -55,6 +55,9 @@ const WSL_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 const WSL_POLL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long the list of running distros is kept before it is read again.
 const RUNNING_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a distro's last process list is trusted while its probe answers nothing: one that failed or has not answered
+/// yet must not read as "no subagent runs", which would end a turn whose subagents still run.
+const LINUX_TREE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long the list of installed distros is kept: it only changes when the user installs one, and every browsed
 /// folder asks for it.
 const DISTROS_TTL: std::time::Duration = std::time::Duration::from_secs(30);
@@ -134,7 +137,7 @@ struct Inner {
     /// Each console's process tree at the last monitor tick (shell first), with start times.
     trees: Mutex<HashMap<Uuid, Vec<(ProcInfo, u64)>>>,
     /// Each WSL console's processes in its distro at the last poll, as the distro's own pids.
-    linux_trees: Mutex<HashMap<Uuid, Vec<procs::Row>>>,
+    linux_trees: Mutex<HashMap<Uuid, LinuxTree>>,
     /// Each console whose agent lives in a distro named by its hooks: which distro to look in for its processes
     /// (`None`: the hook named none, a wrong one, or one that is not running).
     linux_distros: Mutex<HashMap<Uuid, Option<String>>>,
@@ -183,6 +186,13 @@ struct Inner {
     push: push::Push,
 }
 
+/// A distro's process list for a console: what its probe last answered, and when.
+#[derive(Clone)]
+struct LinuxTree {
+    rows: Vec<procs::Row>,
+    at: std::time::Instant,
+}
+
 /// A hook accepted from a console's agent.
 struct Accepted {
     /// The agent process whose state it reports.
@@ -191,6 +201,9 @@ struct Accepted {
     subagents: usize,
     /// That count as it is now, for a hook that settled.
     counted: Option<usize>,
+    /// The count could not be known when the hook settled (no distro's process list has been read yet, or the last
+    /// one is too old to trust): its notification is held rather than sent for a count of 0 nobody observed.
+    unknown: bool,
 }
 
 impl Daemon {
@@ -368,7 +381,7 @@ impl Daemon {
             Err(Some(why)) => return dropped(&why),
             Err(None) => return,
         };
-        let (pid, counted) = (accepted.pid, accepted.counted);
+        let (pid, counted, unknown) = (accepted.pid, accepted.counted, accepted.unknown);
         self.inner.hooked.lock().unwrap().insert(console.id, pid);
         if signal == hooks::Signal::Ignore {
             self.publish_agent(console);
@@ -398,12 +411,20 @@ impl Daemon {
                     reported.insert(console.id, r);
                     None
                 }
+                hooks::Signal::PromptEnd => {
+                    // Only a question that was actually asked turns back into work; a passive overlay closing, or an
+                    // end with no turn running, leaves the agent as it was (never "working" with nothing to do).
+                    if previous.as_ref().is_some_and(|r| r.state == AgentState::Waiting) {
+                        reported.insert(console.id, report(AgentState::Working, None, None));
+                    }
+                    None
+                }
                 hooks::Signal::Set { state, text, notify } => {
                     let changed = previous.as_ref().map(|r| r.state) != Some(state);
                     let (notice, finish) = match previous {
                         // Settled again while its subagents run: still held back.
                         Some(r) if !changed => (None, r.finish),
-                        _ if notify && state == AgentState::Idle && subagents > 0 => (None, Some(hooks::Finish { clear_since: None })),
+                        _ if notify && state == AgentState::Idle && (subagents > 0 || unknown) => (None, Some(hooks::Finish { clear_since: None })),
                         _ => (notify.then(|| (state, text.clone())), None),
                     };
                     reported.insert(console.id, report(state, text, finish));
@@ -475,7 +496,7 @@ impl Daemon {
             Ok(Err(Some(p))) => return dropped(format!("sent by agent pid {p}, not the console's main agent (pid {})", main.pid)),
             Err(_) => return Err(None),
         };
-        Ok(Accepted { pid, subagents: main.subagents, counted })
+        Ok(Accepted { pid, subagents: main.subagents, counted, unknown: false })
     }
 
     /// Judges a hook from inside a distro by its Linux ancestors alone, and lets them establish the console's agent
@@ -554,13 +575,15 @@ impl Daemon {
         // user typed `wsl` is not a WSL console, so nothing else would). A name that is missing or wrong still makes
         // the poll look in every running distro.
         self.inner.linux_distros.lock().unwrap().insert(console.id, distro.map(str::to_string));
-        // Counted from the distro's last process list.
+        // Counted from the distro's last process list, while that list is still trusted: one that a probe failed (or
+        // has not answered yet) to replace is the last good one, never a count of 0 ([`LINUX_TREE_TTL`]).
         let linux = self.inner.linux_trees.lock().unwrap();
-        let subagents = linux.get(&console.id).map(|rows| {
-            let refs: Vec<&procs::Row> = rows.iter().collect();
+        let counted = linux.get(&console.id).filter(|tree| tree.at.elapsed() <= LINUX_TREE_TTL).map(|tree| {
+            let refs: Vec<&procs::Row> = tree.rows.iter().collect();
             agents::subagents(&refs, main.pid)
         });
-        Ok(Accepted { pid: main.pid, subagents: main.subagents, counted: settles.then(|| subagents.unwrap_or(0)) })
+        let unknown = settles && counted.is_none();
+        Ok(Accepted { pid: main.pid, subagents: main.subagents, counted: settles.then_some(counted).flatten(), unknown })
     }
 
     /// Records the subagents counted for the console's main agent `pid`.
@@ -655,7 +678,14 @@ impl Daemon {
             // The console's Windows tree is judged first: an agent it holds always wins, so a distro's list can only
             // add an agent the Windows tree does not show (a WSL console's Windows tree holds only `wsl.exe`, and a
             // Windows console where the user typed `wsl` has none either).
-            let linux_rows = self.inner.linux_trees.lock().unwrap().get(&console.id).cloned();
+            let linux_rows = self
+                .inner
+                .linux_trees
+                .lock()
+                .unwrap()
+                .get(&console.id)
+                .filter(|tree| tree.at.elapsed() <= LINUX_TREE_TTL)
+                .map(|tree| tree.rows.clone());
             let (detected, from_linux) = match detect_agent(&rows, linux_rows.as_deref()) {
                 Some((agent, from_linux)) => (Some(agent), from_linux),
                 // Nothing from the distro yet: what a hook from inside it established stays. A distro list that holds
@@ -1250,7 +1280,7 @@ async fn linux_loop(inner: Weak<Inner>) {
             daemon.inner.linux_trees.lock().unwrap().retain(|id, _| live.contains(id));
             continue;
         }
-        let mut trees: HashMap<Uuid, Vec<procs::Row>> = HashMap::new();
+        let mut trees: HashMap<Uuid, LinuxTree> = HashMap::new();
         let mut probed: HashSet<Uuid> = HashSet::new();
         for (distro, ids) in spawned {
             probed.extend(ids.iter().copied());
@@ -1287,7 +1317,10 @@ async fn linux_loop(inner: Weak<Inner>) {
                             }
                             chosen.get_or_insert(mine);
                         }
-                        trees.insert(console, chosen.unwrap_or_default());
+                        // A distro that did not answer leaves the console's last good list in place.
+                        if let Some(rows) = chosen {
+                            trees.insert(console, LinuxTree { rows, at: std::time::Instant::now() });
+                        }
                     }
                 }
                 // The distros could not be listed: leave their consoles' last process lists alone.
@@ -1304,7 +1337,7 @@ async fn linux_loop(inner: Weak<Inner>) {
 }
 
 /// One distro's processes for `ids`, into `trees`; a distro that does not answer leaves them as they were.
-async fn collect(daemon: &Daemon, distro: &str, ids: &[Uuid], trees: &mut HashMap<Uuid, Vec<procs::Row>>) {
+async fn collect(daemon: &Daemon, distro: &str, ids: &[Uuid], trees: &mut HashMap<Uuid, LinuxTree>) {
     let Some(rows) = probe(&daemon.inner.wsl_command, distro).await else { return };
     let mut per_console: HashMap<Uuid, Vec<procs::Row>> = HashMap::new();
     for (console, row) in rows {
@@ -1313,7 +1346,7 @@ async fn collect(daemon: &Daemon, distro: &str, ids: &[Uuid], trees: &mut HashMa
         }
     }
     for id in ids {
-        trees.insert(*id, per_console.remove(id).unwrap_or_default());
+        trees.insert(*id, LinuxTree { rows: per_console.remove(id).unwrap_or_default(), at: std::time::Instant::now() });
     }
 }
 
@@ -1398,7 +1431,7 @@ mod tests {
     use super::*;
 
     fn row(pid: u32, parent: Option<u32>, name: &str) -> procs::Row {
-        procs::Row { pid, parent, name: name.into(), exe: Some(name.into()), cmd: vec![name.into()], cpu: 0.0, memory: 0, start_time: 0 }
+        procs::Row { pid, parent, name: name.into(), exe: Some(name.into()), cmd: vec![name.into()], cpu: 0.0, memory: 0, start_time: 0, subagent: false }
     }
 
     #[test]

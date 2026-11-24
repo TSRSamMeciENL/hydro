@@ -234,11 +234,12 @@ async fn a_wsl_consoles_distro_processes_are_reported_by_name_and_kept_apart() {
     let id = console["id"].as_str().unwrap().to_string();
     let windows = create_console(&srv, space.id, json!({})).await;
 
-    // The probe's answer: the console's own processes inside the distro, parents first.
+    // The probe's answer: the console's own processes inside the distro, parents first, each with the subagent mark
+    // (`0`: neither is an agent's subagent).
     let us = '\u{1f}';
     std::fs::write(
         fake.join("probe.txt"),
-        format!("321{us}1{us}{id}{us}bash{us}/bin/bash{us}-l\n654{us}321{us}{id}{us}sleep{us}/usr/bin/sleep{us}120\n"),
+        format!("321{us}1{us}{id}{us}bash{us}0{us}/bin/bash{us}-l\n654{us}321{us}{id}{us}sleep{us}0{us}/usr/bin/sleep{us}120\n"),
     )
     .unwrap();
 

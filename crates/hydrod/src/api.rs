@@ -497,7 +497,11 @@ async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {
                 cpu: processes.iter().fold(0.0, |sum, p| sum + p.cpu),
                 memory: processes.iter().map(|p| p.memory).sum(),
                 processes,
-                linux_processes: linux.get(&c.id).filter(|rows| !rows.is_empty()).map(|rows| rows.iter().map(|r| r.name.clone()).collect()),
+                linux_processes: linux
+                    .get(&c.id)
+                    .map(|tree| &tree.rows)
+                    .filter(|rows| !rows.is_empty())
+                    .map(|rows| rows.iter().map(|r| r.name.clone()).collect()),
                 agent: d.agent_of(c),
             }
         })

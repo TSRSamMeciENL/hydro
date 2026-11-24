@@ -127,7 +127,9 @@ export function createHydroHooks({ env = process.env, send = post } = {}) {
 			report(ctx, { event: "tool_execution_start", toolName: cut(event?.toolName), args: summarize(event?.args) });
 		});
 		pi.on("ui_prompt_start", (event, ctx) => {
-			report(ctx, { event: "ui_prompt_start", message: cut(event?.title) });
+			// `kind` tells a question (`select`, `confirm`, `input`, `editor`, or a `custom` prompt with a title) from
+			// a passive overlay (`custom`, no title: gentle-shell's Panel), which nobody has to answer.
+			report(ctx, { event: "ui_prompt_start", message: cut(event?.title), kind: cut(event?.kind) });
 		});
 		pi.on("ui_prompt_end", (_event, ctx) => {
 			report(ctx, { event: "ui_prompt_end" });

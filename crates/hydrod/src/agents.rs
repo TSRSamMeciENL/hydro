@@ -100,9 +100,10 @@ pub fn main_chain(tree: &[&Row]) -> Option<(Kind, Vec<u32>)> {
 }
 
 /// An agent that works for another one rather than for the user: a Pi run with a `--mode` (gentle-agents runs its
-/// subagents as `--mode rpc`) or a Claude Code [`driven`] through the Agent SDK.
+/// subagents as `--mode rpc`), a process a distro's probe marked as one ([`Row::subagent`]), or a Claude Code
+/// [`driven`] through the Agent SDK.
 fn runs_for_another(row: &Row) -> bool {
-    driven(row) || row.cmd.iter().any(|a| a == "--mode" || a.starts_with("--mode="))
+    row.subagent || driven(row) || row.cmd.iter().any(|a| a == "--mode" || a.starts_with("--mode="))
 }
 
 /// Claude Code driven by another program through the Agent SDK (`--input-format stream-json`), such as Pi's Claude
@@ -112,11 +113,13 @@ fn driven(row: &Row) -> bool {
 }
 
 /// The subagents the main agent `main` runs: agent processes it started, directly or through other processes (a
-/// shell), excluding the models it is [`driven`] by. What a subagent starts in turn is that subagent's.
+/// shell), excluding the models it is [`driven`] by. What a subagent starts in turn is that subagent's. A distro's
+/// agent often overwrites its own arguments, so a process its environment marks as a subagent counts as one there
+/// even when nothing in it names an agent ([`Row::subagent`]).
 pub fn subagents(tree: &[&Row], main: u32) -> usize {
     let by_pid: std::collections::HashMap<u32, &Row> = tree.iter().map(|r| (r.pid, *r)).collect();
     tree.iter()
-        .filter(|r| r.pid != main && classify(r).is_some() && !driven(r))
+        .filter(|r| r.pid != main && (classify(r).is_some() || r.subagent) && !driven(r))
         .filter(|r| {
             let mut parent = r.parent;
             // Bounded: parent links can loop when pids are reused.
@@ -124,7 +127,7 @@ pub fn subagents(tree: &[&Row], main: u32) -> usize {
                 match parent {
                     Some(p) if p == main => return true,
                     Some(p) => match by_pid.get(&p) {
-                        Some(row) if classify(row).is_none() => parent = row.parent.filter(|&pp| pp != p),
+                        Some(row) if classify(row).is_none() && !row.subagent => parent = row.parent.filter(|&pp| pp != p),
                         _ => return false,
                     },
                     None => return false,
@@ -167,6 +170,7 @@ mod tests {
             cpu: 0.0,
             memory: 0,
             start_time: 0,
+            subagent: false,
         }
     }
 
@@ -205,6 +209,28 @@ mod tests {
         assert_eq!(nearest(&[6, 2, 1], &rows), Some(2));
         assert_eq!(nearest(&[5, 4, 2], &rows), Some(5), "a bridge's hook comes from the bridge");
         assert_eq!(nearest(&[1, 99], &rows), None);
+    }
+
+    #[test]
+    fn a_distros_marked_subagent_counts_and_is_never_the_main_agent() {
+        // In a distro Pi overwrites its own arguments (`process.title`): the TUI is `pi`, a subagent only `pi-rpc`.
+        // What its environment says (the probe's mark) is all there is to count, and it never becomes the agent.
+        let at = |pid, parent, r: Row| Row { pid, parent: Some(parent), ..r };
+        let tui = at(2, 1, row("/usr/bin/pi", &["pi"]));
+        let marked = at(3, 2, Row { subagent: true, ..row("/usr/bin/pi-rpc", &["pi-rpc"]) });
+        let unmarked = at(4, 2, row("/usr/bin/pi-rpc", &["pi-rpc"]));
+        let shell = at(5, 2, row("/bin/sh", &["sh", "-c", "x"]));
+        let tree = [&shell, &tui, &marked, &unmarked];
+        assert_eq!(detect(&tree).map(|(k, pid)| (k.id, pid)), Some(("pi", 2)), "the TUI, never a subagent");
+        assert_eq!(subagents(&tree, 2), 1, "only the marked row: an unmarked `pi-rpc` is not a subagent");
+        // A marked process that is itself an agent still works for the main one.
+        let marked_claude = at(6, 2, Row { subagent: true, ..row("/usr/bin/claude", &["claude"]) });
+        assert_eq!(detect(&[&tui, &marked_claude]).map(|(_, pid)| pid), Some(2));
+        assert_eq!(subagents(&[&tui, &marked_claude], 2), 1);
+        // What a marked subagent starts inherits the mark with its environment: it is that subagent's, not another one.
+        let tool = at(7, 3, Row { subagent: true, ..row("/bin/bash", &["bash", "-c", "sleep 10"]) });
+        let sleep = at(8, 7, Row { subagent: true, ..row("/bin/sleep", &["sleep", "10"]) });
+        assert_eq!(subagents(&[&tui, &marked, &tool, &sleep], 2), 1, "one subagent, whatever it runs");
     }
 
     #[test]

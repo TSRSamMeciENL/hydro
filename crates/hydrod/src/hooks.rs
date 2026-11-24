@@ -61,6 +61,9 @@ pub enum Signal {
     Clear,
     /// The agent reminds an idle user that it waits for a prompt: idle, unless it already waits on a question.
     Remind,
+    /// A Pi prompt ended: it goes back to work only when it was waiting on that prompt (see [`Signal::Set`]), so a
+    /// passive overlay closing never leaves it looking busy.
+    PromptEnd,
     Set {
         state: AgentState,
         text: Option<String>,
@@ -153,8 +156,9 @@ fn codex_notify(e: &Value) -> Signal {
 }
 
 /// Events the gentle-shell extension (`assets/pi-hooks.mjs`) forwards:
-/// `{ "event", "toolName"?, "args"?, "message"?, "last_message"?, "prompt"?, "mode"?, "child"? }`; `session_start`
-/// when its session starts (on load, `/new`, `/resume`).
+/// `{ "event", "toolName"?, "args"?, "message"?, "kind"?, "last_message"?, "prompt"?, "mode"?, "child"? }`;
+/// `session_start` when its session starts (on load, `/new`, `/resume`); `kind` is Pi's prompt kind
+/// (`select`, `confirm`, `input`, `editor`, `custom`), absent from an older extension.
 fn pi(e: &Value) -> Signal {
     let child = e.get("child").and_then(Value::as_bool).unwrap_or(false);
     let mode = str_of(e, "mode");
@@ -170,8 +174,12 @@ fn pi(e: &Value) -> Signal {
             let name = if e.get("toolName").is_some() { "toolName" } else { "tool_name" };
             set(AgentState::Working, tool(e, name, "args"), false)
         }
+        // gentle-shell's Panel is `ctx.ui.custom` with no title (`kind: "custom"`): a passive overlay that asks the
+        // user nothing, unlike a question (`select`, `confirm`, `input`, `editor`, or a custom prompt with a title).
+        // An older extension names no `kind`: as before.
+        "ui_prompt_start" if str_of(e, "kind") == Some("custom") && message().is_none() => Signal::Ignore,
         "ui_prompt_start" => set(AgentState::Waiting, message(), true),
-        "ui_prompt_end" => set(AgentState::Working, None, false),
+        "ui_prompt_end" => Signal::PromptEnd,
         "agent_settled" => {
             let last = str_of(e, "last_message").or_else(|| str_of(e, "message"));
             set(AgentState::Idle, text(last), true)
@@ -244,6 +252,7 @@ pub fn linux_rows(pids: &[LinuxPid]) -> Vec<crate::procs::Row> {
             cpu: 0.0,
             memory: 0,
             start_time: 0,
+            subagent: false,
         })
         .collect();
     rows.reverse();
@@ -290,10 +299,32 @@ mod tests {
     }
 
     #[test]
-    fn a_pi_prompt_that_closes_means_working_again() {
+    fn a_pi_prompt_that_closes_means_working_again_only_when_it_asked_something() {
+        // The daemon turns this back into work only for a prompt that was waiting; opening a passive overlay and
+        // closing it must leave the agent as it was.
         let s = signal("pi", &json!({ "event": "ui_prompt_end", "mode": "tui" }));
-        assert_eq!(s, Some(set(AgentState::Working, None, false)));
+        assert_eq!(s, Some(Signal::PromptEnd));
         assert_eq!(signal("pi", &json!({ "event": "ui_prompt_end", "mode": "rpc" })), Some(Signal::Ignore));
+    }
+
+    #[test]
+    fn only_a_question_makes_pi_wait() {
+        let asks = |e| signal("pi", &e) == Some(set(AgentState::Waiting, Some("Pick one".into()), true));
+        let titled = json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "select", "title": "Pick one" });
+        assert!(asks(titled));
+        // A custom prompt with a title asks something; gentle-shell's Panel is a custom prompt with none.
+        assert!(asks(json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "title": "Pick one" })));
+        assert_eq!(signal("pi", &json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom" })), Some(Signal::Ignore));
+        assert_eq!(
+            signal("pi", &json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "title": "  " })),
+            Some(Signal::Ignore),
+            "a title with nothing in it asks nothing"
+        );
+        // An older extension names no kind: as before.
+        assert_eq!(
+            signal("pi", &json!({ "event": "ui_prompt_start", "mode": "tui", "message": "Pick one" })),
+            Some(set(AgentState::Waiting, Some("Pick one".into()), true))
+        );
     }
 
     #[test]

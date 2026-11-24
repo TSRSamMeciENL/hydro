@@ -96,11 +96,26 @@ test("sends the agent's events in the shape hydrod reads", () => {
 	assert.deepEqual(sent.map((s) => s.body), [
 		{ event: "agent_start", prompt: "fix the build", mode: "tui" },
 		{ event: "tool_execution_start", toolName: "bash", args: { command: "npm test" }, mode: "tui" },
-		{ event: "ui_prompt_start", message: "Apply the plan?", mode: "tui" },
+		{ event: "ui_prompt_start", message: "Apply the plan?", kind: "confirm", mode: "tui" },
 		{ event: "ui_prompt_end", mode: "tui" },
 		{ event: "agent_settled", last_message: "Done.", mode: "tui" },
 	]);
 	assert.equal(sent[0].where.url, "http://127.0.0.1:7420/api/hooks/pi");
+});
+
+test("forwards the kind of a prompt, so a passive overlay is never a question", () => {
+	const { pi, sent } = loaded(HYDRO);
+	const tui = { mode: "tui" };
+	// gentle-shell's Panel: `ctx.ui.custom` with no title, which asks the user nothing.
+	pi.fire("ui_prompt_start", { type: "ui_prompt_start", reason: "ui_prompt", kind: "custom" }, tui);
+	pi.fire("ui_prompt_end", { type: "ui_prompt_end", reason: "ui_prompt", kind: "custom" }, tui);
+	pi.fire("ui_prompt_start", { type: "ui_prompt_start", reason: "ui_prompt", kind: "select", title: "Pick one" }, tui);
+	// As it goes on the wire: `JSON.stringify` drops what the event did not name.
+	assert.deepEqual(sent.map((s) => JSON.parse(JSON.stringify(s.body))), [
+		{ event: "ui_prompt_start", kind: "custom", mode: "tui" },
+		{ event: "ui_prompt_end", mode: "tui" },
+		{ event: "ui_prompt_start", message: "Pick one", kind: "select", mode: "tui" },
+	]);
 });
 
 test("reports the main TUI session as soon as it starts", () => {

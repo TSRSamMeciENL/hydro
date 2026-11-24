@@ -25,6 +25,10 @@ pub struct Row {
     pub cpu: f32,
     pub memory: u64,
     pub start_time: u64,
+    /// A distro's probe marked this process as an agent's subagent: its environment says so
+    /// (`GENTLE_PI_AGENTS_CHILD=1`), because the agent it works for overwrote its own arguments. Always false on
+    /// this machine's processes.
+    pub subagent: bool,
 }
 
 /// A process remembered across refreshes (and across hydrod runs).
@@ -165,6 +169,7 @@ fn row(pid: Pid, p: &sysinfo::Process) -> Row {
         cpu: p.cpu_usage(),
         memory: p.memory(),
         start_time: p.start_time(),
+        subagent: false,
     }
 }
 
@@ -330,7 +335,7 @@ mod tests {
     use super::*;
 
     fn row(pid: u32, parent: Option<u32>, start_time: u64) -> Row {
-        Row { pid, parent, name: format!("p{pid}"), exe: None, cmd: vec![], cpu: 0.0, memory: 0, start_time }
+        Row { pid, parent, name: format!("p{pid}"), exe: None, cmd: vec![], cpu: 0.0, memory: 0, start_time, subagent: false }
     }
 
     #[test]
@@ -374,7 +379,7 @@ mod tests {
 
     #[test]
     fn processes_are_ordered_by_their_parent_not_by_the_order_a_distro_listed_them() {
-        let at = |pid, parent| Row { pid, parent: Some(parent), name: format!("p{pid}"), exe: None, cmd: vec![], cpu: 0.0, memory: 0, start_time: 0 };
+        let at = |pid, parent| Row { pid, parent: Some(parent), name: format!("p{pid}"), exe: None, cmd: vec![], cpu: 0.0, memory: 0, start_time: 0, subagent: false };
         // `/proc` is listed by pid string: a child with a longer pid comes first, and a child's pid can be smaller than
         // its parent's after a wrap.
         let rows = vec![at(100001, 99904), at(99904, 99000), at(120, 98000), at(98000, 96000)];

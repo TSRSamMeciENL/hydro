@@ -410,18 +410,33 @@ fn run_and_wait(handle: &std::sync::Arc<std::sync::Mutex<Option<std::process::Ch
     Ok(std::process::Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
 }
 
-/// The probe's lines as (console, process) pairs: `pid US ppid US console US name US arg0 US arg1 …`, each console's
-/// processes ordered by their parent ids ([`crate::procs::parents_first`]) and not by the order the distro printed.
+/// The probe's lines as (console, process) pairs: `pid US ppid US console US name US mark US arg0 US arg1 …`, each
+/// console's processes ordered by their parent ids ([`crate::procs::parents_first`]) and not by the order the distro
+/// printed. `mark` is `1` for a process an agent runs as its subagent ([`Row::subagent`]).
 pub fn parse_probe(text: &str) -> Vec<(Uuid, Row)> {
     let mut by_console: std::collections::BTreeMap<Uuid, Vec<Row>> = std::collections::BTreeMap::new();
     for line in text.lines() {
-        let mut fields = line.trim_end_matches('\r').splitn(5, FIELD);
-        let (Some(pid), Some(ppid), Some(console), Some(name)) = (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
+        let mut fields = line.trim_end_matches('\r').splitn(6, FIELD);
+        let (Some(pid), Some(ppid), Some(console), Some(name), Some(mark)) =
+            (fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
         let (Ok(pid), Ok(ppid), Ok(console)) = (pid.trim().parse::<u32>(), ppid.trim().parse::<u32>(), Uuid::parse_str(console.trim())) else { continue };
         let cmd: Vec<String> = fields.next().unwrap_or_default().split(FIELD).filter(|a| !a.is_empty()).map(str::to_string).collect();
         // The program it runs, which tells an agent run on an interpreter apart from anything else.
         let exe = cmd.first().map(PathBuf::from);
-        let row = Row { pid, parent: (ppid != 0).then_some(ppid), name: name.to_string(), exe, cmd, cpu: 0.0, memory: 0, start_time: 0 };
+        let row = Row {
+            pid,
+            parent: (ppid != 0).then_some(ppid),
+            name: name.to_string(),
+            exe,
+            cmd,
+            cpu: 0.0,
+            memory: 0,
+            start_time: 0,
+            subagent: mark.trim() == "1",
+        };
         by_console.entry(console).or_default().push(row);
     }
     by_console
@@ -477,14 +492,24 @@ mod tests {
         // `/proc` comes in pid-string order: the child (100001) before its parent (99904).
         let console = Uuid::new_v4();
         let text = format!(
-            "100001\u{1f}99904\u{1f}{console}\u{1f}claude\u{1f}/tmp/bin/claude\n\
-             99904\u{1f}99000\u{1f}{console}\u{1f}pi\u{1f}/tmp/bin/pi\n"
+            "100001\u{1f}99904\u{1f}{console}\u{1f}claude\u{1f}1\u{1f}/tmp/bin/claude\n\
+             99904\u{1f}99000\u{1f}{console}\u{1f}pi\u{1f}0\u{1f}/tmp/bin/pi\n"
         );
         let rows: Vec<Row> = parse_probe(&text).into_iter().map(|(_, row)| row).collect();
         assert_eq!(rows.iter().map(|r| r.pid).collect::<Vec<_>>(), vec![99904, 100001], "parents first");
+        assert_eq!(rows.iter().map(|r| r.subagent).collect::<Vec<_>>(), vec![false, true], "the mark is read, the TUI is not one");
         let refs: Vec<&Row> = rows.iter().collect();
         let (kind, chain) = crate::agents::main_chain(&refs).expect("an agent");
         assert_eq!((kind.id, chain), ("pi", vec![99904]));
+    }
+
+    #[test]
+    fn the_probe_marks_a_subagent_from_its_environment_and_never_prints_one() {
+        // The mark is the only thing that makes a Pi subagent in a distro countable (`pi-rpc` says nothing else), and
+        // it is a flag: no value of the variable ever reaches the output, which is read as a process list.
+        assert!(PROBE.contains("GENTLE_PI_AGENTS_CHILD=1"), "the subagent mark is read from the environment");
+        assert!(PROBE.contains("never printed") && !PROBE.contains("%s' \"$env\""), "the environment is filtered");
+        assert!(PROBE.contains("'%s\\037%s\\037%s\\037%s\\037%s\\037%s\\n'"), "six fields, the mark before the arguments");
     }
 
     #[test]
@@ -492,7 +517,7 @@ mod tests {
         let console = Uuid::new_v4();
         let other = Uuid::new_v4();
         let text = format!(
-            "120\u{1f}1\u{1f}{console}\u{1f}claude\u{1f}/tmp/bin/claude\u{1f}/tmp/agent.sh\nbad line\n\n121\u{1f}120\u{1f}{other}\u{1f}node\u{1f}/usr/bin/node\u{1f}/x/claude-code/cli.js\n"
+            "120\u{1f}1\u{1f}{console}\u{1f}claude\u{1f}0\u{1f}/tmp/bin/claude\u{1f}/tmp/agent.sh\nbad line\n\n121\u{1f}120\u{1f}{other}\u{1f}node\u{1f}0\u{1f}/usr/bin/node\u{1f}/x/claude-code/cli.js\n"
         );
         let rows = parse_probe(&text);
         assert_eq!(rows.len(), 2);
