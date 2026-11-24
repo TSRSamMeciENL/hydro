@@ -253,3 +253,13 @@ WSL installed on the dev PC (L6).
   (`hooks/wsl.rs:233`); a dangling link gets its target created and uninstall then removes the link; a symlinked
   parent directory is not checked (as before); the distro cache has no single-flight; the "N proc" count adds the
   distro's processes while CPU and memory stay Windows-only; `gh` ends at daemon stop for every space.
+- L27 (T6: docs, final checks, beta of slices B and C). Skills docs for slices B and C committed `fcbc734` (all
+  SKILL.md under 950 words, ui 258/258). The badge fix and the budget text were verified independently (browser check
+  with ego lite on a static page: chip drawn on `.nav-item` and `.proj` for every WSL prefix, rows keep their own
+  styles; first-load 120.401 of 121.00 KiB). `cargo test --workspace --no-fail-fast` at `fcbc734`: 366 passed, 0
+  failed, 27 binaries (L26's "377 passed, 1 failed" was a miscount: 365 and 1 of the same 366). Beta built from
+  `fcbc734`: `beta/Hydro_0.1.0_x64-setup-beta-wsl2.exe` (7,209,066 bytes, sha256 76e48042…) and
+  `beta/hydro-beta-wsl2-release.apk` (9,723,287 bytes, sha256 136db66c…, signer CN=Hydro, O=Perseo, C=EC, v2); the
+  installer's hydrod holds `x-hydro-linux` and `linux_processes`; 15 existing outputs hashed before and after:
+  identical. Neither was installed or run. Still open before the merge: the real-agent check of slice B (claude,
+  codex, gentle-shell inside Ubuntu), waiting for the user's logins.
