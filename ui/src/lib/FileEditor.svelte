@@ -57,7 +57,8 @@
   // Read once: what was opened, and the mtime it had. A reload after a conflict replaces all three.
   let original = $state(untrack(() => raw));
   let text = $state(untrack(() => (draft ? draft.text : forEdit(raw))));
-  let seen = $state(untrack(() => draft?.modified ?? modified));
+  // A draft without the mtime it was based on counts as based on another version (-1 never matches), so Save conflicts.
+  let seen = $state(untrack(() => (draft ? (draft.modified ?? (modified === undefined ? undefined : -1)) : modified)));
   /** The text on screen came back from a draft rather than from disk. */
   let restored = $state(untrack(() => draft !== null && draft.text !== forEdit(raw)));
   /** ...and the file changed on disk after that draft was based on it. */

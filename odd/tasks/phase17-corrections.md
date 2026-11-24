@@ -77,3 +77,9 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
   (the verifier's two), ui 287/287, check 0/0. Advisories left: a discard answered while the viewer is re-mounted by a
   resize returns the draft (A-2); a draft of a deleted file stays stored (A-3); permission-denied on open reads as
   "in use by another program" (A-4). Not seen: desktop console-tab click, rename of a dirty open file in a browser.
+- L10 (verify of `0baa1d9`, `gentle-ai-verify`) S2 met for every point checked: 80 space/path pairs (`:`, `@`, `/`, case,
+  unicode, 5000 chars, quotes) each have their own draft; a full storage keeps the older draft; old-format keys are
+  ignored and never restored or cleared; no other reader of the old key; call sites compile (ui 287/287, check 0/0).
+  Advisory fixed by the parent: a draft without a stored mtime now saves with an mtime that never matches (conflict
+  instead of overwrite). Not run by anyone: the browser repeat of L9 B1, rename of a dirty open file, desktop console-tab
+  click. T2 closed on those terms.
