@@ -24,8 +24,9 @@ rel="modulepreload">`), each gzipped at the default level (6), summed. After `np
 node -e 'const fs=require("fs"),z=require("zlib"),p=require("path");const h=fs.readFileSync("ui/dist/index.html","utf8");let t=0;for(const m of h.matchAll(/(?:src|href)="\/?([^"]+\.js)"/g)){const n=z.gzipSync(fs.readFileSync(p.join("ui/dist",m[1]))).length;t+=n;console.log(m[1],n)}console.log("first-load KiB",(t/1024).toFixed(3))'
 ```
 
-It gave 120.372 KiB in phase 13 L35 and 120.397 KiB after phase 16 slice A (phase 16 L8-L9): about 2 bytes of
-headroom, so any new first-load byte needs a lazy move first. Over budget → move code to a lazy `import()` (pattern:
+It gave 120.372 KiB in phase 13 L35, 120.397 KiB after phase 16 slice A (phase 16 L8-L9) and 120.401 KiB after slice C
+(phase 16 L26): about 0.6 KiB of headroom, so any sizeable new first-load code needs a lazy move first. Over budget →
+move code to a lazy `import()` (pattern:
 `fileIcons.ts`, `probe.ts`, `transfer.ts`, `hooks.ts`, `sprite-lazy.svg`); raising the budget is the parent's call.
 
 ## Daemon (Cargo workspace)

@@ -49,11 +49,11 @@ Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a h
 12. Audit never stores keys, tokens, codes, file contents, the query string, or keystrokes (`audit.rs:1-2`,
     `auth.rs:88`). Detail cap and write-error handling: `references/modules.md` (audit.rs).
 13. No new dependencies without the parent's approval.
-14. WSL (phase 16 slice A): a space is in WSL only by its cwd, `\\wsl.localhost\<d>\…` or `\\wsl$\<d>\…`
-    (`wsl::locate`, `wsl.rs:19`). Its consoles and git go through `wsl.exe -d <d> --cd <p> [--exec …]` with no
-    Linux shell between, so arguments arrive untouched; env for Linux is set with `env` inside WSL, since Windows
-    variables do not cross. `wsl.exe` prints UTF-16 (`wsl::decode`). Agents and hooks inside WSL (slice B) are not built: `HYDRO_*` stay on
-    the Windows side (no `WSLENV`) and Linux processes are invisible to the monitor (phase 16 L3).
+14. WSL (phase 16 slices A-C): a space is in WSL only by its cwd, `\\wsl.localhost\<d>\…` or `\\wsl$\<d>\…`
+    (`wsl::locate`, `wsl.rs:21`); its consoles and git go through `wsl.exe -d <d> --cd <p> [--exec …]`, no Linux
+    shell between, and `wsl.exe` prints UTF-16 (`wsl::decode`). An agent inside a distro is found from that distro's
+    hooks and a 3 s `/proc` probe; `wsl::output_within` and `hooks::wsl::kill_in_flight` bound every call, so a hung
+    `wsl.exe` never outlives the daemon. Detail: `references/modules.md` (wsl.rs, hooks/wsl.rs).
 
 ## Where things are
 
@@ -73,7 +73,7 @@ Per-area file:line index: `references/modules.md` (Where things are).
 | Devices, pairing, lockout | `devices.rs`, `pairing.rs`, `limit.rs`, `auth.rs` | `tests/devices.rs`, `tests/pairing.rs`, `tests/audit.rs` |
 | Push or Tailscale | `push.rs`; `tailscale.rs` + `lib.rs` `enable_tailscale` | `tests/push.rs`, `tests/network.rs` |
 | CLI or background service | `main.rs`, `service.rs` | `tests/service.rs`, `help_*` tests |
-| WSL spaces, consoles, distros, `wsl_path` | `wsl.rs`; `api.rs` `create_console`; `git.rs` `git()`; `browse.rs` `roots`; `attachments.rs` `runs_wsl` | `wsl.rs` unit, `tests/wsl.rs` (fake `fixtures/fake-wsl.mjs`; real-WSL tests skip without a distro) |
+| WSL spaces, consoles, distros, hooks in a distro, `wsl_path` | `wsl.rs`; `hooks/wsl.rs`; `api.rs` `create_console`/`agent_hook`; `git.rs` `git()`; `browse.rs` `roots`; `attachments.rs` `runs_wsl` | `wsl.rs`/`hooks/wsl.rs` unit, `tests/wsl.rs`, `tests/wsl_hooks.rs`, `tests/wsl_paths.rs` (fake `fixtures/fake-wsl.mjs`; real-WSL tests skip without a distro) |
 
 ## How to test
 

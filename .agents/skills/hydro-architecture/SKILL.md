@@ -41,9 +41,9 @@ Flows (end to end):
   (`lib.rs:242-260`).
 - **Notification**: a main-agent hook that becomes waiting or finished emits `{"type":"notify",...}` (`lib.rs:392-405`)
   → in-app toast (browser), native toast (desktop app), FCM push to paired phones (`lib.rs:918-934`).
-- **WSL** (phase 16 slice A): a space whose `cwd` is `\\wsl.localhost\<distro>\…` (or `\\wsl$\…`) answers
-  `Space.wsl`; its consoles and git run through `wsl.exe -d <distro> --cd <linux path>`
-  (`crates/hydrod/src/wsl.rs`). Agents and hooks inside WSL (slice B) are not built yet.
+- **WSL**: a space whose `cwd` is `\\wsl.localhost\<distro>\…` (or `\\wsl$\…`) answers `Space.wsl`; its consoles and
+  git run through `wsl.exe -d <distro> --cd <linux path>`, and its agents come from the distro's hooks plus a 3 s
+  process probe (`crates/hydrod/src/wsl.rs`, `hooks/wsl.rs`). Contract: `references/api-contract.md` §WSL.
 
 Auth model (owner token, device keys, pairing, lockout, CORS, hooks, bind): `references/api-contract.md` §Auth model.
 
@@ -58,8 +58,8 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
 3. hydrod prints `open: …?token=<owner token>` on start (`main.rs:342`, `main.rs:409`): never paste that output into
    reports.
 4. `master` is the only long-lived branch; feature branches merge back and are deleted (phase 9 L1-L2).
-5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **121.00 KiB** gzip (phase 13 L35);
-   120.397 KiB after phase 16 slice A: no headroom left (phase 16 L8).
+5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **121.00 KiB** gzip (phase 13 L35,
+   raised in phase 16 L26); 120.401 KiB used after slice C: about 0.6 KiB of headroom.
 6. Browser checks use ego lite (ego-browser), not headless Edge (phase 9 L3, L5).
 7. Every new API error is a specific `{"error": "<text>"}`; never a bare `internal error` for a user-actionable
    failure (phase 10 L13).
@@ -79,7 +79,7 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
 | Daemon core, tick, events, Tailscale | `crates/hydrod/src/lib.rs` |
 | Hook signals / install | `crates/hydrod/src/hooks.rs:82-162`, `hooks/install.rs:185` |
 | Wire types | `crates/hydro-proto/src/lib.rs` |
-| WSL paths, distros, console commands | `crates/hydrod/src/wsl.rs` |
+| WSL paths, distros, console commands, hooks inside a distro | `crates/hydrod/src/wsl.rs`, `hooks/wsl.rs` |
 | UI API client, token, origins | `ui/src/lib/api.ts:240-330` |
 | Live events in UI | `ui/src/lib/events.ts` |
 | Desktop boot | `apps/desktop/src-tauri/src/lib.rs:155` |

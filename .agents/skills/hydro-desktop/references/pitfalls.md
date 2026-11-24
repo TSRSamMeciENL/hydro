@@ -6,8 +6,9 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - Native toasts work only from the installed build (phase 10 L4, L11).
 - In-app and native toasts both showed in the app (phase 11 L1, L6) — keep `showsToast`.
 - Browser `confirm()` looked bad (phase 10 L12, L13) — use `ask()`.
-- First-load budget margin was 0.02 KiB (phase 12 L8), about 2 bytes after phase 16 slice A (L8-L9); TitleBar,
-  FileTab, Settings, Ask, ConsoleKind stay lazy.
+- First-load budget margin was 0.02 KiB (phase 12 L8), then 2 bytes after phase 16 slice A (L8-L9); the limit is now
+  121.00 KiB (phase 16 L26) with 120.401 used, about 0.6 KiB left. TitleBar, FileTab, Settings, Ask, ConsoleKind stay
+  lazy.
 - Error page has no title bar — `show_error` re-enables decorations (phase 12 L8).
 - First installer shipped a stale hydrod (phase 10 L7): rebuild `hydrod`, `npm run sidecar`, then build.
 - Alternating dev hydrod and installed app rewrites hook paths; Codex re-asks trust (phase 10 L9).

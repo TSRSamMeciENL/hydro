@@ -51,10 +51,11 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 - New console (`newConsole`, `App.svelte:585-593`, phone too): when `GET /api/wsl/distros` lists a distro, a Windows
   space first asks "Windows console" or "WSL console" (default distro) in `ConsoleKind.svelte`, mounted by
   `consoleKind.ts` from the lazy `dialog.ts` chunk; Cancel opens nothing; a WSL space never asks (`wslConsole.ts`
-  `consoleBody`). WSL spaces and consoles get a CSS "WSL" badge (`app.css:123-127`). The Open project picker lists
+  `consoleBody`). WSL spaces and consoles get a CSS "WSL" badge (`app.css:123-130`). The Open project picker lists
   distros as `<distro> (WSL)` after the drives (`named_roots`, else names from `roots` for older daemons, `wsl.ts`)
-  and badges a path inside a distro (`NewSpace.svelte:64-71`). Agents inside WSL report no hooks yet (phase 16
-  slice B, not built).
+  and badges a path inside a distro (`NewSpace.svelte:64-71`). An agent inside WSL now reports: its console gets
+  the same `AgentInfo`/events/toasts from the distro's hooks and a 3 s `/proc` probe (phase 16 slices B-C), and
+  `Processes` lists its distro processes (`linux_processes`, names only).
 
 ## Hard rules
 
@@ -62,7 +63,8 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 - Never print environment variables or dump `HKCU\Environment`.
 - Keep the capability to the 6 window commands; any change updates `tests/capabilities.rs` in the same change.
 - Inside the desktop app show only native notifications (`showsToast`, `events.ts:159-161`).
-- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB, 120.397 used after phase 16 slice A (L8).
+- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 120.401 used after slice C:
+  about 0.6 KiB left.
 - No new dependencies; only `master` is long-lived.
 
 ## Decision table
@@ -91,5 +93,5 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 
 All of them, with phase/Log ids: `references/pitfalls.md`. Top ones: keep the 6 window commands (any 127.0.0.1 port in
 `main` gets them, phase 12 L10); native toasts only from the installed build (phase 10 L4, L11); keep `showsToast`
-(phase 11 L1, L6); `ask()` instead of `confirm()` (phase 10 L12, L13); with about 2 bytes of budget left, TitleBar,
-FileTab, Settings, Ask and ConsoleKind stay lazy (phase 16 L8-L9).
+(phase 11 L1, L6); `ask()` instead of `confirm()` (phase 10 L12, L13); with about 0.6 KiB of the 121.00 KiB budget
+left, TitleBar, FileTab, Settings, Ask and ConsoleKind stay lazy (phase 16 L26).

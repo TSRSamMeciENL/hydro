@@ -58,23 +58,29 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 hooks?: "reporting"|"silent"}`; `state` ∈ `working | waiting | starting | idle`; `kind` ∈ `pi, claude, codex,
 opencode, gemini, aider` (`hydro-proto/src/lib.rs:54-115`).
 
-### WSL (phase 16 slice A) — `crates/hydrod/src/wsl.rs`
+### WSL (phase 16 slices A-C) — `crates/hydrod/src/wsl.rs`, `hooks/wsl.rs`
 
 All WSL fields are optional and omitted when absent, so older clients and daemons keep parsing (pinned by
 `hydro-proto/src/lib.rs:640` `wire_types_from_before_wsl_parse_and_omit_the_wsl_fields`).
 
 - `Space.wsl` = `{distro, path}` (absolute Linux path) when `cwd` is `\\wsl.localhost\<distro>\…` or
   `\\wsl$\<distro>\…` (either slash, any case, also `\\?\UNC\…`); computed on every read, not stored
-  (`api.rs:123`, `wsl.rs:19-33`). `POST /api/spaces` needs no change: a UNC `cwd` that is a directory is accepted.
+  (`api.rs:123`, `wsl.rs:21-40`). `POST /api/spaces` needs no change: a UNC `cwd` that is a directory is accepted.
 - Consoles of a WSL space always run `wsl.exe -d <distro> --cd <linux path>`; a Windows space gets one only with
   `wsl: true`, in the default distro (else the first listed) with `--cd <Windows cwd>`. `command` is appended as
-  `--exec <command…>` (no Linux shell); without it the distro's login shell starts (`api.rs:232-244`,
-  `wsl.rs:108-116`). `wsl: true` with no distro → 400 `WSL is not installed on this machine`, nothing started.
+  `--exec <command…>` (no Linux shell); without it the distro's login shell starts (`api.rs:236-244`,
+  `wsl.rs:250-259`). `wsl: true` with no distro → 400 `WSL is not installed on this machine`, nothing started.
   `wsl: true` in a WSL space and `wsl: false` change nothing. `Console.wsl` = the distro of a console started so
   (`console.rs:156`); a console where the user typed `wsl` stays a Windows console (no `wsl` field).
-- Not built (slice B): hooks and agent state inside WSL. `HYDRO_*` are not passed into WSL (no `WSLENV`), so agents
-  in a WSL console report no hooks.
-
+- Every WSL console start installs Hydro's hooks into the distro, in the background (`api.rs:271-273`); the daemon
+  never installs at start-up and never starts a stopped distro. Hooks, `WSLENV`, the Linux probe and their tests:
+  `hydro-daemon/references/modules.md` (hooks/wsl.rs).
+- A hook from inside a distro carries `x-hydro-linux` (its Linux ancestors, nearest first, `pid:name`) and
+  optionally `x-hydro-distro` (`WSL_DISTRO_NAME`). It is judged by those pids alone and may be up to 1 MiB, reduced
+  server-side (`hooks.rs:37-44`, `api.rs:574-600`). Only the running distros are used, so a wrong or stopped name
+  never invents an agent.
+- A symlinked agent config in a distro is written through when its target stays under that home; a link pointing
+  outside is refused and left as it is (`hooks/wsl.rs` `WslFiles::write`).
 ### Console WebSocket (`api.rs:638-684`, `hydro-proto/src/lib.rs:166-188`)
 
 - Server → client: binary scrollback (if any), then text `{"type":"replayed"}`, then `{"type":"exit","code":<n|null>}`
@@ -134,10 +140,10 @@ Never post to real GitHub from tests or verification (phase 4 L3); tests use `te
 
 | Method path | Request → response | Errors | Code |
 |---|---|---|---|
-| `GET /api/processes` | → `{consoles: ConsoleProcess[], orphans: Orphan[]}` | — | `api.rs:473-506` |
+| `GET /api/processes` | → `{consoles: ConsoleProcess[], orphans: Orphan[]}`; `ConsoleProcess.linux_processes?` = the names of the console's processes inside its distro, omitted when empty, never mixed into `processes`, CPU, memory or orphans | — | `api.rs:478-506` |
 | `DELETE /api/orphans/{pid}` | → 204, kills a recorded orphan's tree | 404 `process not found` | `api.rs:509-525` |
-| `GET /api/fs/dirs?path=` | → `DirListing` `{path, parent, roots, named_roots?, home, git, suggested_name, name_source: "git"\|"folder", entries:[{name,path,git}]}` (default: home). `roots`: drives, then `\\wsl.localhost\<distro>` per distro; `named_roots` `[{name, path}]` names them (a drive by its path, a distro `<distro> (WSL)`, `browse.rs:142-152`) | 400 `path must be absolute`, `not a directory`, `cannot read directory`; 404 `path not found` | `browse.rs:24-58` |
-| `GET /api/wsl/distros` | → `[{name, default}]` from `wsl.exe -l -v` (10 s); `[]` when WSL is missing, has no distro or does not answer | never an error | `api.rs:283-285`, `wsl.rs:77-84` |
+| `GET /api/fs/dirs?path=` | → `DirListing` `{path, parent, roots, named_roots?, home, git, suggested_name, name_source: "git"\|"folder", entries:[{name,path,git}]}` (default: home). `roots`: drives, then `\\wsl.localhost\<distro>` per distro; `named_roots` `[{name, path}]` names them (a drive by its path, a distro `<distro> (WSL)`, `browse.rs:162-172`); a distro root suggests the distro name (`browse.rs:70-73`); the distro list is cached 30 s (`lib.rs:60,598`) | 400 `path must be absolute`, `not a directory`, `cannot read directory`; 404 `path not found` | `browse.rs:24-58` |
+| `GET /api/wsl/distros` | → `[{name, default}]` from `wsl.exe -l -v` (10 s), cached 30 s; `[]` when WSL is missing, has no distro or does not answer | never an error | `api.rs:288-290`, `wsl.rs:82-97` |
 | `GET /api/machine` | → `{name, os, version, url}` (Tailscale URL while listening there, else `http://<Host>`) | 400 `missing Host header` | `api.rs:363-384` |
 
 ## Owner only
@@ -201,5 +207,6 @@ Sent by `hydrod hook <agent> [json]` (`main.rs:488-530`) or the Pi extension (`c
   PermissionRequest, permission/elicitation Notifications, Codex `approval-requested` and Pi `ui_prompt_start` make
   an agent **waiting**; `SessionStart`/`session_start`/`idle_prompt` are idle reminders, never waiting.
 - Console env set by hydrod: `HYDRO_URL` (listen address, loopback when bound to 0.0.0.0), `HYDRO_CONSOLE_ID`,
-  `HYDRO_HOOK_SECRET` (`console.rs:201-209`, `lib.rs:819-823`). Never print them. They do not reach Linux in a WSL
-  console (no `WSLENV`): hooks from agents inside WSL are slice B, not built.
+  `HYDRO_HOOK_SECRET` (`console.rs:204-206`, `lib.rs:1070-1074`), plus `WSLENV` listing the three so they reach an
+  agent inside a distro (`console.rs:207-210`). Never print them. Detail:
+  `hydro-daemon/references/modules.md` (hooks/wsl.rs).

@@ -63,11 +63,14 @@
 - **Tailscale**: `tests/network.rs:18` `Fake` implements `tailscale::Cli`, with mutable `status`, a scripted `up`
   and an `ups()` counter. `127.0.0.2` stands in for the tailnet IP (`TS_IP`), so the runtime listener binds
   locally.
-- **WSL**: `tests/fixtures/fake-wsl.mjs` (via `with_wsl` in `tests/wsl.rs`) logs every call to `calls.jsonl`; `-l -v`
-  prints the scenario's `list.txt` in UTF-16 with a BOM, or fails like a PC without WSL when there is none; any other
-  call is a console that echoes its arguments. Real-WSL tests (`real_*`, `a_real_wsl_space…`) call
-  `real_default`, which skips (returns early with a `skipped:` line) when `wsl.exe -l -q` lists no distro; they
-  work in a scratch `/tmp/hydro-test-<uuid>` in the default distro, removed on drop.
+- **WSL**: `tests/fixtures/fake-wsl.mjs` (via `with_wsl` in `tests/wsl.rs:48`, `fake_wsl` in `tests/wsl_hooks.rs`)
+  logs every call to `calls.jsonl`; `-l -v` prints the scenario's `list.txt` in UTF-16 with a BOM, or fails like a PC
+  without WSL when there is none; `probe.txt` answers the `/proc` probe; `hang-list.txt`, `hang.txt` (`-d …`,
+  anything but a list) and `hang-all.txt` make calls that never answer, each writing its pid so a test can check it
+  was killed. Anything else is a console that echoes its arguments. `hydrod start --wsl <program…>` starts a real
+  daemon over a fake. Real-WSL tests (`real_*`, `a_real_wsl_space…`) call `real_default`/`distro`, which skip
+  (return early with a `skipped:` line) when `wsl.exe -l -q` lists no distro; they work in a scratch
+  `/tmp/hydro-test-<uuid>` in the default distro, removed on drop.
 - **gh**: `tests/fixtures/fake-gh.mjs` reads `responses.json` and appends every call to `calls.jsonl`. Tests never
   post to real GitHub (phase 4 L3).
 - **Logs**: `tests/hooks.rs:584` `logged(f)` captures `hydrod=info` tracing, for example to assert the "dropped"
@@ -75,12 +78,37 @@
 - **A second client IP**: lockout tests lock `127.0.0.1`. Read the audit log through a client bound to
   `127.0.0.2` (`tests/audit.rs:34`, `tests/hooks.rs:212`).
 
+## Real-WSL tests (`real_*`)
+
+- They use the default distro (the first `wsl.exe -l -q` lists) and a scratch `/tmp/hydro-test-<uuid>`; without a
+  distro they print `skipped:` and return. Check that the distro answers before a run (`wsl.exe -d <d> --exec true`):
+  a degraded WSL took 16-31 s per `wsl.exe` call (phase 16 L22). Run them with `--test-threads=1`: they share one
+  distro and the process-wide stop flag (`wsl::STOP_TEST` serializes only the tests that set it).
+- Build with an **absolute** `CARGO_TARGET_DIR` outside the repo, in Windows form
+  (`CARGO_TARGET_DIR=C:\hydro-target`): a real-WSL test spawns the built `hydrod.exe`, and `build.rs` copies ConPTY
+  beside it.
+- A scratch folder must keep the distro up (`tests/wsl_hooks.rs` holds a `cat` open): WSL shuts an idle distro down
+  about 60 s after its last process ends and wipes `/tmp` (phase 16 L22, L23).
+- Load-sensitive with a real distro: `a_daemon_leaves_no_wsl_exe_behind_when_it_stops_during_a_hung_install`
+  (`tests/wsl_hooks.rs:1227`, failed once as "stopped after 11.25 s") and
+  `real_a_daemon_stops_with_hung_installs_and_leaves_no_wsl_behind` (`:913`). With a hung `wsl.exe` and a heavily
+  loaded machine, `hydrod stop` can still miss its 20 s window: accepted, phase 16 L23-L24. Rerun alone and report;
+  never widen a timeout. `tests/hooks.rs:634 dropped_hooks_are_logged…` is the third known load-sensitive test
+  (phase 16 L21).
+
 ## Hooks home and child processes
 
 - Any test that starts the `hydrod` binary sets `HYDRO_HOOKS_HOME` to a scratch home (`tests/service.rs:14`,
   `tests/hooks_install.rs:65`, `tests/consoles.rs:275,293`). Otherwise `serve` would rewrite your real
   `~/.claude`, `~/.codex` and gentle-shell extension (`main.rs:331-337`). With `HYDRO_HOOKS_HOME` set, the
-  `CODEX_HOME`/`PI_CODING_AGENT_DIR`/`GENTLE_SHELL_*` variables are ignored (`hooks/install.rs:57-61`).
+  `CODEX_HOME`/`PI_CODING_AGENT_DIR`/`GENTLE_SHELL_*` variables are ignored (`hooks/install.rs:64-68`).
+- Hydro also installs into a distro (`hooks::wsl`), so a check needs a second override. `HYDRO_WSL_HOOKS_HOME`
+  (`hooks/wsl.rs:18`) points it at a scratch Linux home; `hooks::wsl::Target` is `DistroHome` (production),
+  `Home(path)` (this override) or `Off`. The test harness sets `wsl_hooks: Target::Off` (`tests/common/mod.rs`), and
+  only `HYDRO_HOOKS_HOME` set — without the WSL one — also means `Off` (`Target::chosen`), so a forgotten override
+  writes into nobody's home. A daemon or `hydrod hooks` run against the real distro user's home once did
+  (phase 16 L19: `~/.hydro/hook.sh`, `hydro-hooks.js` in the gentle-shell and Pi extension directories): always set
+  both overrides for a check.
 - Background daemons in tests use `--state-dir <tmp>` and a free port. A `StopOnDrop` guard runs
   `hydrod stop --state-dir <tmp>` even when an assertion panics (`tests/service.rs:32`,
   `tests/hooks_install.rs:441`). Copy that pattern.

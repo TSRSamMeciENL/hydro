@@ -109,7 +109,7 @@ z-index: sheet 30/31, Ask 40/41, title bar 40, toasts 50.
 | `.nav-item` / `.compact` / `.active` | 111-116 | 56 px (48 compact) pill row with `.text b` + `span` |
 | `.segmented` | 117-120 | 32 px, outlined, `button.on` = secondary container |
 | `.app-badge` / `.waiting` | 121-122 | Count badge on icons |
-| WSL badge (`::after`) | 123-127 | "WSL" chip, CSS only: `.tab.wsl` (a console with `Console.wsl`) and `.nav-item`/`.proj` whose `title` (the cwd) starts with `\\wsl.localhost\` or `\\wsl$\` (either slash; phase 16 L8) |
+| WSL badge (`::after`) | 123-130 | "WSL" chip, CSS only: `.tab.wsl` (a console with `Console.wsl`) and `.nav-item`/`.proj` whose `title` (the cwd) starts with `\\wsl.localhost\` or `\\wsl$\` (either slash, any case; `::after` on every badge selector; phase 16 L26) |
 | `.placeholder` | 128 | Centered empty state |
 | `.switch[aria-checked]` | 131-134 | 36×20 toggle; use `role="switch"` |
 | `.list-card` | 135 | `--r-md` on `--surface-container` |
@@ -203,8 +203,9 @@ In the UI: `i-hydro` symbol (24 master, `Sprite.svelte:12-13`) in a 32 px `.logo
 
 ## 8. Budget measurement
 
-Budget: first-load JS ≤ **121.00 KiB gzip** (phase 13 L35; earlier 120.27, phase 10-12); 120.397 KiB after phase 16
-slice A (phase 16 L8), so there is no headroom. First load = the entry
+Budget: first-load JS ≤ **121.00 KiB gzip** (phase 16 L26 raised it; 120.40 was the phase 13 L35 limit); 120.401 KiB
+used after phase 16 slice C (L26), about 0.6 KiB of headroom. The rule stands: new UI goes in a lazy chunk. First
+load = the entry
 script plus its `modulepreload` chunks listed in `ui/dist/index.html` (today `index-*.js`, `disclose-version-*.js`,
 `xterm-*.js`). After `npm run build -w ui` (writes the gitignored `ui/dist`), measure with the
 single canonical method: the node one-liner in `../../hydro-architecture/references/build-and-test.md` (each JS file

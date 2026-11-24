@@ -24,7 +24,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 
 | Path | What |
 |---|---|
-| `src/lib.rs` | Every JSON type on the wire: `Space`, `Console`, `AgentInfo`/`AgentState`/`HookHealth`, `DaemonEvent`, `ClientMsg`, `ServerMsg`, files, git, PR, process, device, pairing, network, audit types; WSL: `WslLocation`, `WslDistro`, `Root`. |
+| `src/lib.rs` | Every JSON type on the wire: `Space`, `Console`, `AgentInfo`/`AgentState`/`HookHealth`, `DaemonEvent`, `ClientMsg`, `ServerMsg`, files, git, PR, process (`ConsoleProcess.linux_processes`), device, pairing, network, audit types; WSL: `WslLocation`, `WslDistro`, `Root`. |
 
 ## crates/hydrod
 
@@ -44,24 +44,27 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/activity.rs` | Terminal-guess agent state (visible text only, 4 s quiet, 30 s startup grace). |
 | `src/agents.rs` | Agent detection from process trees: kinds, launcher chains (`main_chain`), subagents, `nearest`. |
 | `src/procs.rs` | Process monitor (1 s tick), tree kill, `processes.json` for orphans of earlier runs, ancestor pids. |
-| `src/hooks.rs` | Hook event → `Signal` mapping for claude/codex/pi; headers `x-hydro-console`, `x-hydro-pids`; 64 KiB limit. |
-| `src/hooks/install.rs` | Installs/removes Hydro hooks in `~/.claude/settings.json`, `~/.codex/hooks.json` + `config.toml`, Pi `extensions/hydro-hooks.js`; `HYDRO_HOOKS_HOME` override. |
+| `src/hooks.rs` | Hook event → `Signal` mapping for claude/codex/pi; headers `x-hydro-console`, `x-hydro-pids`, `x-hydro-linux` (Linux ancestors), `x-hydro-distro`; 64 KiB limit, 1 MiB from a distro. |
+| `src/hooks/install.rs` | Installs/removes Hydro hooks in `~/.claude/settings.json`, `~/.codex/hooks.json` + `config.toml`, Pi `extensions/hydro-hooks.js`; `HYDRO_HOOKS_HOME` override; `Files`/`Via` so the same rules write into a distro. |
+| `src/hooks/wsl.rs` | Hydro's hooks inside WSL: the `sh` script, the agent entries that run it, the `/proc` probe, `Target` (home override, production, `Off`), the stop flag and `kill_in_flight`, the 10 s cap per `wsl.exe` call. |
 | `src/files.rs` | Space sandbox (`path escapes the space`), tree, view (2 MiB), download (attachment), upload (staged, no overwrite). |
 | `src/git.rs` | Hardened git CLI: status, branches, diff (worktree/staged/refs), log, commit; diff parser. WSL spaces run the distro's git. |
 | `src/github.rs` | `gh api` runner (30 s, `GH_HOST=github.com`), PR list/detail/comments/post. |
 | `src/browse.rs` | `/api/fs/dirs` folder picker with suggested space name; roots = drives, then WSL distros. |
-| `src/wsl.rs` | WSL: `\\wsl.localhost\<distro>\…` → distro + Linux path, `/mnt/<drive>/…` paths, `wsl.exe -l -v` distros (UTF-16), console commands. |
+| `src/wsl.rs` | WSL: `\\wsl.localhost\<distro>\…` → distro + Linux path, `/mnt/<drive>/…` paths, `wsl.exe -l -v` distros (UTF-16), `-l --running -q`, console commands, the process-wide stop and `CALL_TIMEOUT` for its own calls. |
 | `src/tailscale.rs` | Tailscale CLI (`status --json`, `up`), never installs it. |
 | `src/push.rs` | FCM HTTP v1 sender (RS256 JWT with ring, token cache), `hydrod push setup|status`. |
 | `src/service.rs` | `daemon.json` run file, `hydrod.log`, tiny HTTP client, `x-hydrod-pid`, Windows Run-key autostart, UI dir lookup. |
 | `src/bind.rs` | Listen address: loopback 7420 default, `--tailscale`, `--bind`. |
 | `src/clock.rs` | Injectable clock for tests. |
-| `assets/pi-hooks.mjs` | The Pi/gentle-shell extension hydrod installs as `hydro-hooks.js`; `pi-hooks.test.mjs` tests it. |
+| `assets/pi-hooks.mjs` | The Pi/gentle-shell extension hydrod installs as `hydro-hooks.js`; `pi-hooks.test.mjs` tests it. Adds the Linux ancestors when `/proc` exists. |
+| `assets/wsl-hook.sh` | The `sh` script installed into a distro as `<home>/.hydro/hook.sh`; posts with `curl --config`, marker `# @hydro-hooks`. |
+| `assets/wsl-probe.sh` | Prints the distro's processes that inherited a console's `HYDRO_CONSOLE_ID`, `US` separated. |
 | `build.rs` | Copies vendored ConPTY next to the binary (x86_64 Windows only). |
-| `tests/*.rs` | Integration tests per area (spaces, consoles, files, git, github, agents, hooks, hooks_install, devices, pairing, audit, machine, network, push, processes, service, browse, static_ui, wsl). |
-| `tests/common/mod.rs` | `TestServer`, `NoGoogle`/`NoTailscale` fakes (tests never call Google or the real Tailscale), vendored ConPTY on PATH. |
+| `tests/*.rs` | Integration tests per area (spaces, consoles, files, git, github, agents, hooks, hooks_install, devices, pairing, audit, machine, network, push, processes, service, browse, static_ui, wsl, wsl_hooks, wsl_paths). |
+| `tests/common/mod.rs` | `TestServer`, `NoGoogle`/`NoTailscale` fakes (tests never call Google or the real Tailscale), vendored ConPTY on PATH, `wsl_hooks: Target::Off` so no test writes into a distro's real home. |
 | `tests/fixtures/fake-gh.mjs` | Fake `gh` for GitHub tests (nothing is ever posted to GitHub). |
-| `tests/fixtures/fake-wsl.mjs` | Fake `wsl.exe` for `tests/wsl.rs`: `-l -v` prints `list.txt` in UTF-16, else fails like a PC without WSL. |
+| `tests/fixtures/fake-wsl.mjs` | Fake `wsl.exe` for `tests/wsl.rs` and `tests/wsl_hooks.rs`: `-l -v` prints `list.txt` in UTF-16, else fails like a PC without WSL; `probe.txt` answers the probe; `hang-list.txt`, `hang.txt` and `hang-all.txt` make calls that never answer. |
 
 ## ui
 
@@ -81,7 +84,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/lib/native.ts` | Android app IPC: QR scan, FCM token, system notifications (lazy, app only). |
 | `src/lib/Files.svelte`, `Viewer.svelte`, `FileTab.svelte`, `explorer.ts`, `viewerScroll.ts`, `markdown.ts`, `MarkdownView.svelte`, `highlight.ts` | Explorer, code viewer (Shiki), Markdown preview (escaped, in-house). |
 | `src/lib/Changes.svelte`, `DiffView.svelte`, `History.svelte`, `Pulls.svelte`, `PrView.svelte`, `review.ts` | Review views. |
-| `src/lib/Processes.svelte`, `AgentsList.svelte`, `Alerts.svelte`, `alerts.ts`, `agents.ts`, `agentState.ts`, `hooks.ts` | Processes, agents, alerts, state looks, hook health. |
+| `src/lib/Processes.svelte`, `AgentsList.svelte`, `Alerts.svelte`, `alerts.ts`, `agents.ts`, `agentState.ts`, `hooks.ts` | Processes (incl. a console's processes inside its distro, names only), agents, alerts, state looks, hook health. |
 | `src/lib/Sheet.svelte`, `Ask.svelte`, `ask.ts`, `dialog.ts`, `Settings.svelte`, `NewSpace.svelte`, `SignIn.svelte`, `MachineMenu.svelte`, `Toasts.svelte` | Dialogs/sheets (no browser `confirm()`), settings, project picker. |
 | `src/lib/wsl.ts`, `wslConsole.ts`, `consoleKind.ts`, `ConsoleKind.svelte` | WSL: picker roots, Windows-or-WSL choice for a new console (lazy, in the `dialog.ts` chunk). |
 | `src/lib/TitleBar.svelte`, `titlebar.ts` | Desktop-app frameless title bar (only with `client=desktop`). |

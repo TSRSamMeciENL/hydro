@@ -56,11 +56,11 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 All of them, with phase/Log ids: `references/pitfalls.md`. Never break these: keep `--vh` and the insets padding so the
 keyboard never covers the WebView (phase13 L13); the Agents tab probes every machine (phase13 L13); the phone's
 `in_use` size never loses to another client (phase13 L22, L35); swipes go through `term.scrollLines` (phase14); with
-120.397 of the 121.00 KiB budget used, phone views stay lazy (phase16 L8).
+120.401 of the 121.00 KiB budget used, phone views stay lazy (phase16 L26).
 
-## WSL (phase 16 slice A)
+## WSL (phase 16 slices A-C)
 
-Projects whose folder is in a distro show a CSS "WSL" badge on their `.proj` row (`app.css:123-127`, matched on the
-cwd in `title`); new consoles ask Windows or WSL on machines with WSL (hydro-desktop, Desktop UI shell). Agents and
-hooks inside WSL (slice B) are not built: the monitor does not see Linux processes, so no agent states or pushes come
-from agents running in WSL yet (phase16 L3).
+Projects whose folder is in a distro show a CSS "WSL" badge on their `.proj` row (`app.css:123-130`, matched on the
+cwd in `title`, either slash); new consoles ask Windows or WSL on machines with WSL (hydro-desktop, Desktop UI
+shell). An agent running inside WSL reports like any other: the daemon finds it from the distro's hooks and a 3 s
+`/proc` probe, so its state, its activity and its "waiting"/"finished" pushes reach the phone (phase16 L18, L26).
