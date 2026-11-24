@@ -209,3 +209,16 @@ WSL installed on the dev PC (L6).
   User: "bAJO WSL YA ESTA INSTALADO GENTLE-SHELL TU MISION ES REVISAR CLAUDE Y OPENCODE INSTALALO TIENES DISPOSICION
   ABSOLUTA BAJO WSL PARA QUE HAGAS TU ENTORNO DE RPUEBAS": claude 2.1.331 and codex-cli 0.171.0 installed with npm
   under the user's nvm (Codex taken for "opencode"; Hydro has no OpenCode support); logins are the user's.
+- L23 (third fix round, worker, and the user's decision). User: "no opencode es otro y codex oteo instala los dos para
+  tus pruebas": opencode 1.19.6 installed next to codex-cli 0.171.0 and claude 2.1.331 (Hydro has no OpenCode
+  support; it is a test subject only). Round: measured cause of the minutes was not the distro list but axum's
+  graceful drain waiting for requests inside a hung `wsl.exe`, and one full process scan per console at shutdown
+  (14.65 s for 6 consoles under load). Now every `wsl.exe` call races a process-wide stop (`wsl::stop`/`stopping`/
+  `output_within`), `kill_in_flight` kills and waits (5 s cap) and runs when shutdown is requested, the distro poll
+  task is aborted, one scan serves all consoles; `hydrod hooks …` prints `wsl: failed: …` (exit 1) when the running
+  distros cannot be listed; the 401 test accepts an aborted connection; the agent-ends test waits 6x a measured
+  `wsl.exe` call; real-WSL `Scratch` keeps the distro up. `hydrod stop` with a hung `wsl.exe`: 0.6-2.2 s unloaded.
+  Still open, accepted by the user ("dale opcion 1"): in the loaded full suite (runs 359/359, 358/359, 357/359)
+  `hydrod stop` took 11.8 s once and failed twice with "did not stop" at 20.3 s — R5 survives only with a hung
+  `wsl.exe` AND a heavily loaded machine; `dropped_hooks_are_logged_…` failed 1 of 10 runs of the `hooks` binary,
+  cause undiagnosed. The worker's report named these failures "left behind"; its own logs say otherwise.
