@@ -32,7 +32,7 @@ Each `SKILL.md` is short and points to `references/` for detail. History, decisi
 4. When `target/debug/hydrod.exe` is in use, build with an **absolute** `CARGO_TARGET_DIR`.
 5. Known load-sensitive tests: `tests/processes.rs closing_a_console_kills_children_whose_parent_already_exited` and
    `tests/hooks.rs the_hook_command_posts_stdin_to_the_consoles_daemon`. Re-run alone before blaming your change.
-6. UI: no new npm dependencies, no web fonts; first-load JS ≤ 120.40 KiB gzip (measure as in
+6. UI: no new npm dependencies, no web fonts; first-load JS ≤ 121.00 KiB gzip (measure as in
    `hydro-architecture/references/build-and-test.md`); put new UI in lazy chunks.
 7. Test-first: write the failing test through the public HTTP/WebSocket API (or the module's public functions in
    `ui/tests`), watch it fail, then fix.

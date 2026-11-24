@@ -15,7 +15,7 @@ npm run check -w ui        # svelte-check, must report 0 errors / 0 warnings
 Do not use `npm run ui:dev` for checks: Vite proxies `/api` to `127.0.0.1:7420`, the user's own hydrod
 (`ui/vite.config.ts`). Serve `ui/dist` from a throwaway hydrod instead (below).
 
-### First-load JS budget: 120.40 KiB gzip (phase 13 L35)
+### First-load JS budget: 121.00 KiB gzip (phase 16 L26; 120.40 since phase 13 L35)
 
 First-load JS = the JS files `ui/dist/index.html` references (entry `<script type="module">` + `<link
 rel="modulepreload">`), each gzipped at the default level (6), summed. After `npm run build -w ui`:

@@ -241,3 +241,15 @@ WSL installed on the dev PC (L6).
   `processes`, `trees`, `tracked` or orphans; shown in `Processes.svelte` (lazy chunk); (d) a symlinked agent config
   in a distro: write through the link when its target stays under that home, otherwise fail and leave the link
   (`hooks/wsl.rs` `WslFiles::write`); (e) git and `gh` calls for a WSL space end when the daemon stops (L24).
+- L26 (slice C implemented 99f8dc1, verified, and the budget). Items (a)-(e) of L25 implemented test-first by a
+  worker; independent verification: (b)-(e) met, (a) unmet — the CSS rewrite dropped `::after` from the space-row
+  selector, so every WSL space row took the badge's styles and no badge was drawn (slice A's badge broken too);
+  fixed by the parent with a test that requires `::after` on every badge selector. Suite at 99f8dc1: 377 passed,
+  1 failed (`a_daemon_leaves_no_wsl_exe_behind_…` "stopped after 11.25 s", the accepted residual); ui 257/257.
+  First-load JS 120.401 KiB (the lazy chunk's new hash in the entry, no new first-load code). User, asked for the
+  new limit after choosing to raise it: "121.00 KiB" — the budget is 121.00 KiB from here on.
+  Advisories left open: a `wsl.exe` that cannot start reads as "timed out after 30 s" for a WSL space's git
+  (`git.rs:108`); a home reached through a symlink, or given with a trailing slash, refuses every symlinked config
+  (`hooks/wsl.rs:233`); a dangling link gets its target created and uninstall then removes the link; a symlinked
+  parent directory is not checked (as before); the distro cache has no single-flight; the "N proc" count adds the
+  distro's processes while CPU and memory stay Windows-only; `gh` ends at daemon stop for every space.

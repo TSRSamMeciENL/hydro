@@ -203,13 +203,13 @@ In the UI: `i-hydro` symbol (24 master, `Sprite.svelte:12-13`) in a 32 px `.logo
 
 ## 8. Budget measurement
 
-Budget: first-load JS ≤ **120.40 KiB gzip** (phase 13 L35; earlier 120.27, phase 10-12); 120.397 KiB after phase 16
+Budget: first-load JS ≤ **121.00 KiB gzip** (phase 13 L35; earlier 120.27, phase 10-12); 120.397 KiB after phase 16
 slice A (phase 16 L8), so there is no headroom. First load = the entry
 script plus its `modulepreload` chunks listed in `ui/dist/index.html` (today `index-*.js`, `disclose-version-*.js`,
 `xterm-*.js`). After `npm run build -w ui` (writes the gitignored `ui/dist`), measure with the
 single canonical method: the node one-liner in `../../hydro-architecture/references/build-and-test.md` (each JS file
 `ui/dist/index.html` references, gzipped at the default level 6, summed; it reproduces the logged 120.372 KiB,
-phase 13 L35). Compare deltas measured the same way (the base commit's build against yours); budget 120.40 KiB. The
+phase 13 L35). Compare deltas measured the same way (the base commit's build against yours); budget 121.00 KiB. The
 phase Logs report the result in KiB.
 
 ## 9. Markdown preview safety (`ui/src/lib/markdown.ts`)

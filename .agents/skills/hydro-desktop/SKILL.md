@@ -62,7 +62,7 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 - Never print environment variables or dump `HKCU\Environment`.
 - Keep the capability to the 6 window commands; any change updates `tests/capabilities.rs` in the same change.
 - Inside the desktop app show only native notifications (`showsToast`, `events.ts:159-161`).
-- New desktop UI pieces load lazily; first-load JS budget 120.40 KiB, 120.397 used after phase 16 slice A (L8).
+- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB, 120.397 used after phase 16 slice A (L8).
 - No new dependencies; only `master` is long-lived.
 
 ## Decision table

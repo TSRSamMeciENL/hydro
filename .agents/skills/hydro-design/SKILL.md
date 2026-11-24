@@ -35,7 +35,7 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 6. **Icons from sprites.** `<Icon name="i-…">` only. First-load symbols live in `ui/src/lib/Sprite.svelte`; symbols
    used only by lazy views go in `ui/public/sprite-lazy.svg` (fetched on mount, `ui/src/App.svelte:678`); file-type
    icons in lazy `ui/src/lib/fileIcons.ts`. Without `label` an icon is decorative (`ui/src/lib/Icon.svelte:6`).
-7. **First-load JS ≤ 120.40 KiB gzip** (phase 13 L35); 120.397 used after phase 16 slice A, no headroom (phase 16
+7. **First-load JS ≤ 121.00 KiB gzip** (phase 13 L35); 120.397 used after phase 16 slice A, no headroom (phase 16
    L8). New UI goes in a lazy chunk: `const loadX = () =>
    import("./lib/X.svelte")` + `{#await}` (`ui/src/App.svelte:33-61`).
 8. **Markdown is untrusted.** Render only through `renderMarkdown` (`ui/src/lib/markdown.ts:84`): all text escaped,
@@ -91,7 +91,7 @@ closes, focus back after (`Sheet.svelte:17-22`, `Ask.svelte:19-32`). Never open 
 - `cd ui && npm test` and `npm run check` (`ui/package.json`) — 0 errors, 0 warnings.
 - Budget: `npm run build`, then the canonical node one-liner in
   `../hydro-architecture/references/build-and-test.md` (gzip level 6 over the JS `ui/dist/index.html` references).
-  Compare deltas measured the same way; budget 120.40 KiB.
+  Compare deltas measured the same way; budget 121.00 KiB.
 - Browser checks with **ego lite**, not headless Edge (phase 9 L3): 1440×900, ~900 px, 390×844, the 760/761 boundary;
   no page-level scroll at 360/412 px. Use a throwaway hydrod, never the user's at 127.0.0.1:7420.
 

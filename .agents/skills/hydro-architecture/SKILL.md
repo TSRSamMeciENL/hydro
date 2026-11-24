@@ -58,7 +58,7 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
 3. hydrod prints `open: …?token=<owner token>` on start (`main.rs:342`, `main.rs:409`): never paste that output into
    reports.
 4. `master` is the only long-lived branch; feature branches merge back and are deleted (phase 9 L1-L2).
-5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **120.40 KiB** gzip (phase 13 L35);
+5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **121.00 KiB** gzip (phase 13 L35);
    120.397 KiB after phase 16 slice A: no headroom left (phase 16 L8).
 6. Browser checks use ego lite (ego-browser), not headless Edge (phase 9 L3, L5).
 7. Every new API error is a specific `{"error": "<text>"}`; never a bare `internal error` for a user-actionable
