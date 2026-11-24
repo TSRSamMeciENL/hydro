@@ -15,6 +15,7 @@
     modified,
     onclose,
     onsaved,
+    ondirty,
   }: {
     token: string;
     spaceId: string;
@@ -26,6 +27,8 @@
     onclose: () => void;
     /** The save landed; the parent reloads and leaves the editor. */
     onsaved: () => void;
+    /** Whether the text differs from what was read, so the viewer never drops it silently. */
+    ondirty?: (dirty: boolean) => void;
   } = $props();
 
   function call<T>(method: string, p: string, body?: unknown): Promise<T> {
@@ -41,6 +44,10 @@
   let conflict = $state(false);
   let area: HTMLTextAreaElement;
   let dirty = $derived(isDirty(original, text));
+
+  $effect(() => {
+    ondirty?.(dirty);
+  });
 
   async function save() {
     if (busy) return;

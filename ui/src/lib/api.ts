@@ -72,6 +72,9 @@ export interface FileView {
   /** The file's mtime in milliseconds since the epoch, sent back with a save so a file changed by someone else is
    * never overwritten; absent from daemons older than phase 17. */
   modified?: number;
+  /** `false` when the daemon cannot save the file as text (its bytes are not UTF-8); absent means editable, and
+   * older daemons never send it. */
+  editable?: boolean;
 }
 
 export type ChangeKind = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "untracked" | "conflicted";

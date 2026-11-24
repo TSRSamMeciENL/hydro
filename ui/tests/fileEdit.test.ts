@@ -8,6 +8,7 @@ import {
   isDirty,
   joinPath,
   parentPath,
+  unsavedMessage,
   validName,
 } from "../src/lib/fileEdit.ts";
 
@@ -21,6 +22,20 @@ test("a file's CRLF newlines come back on save, and a file without them keeps LF
   assert.equal(forSave("a\nb\n", "a\nc\n"), "a\nc\n");
   assert.equal(forSave("", "x\n"), "x\n", "a new file is written as the editor holds it");
   assert.equal(forSave("a\r\nb", "a\r\nb"), "a\r\nb", "text that already has CRLF is not doubled");
+});
+
+test("a mixed file keeps the newlines most of its lines had, so one stray CRLF never rewrites the rest", () => {
+  assert.equal(forSave("a\r\nb\nc\n", "x\ny\n"), "x\ny\n", "mostly LF: a lone CRLF does not convert the whole file");
+  assert.equal(forSave("a\r\nb\r\nc\n", "x\ny\n"), "x\r\ny\r\n", "mostly CRLF: the LF exception joins them");
+});
+
+test("leaving with unsaved changes asks first, naming the file", () => {
+  assert.deepEqual(unsavedMessage("notes.md"), {
+    title: "Discard changes?",
+    message: "notes.md has unsaved changes. They are lost if you leave now.",
+    confirm: "Discard",
+    danger: true,
+  });
 });
 
 test("dirty means the edited text differs from what was read, newlines aside", () => {

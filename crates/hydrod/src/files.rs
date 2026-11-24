@@ -1,6 +1,6 @@
 //! File access inside a space: tree listing, viewing, download and upload, all confined to the space directory.
 
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use axum::body::Body;
@@ -54,6 +54,14 @@ enum FsErr {
     BinaryContent,
     /// The file to replace is one the viewer only offers as a download.
     BinaryFile,
+    /// The existing file is not valid UTF-8, so a text edit would corrupt it.
+    NotUtf8,
+    /// An existing file is too large for the editor to read and write back.
+    TooLarge,
+    /// A folder cannot be moved inside itself.
+    IntoItself,
+    /// The target is open in another program (read-only or sharing violation).
+    Locked,
     /// `modified` does not match what is on disk any more.
     Changed,
     /// A create or rename would replace something that exists.
@@ -66,6 +74,17 @@ enum FsErr {
 impl From<std::io::Error> for FsErr {
     fn from(e: std::io::Error) -> Self {
         Self::Io(e)
+    }
+}
+
+/// An I/O error of the write surface: Windows answers a file another program holds with a sharing violation or
+/// access denied, which is a conflict the client can explain, not an internal error. Read-only surfaces keep the
+/// plain `Io` mapping.
+fn io_err(e: std::io::Error) -> FsErr {
+    if e.kind() == std::io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(5 | 32 | 33)) {
+        FsErr::Locked
+    } else {
+        FsErr::Io(e)
     }
 }
 
@@ -87,6 +106,10 @@ impl From<FsErr> for ApiErr {
             FsErr::State => ApiErr(StatusCode::FORBIDDEN, "refusing to write Hydro's own state".into()),
             FsErr::BinaryContent => ApiErr(StatusCode::BAD_REQUEST, "cannot write binary content".into()),
             FsErr::BinaryFile => ApiErr(StatusCode::BAD_REQUEST, "cannot edit a binary file".into()),
+            FsErr::NotUtf8 => ApiErr(StatusCode::BAD_REQUEST, "cannot edit a file that is not UTF-8".into()),
+            FsErr::TooLarge => ApiErr(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE.into()),
+            FsErr::IntoItself => ApiErr(StatusCode::BAD_REQUEST, "cannot move a folder into itself".into()),
+            FsErr::Locked => ApiErr(StatusCode::CONFLICT, "the file is in use by another program".into()),
             FsErr::Changed => ApiErr(StatusCode::CONFLICT, "file changed on disk".into()),
             FsErr::TargetExists(name) => ApiErr(StatusCode::CONFLICT, format!("target already exists: {name}")),
             FsErr::NotEmpty(name) => ApiErr(StatusCode::CONFLICT, format!("directory not empty: {name}")),
@@ -180,6 +203,8 @@ impl Sandbox {
         if !parent.is_dir() {
             return Err(FsErr::NotDir);
         }
+        // A short name (`GIT~1`) or a link (`gl` → `.git`) only shows its real target once canonicalized.
+        self.refuse_git(&parent)?;
         Ok((parent, (*name).to_string()))
     }
 
@@ -202,14 +227,40 @@ impl Sandbox {
         if canonical.is_dir() {
             return Err(FsErr::NotFile);
         }
-        self.protect(&canonical)?;
+        self.refuse_target(&canonical)?;
         Ok(canonical)
     }
 
-    /// Hydro's own state dir (and the attachments under it) is never a write target, even inside a space.
+    /// True when a canonical path is `.git`, is inside it, or has a `.git` component.
+    fn in_git(&self, abs: &Path) -> bool {
+        let git = std::fs::canonicalize(self.root.join(".git")).unwrap_or_else(|_| self.root.join(".git"));
+        if abs.starts_with(&git) {
+            return true;
+        }
+        abs.strip_prefix(&self.root)
+            .map(|rel| rel.components().any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git")))
+            .unwrap_or(false)
+    }
+
+    fn refuse_git(&self, target: &Path) -> Result<(), FsErr> {
+        if self.in_git(target) {
+            return Err(FsErr::Git);
+        }
+        Ok(())
+    }
+
+    /// The write target as it really is (links followed) is never inside `.git` nor Hydro's own state.
+    fn refuse_target(&self, target: &Path) -> Result<(), FsErr> {
+        let abs = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        self.refuse_git(&abs)?;
+        self.protect(&abs)
+    }
+
+    /// Hydro's own state dir (and the attachments under it) is never a write target, even inside a space, and no
+    /// folder that contains it may be renamed or deleted: both would take the token, devices and audit away.
     fn protect(&self, target: &Path) -> Result<(), FsErr> {
         let abs = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
-        if abs.starts_with(&self.protected) {
+        if abs.starts_with(&self.protected) || self.protected.starts_with(&abs) {
             return Err(FsErr::State);
         }
         Ok(())
@@ -308,6 +359,7 @@ fn read_view(sb: &Sandbox, rel: &str) -> Result<FileView, FsErr> {
         return Err(FsErr::NotFile);
     }
     let size = meta.len();
+    let mut editable = true;
     let content = if size > VIEW_LIMIT {
         FileContent::TooLarge
     } else {
@@ -315,10 +367,24 @@ fn read_view(sb: &Sandbox, rel: &str) -> Result<FileView, FsErr> {
         if is_binary(&bytes) {
             FileContent::Binary
         } else {
-            FileContent::Text { text: String::from_utf8_lossy(&bytes).into_owned() }
+            match String::from_utf8(bytes) {
+                Ok(text) => FileContent::Text { text },
+                // Shown as the lossy text it looks like, but the editor must not offer to save over it: that would
+                // rewrite the bytes it cannot represent.
+                Err(e) => {
+                    editable = false;
+                    FileContent::Text { text: String::from_utf8_lossy(e.as_bytes()).into_owned() }
+                }
+            }
         }
     };
-    Ok(FileView { path: sb.relative(&path), size, content, modified: Some(mtime_ms(&meta)) })
+    Ok(FileView {
+        path: sb.relative(&path),
+        size,
+        content,
+        modified: Some(mtime_ms(&meta)),
+        editable: if editable { None } else { Some(false) },
+    })
 }
 
 /// A NUL byte in the sniffed prefix marks a file as binary, for reading and for writing.
@@ -545,13 +611,18 @@ pub async fn write(
     UrlPath(space): UrlPath<Uuid>,
     body: Result<Json<FileWrite>, JsonRejection>,
 ) -> Result<Json<FileWritten>, ApiErr> {
-    let Json(req) = body.map_err(|e| {
-        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            ApiErr(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE.into())
-        } else {
-            bad_request(WRITE_BODY)
+    let Json(req) = match body {
+        Ok(Json(req)) => Json(req),
+        Err(e) => {
+            let err = if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ApiErr(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE.into())
+            } else {
+                bad_request(WRITE_BODY)
+            };
+            // Malformed JSON, a non-UTF-8 body and the body limit are rejections too; the path is not readable yet.
+            return Err(rejected(&d, &who, space, "write", "", err));
         }
-    })?;
+    };
     let large = ApiErr(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE.into());
     if req.content.len() > VIEW_LIMIT as usize {
         return Err(rejected(&d, &who, space, "write", &req.path, large));
@@ -575,9 +646,23 @@ fn write_text(sb: &Sandbox, req: &FileWrite) -> Result<FileWritten, FsErr> {
     }
     let target = sb.write_target(&req.path)?;
     let existing = std::fs::metadata(&target).ok().filter(|m| m.is_file());
-    // Never replace what the viewer would only offer as a download.
-    if existing.is_some() && is_binary(&std::fs::read(&target)?) {
-        return Err(FsErr::BinaryFile);
+    // Never replace what the viewer would only offer as a download, nor a file too large or not UTF-8: reading the
+    // whole existing file first would both waste memory and lose the bytes a text edit cannot represent.
+    if let Some(meta) = &existing {
+        if meta.len() > VIEW_LIMIT {
+            return Err(FsErr::TooLarge);
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(&target)?.take(VIEW_LIMIT + 1).read_to_end(&mut bytes).map_err(io_err)?;
+        if bytes.len() as u64 > VIEW_LIMIT {
+            return Err(FsErr::TooLarge);
+        }
+        if is_binary(&bytes) {
+            return Err(FsErr::BinaryFile);
+        }
+        if std::str::from_utf8(&bytes).is_err() {
+            return Err(FsErr::NotUtf8);
+        }
     }
     if let Some(modified) = req.modified {
         match existing {
@@ -589,10 +674,10 @@ fn write_text(sb: &Sandbox, req: &FileWrite) -> Result<FileWritten, FsErr> {
     // Same directory, so the rename that puts it in place cannot cross a file system.
     let temp = dir.join(format!(".{}{EDIT_SUFFIX}", Uuid::new_v4().simple()));
     let written = (|| {
-        let mut file = std::fs::File::create(&temp)?;
-        file.write_all(req.content.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&temp, &target)
+        let mut file = std::fs::File::create(&temp).map_err(io_err)?;
+        file.write_all(req.content.as_bytes()).map_err(io_err)?;
+        file.sync_all().map_err(io_err)?;
+        std::fs::rename(&temp, &target).map_err(io_err)
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&temp);
@@ -609,7 +694,10 @@ pub async fn fs_change(
     UrlPath(space): UrlPath<Uuid>,
     body: Result<Json<FsRequest>, JsonRejection>,
 ) -> Result<Response, ApiErr> {
-    let Json(req) = body.map_err(|_| bad_request(FS_BODY))?;
+    let Json(req) = match body {
+        Ok(Json(req)) => Json(req),
+        Err(_) => return Err(rejected(&d, &who, space, "fs", "", bad_request(FS_BODY))),
+    };
     let path = req.path.clone();
     let op = req.op.clone();
     let sb = sandbox(&d, space).await?;
@@ -672,11 +760,11 @@ fn create_entry(sb: &Sandbox, rel: &str, dir: bool) -> Result<TreeEntry, FsErr> 
     let (parent, name) = sb.entry(rel)?;
     let target = parent.join(&name);
     absent(&target, &name)?;
-    sb.protect(&target)?;
+    sb.refuse_target(&target)?;
     if dir {
-        std::fs::create_dir(&target)?;
+        std::fs::create_dir(&target).map_err(io_err)?;
     } else {
-        std::fs::OpenOptions::new().write(true).create_new(true).open(&target)?;
+        std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(io_err)?;
     }
     Ok(entry_of(sb, &target, dir))
 }
@@ -689,13 +777,20 @@ fn rename_entry(sb: &Sandbox, from: &str, to: &str) -> Result<TreeEntry, FsErr> 
         Err(e) => return Err(e.into()),
         Ok(_) => {}
     }
-    sb.protect(&src)?;
+    // A short name or a junction can name `.git` or Hydro's state dir without spelling them out.
+    let real = std::fs::canonicalize(&src).unwrap_or_else(|_| src.clone());
+    sb.refuse_git(&real)?;
+    sb.protect(&real)?;
     let (dst_dir, dst_name) = sb.entry(to)?;
     let dst = dst_dir.join(&dst_name);
     absent(&dst, &dst_name)?;
-    sb.protect(&dst)?;
+    sb.refuse_target(&dst)?;
+    // `src` into `src/sub/src` would detach the folder from the disk and fail halfway.
+    if real.is_dir() && dst.starts_with(&real) {
+        return Err(FsErr::IntoItself);
+    }
     // Renames the link itself when `src` is one, never the file or directory it points to.
-    std::fs::rename(&src, &dst)?;
+    std::fs::rename(&src, &dst).map_err(io_err)?;
     Ok(entry_of(sb, &dst, dst.is_dir()))
 }
 
@@ -707,26 +802,28 @@ fn delete_entry(sb: &Sandbox, rel: &str, recursive: bool) -> Result<(), FsErr> {
         Err(e) => return Err(e.into()),
         Ok(m) => m,
     };
-    sb.protect(&target)?;
+    let real = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+    sb.refuse_git(&real)?;
+    sb.protect(&real)?;
     if meta.file_type().is_symlink() {
         // Only the link goes away: a Windows junction or symlink to a directory needs `remove_dir`.
         if std::fs::remove_file(&target).is_err() {
-            std::fs::remove_dir(&target)?;
+            std::fs::remove_dir(&target).map_err(io_err)?;
         }
         return Ok(());
     }
     if meta.is_dir() {
         if !recursive {
-            if std::fs::read_dir(&target)?.next().is_some() {
+            if std::fs::read_dir(&target).map_err(io_err)?.next().is_some() {
                 return Err(FsErr::NotEmpty(name));
             }
-            std::fs::remove_dir(&target)?;
+            std::fs::remove_dir(&target).map_err(io_err)?;
             return Ok(());
         }
-        std::fs::remove_dir_all(&target)?;
+        std::fs::remove_dir_all(&target).map_err(io_err)?;
         return Ok(());
     }
-    std::fs::remove_file(&target)?;
+    std::fs::remove_file(&target).map_err(io_err)?;
     Ok(())
 }
 

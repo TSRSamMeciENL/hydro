@@ -49,14 +49,27 @@ export function forEdit(raw: string): string {
   return raw.replace(/\r\n/g, "\n");
 }
 
-/** What to send back: the newlines the file already had, so opening a Windows file never rewrites it. */
+/** What to send back: the newlines the file mostly had, so opening a Windows file never rewrites it and a stray
+ * CRLF in an LF file does not convert the rest. */
 export function forSave(original: string, edited: string): string {
   const lf = edited.replace(/\r\n/g, "\n");
-  return original.includes("\r\n") ? lf.replace(/\n/g, "\r\n") : lf;
+  const crlf = (original.match(/\r\n/g) ?? []).length;
+  const loneLf = (original.match(/(?<!\r)\n/g) ?? []).length;
+  return crlf > loneLf ? lf.replace(/\n/g, "\r\n") : lf;
 }
 
 export function isDirty(original: string, edited: string): boolean {
   return forEdit(original) !== forEdit(edited);
+}
+
+/** The question before unsaved text is dropped by leaving the file; `name` says which file it is. */
+export function unsavedMessage(name: string): Asked {
+  return {
+    title: "Discard changes?",
+    message: `${name} has unsaved changes. They are lost if you leave now.`,
+    confirm: "Discard",
+    danger: true,
+  };
 }
 
 /** The confirmation for a delete; a folder says how many entries go with it (null for a file). */

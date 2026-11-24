@@ -51,3 +51,12 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
   Edit button, tree New file/folder, Rename, Delete with entry count). RED seen (13/14 failed). `files_write.rs` 15/15,
   `files.rs` 16/16, ui 277/277, check 0/0, first-load 120.800 of 121.00 KiB. Known: hard links are not detected; WSL
   spaces untested; not checked in a browser. Risk item 2 → independent verify next.
+- L7 (independent verify of `3d297c9`, `gentle-ai-verify`; S2 unmet) Blockers reproduced: B1 `GIT~1/config` and a junction
+  to `.git` wrote/deleted inside `.git`; B2 renaming/deleting a folder that CONTAINS Hydro's state dir (space = home folder)
+  removed token/state/audit; B3 saving a non-UTF-8 (Latin-1) file replaced its bytes with U+FFFD; B4 (by reading) the editor
+  dropped unsaved text on a tab switch/rename. Worker mwv3v8v3-5-gkxu fixed them test-first (RED seen for each; B1 ran
+  the 8.3 case) plus advisories A1 (existing file over 2 MiB → 413), A2 (rename into itself 400, locked target 409),
+  A3 (malformed bodies audited), A4 (CRLF restored only when the file was mostly CRLF). Added `FileView.editable`
+  (omitted unless false). `files_write.rs` 21/21, `files.rs` 16/16, ui 279/279, check 0/0, first-load 120.801 KiB.
+  Known: desktop center-tab close in `App.svelte` can still unmount a dirty editor without asking; hard links; WSL
+  spaces; a 1.5 MiB control-character body drops the connection. Re-verify of the fix pending.

@@ -4,7 +4,7 @@
   import { Conflict, downloadClick, downloadUrl, formatSize, upload } from "./transfer";
   import { ask } from "./dialog";
   import { ignoredPaths, indexStatus, rowStatus, treeRows } from "./explorer";
-  import { deleteMessage, joinPath, parentPath, validName } from "./fileEdit";
+  import { deleteMessage, joinPath, parentPath, unsavedMessage, validName } from "./fileEdit";
   import { countTree, fsOp } from "./fileOps";
   import { fileIcon } from "./fileIcons";
   import { openFileRows, openFiles, type OpenFilesAction } from "./tabs";
@@ -35,6 +35,8 @@
   let filter = $state("");
   let currentDir = $state("");
   /** Open files in tab order and the one on screen. */
+  /** The open file's editor holds text that differs from disk; closing its tab must ask first. */
+  let editDirty = $state(false);
   let tabs = $state<string[]>([]);
   let active = $state<string | null>(null);
   /** Narrow layouts show the tree or the open file; this is the file. */
@@ -145,6 +147,7 @@
       sheet = false;
       filter = "";
       status = null;
+      editDirty = false;
     });
     const tick = () => document.hidden || loadStatus(id);
     tick();
@@ -169,6 +172,12 @@
   }
 
   function close(path: string) {
+    void closeWithGuard(path);
+  }
+
+  async function closeWithGuard(path: string) {
+    if (path === active && editDirty && !(await ask(unsavedMessage(baseName(path))))) return;
+    editDirty = false;
     apply({ type: "close", path });
   }
 
@@ -288,6 +297,8 @@
     busy = true;
     try {
       await fsOp(call, space.id, { op: "delete", path: entry.path, ...(entry.dir ? { recursive: true } : {}) });
+      // The deletion was already confirmed; its own confirmation does not cover unsaved text, but the file is gone.
+      if (entry.path === active) editDirty = false;
       for (const path of [...tabs]) {
         if (path === entry.path || path.startsWith(`${entry.path}/`)) close(path);
       }
@@ -367,7 +378,7 @@
     {/if}
     <div class="view">
       {#if active}
-        <Viewer {token} spaceId={space.id} path={active} change={kinds.get(active) ?? null} onback={() => (viewing = false)} onopen={(path) => apply({ type: "open", path })} />
+        <Viewer {token} spaceId={space.id} path={active} change={kinds.get(active) ?? null} onback={() => (viewing = false)} onopen={(path) => apply({ type: "open", path })} oneditdirty={(dirty) => (editDirty = dirty)} />
       {:else}
         <div class="placeholder">Select a file to view it.</div>
       {/if}

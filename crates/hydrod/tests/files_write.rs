@@ -175,6 +175,103 @@ async fn write_refuses_binary_content_and_binary_files() {
 }
 
 #[tokio::test]
+async fn a_file_over_the_limit_is_never_replaced() {
+    let (_d, srv, space, root) = project().await;
+    let before = snapshot(&root);
+    // big.txt is 2 MiB + 1: too large for the editor, so even a tiny body must not replace it.
+    let res = write(&srv, &space, "big.txt", "abcd", None).await;
+    assert_eq!(error(res).await, (StatusCode::PAYLOAD_TOO_LARGE, "file too large to edit".into()));
+    assert_eq!(snapshot(&root), before);
+}
+
+#[tokio::test]
+async fn a_file_that_is_not_utf8_is_never_rewritten() {
+    let (_d, srv, space, root) = project().await;
+    std::fs::write(root.join("latin1.txt"), b"a\xf1o\n").unwrap();
+
+    let raw: Value = srv
+        .get(&format!("/api/spaces/{}/file/view", space.id))
+        .query(&[("path", "latin1.txt")])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(raw["editable"], json!(false), "the viewer must not offer Edit for a file it cannot save back");
+
+    let res = write(&srv, &space, "latin1.txt", "a\u{fffd}o\nx\n", None).await;
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "cannot edit a file that is not UTF-8".into()));
+    assert_eq!(std::fs::read(root.join("latin1.txt")).unwrap(), b"a\xf1o\n");
+
+    // A valid UTF-8 file carries no flag at all: the field is additive.
+    let raw: Value = srv
+        .get(&format!("/api/spaces/{}/file/view", space.id))
+        .query(&[("path", "README.md")])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(raw.get("editable").is_none());
+}
+
+#[tokio::test]
+async fn git_is_refused_through_short_names_and_links() {
+    let (_d, srv, space, root) = project().await;
+    std::fs::write(root.join(".git/config"), "[core]\n").unwrap();
+    if root.join("GIT~1").exists() {
+        let res = write(&srv, &space, "GIT~1/config", "x", None).await;
+        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "refusing to write inside .git".into()));
+        let res = fs(&srv, &space, json!({ "op": "create", "path": "GIT~1/evil" })).await;
+        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "refusing to write inside .git".into()));
+    } else {
+        eprintln!("note: this volume has no 8.3 short names, so the GIT~1 cases did not run");
+    }
+    if make_dir_link(&root.join(".git"), &root.join("gl")) {
+        let res = write(&srv, &space, "gl/config", "x", None).await;
+        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "refusing to write inside .git".into()));
+        let res = fs(&srv, &space, json!({ "op": "delete", "path": "gl/config" })).await;
+        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "refusing to write inside .git".into()));
+    } else {
+        eprintln!("skipping: cannot create a junction here");
+    }
+    assert_eq!(std::fs::read_to_string(root.join(".git/config")).unwrap(), "[core]\n");
+}
+
+#[tokio::test]
+async fn a_folder_holding_hydro_s_state_is_never_renamed_or_deleted() {
+    let (d, dir) = common::tempdir();
+    let root = dir.join("home");
+    let state = root.join("AppData/Roaming/hydro");
+    std::fs::create_dir_all(&state).unwrap();
+    let srv = common::start(&state).await;
+    let space = srv.create_space("home", &root).await;
+    assert_eq!(
+        error(fs(&srv, &space, json!({ "op": "rename", "path": "AppData", "to": "Moved" })).await).await,
+        (StatusCode::FORBIDDEN, "refusing to write Hydro's own state".into())
+    );
+    assert_eq!(
+        error(fs(&srv, &space, json!({ "op": "delete", "path": "AppData", "recursive": true })).await).await,
+        (StatusCode::FORBIDDEN, "refusing to write Hydro's own state".into())
+    );
+    assert!(state.join("token").is_file());
+    assert!(!root.join("Moved").exists());
+    drop(d);
+}
+
+#[tokio::test]
+async fn a_folder_is_never_moved_into_itself() {
+    let (_d, srv, space, root) = project().await;
+    std::fs::create_dir_all(root.join("src/deep")).unwrap();
+    let before = snapshot(&root);
+    let res = fs(&srv, &space, json!({ "op": "rename", "path": "src", "to": "src/deep/src" })).await;
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "cannot move a folder into itself".into()));
+    assert_eq!(snapshot(&root), before);
+}
+
+#[tokio::test]
 async fn write_rejects_bodies_over_the_view_limit() {
     let (_d, srv, space, root) = project().await;
     let before = snapshot(&root);
@@ -379,6 +476,40 @@ async fn write_never_touches_hydro_s_own_state_inside_a_space() {
     assert_eq!(std::fs::read_to_string(dir.join("state/token")).unwrap(), token);
     assert!(!dir.join("state/new.txt").exists(), "nothing new was created in the state dir");
     drop(d);
+}
+
+#[tokio::test]
+async fn malformed_bodies_are_rejected_and_audited() {
+    let (_d, srv, space, root) = project().await;
+    let before = snapshot(&root);
+    let res = srv
+        .client()
+        .put(srv.url(&format!("/api/spaces/{}/file", space.id)))
+        .bearer_auth(&srv.token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(r##"{"path": "README.md", "content": "# secret"##)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, r#"body must be {"path": "…", "content": "…"}"#.into()));
+    let res = srv
+        .client()
+        .post(srv.url(&format!("/api/spaces/{}/fs", space.id)))
+        .bearer_auth(&srv.token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body("{oops")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, r#"body must be {"op": "create"|"mkdir"|"delete", "path": "…"}"#.into()));
+    assert_eq!(snapshot(&root), before);
+
+    let rejected = audit(&srv, "file.rejected").await;
+    let ops: Vec<&str> = rejected.iter().filter_map(|e| e.detail["op"].as_str()).collect();
+    assert!(ops.contains(&"write") && ops.contains(&"fs"), "malformed bodies are audited too: {ops:?}");
+    for event in &rejected {
+        assert!(!serde_json::to_string(&event.detail).unwrap().contains("secret"), "the audit never stores contents");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

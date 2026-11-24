@@ -220,6 +220,10 @@ pub struct FileView {
     /// `PUT /api/spaces/{id}/file` and be refused when the file changed meanwhile; absent from older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modified: Option<u64>,
+    /// `false` when the viewer must not offer Edit: the file's bytes are not valid UTF-8, so a text save would
+    /// corrupt them. Absent (and therefore true) for every editable file and for older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editable: Option<bool>,
 }
 
 /// The text an editor sends back (`PUT /api/spaces/{id}/file`): exactly what it shows, no normalization.

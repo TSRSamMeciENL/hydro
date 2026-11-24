@@ -343,14 +343,26 @@ you rely on one.
   client path, refuses `.git` at any depth and a name `valid_upload_name` rejects, canonicalizes only the *parent*
   (must exist, be a directory and stay inside the space) and keeps the last component unresolved, so `rename` and
   `delete` act on a link itself. `write_target` follows that last link while it stays inside the space and refuses a
-  directory; `protect` refuses the daemon's state dir even when it sits inside a space.
+  directory; `protect` refuses the daemon's state dir even when it sits inside a space. Canonical paths are checked
+  too, so a `.git` reached through an 8.3 short name (`GIT~1`) or a junction/link is still refused for write, create,
+  mkdir, rename (source and target) and delete; `protect` refuses the state dir itself and every folder that contains
+  it, so `rename AppData → Moved` cannot take the token, devices and audit with it.
 - `PUT …/file` (`write`, `write_text`): 2 MiB of text, `modified` compared to the file's mtime (409 `file changed on
-  disk`, nothing written), binary content and binary targets refused, written to `.<uuid>.hydro-edit` in the same
-  directory and renamed over the target. Newlines are never normalized: bytes as sent.
-- `POST …/fs` (`fs_change`, `fs_apply`): `create`, `mkdir`, `rename` (never over an existing target), `delete`
-  (a non-empty directory only with `recursive`). Audits `file.created`, `file.dir_created`, `file.renamed`,
-  `file.deleted` and, for both routes, `file.rejected` `{space_id, op, path, reason}` — never contents.
-- `GET …/file/view` gains `modified` (mtime ms, `mtime_ms`): additive, and what the editor sends back with a save.
+  disk`, nothing written), binary content and binary targets refused, an existing file over the limit read as 413
+  `file too large to edit` and a target that is not valid UTF-8 as 400 `cannot edit a file that is not UTF-8` (at
+  most `VIEW_LIMIT + 1` bytes are read for those checks), written to `.<uuid>.hydro-edit` in the same directory and
+  renamed over the target. Newlines are never normalized: bytes as sent. A locked target (Windows sharing
+  violation / access denied) answers 409 `the file is in use by another program` and leaves the file and no temp.
+- `POST …/fs` (`fs_change`, `fs_apply`): `create`, `mkdir`, `rename` (never over an existing target, never into the
+  folder's own child: 400 `cannot move a folder into itself`), `delete` (a non-empty directory only with
+  `recursive`). Audits `file.created`, `file.dir_created`, `file.renamed`, `file.deleted` and, for both routes,
+  `file.rejected` `{space_id, op, path, reason}` — never contents; malformed JSON, a non-UTF-8 body and the body
+  limit are audited too (empty path).
+- `GET …/file/view` gains `modified` (mtime ms, `mtime_ms`) and, for a file whose bytes are not valid UTF-8,
+  `editable: false` (the viewer shows the lossy text but offers no Edit; absent means editable): both additive, and
+  `modified` is what the editor sends back with a save. The UI's unsaved-changes guard (`fileEdit.ts`
+  `unsavedMessage`, `Viewer.svelte`) asks before switching files and before the page unloads; `forSave` restores the
+  line ending most of the original file's lines used.
 
 ## attachments.rs
 
