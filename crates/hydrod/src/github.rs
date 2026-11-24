@@ -75,11 +75,13 @@ async fn gh(command: &[String], args: &[String], input: Option<Vec<u8>>) -> Resu
         }
         child.wait_with_output().await
     };
-    let out = match tokio::time::timeout(TIMEOUT, run).await {
-        Err(_) => return Err(GhErr::Failed("GitHub request timed out".into())),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => return Err(GhErr::Missing),
-        Ok(Err(e)) => return Err(GhErr::Failed(format!("cannot run gh: {e}"))),
-        Ok(Ok(out)) => out,
+    let out = match crate::wsl::while_running(tokio::time::timeout(TIMEOUT, run)).await {
+        // Never outlived the daemon: a gh call for a WSL space (whose remotes come from a WSL git) ends with it.
+        None => return Err(GhErr::Failed("the daemon is stopping".into())),
+        Some(Err(_)) => return Err(GhErr::Failed("GitHub request timed out".into())),
+        Some(Ok(Err(e))) if e.kind() == std::io::ErrorKind::NotFound => return Err(GhErr::Missing),
+        Some(Ok(Err(e))) => return Err(GhErr::Failed(format!("cannot run gh: {e}"))),
+        Some(Ok(Ok(out))) => out,
     };
     if out.status.success() {
         return Ok(out.stdout);
@@ -437,6 +439,29 @@ mod tests {
     fn redacts_tokens() {
         assert_eq!(redact("bad ghp_abc123 and github_pat_11A_b-c ok"), "bad [redacted] and [redacted]-c ok");
         assert_eq!(redact("año ghs_x"), "año [redacted]");
+    }
+
+    #[tokio::test]
+    async fn a_gh_call_ends_when_the_daemon_stops() {
+        // T5 (e) / L24: a gh call for a WSL space (its remotes come from a WSL git) never outlives `hydrod stop`.
+        let _serial = crate::wsl::STOP_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("responses.json"), r#"{"__hang": true}"#).unwrap();
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-gh.mjs");
+        let command = vec!["node".to_string(), script.to_string_lossy().into_owned(), dir.path().to_string_lossy().into_owned()];
+        let call = tokio::spawn(async move { gh(&command, &["api".to_string(), "repos/octo/hello".to_string()], None).await });
+        for _ in 0..100 {
+            if dir.path().join("hang.pid").is_file() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(dir.path().join("hang.pid").is_file(), "the gh call never reached the hung fake gh");
+        crate::wsl::stop();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), call).await;
+        crate::wsl::resume();
+        let err = ended.expect("the gh call ended with the daemon").unwrap().expect_err("not a success");
+        assert!(matches!(err, GhErr::Failed(ref why) if why.contains("stopping")), "{err:?}");
     }
 
     #[test]

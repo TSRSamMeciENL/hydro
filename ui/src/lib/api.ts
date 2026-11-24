@@ -182,6 +182,8 @@ export interface ConsoleProcess {
   cpu: number;
   memory: number;
   processes: ProcInfo[];
+  /** A WSL console's processes inside its distro: names only, absent when there are none. */
+  linux_processes?: string[];
   agent: AgentInfo | null;
 }
 

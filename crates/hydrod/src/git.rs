@@ -102,10 +102,18 @@ where
         }
     }
     cmd.args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let out = tokio::time::timeout(TIMEOUT, cmd.output())
-        .await
-        .map_err(|_| GitErr::Failed(format!("timed out after {} s", TIMEOUT.as_secs())))?
-        .map_err(|e| GitErr::Failed(format!("cannot run git: {e}")))?;
+    // A WSL space's git runs through `wsl.exe`, which must end when the daemon stops (a hung one never outlives it);
+    // Windows git keeps its own timeout, exactly as before.
+    let out = match &in_wsl {
+        Some(_) => crate::wsl::output_within(cmd, TIMEOUT).await.ok_or_else(|| {
+            let why = if crate::wsl::stopping() { "hydrod is stopping".to_string() } else { format!("timed out after {} s", TIMEOUT.as_secs()) };
+            GitErr::Failed(why)
+        })?,
+        None => tokio::time::timeout(TIMEOUT, cmd.output())
+            .await
+            .map_err(|_| GitErr::Failed(format!("timed out after {} s", TIMEOUT.as_secs())))?
+            .map_err(|e| GitErr::Failed(format!("cannot run git: {e}")))?,
+    };
     if out.status.success() {
         return Ok(out.stdout);
     }
@@ -731,6 +739,35 @@ mod tests {
         assert_eq!(lines[1].kind, LineKind::Add);
         assert_eq!(lines[1].text, "++ new rule");
         assert_eq!(files[0].path, "x.md");
+    }
+
+    #[tokio::test]
+    async fn a_git_call_in_a_wsl_space_ends_when_the_daemon_stops() {
+        // T5 (e) / L24: a hung `wsl.exe` kept a WSL space's git call for its own 30 s, past `hydrod stop`. The call now
+        // races the daemon's stop, exactly like every other `wsl.exe` hydrod runs.
+        let _serial = crate::wsl::STOP_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let scenario = dir.path().join("wsl");
+        std::fs::create_dir_all(&scenario).unwrap();
+        std::fs::write(scenario.join("hang-all.txt"), "").unwrap();
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-wsl.mjs");
+        let wsl = vec!["node".to_string(), script.to_string_lossy().into_owned(), scenario.to_string_lossy().into_owned()];
+        // A folder inside the distro: `git` never touches Windows' filesystem for it, it only runs `wsl.exe`.
+        let call = tokio::spawn(async move {
+            git(std::path::Path::new(r"\\wsl.localhost\Ubuntu-24.04\proj"), &wsl, &[], ["status"]).await
+        });
+        for _ in 0..100 {
+            if scenario.join("hang-all.pid").is_file() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(scenario.join("hang-all.pid").is_file(), "the git call never reached the hung `wsl.exe`");
+        crate::wsl::stop();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), call).await;
+        crate::wsl::resume();
+        let err = ended.expect("the git call ended with the daemon").unwrap().expect_err("not a success");
+        assert!(matches!(err, GitErr::Failed(ref why) if why.contains("stopping")), "{err:?}");
     }
 
     #[test]

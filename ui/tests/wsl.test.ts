@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { Space } from "../src/lib/api.ts";
 import { pickerRoots, rootEntry, wslDistro } from "../src/lib/wsl.ts";
 import { consoleBody, distros, type WslDistro } from "../src/lib/wslConsole.ts";
@@ -34,6 +35,19 @@ test("the picker lists `named_roots` when the daemon sends them, else the plain 
     { name: "C:\\", path: "C:\\", wsl: false },
     { name: "D:\\", path: "D:\\", wsl: false },
   ]);
+});
+
+test("the WSL badge covers a cwd with mixed slashes (\\\\WSL$/…), and no Windows path gets one", () => {
+  // The badge is drawn in CSS from the row's `title` (the cwd, `app.css`), so a cwd the daemon accepts but no
+  // selector prefixes (backslashes first, then a slash) had no badge (phase 16 A3).
+  const css = readFileSync(new URL("../src/app.css", import.meta.url), "utf8");
+  const prefixes = [...css.matchAll(/\[title\^="((?:[^"\\]|\\.)*)"\s+i\]/g)].map((m) => m[1].replace(/\\(.)/g, "$1"));
+  assert.ok(prefixes.length > 0, "the badge selectors are attribute prefixes");
+  const badge = (title: string) => prefixes.some((p) => title.toLowerCase().startsWith(p.toLowerCase()));
+  for (const title of ["\\\\wsl.localhost\\Ubuntu-24.04\\home", "\\\\WSL$/Ubuntu-24.04/home", "\\\\wsl.localhost/Ubuntu-24.04", "//wsl.localhost\\Ubuntu-24.04", "//WSL$/Ubuntu-24.04/"]) {
+    assert.ok(badge(title), `no WSL badge for ${title}`);
+  }
+  assert.ok(!badge("C:\\proyectos\\hydro"), "a Windows path gets no badge");
 });
 
 test("the distros come from GET /api/wsl/distros once per key; an older daemon's 404 or any failure means no WSL and is asked again", async () => {

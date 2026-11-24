@@ -396,6 +396,10 @@ pub struct ConsoleProcess {
     pub memory: u64,
     /// The shell first, then its descendants.
     pub processes: Vec<ProcInfo>,
+    /// The console's processes inside its distro ((T5) a WSL console's Windows tree holds only `wsl.exe`), by name and
+    /// in the distro's order: parents first. Absent when there are none, so a Windows console's JSON is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux_processes: Option<Vec<String>>,
     #[serde(default)]
     pub agent: Option<AgentInfo>,
 }

@@ -55,6 +55,9 @@ const WSL_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 const WSL_POLL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long the list of running distros is kept before it is read again.
 const RUNNING_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long the list of installed distros is kept: it only changes when the user installs one, and every browsed
+/// folder asks for it.
+const DISTROS_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A hook accepted for a console, waiting for the console's hook worker ([`Daemon::queue_hook`]).
 struct HookJob {
@@ -137,6 +140,8 @@ struct Inner {
     linux_distros: Mutex<HashMap<Uuid, Option<String>>>,
     /// The distros `wsl.exe -l --running -q` listed, and when, so a console that typed `wsl` never starts a stopped one.
     running_distros: Mutex<Option<(Vec<String>, std::time::Instant)>>,
+    /// The distros `wsl.exe -l -v` listed, and when, so browsing folders does not ask for them on every folder.
+    distros: Mutex<Option<(Vec<hydro_proto::WslDistro>, std::time::Instant)>>,
     /// The loop that reads each distro's process list, aborted when the daemon shuts down so no `wsl.exe` of it
     /// outlives the daemon.
     linux: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -215,6 +220,7 @@ impl Daemon {
                 linux_trees: Mutex::new(HashMap::new()),
                 linux_distros: Mutex::new(HashMap::new()),
                 running_distros: Mutex::new(None),
+                distros: Mutex::new(None),
                 linux: Mutex::new(None),
                 orphans: Mutex::new(Vec::new()),
                 agents: Mutex::new(HashMap::new()),
@@ -585,6 +591,27 @@ impl Daemon {
     /// Console info for clients, with its agent.
     fn console_info(&self, console: &Console) -> hydro_proto::Console {
         hydro_proto::Console { agent: self.agent_of(console), ..console.info() }
+    }
+
+    /// The installed distros, kept for [`DISTROS_TTL`]: the folder picker asks on every folder, and `wsl.exe -l -v` may
+    /// have to start WSL first. A machine without WSL (an empty list) is asked again next time, which is free.
+    pub async fn distros(&self) -> Vec<hydro_proto::WslDistro> {
+        let fresh = self
+            .inner
+            .distros
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < DISTROS_TTL)
+            .map(|(list, _)| list.clone());
+        if let Some(list) = fresh {
+            return list;
+        }
+        let list = wsl::distros(&self.inner.wsl_command).await;
+        if !list.is_empty() {
+            *self.inner.distros.lock().unwrap() = Some((list.clone(), std::time::Instant::now()));
+        }
+        list
     }
 
     /// Resolves when a client asked the daemon to stop.

@@ -121,6 +121,22 @@ async fn distros_are_browse_roots_after_the_drives() {
 
 #[cfg(windows)]
 #[tokio::test]
+async fn the_installed_distros_are_listed_once_for_browsing_and_then_kept() {
+    // A4: every `/fs/dirs` ran `wsl.exe -l -v` (~187 ms against 51 ms without WSL). The list changes only when the user
+    // installs a distro, so it is kept for half a minute instead.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let srv = with_wsl(&dir.join("state"), fake_wsl(&fake, Some(LIST))).await;
+    let list_calls = |dir: &Path| calls(dir).iter().filter(|c| c.as_slice() == ["-l", "-v"]).count();
+    for _ in 0..3 {
+        let listing: DirListing = serde_json::from_value(get_json(&srv, "/api/fs/dirs").await).unwrap();
+        assert!(listing.roots.contains(&r"\\wsl.localhost\Ubuntu-24.04".to_string()), "{:?}", listing.roots);
+    }
+    assert_eq!(list_calls(&fake), 1, "one `wsl.exe -l -v`, kept for the other folders: {:?}", calls(&fake));
+}
+
+#[cfg(windows)]
+#[tokio::test]
 async fn a_wsl_console_in_a_windows_space_runs_the_default_distro_in_its_folder() {
     let (_d, dir) = common::tempdir();
     let fake = dir.join("wsl");
@@ -201,6 +217,51 @@ async fn a_console_running_wsl_exe_gets_wsl_paths_for_attachments() {
     let attachment = attach(&srv, console["id"].as_str().unwrap()).await;
     let path = attachment["path"].as_str().unwrap();
     assert_eq!(attachment["wsl_path"], expected_mnt(path));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_wsl_consoles_distro_processes_are_reported_by_name_and_kept_apart() {
+    // (T5 c) A WSL console's Windows tree holds only `wsl.exe`; the Processes panel shows what runs inside the distro.
+    // The daemon reads it with its probe, so the fake `wsl.exe` answers with the scenario's own `probe.txt`.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let srv = with_wsl(&dir.join("state"), fake_wsl(&fake, Some(LIST))).await;
+    let root = dir.join("proj");
+    std::fs::create_dir_all(&root).unwrap();
+    let space = srv.create_space("proj", &root).await;
+    let console = create_console(&srv, space.id, json!({ "wsl": true })).await;
+    let id = console["id"].as_str().unwrap().to_string();
+    let windows = create_console(&srv, space.id, json!({})).await;
+
+    // The probe's answer: the console's own processes inside the distro, parents first.
+    let us = '\u{1f}';
+    std::fs::write(
+        fake.join("probe.txt"),
+        format!("321{us}1{us}{id}{us}bash{us}/bin/bash{us}-l\n654{us}321{us}{id}{us}sleep{us}/usr/bin/sleep{us}120\n"),
+    )
+    .unwrap();
+
+    let mut entry = None;
+    for _ in 0..150 {
+        let report = get_json(&srv, "/api/processes").await;
+        entry = report["consoles"].as_array().unwrap().iter().find(|c| c["console_id"] == id).cloned();
+        if entry.as_ref().is_some_and(|e| e.get("linux_processes").is_some()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let entry = entry.expect("the WSL console is in the report");
+    assert_eq!(entry["linux_processes"], json!(["bash", "sleep"]), "names only, parents first: {entry}");
+    let names: Vec<&str> = entry["processes"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert!(!names.contains(&"bash") && !names.contains(&"sleep"), "never mixed into `processes`: {names:?}");
+    let report = get_json(&srv, "/api/processes").await;
+    assert_eq!(report["orphans"], json!([]), "never mixed into the orphans");
+
+    // A Windows console's JSON stays as it was: the field is left out, never null.
+    let consoles = report["consoles"].as_array().unwrap();
+    let windows = consoles.iter().find(|c| c["console_id"] == windows["id"]).expect("the Windows console");
+    assert!(windows.get("linux_processes").is_none(), "a Windows console: {windows}");
 }
 
 // ---- Real WSL ----

@@ -700,6 +700,44 @@ async fn real_rewriting_a_users_distro_config_keeps_its_mode() {
     assert_eq!(mode(&distro, &home.file(".codex/hooks.json")), "600");
 }
 
+#[tokio::test]
+async fn real_a_symlinked_config_in_a_distro_is_written_through_only_inside_its_home() {
+    // T5 (d), M4: a dotfiles user links `settings.json` to a file elsewhere. A target under the same home is written
+    // through, so the link stays and the agent reads Hydro's hooks; one outside it is reported and both stay as they
+    // were (never replaced by a regular file).
+    let Some(distro) = distro() else { return };
+    let home = Home::new(Scratch::new(&distro));
+    let link = home.file(".claude/settings.json");
+    let target = home.file("dotfiles/settings.json");
+    write(&distro, &target, "{\n  \"permissions\": {}\n}\n");
+    wsl_run(&distro, &["ln", "-s", &target, &link]);
+    assert!(is_link(&distro, &link), "the link is there");
+
+    let outcomes = home.run(Op::Install);
+    assert!(outcomes.iter().all(|o| !o.failed()), "{outcomes:?}");
+    assert!(is_link(&distro, &link), "the user's link is kept");
+    let written: Value = serde_json::from_str(&cat(&distro, &target).unwrap()).unwrap();
+    assert_eq!(written["permissions"], json!({}), "the user's own settings stay");
+    assert!(written["hooks"].is_object(), "Hydro's hooks were written through the link");
+
+    // A link out of the home: reported, and neither the link nor its target is touched.
+    let outside = home.scratch.at("outside-settings.json");
+    write(&distro, &outside, "{\n  \"permissions\": {}\n}\n");
+    unlink(&distro, &link);
+    wsl_run(&distro, &["ln", "-s", &outside, &link]);
+    let outcomes = home.run(Op::Install);
+    let claude = outcomes.iter().find(|o| o.agent == "claude").expect("claude is reported");
+    assert!(claude.failed(), "a link out of the home is refused: {claude:?}");
+    assert!(claude.detail().unwrap_or_default().contains("outside"), "{claude:?}");
+    assert_eq!(cat(&distro, &outside).unwrap(), "{\n  \"permissions\": {}\n}\n", "the target is untouched");
+    assert!(is_link(&distro, &link), "the link is left as it was");
+}
+
+/// Whether `path` in the distro is a symbolic link.
+fn is_link(distro: &str, path: &str) -> bool {
+    wsl_output(distro, &["test", "-L", path]).status.success()
+}
+
 /// `stat -c %a` of a file in the distro.
 fn mode(distro: &str, path: &str) -> String {
     let out = wsl_output(distro, &["stat", "-c", "%a", path]);

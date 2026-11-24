@@ -286,7 +286,7 @@ async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<
 
 /// The installed WSL distros; `[]` without WSL.
 async fn wsl_distros(State(d): State<Daemon>) -> Json<Vec<hydro_proto::WslDistro>> {
-    Json(wsl::distros(&d.inner.wsl_command).await)
+    Json(d.distros().await)
 }
 
 /// Stops the daemon after this response; its consoles are closed.
@@ -480,6 +480,8 @@ async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {
         d.inner.store.lock().await.spaces.iter().map(|s| (s.id, s.name.clone())).collect();
     let consoles = d.inner.consoles.lock().unwrap().clone();
     let trees = d.inner.trees.lock().unwrap().clone();
+    // A WSL console's processes inside its distro, kept apart from the Windows tree and its totals.
+    let linux = d.inner.linux_trees.lock().unwrap().clone();
     let consoles = consoles
         .iter()
         .map(|c| {
@@ -495,6 +497,7 @@ async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {
                 cpu: processes.iter().fold(0.0, |sum, p| sum + p.cpu),
                 memory: processes.iter().map(|p| p.memory).sum(),
                 processes,
+                linux_processes: linux.get(&c.id).filter(|rows| !rows.is_empty()).map(|rows| rows.iter().map(|r| r.name.clone()).collect()),
                 agent: d.agent_of(c),
             }
         })

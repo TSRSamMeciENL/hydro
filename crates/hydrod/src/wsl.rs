@@ -168,6 +168,22 @@ async fn stopped() {
     }
 }
 
+/// `call`, or `None` when hydrod stops first: a call for a WSL space (its git, and `gh` for it) never outlives the
+/// daemon that asked it, and starting no new one once it is stopping.
+pub async fn while_running<T>(call: impl std::future::Future<Output = T>) -> Option<T> {
+    if stopping() {
+        return None;
+    }
+    tokio::select! {
+        out = call => Some(out),
+        _ = stopped() => None,
+    }
+}
+
+/// Serializes the tests that stop the process-wide stop flag and clear it again.
+#[cfg(test)]
+pub(crate) static STOP_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The output of an async `cmd`, or `None` when it fails, does not answer within `limit`, or hydrod stops first: the
 /// call is killed rather than awaited, and a daemon shutting down never waits for one.
 pub async fn output_within(mut cmd: tokio::process::Command, limit: std::time::Duration) -> Option<std::process::Output> {

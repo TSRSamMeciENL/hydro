@@ -27,6 +27,10 @@ if (existsSync(join(dir, "hang-list.txt")) && args.includes("-l")) {
 } else if (existsSync(join(dir, "hang.txt")) && path.endsWith("/.hydro/hook.sh")) {
   writeFileSync(join(dir, "hang.pid"), String(process.pid));
   setTimeout(() => process.exit(0), 12_000);
+} else if (args.includes("-c") && (args.at(-1) ?? "").includes("/proc/[0-9]*") && existsSync(join(dir, "probe.txt"))) {
+  // The daemon's probe (`assets/wsl-probe.sh`): the scenario's own answer, one line per process.
+  process.stdout.write(readFileSync(join(dir, "probe.txt")));
+  process.exit(0);
 } else if (args.includes("-l")) {
   // Listing works even in the hang scenario: only the script's own file hangs there.
   const list = join(dir, "list.txt");

@@ -39,13 +39,15 @@ const NOT_ANSWERING: &str = "the distro did not answer";
 /// [`Target::Off`].
 pub fn run(wsl: &[String], distro: &str, target: &Target, op: Op) -> Vec<Outcome> {
     let Some(home) = target.home() else { return Vec::new() };
-    let files = WslFiles { wsl, distro, hung: std::cell::Cell::new(false) };
+    let files = WslFiles { wsl, distro, hung: std::cell::Cell::new(false), home: std::cell::OnceCell::new() };
     let Some(home) = home.map(str::to_string).or_else(|| files.distro_home()) else {
         // A distro that does not answer is reported once, for the distro, and not asked again.
         let outcome = Outcome::new("wsl", Path::new(distro), State::Failed(format!("{NOT_ANSWERING}: cannot find the home directory of {distro}")));
         return vec![outcome];
     };
     let home = Path::new(&home);
+    // Writes check that a symlinked agent config points inside this home (see [`WslFiles::write`]).
+    let _ = files.home.set(home.to_path_buf());
     let mut out = vec![script(&files, home, op)];
     if files.hung() {
         let why = out.first().and_then(|o| o.detail()).unwrap_or(NOT_ANSWERING).to_string();
@@ -169,6 +171,9 @@ fn script(files: &dyn Files, home: &Path, op: Op) -> Outcome {
 struct WslFiles<'a> {
     wsl: &'a [String],
     distro: &'a str,
+    /// The home directory the install writes into (`Target::Home`'s path, or the distro user's own): a symlinked
+    /// agent config is only written through when its target stays under it.
+    home: std::cell::OnceCell<PathBuf>,
     /// The distro stopped answering: further calls are not made (one timeout per distro, not one per file).
     hung: std::cell::Cell<bool>,
 }
@@ -217,22 +222,34 @@ impl Files for WslFiles<'_> {
         // The user's file is copied once, then the content goes through a temporary file of its own beside it (two
         // installs at once never share one), so an agent never reads half a file. A directory in the way is reported
         // and left alone: `mv` would otherwise move the temporary file inside it.
+        //
+        // A symlinked file (a dotfiles user's `settings.json`) is written through: the link stays and its target
+        // changes, so the agent that reads the link sees Hydro's hooks. A link whose target is outside the home is
+        // reported and left exactly as it is, rather than silently replacing it with a regular file.
         let script = concat!(
             "if [ -d \"$1\" ]; then echo 'a directory is in the way' >&2; exit 5; fi\n",
-            "tmp=\"$1.hydro-tmp.$$\"\n",
+            "target=\"$1\"\n",
+            "if [ -L \"$1\" ]; then\n",
+            "\ttarget=$(readlink -f -- \"$1\") || { echo 'the link cannot be resolved' >&2; exit 6; }\n",
+            "\tcase \"$target\" in \"$3\"/*) ;; *) echo \"the link points outside $3\" >&2; exit 6 ;; esac\n",
+            "fi\n",
+            "tmp=\"$target.hydro-tmp.$$\"\n",
             "trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\n",
-            "d=${1%/*}\n",
-            "if [ \"$2\" = 1 ] && [ -f \"$1\" ] && [ ! -f \"$1.hydro-backup\" ]; then\n",
-            "\tcp -p -- \"$1\" \"$1.hydro-backup\" || exit 4\n",
+            "d=${target%/*}\n",
+            // The user's own file is backed up once, beside the path Hydro was given (next to the link, not its target).
+            "if [ \"$2\" = 1 ] && [ -f \"$target\" ] && [ ! -f \"$1.hydro-backup\" ]; then\n",
+            "\tcp -p -- \"$target\" \"$1.hydro-backup\" || exit 4\n",
             "fi\n",
             "mkdir -p -- \"$d\" || exit 4\n",
             "umask 077\n",
             "cat > \"$tmp\" || exit 4\n",
             // A file the user already had keeps its mode; one Hydro creates is private.
-            "if [ -f \"$1\" ]; then chmod --reference=\"$1\" \"$tmp\" 2>/dev/null || true; fi\n",
-            "mv -f -- \"$tmp\" \"$1\"\n",
+            "if [ -f \"$target\" ]; then chmod --reference=\"$target\" \"$tmp\" 2>/dev/null || true; fi\n",
+            "mv -f -- \"$tmp\" \"$target\"\n",
         );
-        let out = self.sh(script, &[&linux_path(path), if backup { "1" } else { "0" }], Some(text.as_bytes()))?;
+        let Some(home) = self.home.get() else { return Err("the home directory is unknown".into()) };
+        let (path, home, backup) = (linux_path(path), linux_path(home), if backup { "1" } else { "0" });
+        let out = self.sh(script, &[&path, backup, &home], Some(text.as_bytes()))?;
         if out.status.success() {
             Ok(())
         } else {
