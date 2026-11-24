@@ -318,6 +318,44 @@ async fn real_the_script_posts_its_input_with_the_secret_out_of_every_process_ar
     assert!(!exists(&distro, &format!("{capture}/args")), "no console variables, no request");
 }
 
+#[tokio::test]
+async fn real_the_script_posts_the_event_codex_notify_passes_as_an_argument() {
+    // Codex runs its `notify` program with the event as one JSON argument and nothing on stdin; the script posted an
+    // empty body, so a Codex in a distro never told Hydro its turn ended (seen with the real codex-cli 0.171).
+    let Some(distro) = distro() else { return };
+    let home = Home::new(Scratch::new(&distro));
+    home.run(Op::Install);
+    let capture = home.scratch.at("capture");
+    wsl_run(&distro, &["mkdir", "-p", &capture]);
+    write(&distro, &home.scratch.at("bin/curl"), &format!("#!/bin/sh
+cat > \"{capture}/body\"
+exit 0
+"));
+    wsl_run(&distro, &["chmod", "+x", &home.scratch.at("bin/curl")]);
+    let event = r#"{"type":"agent-turn-complete","last-assistant-message":"It's done: 100% of \"a b\""}"#;
+    write(
+        &distro,
+        &home.scratch.at("runner.sh"),
+        &format!(
+            "#!/bin/sh
+PATH=\"{}\":\"${{PATH}}\"
+export PATH
+HYDRO_URL=http://127.0.0.1:7421
+HYDRO_CONSOLE_ID={}
+HYDRO_HOOK_SECRET=s3cret
+export HYDRO_URL HYDRO_CONSOLE_ID HYDRO_HOOK_SECRET
+sh \"{}\" codex \"$1\" </dev/null
+",
+            home.scratch.at("bin"),
+            Uuid::new_v4(),
+            home.script()
+        ),
+    );
+    let out = wsl_output(&distro, &["sh", &home.scratch.at("runner.sh"), event]);
+    assert!(out.status.success(), "the script always exits 0: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(cat(&distro, &format!("{capture}/body")).expect("curl ran"), event);
+}
+
 /// A fake agent script: reports the hook `event` through the installed script, then stays as the console's agent.
 fn reporting_agent(home: &Home, event: &str) -> String {
     format!(

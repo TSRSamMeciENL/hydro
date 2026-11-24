@@ -5,7 +5,8 @@
 # and never waits longer than hydrod's own hook command (~3 s), so it cannot hold up or break the agent that runs it.
 #
 # The console's secret goes to curl in a temporary config file (mode 600, removed afterwards) and never in the
-# arguments of a process, which any local user could read. curl reads the event from stdin.
+# arguments of a process, which any local user could read. curl reads the event from stdin: the agent's own, or the
+# event the agent passed as an argument (Codex `notify` does, with nothing on stdin).
 
 LC_ALL=C
 export LC_ALL
@@ -78,5 +79,9 @@ trap 'rm -f "$cfg"' EXIT HUP INT TERM
 	printf 'url = "%s/api/hooks/%s"\n' "${url%/}" "$agent"
 } >"$cfg" 2>/dev/null || exit 0
 
-curl --config "$cfg" >/dev/null 2>&1
+if [ -n "$2" ]; then
+	printf '%s' "$2" | curl --config "$cfg" >/dev/null 2>&1
+else
+	curl --config "$cfg" >/dev/null 2>&1
+fi
 exit 0
