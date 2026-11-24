@@ -358,3 +358,22 @@ WSL installed on the dev PC (L6).
   L31 diagnostic run (the worker's reading: the report was bound to a helper's pid that then died; not proven).
   Known limit: the distro count is the last probe's (3 s), so a subagent started just before a turn end can be
   missed. Hooks removed from the real Ubuntu home afterwards (checked).
+- L33 (independent verify of T7 at `b601ad8`, `gentle-ai-verify`, read-only; then the parent's fix) Verdict: S5, S6
+  and S8 met; S7 unmet. Blocker B1, Windows and WSL: Pi's runner sends every `ctx.ui.custom` as `kind: "custom"`
+  with no title (`withUIPrompt("custom", undefined, …)`), and gentle-pi's `ask_user_question`, `ask_user_choice`
+  and the review consent dialog ask through it, so `f4de682` swallowed those questions (agent stayed `working`,
+  no "waiting" notification); the suite only covered a titled `custom`, a shape Pi never sends. Fix (test first,
+  RED seen in both `pi-hooks.test.mjs` and `tests/hooks.rs`, `left: Working, right: Waiting`): the extension
+  tracks the running tools by call id and names them (`tools`) on `ui_prompt_start`; `hooks::pi()` takes an
+  untitled `custom` for a question only when one of those tools has a word that asks the user in its name
+  (`ask`, `question`, `confirm`, `consent`, `approve`, `approval`, `permission`, `review`). The Panel opened
+  while any other tool runs (`subagent_run`, `bash`) still asks nothing. Known limit: a tool of another
+  extension that asks through `custom` under a name without those words is not seen as a question. Suite after
+  the fix: 380 passed with `HYDRO_HOOKS_HOME` exported by mistake (2 `wsl_hooks` tests fail by design with it:
+  the override leaves WSL out); those 2 pass without it. Verifier's advisories, all present at the baseline and
+  not fixed: A1 a probe that never answers again after a count above 0 holds the turn end and shows
+  "1 subagent running"; A2 another distro's empty list ends a hook-named console whose own distro fails; A3 a
+  `custom` overlay ending while a real question is open shows Working; A4 an orphaned marked subagent becomes
+  the main agent after the TUI exits; A5 a same-user process with a newline in its arguments can inject a probe
+  line marked as a subagent of another console. Not verified: the real gentle-shell Panel and a real
+  `ask_user_question` in a console.
