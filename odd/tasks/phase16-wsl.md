@@ -231,3 +231,13 @@ WSL installed on the dev PC (L6).
   advisories → T5: git and `gh` in a WSL space keep their own 30 s timeout and ignore the stop (`git.rs:27,88,105`,
   `github.rs:22`), so a hung git `wsl.exe` can outlast `hydrod stop`; `kill_in_flight` blocks an async worker up to
   5 s (`main.rs:369`); the stop flag is process-wide (tests only).
+- L25 (T5 scope, from the explorer's map; reversible choices made by the parent, told to the user). Git commands in
+  a WSL space already run inside the distro, so 9P and CRLF/filemode no longer affect status/diff: no git override
+  is added (`core.autocrlf`/`core.filemode` would hide real changes); untracked bodies, the file tree and the folder
+  picker stay on `\wsl$`. T5 is: (a) A3 — WSL badge for mixed-slash titles, CSS only (`ui/src/app.css:125-127`);
+  (b) A4 — cache the installed-distro list about 30 s in `/fs/dirs` (`browse.rs:139-148`) and suggest the distro's
+  name for a distro root (`browse.rs:43-60`); distro case is left as typed; (c) `/api/processes`: optional
+  `linux_processes` on `ConsoleProcess` (omitted when empty), names only, from `linux_trees`, never mixed into
+  `processes`, `trees`, `tracked` or orphans; shown in `Processes.svelte` (lazy chunk); (d) a symlinked agent config
+  in a distro: write through the link when its target stays under that home, otherwise fail and leave the link
+  (`hooks/wsl.rs` `WslFiles::write`); (e) git and `gh` calls for a WSL space end when the daemon stops (L24).
