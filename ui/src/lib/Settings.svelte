@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { MachineInfo } from "./machines";
-  import type { Space } from "./api";
+  import { getPreferences, onPreferences, setPreferences, type Space } from "./api";
   import { hookHealth, hookTip, hookWords } from "./hooks";
 
   /** General (panels, connection) and, for the owner on desktop, Devices; a large modal on desktop, a page on phones. */
@@ -35,6 +35,34 @@
   let tab = $state<"general" | "devices">("general");
   let devices = $derived(owner && !phone && tab === "devices");
   let agents = $derived(spaces.flatMap((s) => s.consoles.filter((c) => c.agent && !c.exited).map((c) => ({ space: s, console: c, agent: c.agent! }))));
+  /** This machine's `show_ignored` preference: the Files tree follows it, here and in an open panel. */
+  let showIgnored = $state(false);
+  let prefError = $state<string | null>(null);
+
+  $effect(() => {
+    const t = token;
+    if (!t) return;
+    let live = true;
+    getPreferences(t).then((p) => live && (showIgnored = p.show_ignored), () => {});
+    const off = onPreferences((p) => (showIgnored = p.show_ignored));
+    return () => {
+      live = false;
+      off();
+    };
+  });
+
+  /** Stores the choice on the machine in scope (on the phone, the one whose files are shown). */
+  async function toggleIgnored() {
+    const next = !showIgnored;
+    showIgnored = next;
+    try {
+      await setPreferences(token, { show_ignored: next });
+      prefError = null;
+    } catch (e) {
+      showIgnored = !next;
+      prefError = (e as Error).message;
+    }
+  }
 </script>
 
 <div class="settings" class:full={devices} class:phone>
@@ -70,6 +98,13 @@
         <button class="btn outlined sm" onclick={ondisconnect}>Disconnect</button>
       </div>
     {/if}
+    <div class="setting">
+      <span class="text">
+        <b>Ignored files</b>
+        <span>{showIgnored ? "Shown in the Files tree" : "Hidden, as .gitignore says"}{prefError ? ` — ${prefError}` : ""}</span>
+      </span>
+      <button class="switch" role="switch" aria-checked={showIgnored} aria-label="Show ignored files" disabled={!token} onclick={toggleIgnored}></button>
+    </div>
     <div class="setting hooks">
       <span class="text">
         <b>Agent hooks</b>

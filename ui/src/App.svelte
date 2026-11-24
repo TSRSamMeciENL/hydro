@@ -148,6 +148,14 @@
     return null;
   });
   let session = $derived(remoteKey ?? token);
+  /** The key of the last machine the phone was in: its Settings screen sits at the home level, where `session` is the
+   * serving daemon's token (absent in the Android app, which no machine serves). */
+  let lastKey = $state<string | null>(null);
+  $effect(() => {
+    if (session) lastKey = session;
+  });
+  /** Settings changes the preference of the machine in scope (on the app, the last one or its only paired machine). */
+  let settingsToken = $derived(session ?? lastKey ?? paired[0]?.key ?? null);
   let branches = $state<Record<string, string | null>>({});
   let menu = $state<"machine" | "project" | null>(null);
   let review = $state<"changes" | "prs">("changes");
@@ -1131,7 +1139,7 @@
 
 {#snippet settings()}
   {#await loadSettings() then view}
-    <view.default token={token!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
+    <view.default token={settingsToken!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
   {/await}
 {/snippet}
 

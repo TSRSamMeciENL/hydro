@@ -97,7 +97,7 @@ space → same; forbidden characters → 400 `invalid path` (`files.rs:89-101`, 
 
 | Method path | Request → response | Errors | Code |
 |---|---|---|---|
-| `GET /api/spaces/{id}/tree?path=&all=1` | → `TreeEntry[]` `{name, path, dir, size}`, dirs first, `.git` hidden, ignored files hidden unless `all=1` | 404 `path not found`; 400 `not a directory` | `files.rs:146-189` |
+| `GET /api/spaces/{id}/tree?path=&all=1` | → `TreeEntry[]` `{name, path, dir, size}`, dirs first, `.git` hidden, ignored files hidden unless `all=1` (the client's default comes from `show_ignored`, `GET/PUT /api/preferences`; the route itself is unchanged) | 404 `path not found`; 400 `not a directory` | `files.rs:146-189` |
 | `GET /api/spaces/{id}/file/view?path=` | → `{path, size, content}` with `content.kind` `text` (+`text`) \| `binary` \| `too_large` (> 2 MiB) | 400 `not a file` | `files.rs:197-225` |
 | `GET /api/spaces/{id}/file?path=` | → raw bytes, always `application/octet-stream` attachment, `nosniff`; audited `file.downloaded` | 400 `not a file` | `files.rs:227-251` |
 | `POST /api/consoles/{id}/attachments` | one multipart part `file`, png/jpg/jpeg/gif/webp (≤ 20 MiB) → 201 `{path, name, size, wsl_path?}` (`wsl_path` = `/mnt/<drive lower>/…` when the console was started as WSL or `wsl.exe` is in its process tree, `attachments.rs:155-168`); stored in `<state>/attachments/<console>/`, never the project; files > 7 days pruned on each attach; console/space delete clears its folder | 400 `only images can be attached (png, jpg, gif, webp)`, `attach one image in a part named "file"`, `attach one image at a time`; 404 `console not found`; 413 `image too large (max 20 MiB)` | `attachments.rs` |
@@ -144,7 +144,9 @@ Never post to real GitHub from tests or verification (phase 4 L3); tests use `te
 | `DELETE /api/orphans/{pid}` | → 204, kills a recorded orphan's tree | 404 `process not found` | `api.rs:509-525` |
 | `GET /api/fs/dirs?path=` | → `DirListing` `{path, parent, roots, named_roots?, home, git, suggested_name, name_source: "git"\|"folder", entries:[{name,path,git}]}` (default: home). `roots`: drives, then `\\wsl.localhost\<distro>` per distro; `named_roots` `[{name, path}]` names them (a drive by its path, a distro `<distro> (WSL)`, `browse.rs:162-172`); a distro root suggests the distro name (`browse.rs:70-73`); the distro list is cached 30 s (`lib.rs:60,598`) | 400 `path must be absolute`, `not a directory`, `cannot read directory`; 404 `path not found` | `browse.rs:24-58` |
 | `GET /api/wsl/distros` | → `[{name, default}]` from `wsl.exe -l -v` (10 s), cached 30 s; `[]` when WSL is missing, has no distro or does not answer | never an error | `api.rs:288-290`, `wsl.rs:82-97` |
-| `GET /api/machine` | → `{name, os, version, url}` (Tailscale URL while listening there, else `http://<Host>`) | 400 `missing Host header` | `api.rs:363-384` |
+| `GET /api/machine` | → `{name, os, version, url}` (Tailscale URL while listening there, else `http://<Host>`) | 400 `missing Host header` | `api.rs:390-393` |
+| `GET /api/preferences` | → `{show_ignored}`: this machine's preferences, false until set (absent from daemons older than phase 17, which answer 404 and whose clients hide ignored files) | — | `api.rs:395-398` |
+| `PUT /api/preferences` | `{show_ignored: bool}` → the stored `{show_ignored}`; audited `preferences.updated` with the value only | 400 `body must be {"show_ignored": true\|false}` (nothing stored; the body must be that object, not a bare `true` or a sequence) | `api.rs:400-415` |
 
 ## Owner only
 

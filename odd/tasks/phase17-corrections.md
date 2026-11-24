@@ -16,7 +16,7 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
 
 ## Tasks
 
-- [ ] T1 (S1) Daemon preference `show_ignored` + `GET/PUT` endpoint, Settings toggle, Files uses it.
+- [x] T1 (S1) Daemon preference `show_ignored` + `GET/PUT` endpoint, Settings toggle, Files uses it.
 - [ ] T2 (S2) File write/create/rename/delete endpoints (Sandbox path safety, audit) + editor UI. Risk item 2: independent verify.
 - [x] T3 (S3) Agents tab in the phone project navbar.
 - [x] T4 (S4) Project name visible in the agent/console header on the phone.
@@ -36,3 +36,10 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
   by project in order of first appearance (project with a waiting agent leads); used by `AgentsList` (under each machine)
   and the desktop sidebar. Test-first: RED were missing exports `projectLine`/`byProject`; after: ui 261/261, svelte-check
   0/0, first-load 120.584 of 121.00 KiB. Not checked in a browser or on a phone yet.
+- L5 (T1, worker mwv2bbtn-2-iivq) Daemon preference `show_ignored` (default false; `StateFile` `serde(default)`), `GET/PUT
+  /api/preferences` in `require_token` (device keys allowed), audit `preferences.updated` with the value only; object-only
+  body (serde would take `[true]`). UI: one setter shared by Settings (PC and phone) and Files; older daemons (404) read
+  as false. RED seen (404 in 6/6, `[true]` answered 200). `tests/preferences.rs` 7/7, files 16/16, ui 265/265, check 0/0,
+  first-load 120.786 of 121.00 KiB (0.21 left: next UI code must be lazy). Worker's one `cargo test --workspace` stopped on
+  the known load-sensitive `hooks.rs dropped_hooks_are_logged…` (passes alone and in its binary, 38/38); a clean full run
+  is pending at the end of the phase. Not checked in a browser/phone.

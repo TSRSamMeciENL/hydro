@@ -80,7 +80,7 @@ you rely on one.
 ## api.rs — routes
 
 - `router` (`:68`). Routes inside the `auth::require_token` layer (`:103`): spaces, consoles, files, git, github,
-  processes, `fs/dirs`, `wsl/distros`, shutdown, devices, `devices/self/push`, audit, orphans, machine, network,
+  processes, `fs/dirs`, `wsl/distros`, shutdown, devices, `devices/self/push`, audit, orphans, machine, preferences,
   events. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` (`hooks::BODY_LIMIT`) and `/health`
   (header `x-hydrod-pid`). The fallback is a JSON 404 `not found`. `cors::cors` wraps all of `/api`. The UI is
   served from `ui_dir` with an SPA fallback.
@@ -104,7 +104,13 @@ you rely on one.
 - `create_console` audits `console.created`. Default size 80×24 (`max(1)`). An empty `command` is refused before any
   WSL work. A WSL space always gets `wsl::console_command` with its Linux path; a Windows space only with
   `wsl: true`, in `wsl::default_distro` with the Windows cwd (none → 400 `WSL is not installed on this machine`).
-  `space_view` derives `Space.wsl` from the cwd on every read (`:123`); nothing new is stored in `state.json`.
+  `space_view` derives `Space.wsl` from the cwd on every read (`:123`); nothing new is stored in `state.json` except
+  the preferences below.
+- `get_preferences`/`set_preferences` (`:396-415`): the daemon-wide preferences, any authenticated principal (the
+  owner token or a paired device key: a phone changes them from its own Settings). The PUT takes the object
+  `{"show_ignored": bool}` only (a bare value or a sequence is a 400 `body must be {"show_ignored": true|false}`),
+  stores it through `Store::set_show_ignored` and audits `preferences.updated` with the value, never a path or
+  contents. The files tree keeps its own `?all=1`; the preference only sets each client's default.
 
 ## console.rs — PTY
 
@@ -394,8 +400,10 @@ you rely on one.
   `authorization, content-type`, max-age 600. Never credentials.
 - `clock.rs`: `Clock` with an offset; `now`, `wall` and `advance` serve pairing expiry, lockouts, agent states,
   push token expiry and audit times.
-- `store.rs`: `state.json` (spaces) and `token`. The token file must hold at least 32 characters from
-  `[A-Za-z0-9_-]`, else startup fails.
+- `store.rs`: `state.json` (spaces, `show_ignored`) and `token`. `show_ignored` is `#[serde(default)]`, so a state
+  file from before phase 17 loads with it false. `Store::save` writes atomically; `set_show_ignored` puts the old
+  value back when the write fails. The token file must hold at least 32 characters from `[A-Za-z0-9_-]`, else
+  startup fails.
 
 ## main.rs — CLI
 

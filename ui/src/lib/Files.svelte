@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
+  import { api, getPreferences, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
   import { Conflict, downloadClick, downloadUrl, formatSize, upload } from "./transfer";
   import { ask } from "./dialog";
   import { ignoredPaths, indexStatus, rowStatus, treeRows } from "./explorer";
@@ -28,6 +28,7 @@
   let children = $state<Record<string, TreeEntry[]>>({});
   let expanded = $state<Record<string, boolean>>({ "": true });
   let ignored = $state(new Set<string>());
+  /** The daemon's `show_ignored` preference, also changed from Settings: this machine's value for every client. */
   let showIgnored = $state(false);
   let filter = $state("");
   let currentDir = $state("");
@@ -83,6 +84,33 @@
 
   // The spaces list is refetched every few seconds; only a different space id resets the tree.
   let spaceId = $derived(space.id);
+
+  // Whether ignored files show is the daemon's preference, not this panel's: Settings changes it while this panel
+  // stays mounted, and its own button stores it there.
+  $effect(() => {
+    const t = token;
+    let live = true;
+    untrack(() => {
+      getPreferences(t).then((p) => live && (showIgnored = p.show_ignored), () => {});
+    });
+    const off = onPreferences((p) => (showIgnored = p.show_ignored));
+    return () => {
+      live = false;
+      off();
+    };
+  });
+
+  /** Shows or hides the ignored entries of this machine, for this panel and every other client (Settings). */
+  async function toggleIgnored() {
+    const next = !showIgnored;
+    showIgnored = next;
+    try {
+      await setPreferences(token, { show_ignored: next });
+    } catch (e) {
+      showIgnored = !next;
+      error = (e as Error).message;
+    }
+  }
 
   $effect(() => {
     // Reload from the root whenever the space or the ignored filter changes. The reset itself is untracked:
@@ -189,7 +217,7 @@
     </label>
     <div class="tools">
       <span class="grow label-s" title={currentDir || space.name}>EXPLORER</span>
-      <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Show ignored files" aria-label="Show ignored files" onclick={() => (showIgnored = !showIgnored)}><Icon name="i-tune" size={16} /></button>
+      <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Show ignored files" aria-label="Show ignored files" onclick={toggleIgnored}><Icon name="i-tune" size={16} /></button>
       <button class="icon-btn sm" title={busy ? "Uploading…" : `Upload to /${currentDir}`} aria-label="Upload files" disabled={busy} onclick={() => picker.click()}><Icon name="i-upload" size={16} /></button>
       <button class="icon-btn sm" title="Collapse all" aria-label="Collapse all" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
       <input type="file" multiple hidden bind:this={picker} onchange={onPick} />

@@ -544,6 +544,14 @@ pub struct Machine {
     pub url: String,
 }
 
+/// This daemon's preferences (`GET`/`PUT /api/preferences`): one value for every client of the machine. A client
+/// talking to several machines (the phone) keeps each machine's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preferences {
+    /// Show the entries `.gitignore` hides in a space's files tree; false on a daemon that never set it.
+    pub show_ignored: bool,
+}
+
 /// How this daemon is reachable on the network (`GET /api/network`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Network {
