@@ -21,7 +21,7 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
 - [x] T3 (S3) Agents tab in the phone project navbar.
 - [x] T4 (S4) Project name visible in the agent/console header on the phone.
 - [x] T5 (S5) Agents list grouped machine → project (phone and desktop).
-- [ ] T6 (S6) Desktop console layout on agent switch.
+- [x] T6 (S6) Desktop console layout on agent switch.
 - [ ] T7 Docs, verify, beta, merge.
 
 ## Log
@@ -83,3 +83,12 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
   Advisory fixed by the parent: a draft without a stored mtime now saves with an mtime that never matches (conflict
   instead of overwrite). Not run by anyone: the browser repeat of L9 B1, rename of a dirty open file, desktop console-tab
   click. T2 closed on those terms.
+- L11 (T6, worker mwv5dhqc-a-yl3c; reproduced in ego lite against a scratch daemon) Cause (H1): a console terminal's first fit ran
+  with xterm's pre-renderer cell size; after the WebGL addon loaded nothing refitted, so the grid did not fill the host
+  (137x56 sent, canvas 959 px in a 1058 px host, 99 px blank strip) and the PTY kept the wrong size. Fix: `sizeToSend`
+  (pure, `terminalSize.ts`: ignore unusable and unchanged grids, send a re-measured one, `force` on attach/visibility)
+  and a refit after the addon, after `document.fonts.ready` and after a WebGL context loss; `disposed` guard for a
+  terminal a quick switch already unmounted. After: 150x56 at +400 ms, canvas fills the host, one resize frame per
+  switch at 1440 and 900 px. H2/H3/H4 not observed. Could NOT reproduce a break by switching alone in ego lite (it only
+  broke on the first mount of a document); WebView2 (the installed app) not checked. RED seen (missing export); ui
+  293/293, check 0/0, first-load 120.896 of 121.00 KiB (0.104 KiB left). Daemon untouched.

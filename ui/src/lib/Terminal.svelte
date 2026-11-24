@@ -5,7 +5,7 @@
   import "@xterm/xterm/css/xterm.css";
   import { consoleSocketUrl } from "./api";
   import { applyEdit, keyToSequence, SENTINEL } from "./directInput";
-  import { inUse, usable } from "./terminalSize";
+  import { inUse, sizeToSend, usable, type Grid } from "./terminalSize";
 
   let { token, consoleId }: { token: string; consoleId: string } = $props();
 
@@ -95,38 +95,62 @@
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    // WebGL paints blank on high-DPI mobile viewports; phones use the DOM renderer.
-    if (!narrow && !touch) {
-      // Loaded on demand: phones never download the WebGL renderer.
-      import("@xterm/addon-webgl")
-        .then(({ WebglAddon }) => {
-          const webgl = new WebglAddon();
-          webgl.onContextLoss(() => webgl.dispose());
-          term.loadAddon(webgl);
-        })
-        .catch(() => {
-          // Falls back to the DOM renderer.
-        });
-    }
 
+    let disposed = false;
+    /** The last size sent to the daemon, so the same grid is not sent twice (see `sizeToSend`). */
+    let sent: Grid | undefined;
     let exited = false;
     /** While the scrollback is replayed, replies xterm generates to old queries must not reach the shell. */
     let replaying = false;
-    let disposed = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     /** When the page was last shown (performance clock); a page loaded visible counts from its load. */
     let shownAt = document.hidden ? -Infinity : 0;
     /** Fits the terminal unless it is hidden or collapsed (a minimized window, a hidden layer): then it keeps its size. */
     const fits = () => usable(fit.proposeDimensions()) && (fit.fit(), true);
 
-    const resize = () => {
+    /** Tells the daemon the grid the terminal shows, unless this fit has nothing new to say (`force`: attaching). */
+    const resize = (force = false) => {
       if (!fits()) return;
+      const size = sizeToSend({ cols: term.cols, rows: term.rows }, sent, force);
+      if (!size) return;
+      sent = size;
       // The console takes this size only while the user is on this device; other devices' sizes are just kept.
       const in_use = inUse(!document.hidden, navigator.userActivation?.isActive, performance.now() - shownAt);
-      send({ type: "resize", cols: term.cols, rows: term.rows, in_use });
+      send({ type: "resize", cols: size.cols, rows: size.rows, in_use });
       // The keyboard opening shrinks the console: the line being typed stays on screen.
       if (field && document.activeElement === field) term.scrollToBottom();
     };
+
+    /**
+     * Measures the host again and tells the daemon the grid it then shows. The fit below runs with whatever cell size the
+     * terminal has at that moment, which is not the host's: xterm measures its cell when its renderer (WebGL, loaded on
+     * demand) and the system font are ready. Neither changes the host's size, so no resize observer fires; a terminal
+     * mounted in an already laid out host would keep a grid that does not fill it, with the shell wrapping early, until
+     * something else resized the window (phase 17, S6). They ask for this fit instead.
+     */
+    const refit = () => resize();
+
+    if (!narrow && !touch) {
+      // Loaded on demand: phones never download the WebGL renderer.
+      import("@xterm/addon-webgl")
+        .then(({ WebglAddon }) => {
+          // A quick switch away disposes the terminal before the renderer arrives: never load it into a disposed one.
+          if (disposed) return;
+          const webgl = new WebglAddon();
+          webgl.onContextLoss(() => {
+            // The DOM renderer takes over with its own cell size.
+            webgl.dispose();
+            refit();
+          });
+          term.loadAddon(webgl);
+          refit();
+        })
+        .catch(() => {
+          // Falls back to the DOM renderer.
+        });
+    }
+    // System fonts load after the first layout, and a cell measured before that is the wrong width.
+    document.fonts?.ready.then(() => refit()).catch(() => {});
 
     const connect = () => {
       const socket = new WebSocket(consoleSocketUrl(token, consoleId));
@@ -135,7 +159,8 @@
         // The daemon replays its scrollback on every attach.
         term.reset();
         replaying = true;
-        resize();
+        // Attaching asserts this device's size, even when it is the one already in use.
+        resize(true);
       };
       socket.onmessage = (ev) => {
         if (typeof ev.data === "string") {
@@ -185,7 +210,8 @@
     const onShown = () => {
       if (document.hidden) return;
       shownAt = performance.now();
-      resize();
+      // Coming back is using this device: it takes the console's size back, even if it never changed here.
+      resize(true);
     };
     document.addEventListener("visibilitychange", onShown);
     fits();

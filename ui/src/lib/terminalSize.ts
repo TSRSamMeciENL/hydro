@@ -20,3 +20,28 @@ export const usable = (size: { cols: number; rows: number } | undefined): boolea
  */
 export const inUse = (visible: boolean, activated: boolean | undefined, shownFor: number): boolean | undefined =>
   visible && (activated === undefined ? undefined : activated || shownFor < SHOWN_GRACE);
+
+/** A grid the terminal can show and tell the daemon about. */
+export interface Grid {
+  cols: number;
+  rows: number;
+}
+
+/**
+ * The size to tell the daemon after a fit, or null when this fit must not be sent.
+ *
+ * A grid too small to use is never sent (a hidden layer, a minimized window), not even a forced one: the console keeps
+ * the size it had. An unchanged grid is not sent twice, so a mount, the socket opening and the resize observer that
+ * agree send one frame. `force` sends the grid anyway: attaching or the window coming back asserts this device's size
+ * again, since the daemon may have applied another device's size meanwhile.
+ *
+ * A grid measured again after the renderer or the font finished measuring its cell is a different grid for the same
+ * host, and it is sent: the earlier one was fitted with a cell that was too wide, so it did not fill the host and the
+ * shell wrapped early (phase 17, S6).
+ */
+export const sizeToSend = (measured: Grid | undefined, last: Grid | undefined, force = false): Grid | null => {
+  if (!usable(measured)) return null;
+  const grid = { cols: measured!.cols, rows: measured!.rows };
+  if (force || !last) return grid;
+  return grid.cols === last.cols && grid.rows === last.rows ? null : grid;
+};
