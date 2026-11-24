@@ -12,6 +12,17 @@ WSL installed on the dev PC (L6).
 - S3. Usage "Ambos": projects whose code lives in the Linux filesystem (`\\wsl.localhost\<distro>\home\...`) AND
   projects in `C:\...` whose agent runs inside WSL (`/mnt/c/...`).
 - S4. WSL2 networking is "Mirrored" (Linux reaches Windows' 127.0.0.1).
+- S5. "No funciona correctamente lo de notificacines, mande una tarea en este caso que use dos subagentes \"Crea un
+  ODD donde crees un archivo con lorem ipsum con un worker y luego ejecuta el explore con otro subagente todo en
+  segundo plano\" Me notifico al crear el odd, me notifico cuando termino ek primer subaagente y delego el segundo,
+  esta mal porque debe notificarme cuando termina toda la tarea. Probe en WSL, probe en windows normal y parece que
+  no hay este problema porque me notifico al crear la tarea y al finalizar la tarea"
+- S6. "aqui sale 1 subagent running, en windows, cuando estoy con wsl no me sale nada de eso del conteo de
+  subagentes y running. El comportamiendo de WSL debe ser identico ald e windows"
+- S7. "Cuando en modo movil abro gentle-shell y doy clic en panel, se crea la notificacion de que el agente necesita
+  ayuda pero solo abri el panel donde veo las tareas agentes delegados etc, luego doy en ESC y ya no sale esa
+  notificacion"
+- S8. "A veces sale working pero no esta haciendo nada el agente en WSL"
 
 ## Contract (slice A; all new fields optional, omitted when absent, so older clients/daemons keep working)
 
@@ -67,6 +78,9 @@ WSL installed on the dev PC (L6).
 - [ ] T5 (slice C) Git over 9P performance, CRLF/filemode false diffs, anything found in real use; L11 A3 (badge on a
   mixed-slash cwd) and A4 (`/fs/dirs` cost, root `suggested_name`, distro case).
 - [ ] T6 Docs/skills, verify (gentle-ai-verify), beta build into `beta/` (stable outputs preserved), merge.
+- [ ] T7 (S5-S8, after the user tried beta wsl3) Agent state parity in WSL: count a distro agent's subagents as
+  Windows does (map in L30), hold the turn-end notification while they run, show "N subagent(s) running"; a passive
+  overlay (gentle-shell Panel) is not a question; no stale `working` once the agent waits for input.
 
 ## Log
 
@@ -300,3 +314,21 @@ WSL installed on the dev PC (L6).
     came from it. Not compared with a Windows console.
   - Hooks uninstalled from the real Ubuntu home again afterwards (`hydrod hooks uninstall` covers a distro only
     while it runs).
+- L30 (user, after trying beta wsl3: S5-S8 quoted above, part of a nine-item list; the other five items and the
+  desktop layout bug are tracked outside this phase). Map (gentle-ai-explore `mwurd5b3-1-47au`), not yet proven by a
+  test:
+  - S5/S6: Windows counts subagents by walking the agent's process tree (`agents::subagents`, `agents.rs:103-140`;
+    `agent_of` forces Working and the text at `lib.rs:285-289`; `windows_sender` recounts at hook time and stores
+    `Finish` instead of notifying, `lib.rs:404-406`, `:465-468`; `tick` notifies after `SETTLE` 3 s at 0). In a
+    distro the probe row comes from `/proc/<pid>/comm` and `/proc/<pid>/cmdline` (`hooks/wsl.rs:415-423`), and pi
+    sets `process.title` (`pi`, child `pi-rpc`), which on Linux overwrites argv: `--mode rpc` and the package path
+    are gone, so `classify` (`agents.rs:61-84`) misses the child and the count stays 0. `linux_sender` uses the last
+    probe map and a missing entry counts as 0 (`lib.rs:558-563`); a failed probe drops the snapshot
+    (`lib.rs:1304-1308`). The child's environ holds `GENTLE_PI_AGENTS_CHILD=1` and the probe already opens environ.
+    Never count a `pi` row without that mark: it is the TUI.
+  - S7: every `ui_prompt_start` becomes Waiting + notify (`hooks.rs:173`); the Panel is `ctx.ui.custom` with no
+    title; `pi-hooks.mjs:129-133` forwards only `event` and `title`, dropping `kind` (`custom` vs
+    `select`/`confirm`/`input`/`editor`). Applies to Windows consoles too.
+  - S8 candidates: `ui_prompt_end` sets Working with no later settle (`hooks.rs:174`); a probe `main_chain` pid that
+    differs from the hook's pid makes the agent `source=terminal`, `hooks=silent` (seen in L29).
+  - The notification "al crear el odd" on both platforms is a real turn end before any subagent exists; unchanged.
