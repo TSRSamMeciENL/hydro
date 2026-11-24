@@ -25,6 +25,10 @@ pub struct Row {
     pub cpu: f32,
     pub memory: u64,
     pub start_time: u64,
+    /// A distro's probe marked this process as an agent's subagent: its environment says so
+    /// (`GENTLE_PI_AGENTS_CHILD=1`), because the agent it works for overwrote its own arguments. Always false on
+    /// this machine's processes.
+    pub subagent: bool,
 }
 
 /// A process remembered across refreshes (and across hydrod runs).
@@ -165,6 +169,7 @@ fn row(pid: Pid, p: &sysinfo::Process) -> Row {
         cpu: p.cpu_usage(),
         memory: p.memory(),
         start_time: p.start_time(),
+        subagent: false,
     }
 }
 
@@ -287,6 +292,34 @@ pub fn ancestors(max: usize) -> Vec<u32> {
     out
 }
 
+/// `rows` ordered so each process follows its parent, as [`Table::tree`] returns them and `agents` reads them: anything
+/// whose parent is not among them first, then its children. A distro's `/proc` is listed by pid *string*, so its order
+/// says nothing (phase 16: a child with a longer pid was taken for the main agent); the parent ids do. Bounded, so a
+/// loop in the parent links cannot run away.
+pub fn parents_first(rows: Vec<Row>) -> Vec<Row> {
+    let count = rows.len();
+    let known: HashSet<u32> = rows.iter().map(|r| r.pid).collect();
+    let parent: HashMap<u32, u32> = rows.iter().filter_map(|r| r.parent.filter(|p| known.contains(p) && *p != r.pid).map(|p| (r.pid, p))).collect();
+    let depth = |start: u32| -> usize {
+        let mut pid = start;
+        let mut seen = HashSet::from([start]);
+        let mut depth = 0;
+        while depth < count {
+            match parent.get(&pid).copied().filter(|p| seen.insert(*p)) {
+                Some(p) => {
+                    pid = p;
+                    depth += 1;
+                }
+                None => break,
+            }
+        }
+        depth
+    };
+    let mut keyed: Vec<(usize, Row)> = rows.into_iter().map(|r| (depth(r.pid), r)).collect();
+    keyed.sort_by_key(|(depth, row)| (*depth, row.pid));
+    keyed.into_iter().map(|(_, row)| row).collect()
+}
+
 pub fn load_tracked(path: &Path) -> Vec<Tracked> {
     std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
@@ -302,7 +335,7 @@ mod tests {
     use super::*;
 
     fn row(pid: u32, parent: Option<u32>, start_time: u64) -> Row {
-        Row { pid, parent, name: format!("p{pid}"), exe: None, cmd: vec![], cpu: 0.0, memory: 0, start_time }
+        Row { pid, parent, name: format!("p{pid}"), exe: None, cmd: vec![], cpu: 0.0, memory: 0, start_time, subagent: false }
     }
 
     #[test]
@@ -342,6 +375,19 @@ mod tests {
         let of_child = |rows: &[(u32, Vec<String>)]| rows.iter().find(|(pid, _)| *pid == child.id()).cloned();
         assert!(of_child(&got).is_some_and(|(_, cmd)| cmd.iter().any(|a| a == "30")), "{got:?}");
         assert_eq!(of_child(&got), of_child(&expected));
+    }
+
+    #[test]
+    fn processes_are_ordered_by_their_parent_not_by_the_order_a_distro_listed_them() {
+        let at = |pid, parent| Row { pid, parent: Some(parent), name: format!("p{pid}"), exe: None, cmd: vec![], cpu: 0.0, memory: 0, start_time: 0, subagent: false };
+        // `/proc` is listed by pid string: a child with a longer pid comes first, and a child's pid can be smaller than
+        // its parent's after a wrap.
+        let rows = vec![at(100001, 99904), at(99904, 99000), at(120, 98000), at(98000, 96000)];
+        let ordered: Vec<u32> = parents_first(rows).iter().map(|r| r.pid).collect();
+        assert_eq!(ordered, vec![98000, 99904, 120, 100001]);
+        // A cycle does not run away.
+        let looped = parents_first(vec![at(1, 2), at(2, 1)]);
+        assert_eq!(looped.len(), 2);
     }
 
     #[test]

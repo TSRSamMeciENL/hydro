@@ -15,6 +15,9 @@ export function ask(q: Parameters<typeof show>[0]): Promise<boolean> {
   return show(q);
 }
 
+// Windows or WSL for a new console: shipped in this chunk, which App already loads lazily, so it costs no first-load bytes.
+export { consoleKind } from "./consoleKind";
+
 // App's own questions, here so their text loads with the dialog.
 type Question = Parameters<typeof show>[0];
 

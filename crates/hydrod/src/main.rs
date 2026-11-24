@@ -56,6 +56,10 @@ enum Cmd {
     /// <file>.hydro-backup before Hydro first changes it; files that cannot be parsed are left untouched; agents
     /// that are not installed are skipped. The hooks do nothing outside a Hydro console. Codex runs new hooks only
     /// after you trust them in /hooks.
+    ///
+    /// WSL: the same for every distro that is already running, where Hydro's hooks are the `sh` script
+    /// ~/.hydro/hook.sh (<agent>) that a console starts them with. A stopped distro is never started; its hooks are
+    /// installed when one of its consoles starts.
     Hooks {
         #[command(subcommand)]
         action: HooksCmd,
@@ -136,6 +140,9 @@ struct ServeArgs {
     /// GitHub CLI program and leading arguments [default: gh]. Put it last.
     #[arg(long, num_args = 1.., allow_hyphen_values = true)]
     gh: Option<Vec<String>>,
+    /// Program and leading arguments that run WSL [default: wsl.exe]. Put it last.
+    #[arg(long, num_args = 1.., allow_hyphen_values = true)]
+    wsl: Option<Vec<String>>,
 }
 
 /// Parses serve options alone (the tail of a multi-value option that swallowed other options).
@@ -145,7 +152,7 @@ struct ServeOnly {
     args: ServeArgs,
 }
 
-const SERVE_FLAGS: &[&str] = &["--bind", "--tailscale", "--port", "--state-dir", "--ui-dir", "--shell", "--gh"];
+const SERVE_FLAGS: &[&str] = &["--bind", "--tailscale", "--port", "--state-dir", "--ui-dir", "--shell", "--gh", "--wsl"];
 
 /// Splits off the first serve option found among a multi-value option's values, with everything after it.
 fn take_options(values: &mut Option<Vec<String>>) -> Vec<String> {
@@ -169,6 +176,9 @@ impl ServeArgs {
                 tail = take_options(&mut self.gh);
             }
             if tail.is_empty() {
+                tail = take_options(&mut self.wsl);
+            }
+            if tail.is_empty() {
                 return Ok(self);
             }
             let more = ServeOnly::try_parse_from(std::iter::once("hydrod".to_string()).chain(tail))?.args;
@@ -179,6 +189,7 @@ impl ServeArgs {
             self.ui_dir = self.ui_dir.or(more.ui_dir);
             self.shell = self.shell.or(more.shell);
             self.gh = self.gh.or(more.gh);
+            self.wsl = self.wsl.or(more.wsl);
         }
     }
 
@@ -209,6 +220,10 @@ impl ServeArgs {
         if let Some(gh) = &self.gh {
             a.push("--gh".into());
             a.extend(gh.iter().cloned());
+        }
+        if let Some(wsl) = &self.wsl {
+            a.push("--wsl".into());
+            a.extend(wsl.iter().cloned());
         }
         a
     }
@@ -316,6 +331,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         ui_dir,
         default_shell: args.shell.unwrap_or_else(hydrod::platform_shell),
         gh_command: args.gh.unwrap_or_else(|| vec!["gh".into()]),
+        wsl_command: args.wsl.unwrap_or_else(|| vec!["wsl.exe".into()]),
+        wsl_hooks: hydrod::hooks::wsl::Target::from_env(),
         tailscale: std::sync::Arc::new(hydrod::tailscale::System),
         push: std::sync::Arc::new(hydrod::push::Google::default()),
     })
@@ -347,6 +364,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
                 _ = tokio::signal::ctrl_c() => {}
                 _ = requested.shutdown_requested() => {}
             }
+            // A request still waiting on a hung `wsl.exe` ends now, so draining the connections cannot outlast a few
+            // seconds.
+            hydrod::hooks::wsl::kill_in_flight();
             requested.stop_listeners();
         })
         .await;
@@ -537,7 +557,20 @@ fn hooks(action: HooksCmd) -> anyhow::Result<ExitCode> {
         HooksCmd::Install(s) => (HookOp::Install, Some(s)),
         HooksCmd::Uninstall(s) => (HookOp::Uninstall, Some(s)),
     };
-    let outcomes = hydrod::hooks::install::run(&dirs, &exe, op);
+    let mut outcomes = hydrod::hooks::install::run(&dirs, &exe, op);
+    // The same inside every distro that is already running: asking never starts a stopped one, whose hooks are
+    // installed when one of its consoles starts.
+    let target = hydrod::hooks::wsl::Target::from_env();
+    match hydrod::hooks::wsl::covered_distros() {
+        Ok(distros) => {
+            for distro in distros {
+                outcomes.extend(hydrod::hooks::wsl::run(&["wsl.exe".to_string()], &distro, &target, op));
+            }
+        }
+        // A list that does not answer is said so, instead of leaving WSL out in silence: same line, same exit code as
+        // any other failure.
+        Err(why) => outcomes.push(hydrod::hooks::wsl::coverage_failure(why)),
+    }
     for o in &outcomes {
         println!("{o}");
         if let Some(why) = o.detail() {

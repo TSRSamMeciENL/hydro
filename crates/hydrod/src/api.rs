@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::console::{Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{agents, attachments, audit, auth, browse, files, git, github, hooks, pairing, push, Daemon};
+use crate::{agents, attachments, audit, auth, browse, files, git, github, hooks, pairing, push, wsl, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -87,6 +87,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/consoles/{id}/attachments", post(attachments::attach).layer(DefaultBodyLimit::max(attachments::LIMIT)))
         .route("/processes", get(processes))
         .route("/fs/dirs", get(browse::dirs))
+        .route("/wsl/distros", get(wsl_distros))
         .route("/shutdown", post(request_shutdown))
         .route("/devices", get(list_devices))
         .route("/devices/{id}", patch(rename_device).delete(revoke_device))
@@ -101,7 +102,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/events", get(events_ws))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/pair", post(pair).layer(DefaultBodyLimit::max(PAIR_LIMIT)))
-        .route("/hooks/{agent}", post(agent_hook).layer(DefaultBodyLimit::max(hooks::BODY_LIMIT)))
+        .route("/hooks/{agent}", post(agent_hook))
         .route("/health", get(|| async { ([(crate::service::PID_HEADER, std::process::id().to_string())], "ok") }))
         .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(middleware::from_fn(crate::cors::cors));
@@ -119,6 +120,7 @@ fn space_view(daemon: &Daemon, rec: &SpaceRecord) -> Space {
         name: rec.name.clone(),
         cwd: rec.cwd.clone(),
         consoles: daemon.consoles_of(rec.id).iter().map(|c| daemon.console_info(c)).collect(),
+        wsl: crate::wsl::locate(&rec.cwd).map(|(distro, path)| hydro_proto::WslLocation { distro, path }),
     }
 }
 
@@ -227,7 +229,19 @@ async fn create_console(
         let store = d.inner.store.lock().await;
         store.spaces.iter().find(|s| s.id == space_id).ok_or_else(|| ApiErr::not_found("space"))?.cwd.clone()
     };
-    let command = req.command.unwrap_or_else(|| d.inner.default_shell.clone());
+    if req.command.as_ref().is_some_and(|c| c.first().is_none_or(|p| p.trim().is_empty())) {
+        return Err(ApiErr::bad_request("command must not be empty"));
+    }
+    // A space inside WSL always gets WSL consoles; a Windows space when asked, in the default distro.
+    let wsl = &d.inner.wsl_command;
+    let (command, distro) = match wsl::locate(&cwd) {
+        Some((distro, path)) => (wsl::console_command(wsl, &distro, &path, req.command), Some(distro)),
+        None if req.wsl == Some(true) => {
+            let distro = wsl::default_distro(wsl).await.ok_or_else(|| ApiErr::bad_request("WSL is not installed on this machine"))?;
+            (wsl::console_command(wsl, &distro, &cwd, req.command), Some(distro))
+        }
+        None => (req.command.unwrap_or_else(|| d.inner.default_shell.clone()), None),
+    };
     if command.first().is_none_or(|p| p.trim().is_empty()) {
         return Err(ApiErr::bad_request("command must not be empty"));
     }
@@ -244,6 +258,7 @@ async fn create_console(
         rows: req.rows.unwrap_or(24).max(1),
         clock: Arc::clone(&d.inner.clock),
         hook_url: d.hook_url(),
+        wsl: distro,
     };
     let console = tokio::task::spawn_blocking(move || Console::spawn(spawn))
         .await
@@ -251,6 +266,11 @@ async fn create_console(
         .map_err(|e| ApiErr::bad_request(format!("failed to start console: {e}")))?;
     d.inner.consoles.lock().unwrap().push(Arc::clone(&console));
     d.audit("console.created", who.actor, who.ip, console_detail(&console));
+    // A WSL console installs Hydro's Linux hooks in the background, every time it starts: an agent installed later
+    // is picked up.
+    if let Some(distro) = &console.wsl {
+        d.install_wsl_hooks(distro.clone());
+    }
     Ok((StatusCode::CREATED, Json(d.console_info(&console))))
 }
 
@@ -262,6 +282,11 @@ async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<
     attachments::forget(&d, id).await;
     d.audit("console.closed", who.actor, who.ip, detail);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The installed WSL distros; `[]` without WSL.
+async fn wsl_distros(State(d): State<Daemon>) -> Json<Vec<hydro_proto::WslDistro>> {
+    Json(d.distros().await)
 }
 
 /// Stops the daemon after this response; its consoles are closed.
@@ -455,6 +480,8 @@ async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {
         d.inner.store.lock().await.spaces.iter().map(|s| (s.id, s.name.clone())).collect();
     let consoles = d.inner.consoles.lock().unwrap().clone();
     let trees = d.inner.trees.lock().unwrap().clone();
+    // A WSL console's processes inside its distro, kept apart from the Windows tree and its totals.
+    let linux = d.inner.linux_trees.lock().unwrap().clone();
     let consoles = consoles
         .iter()
         .map(|c| {
@@ -470,6 +497,11 @@ async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {
                 cpu: processes.iter().fold(0.0, |sum, p| sum + p.cpu),
                 memory: processes.iter().map(|p| p.memory).sum(),
                 processes,
+                linux_processes: linux
+                    .get(&c.id)
+                    .map(|tree| &tree.rows)
+                    .filter(|rows| !rows.is_empty())
+                    .map(|rows| rows.iter().map(|r| r.name.clone()).collect()),
                 agent: d.agent_of(c),
             }
         })
@@ -535,13 +567,18 @@ async fn agent_hook(
     Path(agent): Path<String>,
     extensions: Extensions,
     headers: HeaderMap,
-    body: bytes::Bytes,
+    body: axum::body::Body,
 ) -> ApiResult<StatusCode> {
     let ip = auth::client_ip(&extensions);
+    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    // A hook from inside a distro names its Linux ancestors, and is judged by them alone. Its script cannot reduce a
+    // large event (the distro may have no node, jq or python), so a larger body is read from it and reduced here.
+    // Nothing is read from a sender that has not passed the checks below: a refused request is refused for the reason
+    // it is refused, whatever its size.
+    let linux = header(hooks::LINUX_HEADER).and_then(hooks::linux_pids);
     if !d.local_client(ip) {
         return Err(ApiErr::forbidden("hooks are local only"));
     }
-    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
     let secret = header(AUTHORIZATION.as_str()).and_then(|v| v.strip_prefix("Bearer ")).filter(|s| !s.is_empty());
     let console = header(hooks::CONSOLE_HEADER).and_then(|v| Uuid::parse_str(v.trim()).ok()).and_then(|id| d.console(id));
     let console = match (secret, console) {
@@ -557,10 +594,20 @@ async fn agent_hook(
     };
     let unknown = || ApiErr(StatusCode::NOT_FOUND, "unknown agent".into());
     let kind = hooks::AGENTS.contains(&agent.as_str()).then(|| agents::by_id(&agent)).flatten().ok_or_else(unknown)?;
-    let event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("invalid JSON"))?;
+    // Only now, with the sender checked and the agent known, is the body read; a distro's hook may be up to
+    // `LINUX_BODY_LIMIT`, anyone else's up to `BODY_LIMIT`.
+    let limit = if linux.is_some() { hooks::LINUX_BODY_LIMIT } else { hooks::BODY_LIMIT };
+    let body = axum::body::to_bytes(body, limit).await.map_err(|_| ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "hook event too large".into()))?;
+    let mut event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("invalid JSON"))?;
+    if linux.is_some() && body.len() > hooks::BODY_LIMIT {
+        hooks::shrink(&mut event);
+    }
     let signal = hooks::signal(&agent, &event).ok_or_else(unknown)?;
     let sender = header(hooks::PIDS_HEADER).and_then(hooks::pids);
-    let applied = d.queue_hook(&console, kind, sender, signal);
+    // The distro the hook comes from, so the daemon knows where to look for the agent's processes (validated here: it
+    // reaches a `wsl.exe` command line only when it is one of the running distros).
+    let distro = header(hooks::DISTRO_HEADER).and_then(hooks::wsl::valid_distro);
+    let applied = d.queue_hook(&console, kind, sender, linux, distro, signal);
     let _ = tokio::time::timeout(crate::HOOK_REPLY, applied).await;
     Ok(StatusCode::NO_CONTENT)
 }

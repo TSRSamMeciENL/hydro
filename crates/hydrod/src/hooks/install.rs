@@ -1,11 +1,16 @@
 //! Installing Hydro's hooks into the agents' own per-user configuration: Claude Code (`~/.claude/settings.json`),
 //! Codex (`~/.codex/hooks.json`, plus `notify` in its `config.toml` when the user has none) and gentle-shell / Pi
-//! (`extensions/hydro-hooks.js` in the agent directory it loads). hydrod installs them whenever it starts.
+//! (`extensions/hydro-hooks.js` in the agent directory it loads). hydrod installs them whenever it starts, and into a
+//! WSL distro whenever a WSL console starts ([`super::wsl`]).
 //!
-//! Hydro's entries are recognized by what they run (`hydrod … hook <agent>`), so a moved hydrod is updated in place
-//! and uninstalling removes only them. A file is backed up once (`<file>.hydro-backup`) before Hydro first changes
-//! it, and one that cannot be parsed is never touched. Outside a Hydro console the hooks do nothing: `hydrod hook`
-//! and the extension need the `HYDRO_*` variables hydrod sets in its consoles.
+//! Hydro's entries are recognized by what they run (`hydrod … hook <agent>`, or `sh …/hook.sh <agent>` in a distro), so
+//! a moved hydrod is updated in place and uninstalling removes only them. A file is backed up once
+//! (`<file>.hydro-backup`) before Hydro first changes it, and one that cannot be parsed is never touched. Outside a
+//! Hydro console the hooks do nothing: `hydrod hook`, the script and the extension need the `HYDRO_*` variables hydrod
+//! sets in its consoles.
+//!
+//! The same rules write this machine's files and a distro's: [`Files`] is the machine's disk ([`Local`]) or the
+//! distro's, through `wsl.exe` (`super::wsl::Files`).
 
 use std::fmt;
 use std::io::ErrorKind;
@@ -13,12 +18,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use super::wsl::{linux_display, SCRIPT_DIR, SCRIPT_NAME};
+
 /// For tests only: the home directory to install into instead of the user's; agent directory variables are then
 /// ignored too.
 pub const HOME_OVERRIDE: &str = "HYDRO_HOOKS_HOME";
 /// The gentle-shell / Pi extension's file name in the agent directory's `extensions`.
 pub const EXTENSION_FILE: &str = "hydro-hooks.js";
-const EXTENSION: &str = include_str!("../../assets/pi-hooks.mjs");
+pub(super) const EXTENSION: &str = include_str!("../../assets/pi-hooks.mjs");
 /// How the extension's file starts: a file without it is not Hydro's.
 const EXTENSION_MARKER: &str = "// @hydro-hooks";
 const BACKUP_SUFFIX: &str = ".hydro-backup";
@@ -79,26 +86,37 @@ impl Dirs {
 
     /// The agent directory gentle-shell runs Pi with, chosen like gentle-shell does: `home` in
     /// `~/.gentle-shell/config.json` is `link` (the user's Pi home), `isolated` (the default) or a path.
+    #[cfg(test)]
     fn gentle_shell(&self) -> PathBuf {
         let config = std::fs::read(self.home.join(".gentle-shell").join("config.json"))
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-        match config.as_ref().and_then(|c| c.get("home")).and_then(Value::as_str).filter(|h| !h.is_empty()) {
+        self.gentle_shell_of(config.as_ref())
+    }
+
+    /// [`Dirs::gentle_shell`] for an already-read `~/.gentle-shell/config.json`.
+    fn gentle_shell_of(&self, config: Option<&Value>) -> PathBuf {
+        match config.and_then(|c| c.get("home")).and_then(Value::as_str).filter(|h| !h.is_empty()) {
             Some("link") => self.user_pi(),
             Some("isolated") | None => self.gentle_shell_home.clone().unwrap_or_else(|| self.home.join(".gentle-shell").join("agent")),
             Some(path) => PathBuf::from(path),
         }
     }
 
-    /// The Pi agent directories that exist: gentle-shell's, then the user's own Pi's.
-    fn pi_agents(&self) -> Vec<PathBuf> {
+    /// [`Dirs::pi_agents_of`] for an already-read `~/.gentle-shell/config.json`.
+    fn pi_agents_of(&self, config: Option<&Value>, is_dir: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = Vec::new();
-        for dir in [self.gentle_shell(), self.user_pi()] {
-            if dir.is_dir() && !found.iter().any(|f| same_dir(f, &dir)) {
+        for dir in [self.gentle_shell_of(config), self.user_pi()] {
+            if is_dir(&dir) && !found.iter().any(|f| same_dir(f, &dir)) {
                 found.push(dir);
             }
         }
         found
+    }
+
+    /// gentle-shell's config, parsed; `None` when it is missing or not JSON.
+    fn read_config(&self, read: &dyn Fn(&Path) -> Option<String>) -> Option<Value> {
+        read(&self.home.join(".gentle-shell").join("config.json")).and_then(|text| serde_json::from_str(&text).ok())
     }
 }
 
@@ -140,7 +158,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn new(agent: &'static str, path: &Path, state: State) -> Self {
+    pub fn new(agent: &'static str, path: &Path, state: State) -> Self {
         Self { agent, path: path.to_path_buf(), state }
     }
 
@@ -181,43 +199,133 @@ impl fmt::Display for Outcome {
     }
 }
 
+/// How the agent entries run Hydro's hook: this machine's `hydrod`, or the `sh` script in a WSL distro (which takes
+/// nothing from hydrod but its own fixed text, so it is the same in every distro).
+#[derive(Debug, Clone, Copy)]
+pub enum Via<'a> {
+    Exe(&'a Path),
+    Script(&'a Path),
+}
+
+impl Via<'_> {
+    /// The `sh` script's path: `<home>/.hydro/hook.sh`.
+    pub fn script(home: &Path) -> PathBuf {
+        home.join(SCRIPT_DIR).join(SCRIPT_NAME)
+    }
+}
+
+/// Where the hooks' files are: this machine's disk, or a distro's through `wsl.exe`
+///([`super::wsl::Files`]), which has the same rules (the user's file backed up once, writes through a temporary
+///file).
+pub trait Files {
+    /// The file's text; `None` when it does not exist.
+    fn read(&self, path: &Path) -> Result<Option<String>, String>;
+    /// Writes it, first copying the user's file to its backup when `backup` and there is none yet.
+    fn write(&self, path: &Path, text: &str, backup: bool) -> Result<(), String>;
+    fn remove(&self, path: &Path) -> Result<(), String>;
+    /// Whether the user's own copy was already backed up (`false` means Hydro created the file).
+    fn has_backup(&self, path: &Path) -> bool;
+    fn is_dir(&self, path: &Path) -> bool;
+}
+
+/// This machine's files.
+pub struct Local;
+
+impl Files for Local {
+    fn read(&self, path: &Path) -> Result<Option<String>, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn write(&self, path: &Path, text: &str, backup: bool) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        write(path, text.as_bytes(), backup).map_err(|e| e.to_string())
+    }
+
+    fn remove(&self, path: &Path) -> Result<(), String> {
+        std::fs::remove_file(path).map_err(|e| e.to_string())
+    }
+
+    fn has_backup(&self, path: &Path) -> bool {
+        backup_path(path).exists()
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+}
+
 /// Checks, installs or removes Hydro's hooks for every agent; `exe` is the hydrod they run.
 pub fn run(dirs: &Dirs, exe: &Path, op: Op) -> Vec<Outcome> {
+    run_via(&Local, dirs, Via::Exe(exe), op)
+}
+
+/// [`run`] with the agent entries running `via` and the files read and written by `files`.
+pub fn run_via(files: &dyn Files, dirs: &Dirs, via: Via<'_>, op: Op) -> Vec<Outcome> {
     let mut out = Vec::new();
 
     let claude = dirs.home.join(".claude");
-    if claude.is_dir() {
-        let handler = json!({ "type": "command", "command": exe, "args": ["hook", "claude"], "timeout": TIMEOUT });
+    if files.is_dir(&claude) {
+        let handler = claude_handler(via);
         let wanted: Vec<(&str, Value)> = CLAUDE_EVENTS.iter().map(|e| (*e, handler.clone())).collect();
-        out.push(json_hooks("claude", &claude.join("settings.json"), &wanted, &is_claude_hook, op));
+        out.push(json_hooks(files, "claude", &claude.join("settings.json"), &wanted, &|h| is_claude_hook(via, h), op));
     } else {
         out.push(Outcome::new("claude", &claude, State::Absent));
     }
 
     let codex = dirs.codex();
-    if codex.is_dir() {
-        let command = format!("\"{}\" hook codex", exe.display());
+    if files.is_dir(&codex) {
         let wanted: Vec<(&str, Value)> = CODEX_EVENTS
             .iter()
             .map(|e| {
                 let timeout = if *e == "SessionEnd" { CODEX_SESSION_END_TIMEOUT } else { TIMEOUT };
-                (*e, json!({ "type": "command", "command": command, "timeout": timeout }))
+                (*e, json!({ "type": "command", "command": codex_command(via), "timeout": timeout }))
             })
             .collect();
-        out.push(json_hooks("codex", &codex.join("hooks.json"), &wanted, &is_codex_hook, op));
-        out.push(codex_notify(&codex.join("config.toml"), exe, op));
+        out.push(json_hooks(files, "codex", &codex.join("hooks.json"), &wanted, &|h| is_codex_hook(via, h), op));
+        out.push(codex_notify(files, &codex.join("config.toml"), via, op));
     } else {
         out.push(Outcome::new("codex", &codex, State::Absent));
     }
 
-    let pis = dirs.pi_agents();
+    let config = dirs.read_config(&|path| files.read(path).ok().flatten());
+    let pis = dirs.pi_agents_of(config.as_ref(), &|dir| files.is_dir(dir));
     if pis.is_empty() {
-        out.push(Outcome::new("pi", &dirs.gentle_shell(), State::Absent));
+        out.push(Outcome::new("pi", &dirs.gentle_shell_of(config.as_ref()), State::Absent));
     }
     for dir in pis {
-        out.push(extension(&dir.join("extensions").join(EXTENSION_FILE), op));
+        out.push(extension(files, &dir.join("extensions").join(EXTENSION_FILE), op));
     }
     out
+}
+
+/// Hydro's Claude Code handler: `hydrod hook claude`, or `sh <…>/hook.sh claude` in a distro.
+fn claude_handler(via: Via<'_>) -> Value {
+    match via {
+        Via::Exe(exe) => json!({ "type": "command", "command": exe, "args": ["hook", "claude"], "timeout": TIMEOUT }),
+        Via::Script(script) => json!({ "type": "command", "command": "sh", "args": [linux_display(script), "claude"], "timeout": TIMEOUT }),
+    }
+}
+
+/// Hydro's Codex handler's `command`: `"<…>/hydrod.exe" hook codex`, or `sh <…>/hook.sh codex` in a distro.
+fn codex_command(via: Via<'_>) -> String {
+    match via {
+        Via::Exe(exe) => format!("\"{}\" hook codex", exe.display()),
+        Via::Script(script) => format!("sh {} codex", linux_display(script)),
+    }
+}
+
+/// Hydro's Codex `notify` program: `[<…>/hydrod.exe, hook, codex]`, or `[sh, <…>/hook.sh, codex]` in a distro.
+fn codex_notify_parts(via: Via<'_>) -> Vec<String> {
+    match via {
+        Via::Exe(exe) => vec![exe.to_string_lossy().into_owned(), "hook".into(), "codex".into()],
+        Via::Script(script) => vec!["sh".into(), linux_display(script), "codex".into()],
+    }
 }
 
 /// The audit event for the files `op` changed: its kind and `{ files: [{ agent, path, change }] }`.
@@ -249,20 +357,47 @@ fn is_hydrod(program: &str) -> bool {
     stem.eq_ignore_ascii_case("hydrod")
 }
 
-/// `{ "type": "command", "command": "<…>/hydrod.exe", "args": ["hook", "claude"] }`.
-fn is_claude_hook(h: &Value) -> bool {
-    h.get("type").and_then(Value::as_str) == Some("command")
-        && h.get("command").and_then(Value::as_str).is_some_and(is_hydrod)
-        && h.get("args").and_then(Value::as_array).is_some_and(|a| a.len() == 2 && a[0] == "hook" && a[1] == "claude")
+/// `{ "type": "command", "command": "<…>/hydrod.exe", "args": ["hook", "claude"] }`, or the same running the
+/// `sh` script in a distro: `{ "command": "sh", "args": ["<…>/hook.sh", "claude"] }`.
+fn is_claude_hook(via: Via<'_>, h: &Value) -> bool {
+    if h.get("type").and_then(Value::as_str) != Some("command") {
+        return false;
+    }
+    let args = h.get("args").and_then(Value::as_array);
+    match h.get("command").and_then(Value::as_str) {
+        Some(command) if is_hydrod(command) && args.is_some_and(|a| a.len() == 2 && a[0] == "hook" && a[1] == "claude") => true,
+        // The distro's script is Hydro's only where Hydro installs it (a user's own entry of that shape stays theirs).
+        Some("sh") if matches!(via, Via::Script(_)) => {
+            args.is_some_and(|a| a.len() == 2 && a[1] == "claude" && is_script(a[0].as_str().unwrap_or_default(), "claude"))
+        }
+        _ => false,
+    }
 }
 
-/// `{ "type": "command", "command": "\"<…>/hydrod.exe\" hook codex" }`.
-fn is_codex_hook(h: &Value) -> bool {
-    h.get("type").and_then(Value::as_str) == Some("command")
-        && h.get("command")
-            .and_then(Value::as_str)
-            .and_then(|c| c.trim_end().strip_suffix(" hook codex"))
-            .is_some_and(|program| is_hydrod(program.trim().trim_matches('"')))
+/// `{ "type": "command", "command": "\"<…>/hydrod.exe\" hook codex" }`, or `"sh <…>/hook.sh codex"` in a distro.
+fn is_codex_hook(via: Via<'_>, h: &Value) -> bool {
+    if h.get("type").and_then(Value::as_str) != Some("command") {
+        return false;
+    }
+    let Some(command) = h.get("command").and_then(Value::as_str).map(str::trim) else { return false };
+    if let Some(program) = command.strip_suffix(" hook codex") {
+        return is_hydrod(program.trim().trim_matches('"'));
+    }
+    if !matches!(via, Via::Script(_)) {
+        return false;
+    }
+    match command.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["sh", script, "codex"] => is_script(script, "codex"),
+        _ => false,
+    }
+}
+
+/// Whether an agent entry's argument is the `sh` script Hydro installs into a distro (`<home>/.hydro/hook.sh`), run
+/// for `agent`.
+fn is_script(path: &str, agent: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    let dir = path.strip_suffix(name).unwrap_or_default();
+    name == SCRIPT_NAME && dir.ends_with(&format!("{SCRIPT_DIR}/")) && agent != ""
 }
 
 /// Gives `doc`'s `hooks` exactly one Hydro handler per wanted event (none when `wanted` is empty), keeping its
@@ -322,15 +457,15 @@ fn edit_hooks(doc: &mut Value, wanted: &[(&str, Value)], ours: &dyn Fn(&Value) -
 }
 
 /// Hydro's handlers in a JSON hooks file (`settings.json`, `hooks.json`).
-fn json_hooks(agent: &'static str, path: &Path, wanted: &[(&str, Value)], ours: &dyn Fn(&Value) -> bool, op: Op) -> Outcome {
+fn json_hooks(files: &dyn Files, agent: &'static str, path: &Path, wanted: &[(&str, Value)], ours: &dyn Fn(&Value) -> bool, op: Op) -> Outcome {
     let outcome = |state| Outcome::new(agent, path, state);
-    let (old, existed) = match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str::<Value>(&text) {
+    let (old, existed) = match files.read(path) {
+        Ok(Some(text)) => match serde_json::from_str::<Value>(&text) {
             Ok(v) => (v, true),
             Err(e) => return outcome(State::Unparsable(e.to_string())),
         },
-        Err(e) if e.kind() == ErrorKind::NotFound => (json!({}), false),
-        Err(e) => return outcome(State::Failed(e.to_string())),
+        Ok(None) => (json!({}), false),
+        Err(e) => return outcome(State::Failed(e)),
     };
     let (mut installed, mut removed) = (old.clone(), old.clone());
     if let Err(e) = edit_hooks(&mut installed, wanted, ours).and_then(|()| edit_hooks(&mut removed, &[], ours)) {
@@ -346,46 +481,49 @@ fn json_hooks(agent: &'static str, path: &Path, wanted: &[(&str, Value)], ours: 
         Op::Uninstall if !present => return outcome(State::NotInstalled),
         Op::Uninstall => (removed, State::Removed),
     };
-    if op == Op::Uninstall && new == json!({}) && !backup_path(path).exists() {
-        return match std::fs::remove_file(path) {
+    if op == Op::Uninstall && new == json!({}) && !files.has_backup(path) {
+        return match files.remove(path) {
             Ok(()) => outcome(state),
-            Err(e) => outcome(State::Failed(e.to_string())),
+            Err(e) => outcome(State::Failed(e)),
         };
     }
     let mut text = serde_json::to_string_pretty(&new).expect("JSON values serialize");
     text.push('\n');
-    match write(path, text.as_bytes(), existed && op == Op::Install) {
+    match files.write(path, &text, existed && op == Op::Install) {
         Ok(()) => outcome(state),
-        Err(e) => outcome(State::Failed(e.to_string())),
+        Err(e) => outcome(State::Failed(e)),
     }
 }
 
-/// `notify = ["<…>/hydrod.exe", "hook", "codex"]`.
-fn is_codex_notify(item: &toml_edit::Item) -> bool {
+/// `notify = ["<…>/hydrod.exe", "hook", "codex"]`, or `["sh", "<…>/hook.sh", "codex"]` in a distro.
+fn is_codex_notify(via: Via<'_>, item: &toml_edit::Item) -> bool {
     let Some(parts) = item.as_array().map(|a| a.iter().map(|v| v.as_str()).collect::<Vec<_>>()) else { return false };
-    matches!(parts.as_slice(), [Some(program), Some("hook"), Some("codex")] if is_hydrod(program))
+    match parts.as_slice() {
+        [Some(program), Some("hook"), Some("codex")] => is_hydrod(program),
+        [Some("sh"), Some(script), Some("codex")] if matches!(via, Via::Script(_)) => is_script(script, "codex"),
+        _ => false,
+    }
 }
 
 /// Codex's `notify` program in `config.toml`, set to `hydrod hook codex` only when the user has none.
-fn codex_notify(path: &Path, exe: &Path, op: Op) -> Outcome {
+fn codex_notify(files: &dyn Files, path: &Path, via: Via<'_>, op: Op) -> Outcome {
     let agent = "codex notify";
     let outcome = |state| Outcome::new(agent, path, state);
-    let (text, existed) = match std::fs::read_to_string(path) {
-        Ok(text) => (text, true),
-        Err(e) if e.kind() == ErrorKind::NotFound => (String::new(), false),
-        Err(e) => return outcome(State::Failed(e.to_string())),
+    let (text, existed) = match files.read(path) {
+        Ok(Some(text)) => (text, true),
+        Ok(None) => (String::new(), false),
+        Err(e) => return outcome(State::Failed(e)),
     };
     let mut doc = match text.parse::<toml_edit::DocumentMut>() {
         Ok(doc) => doc,
         Err(e) => return outcome(State::Unparsable(e.message().to_string())),
     };
-    let exe = exe.to_string_lossy();
-    let wanted = [exe.as_ref(), "hook", "codex"];
+    let wanted = codex_notify_parts(via);
     let (present, current) = match doc.get("notify") {
         None => (false, false),
-        Some(item) if is_codex_notify(item) => {
+        Some(item) if is_codex_notify(via, item) => {
             let parts: Vec<&str> = item.as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect();
-            (true, parts == wanted)
+            (true, parts.len() == wanted.len() && parts.iter().zip(&wanted).all(|(a, b)| *a == b.as_str()))
         }
         Some(_) => return outcome(State::Kept("kept your own notify program")),
     };
@@ -395,7 +533,7 @@ fn codex_notify(path: &Path, exe: &Path, op: Op) -> Outcome {
         Op::Status => return outcome(State::NotInstalled),
         Op::Install if current => return outcome(State::UpToDate),
         Op::Install => {
-            doc["notify"] = toml_edit::value(wanted.iter().copied().collect::<toml_edit::Array>());
+            doc["notify"] = toml_edit::value(wanted.iter().map(String::as_str).collect::<toml_edit::Array>());
             if present { State::Updated } else { State::Installed }
         }
         Op::Uninstall if !present => return outcome(State::NotInstalled),
@@ -405,38 +543,37 @@ fn codex_notify(path: &Path, exe: &Path, op: Op) -> Outcome {
         }
     };
     let text = doc.to_string();
-    if op == Op::Uninstall && text.trim().is_empty() && !backup_path(path).exists() {
-        return match std::fs::remove_file(path) {
+    if op == Op::Uninstall && text.trim().is_empty() && !files.has_backup(path) {
+        return match files.remove(path) {
             Ok(()) => outcome(state),
-            Err(e) => outcome(State::Failed(e.to_string())),
+            Err(e) => outcome(State::Failed(e)),
         };
     }
-    match write(path, text.as_bytes(), existed && op == Op::Install) {
+    match files.write(path, &text, existed && op == Op::Install) {
         Ok(()) => outcome(state),
-        Err(e) => outcome(State::Failed(e.to_string())),
+        Err(e) => outcome(State::Failed(e)),
     }
 }
 
 /// The gentle-shell / Pi extension: a file of Hydro's own, so it is replaced or deleted whole (no backup).
-fn extension(path: &Path, op: Op) -> Outcome {
+fn extension(files: &dyn Files, path: &Path, op: Op) -> Outcome {
     let outcome = |state| Outcome::new("pi", path, state);
-    let current = match std::fs::read_to_string(path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(e) => return outcome(State::Failed(e.to_string())),
+    let current = match files.read(path) {
+        Ok(text) => text,
+        Err(e) => return outcome(State::Failed(e)),
     };
-    let result = match (op, current.as_deref()) {
+    let state = match (op, current.as_deref()) {
         (_, Some(text)) if !text.starts_with(EXTENSION_MARKER) => return outcome(State::Kept("kept, not written by Hydro")),
         (Op::Status | Op::Uninstall, None) => return outcome(State::NotInstalled),
         (Op::Status, Some(text)) => return outcome(if text == EXTENSION { State::Installed } else { State::Outdated }),
         (Op::Install, Some(text)) if text == EXTENSION => return outcome(State::UpToDate),
         (Op::Install, current) => {
             let state = if current.is_some() { State::Updated } else { State::Installed };
-            path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| replace(path, EXTENSION.as_bytes())).map(|()| state)
+            files.write(path, EXTENSION, false).map(|()| state)
         }
-        (Op::Uninstall, Some(_)) => std::fs::remove_file(path).map(|()| State::Removed),
+        (Op::Uninstall, Some(_)) => files.remove(path).map(|()| State::Removed),
     };
-    outcome(result.unwrap_or_else(|e| State::Failed(e.to_string())))
+    outcome(state.unwrap_or_else(|e| State::Failed(e)))
 }
 
 /// Where the user's own copy of `path` is kept before Hydro first changes it; no backup means Hydro created the file.
@@ -468,11 +605,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recognizes_hydrod_on_any_platform() {
+    fn recognizes_hydrod_and_the_distro_script_on_any_platform() {
+        let windows = Via::Exe(Path::new(r"C:\a b\hydrod.exe"));
+        let distro = Via::Script(Path::new("/home/u/.hydro/hook.sh"));
         assert!(is_hydrod(r"C:\a b\hydrod.exe") && is_hydrod("/usr/local/bin/hydrod") && is_hydrod("HYDROD.EXE"));
         assert!(!is_hydrod(r"C:\x\hydrod2.exe") && !is_hydrod("node"));
-        assert!(is_codex_hook(&json!({ "type": "command", "command": "\"C:\\a b\\hydrod.exe\" hook codex" })));
-        assert!(!is_codex_hook(&json!({ "type": "command", "command": "\"C:\\a b\\hydrod.exe\" hook claude" })));
+        assert!(is_codex_hook(windows, &json!({ "type": "command", "command": "\"C:\\a b\\hydrod.exe\" hook codex" })));
+        assert!(!is_codex_hook(windows, &json!({ "type": "command", "command": "\"C:\\a b\\hydrod.exe\" hook claude" })));
+        // The same entries in a distro run `sh <home>/.hydro/hook.sh <agent>`, which a second install must recognize
+        // (otherwise it duplicates them) as must an uninstall.
+        let claude = json!({ "type": "command", "command": "sh", "args": ["/home/u/.hydro/hook.sh", "claude"], "timeout": 5 });
+        assert!(is_claude_hook(distro, &claude), "{claude}");
+        assert!(is_codex_hook(distro, &json!({ "type": "command", "command": "sh /home/u/.hydro/hook.sh codex" })));
+        let notify = "notify = [\"sh\", \"/home/u/.hydro/hook.sh\", \"codex\"]\n";
+        assert!(is_codex_notify(distro, notify.parse::<toml_edit::DocumentMut>().unwrap().get("notify").unwrap()));
+        // A user's own entry of the script's shape on this machine is theirs: only a distro install adopts it.
+        assert!(!is_claude_hook(windows, &claude), "a Windows install leaves it alone");
+        assert!(!is_codex_hook(windows, &json!({ "type": "command", "command": "sh /home/u/.hydro/hook.sh codex" })));
+        assert!(!is_codex_notify(windows, notify.parse::<toml_edit::DocumentMut>().unwrap().get("notify").unwrap()));
+        // Anything else that runs some other script is the user's own everywhere.
+        for via in [windows, distro] {
+            assert!(!is_claude_hook(via, &json!({ "type": "command", "command": "sh", "args": ["/home/u/bin/mine.sh", "claude"] })));
+            assert!(!is_claude_hook(via, &json!({ "type": "command", "command": "sh", "args": ["/home/u/.hydro/hook.sh", "codex"] })));
+            assert!(!is_codex_hook(via, &json!({ "type": "command", "command": "sh /home/u/.hydro/hook.sh pi" })));
+        }
+        // What a distro install writes is what it recognizes.
+        let handler = claude_handler(distro);
+        assert_eq!(handler, claude);
+        assert_eq!(codex_command(distro), "sh /home/u/.hydro/hook.sh codex");
+        assert_eq!(codex_notify_parts(distro), ["sh", "/home/u/.hydro/hook.sh", "codex"]);
     }
 
     #[test]

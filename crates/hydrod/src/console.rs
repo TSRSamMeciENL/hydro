@@ -152,6 +152,8 @@ pub struct Console {
     pub pid: Option<u32>,
     /// What the console's agents authenticate their hooks with (`HYDRO_HOOK_SECRET`); random, never an API key.
     pub hook_secret: String,
+    /// The WSL distro it runs, when started as a WSL console.
+    pub wsl: Option<String>,
     /// Unix time in milliseconds of the last output; 0 before any.
     last_output: AtomicU64,
     /// What the console printed and the user typed, for its agent's state; timed by the daemon's clock.
@@ -175,6 +177,8 @@ pub struct Spawn {
     pub clock: Arc<Clock>,
     /// The daemon's loopback base URL, for the console's agent hooks (`HYDRO_URL`); hooks are off without it.
     pub hook_url: Option<String>,
+    /// The WSL distro `command` starts, for a WSL console.
+    pub wsl: Option<String>,
 }
 
 impl Console {
@@ -200,6 +204,10 @@ impl Console {
                 cmd.env("HYDRO_URL", url);
                 cmd.env("HYDRO_CONSOLE_ID", id.to_string());
                 cmd.env("HYDRO_HOOK_SECRET", &hook_secret);
+                // WSL hands a Windows variable to programs inside a distro only when it is listed in WSLENV: a console
+                // where the user runs `wsl` gets Hydro's hooks there too.
+                let existing = std::env::var("WSLENV").unwrap_or_default();
+                cmd.env("WSLENV", wslenv(&existing, &["HYDRO_URL", "HYDRO_CONSOLE_ID", "HYDRO_HOOK_SECRET"]));
             }
             // Not the values of a Hydro console this daemon may run in.
             None => ["HYDRO_URL", "HYDRO_CONSOLE_ID", "HYDRO_HOOK_SECRET"].iter().for_each(|k| cmd.env_remove(k)),
@@ -220,6 +228,7 @@ impl Console {
             title: req.title,
             pid,
             hook_secret,
+            wsl: req.wsl,
             last_output: AtomicU64::new(0),
             activity: Mutex::new(Activity::default()),
             clock: req.clock,
@@ -355,6 +364,7 @@ impl Console {
             exited: self.exited(),
             pid: self.pid,
             agent: None,
+            wsl: self.wsl.clone(),
         }
     }
 }
@@ -397,6 +407,18 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
+/// `existing` (`WSLENV`) with `names` appended, each one once: WSLENV's entries are `:` separated, an entry's own
+/// flags following a `/`.
+fn wslenv(existing: &str, names: &[&str]) -> String {
+    let mut entries: Vec<String> = existing.split(':').filter(|e| !e.is_empty()).map(str::to_string).collect();
+    for name in names {
+        if !entries.iter().any(|e| e.split('/').next() == Some(*name)) {
+            entries.push((*name).to_string());
+        }
+    }
+    entries.join(":")
+}
+
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -414,6 +436,18 @@ mod tests {
         let replay = scrollback.replay();
         assert_eq!(replay.len(), SCROLLBACK_BYTES + 8);
         assert!(replay.starts_with(b"\x1b[?1049h\x1b[?2004h.."), "{:?}", String::from_utf8_lossy(&replay[..24]));
+    }
+
+    #[test]
+    fn wslenv_keeps_the_users_entries_and_adds_hydros_once() {
+        let ours = ["HYDRO_URL", "HYDRO_CONSOLE_ID", "HYDRO_HOOK_SECRET"];
+        assert_eq!(wslenv("", &ours), "HYDRO_URL:HYDRO_CONSOLE_ID:HYDRO_HOOK_SECRET");
+        assert_eq!(wslenv("FOO/p:BAR", &ours), "FOO/p:BAR:HYDRO_URL:HYDRO_CONSOLE_ID:HYDRO_HOOK_SECRET");
+        assert_eq!(
+            wslenv("HYDRO_URL/p:TMP", &ours),
+            "HYDRO_URL/p:TMP:HYDRO_CONSOLE_ID:HYDRO_HOOK_SECRET",
+            "the user's own entry is kept as it is, and ours is not added twice"
+        );
     }
 
     #[test]

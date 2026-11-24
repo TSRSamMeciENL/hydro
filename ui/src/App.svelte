@@ -50,9 +50,10 @@
   const loadAgents = () => import("./lib/AgentsList.svelte");
   const loadSignIn = () => import("./lib/SignIn.svelte");
   type Dialog = typeof import("./lib/dialog");
+  const loadDialog = () => import("./lib/dialog");
   /** In-app decisions instead of `confirm()`; the dialog and its questions load on first use. */
   const ask = async (pick: (d: Dialog) => Parameters<Dialog["ask"]>[0]) => {
-    const d = await import("./lib/dialog");
+    const d = await loadDialog();
     return d.ask(pick(d));
   };
   const loadToasts = () => import("./lib/Toasts.svelte");
@@ -582,8 +583,11 @@
   }
 
   async function newConsole() {
-    if (!activeSpaceId) return;
-    const c = await call<{ id: string }>("POST", `/spaces/${activeSpaceId}/consoles`, {});
+    const s = activeSpace;
+    // Windows or WSL, asked only on machines with WSL (lib/consoleKind, in the lazy dialog chunk).
+    const body = s && (await (await loadDialog()).consoleKind(session!, s));
+    if (!body) return;
+    const c = await call<{ id: string }>("POST", `/spaces/${s.id}/consoles`, body);
     await refresh();
     if (c) activeConsoleId = c.id;
   }
@@ -1051,7 +1055,7 @@
 {#snippet consoleTabs(space: Space)}
   <div class="tabs" role="tablist" aria-label="Consoles">
     {#each space.consoles as c (c.id)}
-      <div class="tab" class:active={c.id === activeConsoleId && !strip.file} class:exited={c.exited}>
+      <div class="tab" class:active={c.id === activeConsoleId && !strip.file} class:exited={c.exited} class:wsl={c.wsl}>
         <button
           role="tab"
           aria-selected={c.id === activeConsoleId && !strip.file}

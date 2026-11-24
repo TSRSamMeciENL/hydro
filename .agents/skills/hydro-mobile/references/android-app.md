@@ -38,7 +38,7 @@ Notifications (`ui/src/lib/native.ts`):
 - Events: `push-token` (`{token}`, rotation), `notification` (foreground push; `source: "push"` vs own `"local"`), `notificationClicked` (`{data}`; also the cold-start tap, held until `set_click_listener_active {active: true}`).
 - Token: `register_for_push_notifications` (asks POST_NOTIFICATIONS itself; failure → Settings shows "Notifications off", `native.ts:136-145`, `Settings.svelte:60-66`).
 - Foreground notify: `invoke("plugin:notifications|notify", {options: {id, title, body, channelId: "agents", autoCancel: true, extra}})`; `id` is a hash of `console_id` so a console's next notice replaces the last (`native.ts:93-109`).
-- hydrod side: `PUT /api/devices/self/push` and `DELETE` (`crates/hydrod/src/api.rs:93`), CORS methods include PUT (`crates/hydrod/src/cors.rs:14`).
+- hydrod side: `PUT /api/devices/self/push` and `DELETE` (`crates/hydrod/src/api.rs:95`), CORS methods include PUT (`crates/hydrod/src/cors.rs:14`).
 
 Downloads (`Downloads.kt`, `ui/src/lib/saveFile.ts`): Android's WebView drops `blob:` links, so in the app
 `transfer.ts downloadClick` fetches the file (key in the header, as always) and hands only the bytes to native.

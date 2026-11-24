@@ -27,6 +27,15 @@ test("attachImage posts the file as the only `file` part to the console and reso
   assert.equal((form.get("file") as File).name, "shot.png");
 });
 
+test("in a WSL console attachImage resolves with the Linux path the daemon answers, which promptPath still quotes", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(JSON.stringify({ path: "C:\\Users\\Ana López\\hydro\\attachments\\c1\\ab-shot.png", wsl_path: "/mnt/c/Users/Ana López/hydro/attachments/c1/ab-shot.png", name: "ab-shot.png", size: 3 }), { status: 201 }),
+  );
+  const path = await attachImage("tok", "c1", new File([new Uint8Array([1])], "shot.png", { type: "image/png" }));
+  assert.equal(path, "/mnt/c/Users/Ana López/hydro/attachments/c1/ab-shot.png");
+  assert.equal(promptPath(path), '"/mnt/c/Users/Ana López/hydro/attachments/c1/ab-shot.png" ');
+});
+
 test("attachImage rejects with the daemon's error text", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response('{"error":"only images can be attached (png, jpg, gif, webp)"}', { status: 400, statusText: "Bad Request" }));
   await assert.rejects(attachImage("tok", "c1", new File(["x"], "a.txt")), { message: "only images can be attached (png, jpg, gif, webp)" });

@@ -2,13 +2,13 @@
 
 ## Layout
 
-- Unit tests sit in `#[cfg(test)]` modules next to the code (21 files in `src/`): `activity.rs`, `agents.rs`,
-  `audit.rs`, `auth.rs`, `bind.rs`, `browse.rs`, `console.rs` (`Scrollback`), `devices.rs`, `files.rs`, `git.rs`,
-  `github.rs`, `hooks.rs`, `hooks/install.rs`, `lib.rs`, `main.rs`, `modes.rs`, `pairing.rs`, `procs.rs`, `push.rs`,
-  `service.rs`, `tailscale.rs`.
+- Unit tests sit in `#[cfg(test)]` modules next to the code (23 files in `src/`): `activity.rs`, `agents.rs`,
+  `attachments.rs`, `audit.rs`, `auth.rs`, `bind.rs`, `browse.rs`, `console.rs` (`Scrollback`), `devices.rs`,
+  `files.rs`, `git.rs`, `github.rs`, `hooks.rs`, `hooks/install.rs`, `lib.rs`, `main.rs`, `modes.rs`, `pairing.rs`,
+  `procs.rs`, `push.rs`, `service.rs`, `tailscale.rs`, `wsl.rs` (path translation, `wsl.exe` output parsing).
 - Integration tests use the public HTTP/WS API. There is one file per area in `crates/hydrod/tests/`: `agents`,
   `audit`, `browse`, `consoles`, `devices`, `files`, `git`, `github`, `hooks`, `hooks_install`, `machine` (CORS
-  and `/api/machine`), `network`, `pairing`, `processes`, `push`, `service`, `spaces`, `static_ui`.
+  and `/api/machine`), `network`, `pairing`, `processes`, `push`, `service`, `spaces`, `static_ui`, `wsl`.
 - The Pi extension has its own tests: `node --test crates/hydrod/assets/pi-hooks.test.mjs` (pass the file:
   the directory form `node --test crates/hydrod/assets` fails under Node 24).
 - Commands:
@@ -18,12 +18,13 @@
 
 ## common/mod.rs helpers
 
-- `common::start(state_dir)` / `start_with(config)` (`tests/common/mod.rs:65,85`) open a real `Daemon`, listen on
+- `common::start(state_dir)` / `start_with(config)` (`tests/common/mod.rs:66,86`) open a real `Daemon`, listen on
   `127.0.0.1:0` with connect info, and call `set_listen`. They return a `TestServer` with `base`, `addr`, `token`
   and `daemon`, plus the `get`/`post`/`patch`/`delete` builders, which carry the owner bearer token.
   `spaces()` and `create_space()` assert their status codes.
 - `common::config` (`:22`) uses default shell `cmd.exe /Q` (Windows) or `/bin/sh`, `gh`, `NoTailscale` (status
   `NotInstalled`; `up` panics) and `NoGoogle` (every push call fails). Tests never reach Tailscale or Google.
+  `wsl_command` is the real `wsl.exe`, so `/api/fs/dirs` lists real distros as roots; `tests/wsl.rs` swaps in a fake.
 - `common::tempdir()` returns a `TempDir` guard plus its path. Keep the guard alive for the whole test.
 - `use_vendored_conpty` puts `vendor/conpty/x64` first on PATH when it exists (`npm run conpty` fetches it, which
   needs network: ask first). With `HYDRO_REQUIRE_CONPTY=1`, the mouse and startup-query tests fail instead of
@@ -62,6 +63,14 @@
 - **Tailscale**: `tests/network.rs:18` `Fake` implements `tailscale::Cli`, with mutable `status`, a scripted `up`
   and an `ups()` counter. `127.0.0.2` stands in for the tailnet IP (`TS_IP`), so the runtime listener binds
   locally.
+- **WSL**: `tests/fixtures/fake-wsl.mjs` (via `with_wsl` in `tests/wsl.rs:48`, `fake_wsl` in `tests/wsl_hooks.rs`)
+  logs every call to `calls.jsonl`; `-l -v` prints the scenario's `list.txt` in UTF-16 with a BOM, or fails like a PC
+  without WSL when there is none; `probe.txt` answers the `/proc` probe; `hang-list.txt`, `hang.txt` (`-d …`,
+  anything but a list) and `hang-all.txt` make calls that never answer, each writing its pid so a test can check it
+  was killed. Anything else is a console that echoes its arguments. `hydrod start --wsl <program…>` starts a real
+  daemon over a fake. Real-WSL tests (`real_*`, `a_real_wsl_space…`) call `real_default`/`distro`, which skip
+  (return early with a `skipped:` line) when `wsl.exe -l -q` lists no distro; they work in a scratch
+  `/tmp/hydro-test-<uuid>` in the default distro, removed on drop.
 - **gh**: `tests/fixtures/fake-gh.mjs` reads `responses.json` and appends every call to `calls.jsonl`. Tests never
   post to real GitHub (phase 4 L3).
 - **Logs**: `tests/hooks.rs:584` `logged(f)` captures `hydrod=info` tracing, for example to assert the "dropped"
@@ -69,12 +78,37 @@
 - **A second client IP**: lockout tests lock `127.0.0.1`. Read the audit log through a client bound to
   `127.0.0.2` (`tests/audit.rs:34`, `tests/hooks.rs:212`).
 
+## Real-WSL tests (`real_*`)
+
+- They use the default distro (the first `wsl.exe -l -q` lists) and a scratch `/tmp/hydro-test-<uuid>`; without a
+  distro they print `skipped:` and return. Check that the distro answers before a run (`wsl.exe -d <d> --exec true`):
+  a degraded WSL took 16-31 s per `wsl.exe` call (phase 16 L22). Run them with `--test-threads=1`: they share one
+  distro and the process-wide stop flag (`wsl::STOP_TEST` serializes only the tests that set it).
+- Build with an **absolute** `CARGO_TARGET_DIR` outside the repo, in Windows form
+  (`CARGO_TARGET_DIR=C:\hydro-target`): a real-WSL test spawns the built `hydrod.exe`, and `build.rs` copies ConPTY
+  beside it.
+- A scratch folder must keep the distro up (`tests/wsl_hooks.rs` holds a `cat` open): WSL shuts an idle distro down
+  about 60 s after its last process ends and wipes `/tmp` (phase 16 L22, L23).
+- Load-sensitive with a real distro: `a_daemon_leaves_no_wsl_exe_behind_when_it_stops_during_a_hung_install`
+  (`tests/wsl_hooks.rs:1227`, failed once as "stopped after 11.25 s") and
+  `real_a_daemon_stops_with_hung_installs_and_leaves_no_wsl_behind` (`:913`). With a hung `wsl.exe` and a heavily
+  loaded machine, `hydrod stop` can still miss its 20 s window: accepted, phase 16 L23-L24. Rerun alone and report;
+  never widen a timeout. `tests/hooks.rs:634 dropped_hooks_are_logged…` is the third known load-sensitive test
+  (phase 16 L21).
+
 ## Hooks home and child processes
 
 - Any test that starts the `hydrod` binary sets `HYDRO_HOOKS_HOME` to a scratch home (`tests/service.rs:14`,
   `tests/hooks_install.rs:65`, `tests/consoles.rs:275,293`). Otherwise `serve` would rewrite your real
-  `~/.claude`, `~/.codex` and gentle-shell extension (`main.rs:330-336`). With `HYDRO_HOOKS_HOME` set, the
-  `CODEX_HOME`/`PI_CODING_AGENT_DIR`/`GENTLE_SHELL_*` variables are ignored (`hooks/install.rs:57-61`).
+  `~/.claude`, `~/.codex` and gentle-shell extension (`main.rs:331-337`). With `HYDRO_HOOKS_HOME` set, the
+  `CODEX_HOME`/`PI_CODING_AGENT_DIR`/`GENTLE_SHELL_*` variables are ignored (`hooks/install.rs:64-68`).
+- Hydro also installs into a distro (`hooks::wsl`), so a check needs a second override. `HYDRO_WSL_HOOKS_HOME`
+  (`hooks/wsl.rs:18`) points it at a scratch Linux home; `hooks::wsl::Target` is `DistroHome` (production),
+  `Home(path)` (this override) or `Off`. The test harness sets `wsl_hooks: Target::Off` (`tests/common/mod.rs`), and
+  only `HYDRO_HOOKS_HOME` set — without the WSL one — also means `Off` (`Target::chosen`), so a forgotten override
+  writes into nobody's home. A daemon or `hydrod hooks` run against the real distro user's home once did
+  (phase 16 L19: `~/.hydro/hook.sh`, `hydro-hooks.js` in the gentle-shell and Pi extension directories): always set
+  both overrides for a check.
 - Background daemons in tests use `--state-dir <tmp>` and a free port. A `StopOnDrop` guard runs
   `hydrod stop --state-dir <tmp>` even when an assertion panics (`tests/service.rs:32`,
   `tests/hooks_install.rs:441`). Copy that pattern.
@@ -128,7 +162,7 @@ L7, L10).
    (consoles inherit hydrod's environment), plus the gentle-shell variables the parent prescribes:
    `GENTLE_SHELL_CONFIG=<scratch config>`, `GENTLE_SHELL_NO_AUTO_SETUP=1` and `ENGRAM_STARTUP_POLICY=disabled`.
    This repository does not reference those three, so check them against gentle-shell's docs.
-3. Start hydrod with no `GENTLE_PI_AGENTS_*` variable. Consoles do not remove them (`console.rs:198-206`), and the
+3. Start hydrod with no `GENTLE_PI_AGENTS_*` variable. Consoles do not remove them (`console.rs:202-210`), and the
    extension ignores every event when `GENTLE_PI_AGENTS_CHILD=1` (`assets/pi-hooks.mjs:21`). A hydrod started from
    inside a gentle-agents subagent would look "silent" (phase 12 L7 open note).
 4. Create a space on a scratch folder and a console running `gentle-shell`. Never send it a prompt or keys.

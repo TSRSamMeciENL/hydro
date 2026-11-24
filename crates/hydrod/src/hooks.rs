@@ -9,6 +9,7 @@
 //! Only these signals make an agent wait for the user; for agents with hooks the terminal guess never does.
 
 pub mod install;
+pub mod wsl;
 
 use std::time::Instant;
 
@@ -30,8 +31,26 @@ pub const CONSOLE_HEADER: &str = "x-hydro-console";
 /// ancestors (the agent that ran it among them), the Pi extension its own pid. Without it the hook is taken to come
 /// from the main agent, as from older clients.
 pub const PIDS_HEADER: &str = "x-hydro-pids";
+/// Header with the Linux ancestors of a hook sent from inside WSL, nearest first, as `pid:name` pairs: the script
+/// hydrod installs into the distro (`assets/wsl-hook.sh`) and the Pi extension there send it. A hook carrying it is
+/// judged by these pids alone, since a Linux pid means nothing in Windows' process table.
+pub const LINUX_HEADER: &str = "x-hydro-linux";
+/// Header naming the distro a hook comes from (`WSL_DISTRO_NAME`), so hydrod knows which distro to look in for the
+/// agent's processes. Validated before it reaches a `wsl.exe` command line ([`wsl::valid_distro`]).
+pub const DISTRO_HEADER: &str = "x-hydro-distro";
+/// Largest accepted hook request from inside a distro: the script cannot reduce an event (the distro may have no node,
+/// jq or python), so hydrod takes a larger one and reduces it itself ([`shrink`]). Every other sender keeps
+/// [`BODY_LIMIT`]; anything above this bound is refused for everybody.
+pub const LINUX_BODY_LIMIT: usize = 1024 * 1024;
 /// Most pids read from [`PIDS_HEADER`] or sent by `hydrod hook`.
 pub const PIDS_MAX: usize = 16;
+
+/// One of a hook's Linux ancestors: a pid inside the distro and its process name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinuxPid {
+    pub pid: u32,
+    pub name: String,
+}
 
 /// What a hook event means for the console's agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +61,9 @@ pub enum Signal {
     Clear,
     /// The agent reminds an idle user that it waits for a prompt: idle, unless it already waits on a question.
     Remind,
+    /// A Pi prompt ended: it goes back to work only when it was waiting on that prompt (see [`Signal::Set`]), so a
+    /// passive overlay closing never leaves it looking busy.
+    PromptEnd,
     Set {
         state: AgentState,
         text: Option<String>,
@@ -134,8 +156,10 @@ fn codex_notify(e: &Value) -> Signal {
 }
 
 /// Events the gentle-shell extension (`assets/pi-hooks.mjs`) forwards:
-/// `{ "event", "toolName"?, "args"?, "message"?, "last_message"?, "prompt"?, "mode"?, "child"? }`; `session_start`
-/// when its session starts (on load, `/new`, `/resume`).
+/// `{ "event", "toolName"?, "args"?, "message"?, "kind"?, "tools"?, "last_message"?, "prompt"?, "mode"?, "child"? }`;
+/// `session_start` when its session starts (on load, `/new`, `/resume`); `kind` is Pi's prompt kind
+/// (`select`, `confirm`, `input`, `editor`, `custom`), absent from an older extension; `tools` names the tools
+/// running when a prompt opens.
 fn pi(e: &Value) -> Signal {
     let child = e.get("child").and_then(Value::as_bool).unwrap_or(false);
     let mode = str_of(e, "mode");
@@ -151,14 +175,27 @@ fn pi(e: &Value) -> Signal {
             let name = if e.get("toolName").is_some() { "toolName" } else { "tool_name" };
             set(AgentState::Working, tool(e, name, "args"), false)
         }
+        // Pi names no title for `ctx.ui.custom` (`kind: "custom"`), which is both gentle-shell's Panel, a passive
+        // overlay that asks the user nothing, and how a tool such as `ask_user_question` asks: it is a question
+        // only while such a tool runs. `select`, `confirm`, `input`, `editor` always ask. An older extension names
+        // no `kind`: as before.
+        "ui_prompt_start" if str_of(e, "kind") == Some("custom") && message().is_none() && !tool_asks(e) => Signal::Ignore,
         "ui_prompt_start" => set(AgentState::Waiting, message(), true),
-        "ui_prompt_end" => set(AgentState::Working, None, false),
+        "ui_prompt_end" => Signal::PromptEnd,
         "agent_settled" => {
             let last = str_of(e, "last_message").or_else(|| str_of(e, "message"));
             set(AgentState::Idle, text(last), true)
         }
         _ => Signal::Ignore,
     }
+}
+
+/// Whether one of the tools running when a Pi prompt opened (`tools`) asks the user something: gentle-pi's
+/// `ask_user_question` and `ask_user_choice`, and `gentle_review` for its consent dialog. By name and no looser, so
+/// the Panel opened beside a long tool (`gentle_review_run`, which drives a whole review) still asks nothing.
+fn tool_asks(e: &Value) -> bool {
+    let asks = |name: &str| name.starts_with("ask_user") || name == "gentle_review";
+    e.get("tools").and_then(Value::as_array).is_some_and(|tools| tools.iter().filter_map(Value::as_str).any(asks))
 }
 
 fn str_of<'a>(e: &'a Value, key: &str) -> Option<&'a str> {
@@ -193,6 +230,43 @@ pub fn sender_pids() -> Vec<u32> {
 pub fn pids(header: &str) -> Option<Vec<u32>> {
     let pids: Vec<u32> = header.split(',').filter_map(|p| p.trim().parse().ok()).filter(|&p| p != 0).take(PIDS_MAX).collect();
     (!pids.is_empty()).then_some(pids)
+}
+
+/// The ancestors in a [`LINUX_HEADER`] value (`<pid>:<name>`, comma separated), nearest first; `None` when it names
+/// none. A name is kept only if it is plain (letters, digits and `. _ + -`), so nothing else reaches a log line.
+pub fn linux_pids(header: &str) -> Option<Vec<LinuxPid>> {
+    let pids: Vec<LinuxPid> = header
+        .split(',')
+        .filter_map(|pair| {
+            let (pid, name) = pair.trim().split_once(':')?;
+            let pid: u32 = pid.trim().parse().ok().filter(|&p| p != 0)?;
+            let name: String = name.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-')).take(32).collect();            Some(LinuxPid { pid, name })
+        })
+        .take(PIDS_MAX)
+        .collect();
+    (!pids.is_empty()).then_some(pids)
+}
+
+/// The pids of a hook's Linux ancestors as the `Row`s `agents` reads, parents first: each one's parent is the next,
+/// since the header is nearest first and nothing else about a Linux process is known here.
+pub fn linux_rows(pids: &[LinuxPid]) -> Vec<crate::procs::Row> {
+    let mut rows: Vec<crate::procs::Row> = pids
+        .iter()
+        .enumerate()
+        .map(|(i, p)| crate::procs::Row {
+            pid: p.pid,
+            parent: pids.get(i + 1).map(|next| next.pid),
+            name: p.name.clone(),
+            exe: None,
+            cmd: vec![p.name.clone()],
+            cpu: 0.0,
+            memory: 0,
+            start_time: 0,
+            subagent: false,
+        })
+        .collect();
+    rows.reverse();
+    rows
 }
 
 /// One line of at most [`TEXT_MAX`] characters; `None` when empty.
@@ -235,10 +309,44 @@ mod tests {
     }
 
     #[test]
-    fn a_pi_prompt_that_closes_means_working_again() {
+    fn a_pi_prompt_that_closes_means_working_again_only_when_it_asked_something() {
+        // The daemon turns this back into work only for a prompt that was waiting; opening a passive overlay and
+        // closing it must leave the agent as it was.
         let s = signal("pi", &json!({ "event": "ui_prompt_end", "mode": "tui" }));
-        assert_eq!(s, Some(set(AgentState::Working, None, false)));
+        assert_eq!(s, Some(Signal::PromptEnd));
         assert_eq!(signal("pi", &json!({ "event": "ui_prompt_end", "mode": "rpc" })), Some(Signal::Ignore));
+    }
+
+    #[test]
+    fn only_a_question_makes_pi_wait() {
+        let asks = |e| signal("pi", &e) == Some(set(AgentState::Waiting, Some("Pick one".into()), true));
+        let titled = json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "select", "title": "Pick one" });
+        assert!(asks(titled));
+        // A custom prompt with a title asks something; gentle-shell's Panel is a custom prompt with none.
+        assert!(asks(json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "title": "Pick one" })));
+        assert_eq!(signal("pi", &json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom" })), Some(Signal::Ignore));
+        assert_eq!(
+            signal("pi", &json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "title": "  " })),
+            Some(Signal::Ignore),
+            "a title with nothing in it asks nothing"
+        );
+        // Pi never titles a custom prompt: it asks only while a tool that asks the user runs.
+        let custom = |tools: Value| json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "tools": tools });
+        let waits = Some(set(AgentState::Waiting, None, true));
+        assert_eq!(signal("pi", &custom(json!(["bash", "ask_user_question"]))), waits);
+        assert_eq!(signal("pi", &custom(json!(["gentle_review"]))), waits);
+        assert_eq!(signal("pi", &custom(json!(["subagent_run", "task_list", "bash"]))), Some(Signal::Ignore));
+        assert_eq!(signal("pi", &custom(json!("ask"))), Some(Signal::Ignore), "not a list of tools");
+        // The Panel opened while a review runs asks nothing; only the tools that put a dialog to the user do.
+        for busy in ["gentle_review_run", "gentle_review_capture", "gentle_review_scope", "codemode", "gentle_guide"] {
+            assert_eq!(signal("pi", &custom(json!([busy]))), Some(Signal::Ignore), "{busy}: the Panel asks nothing");
+        }
+        assert_eq!(signal("pi", &custom(json!(["codemode", "ask_user_choice"]))), waits);
+        // An older extension names no kind: as before.
+        assert_eq!(
+            signal("pi", &json!({ "event": "ui_prompt_start", "mode": "tui", "message": "Pick one" })),
+            Some(set(AgentState::Waiting, Some("Pick one".into()), true))
+        );
     }
 
     #[test]
@@ -271,6 +379,21 @@ mod tests {
         assert_eq!(pids("a,b"), None);
         let many = (1..100).map(|p| p.to_string()).collect::<Vec<_>>().join(",");
         assert_eq!(pids(&many).unwrap().len(), PIDS_MAX);
+    }
+
+    #[test]
+    fn linux_ancestors_are_read_nearest_first_and_bounded() {
+        let parsed = linux_pids("12:claude, 7:sh, x:y, 0:init, 9:node --mode rpc").unwrap();
+        let want: Vec<(u32, &str)> = vec![(12, "claude"), (7, "sh"), (9, "node--moderpc")];
+        assert_eq!(parsed.iter().map(|p| (p.pid, p.name.as_str())).collect::<Vec<_>>(), want);
+        assert_eq!(linux_pids(""), None);
+        assert_eq!(linux_pids("a,b"), None);
+        let many = (1..100).map(|p| format!("{p}:sh")).collect::<Vec<_>>().join(",");
+        assert_eq!(linux_pids(&many).unwrap().len(), PIDS_MAX);
+        // Parents first, as a process tree is ordered: the header lists the nearest ancestor first.
+        let rows = linux_rows(&parsed);        assert_eq!(rows.iter().map(|r| r.pid).collect::<Vec<_>>(), vec![9, 7, 12]);
+        assert_eq!(rows[0].parent, None);
+        assert_eq!(rows[2].parent, Some(7));
     }
 
     #[test]

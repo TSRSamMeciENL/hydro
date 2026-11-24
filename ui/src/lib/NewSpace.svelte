@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, type DirListing, type Space } from "./api";
+  import { pickerRoots, wslDistro } from "./wsl";
 
   /** Shown in the "Open project" sheet, which gives it the title; `machine` names where the folder is. */
   let { token, machine = "", oncreated, oncancel }: { token: string; machine?: string; oncreated: (space: Space) => void; oncancel: () => void } = $props();
@@ -13,6 +14,8 @@
   let nameEdited = $state(false);
   let creating = $state(false);
   let seq = 0;
+  /** Drives, then WSL distros as `<distro> (WSL)`; their `\\wsl.localhost\…` paths are browsed like any other. */
+  let roots = $derived(listing ? pickerRoots(listing) : []);
 
   async function go(path?: string) {
     const mine = ++seq;
@@ -58,13 +61,14 @@
   <div class="nav">
     <button onclick={() => listing?.parent && go(listing.parent)} disabled={!listing?.parent || loading} title="Up one folder">↑</button>
     <button onclick={() => go(listing?.home ?? undefined)} disabled={loading} title="Home">⌂</button>
-    {#if listing && listing.roots.length > 1}
-      <select aria-label="Drive" value="" onchange={(e) => go((e.currentTarget as HTMLSelectElement).value)}>
+    {#if roots.length > 1}
+      <select aria-label={roots.some((r) => r.wsl) ? "Drive or WSL distro" : "Drive"} value="" onchange={(e) => go((e.currentTarget as HTMLSelectElement).value)}>
         <option value="" disabled>Drive</option>
-        {#each listing.roots as r}<option value={r}>{r}</option>{/each}
+        {#each roots as r (r.path)}<option value={r.path}>{r.name}</option>{/each}
       </select>
     {/if}
     <span class="path" title={listing?.path}>{listing?.path ?? "…"}</span>
+    {#if listing && wslDistro(listing.path)}<span class="wsl" title="In {wslDistro(listing.path)} (WSL): its consoles run in WSL">WSL</span>{/if}
   </div>
   {#if error}<div class="error">{error}</div>{/if}
   <div class="list">
@@ -97,6 +101,7 @@
   .nav button { padding: 5px 10px; }
   .nav select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px; }
   .path { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .wsl { flex-shrink: 0; padding: 0 5px; border-radius: var(--r-sm); background: var(--surface-highest); color: var(--on-surface-variant); font-size: 10px; font-weight: 600; line-height: 16px; letter-spacing: 0.04em; }
   .list { flex: 1; overflow: auto; }
   .row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border-radius: 0; padding: 9px 14px; border-bottom: 1px solid #1a1e28; }
   .row:hover { background: var(--panel); }

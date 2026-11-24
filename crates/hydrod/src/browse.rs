@@ -3,14 +3,14 @@
 
 use std::path::{Path, PathBuf};
 
-use axum::extract::Query;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use hydro_proto::{DirEntry, DirListing};
+use hydro_proto::{DirEntry, DirListing, Root};
 use serde::Deserialize;
 
 use crate::api::ApiErr;
-use crate::git;
+use crate::{git, wsl, Daemon};
 
 fn bad(status: StatusCode, msg: &str) -> ApiErr {
     ApiErr(status, msg.into())
@@ -21,7 +21,7 @@ pub struct DirsQuery {
     path: Option<String>,
 }
 
-pub async fn dirs(Query(q): Query<DirsQuery>) -> Result<Json<DirListing>, ApiErr> {
+pub async fn dirs(State(d): State<Daemon>, Query(q): Query<DirsQuery>) -> Result<Json<DirListing>, ApiErr> {
     let path = match q.path.filter(|p| !p.trim().is_empty()) {
         Some(p) => PathBuf::from(p),
         None => dirs::home_dir().ok_or_else(|| bad(StatusCode::BAD_REQUEST, "path must be absolute"))?,
@@ -39,14 +39,16 @@ pub async fn dirs(Query(q): Query<DirsQuery>) -> Result<Json<DirListing>, ApiErr
         .map_err(ApiErr::internal)?
         .map_err(|_| bad(StatusCode::BAD_REQUEST, "cannot read directory"))?;
     let git = is_repo(&path);
-    let (suggested_name, name_source) = match git.then_some(()).and(repo_name(&path).await) {
+    let roots = roots(&d.distros().await);
+    let (suggested_name, name_source) = match git.then_some(()).and(repo_name(&path, &d.inner.wsl_command).await) {
         Some(name) => (name, "git"),
-        None => (folder_name(&path), "folder"),
+        None => (distro_name(&path).unwrap_or_else(|| folder_name(&path)), "folder"),
     };
     Ok(Json(DirListing {
         path: path.to_string_lossy().into_owned(),
         parent: path.parent().map(|p| p.to_string_lossy().into_owned()),
-        roots: roots(),
+        roots: roots.iter().map(|r| r.path.clone()).collect(),
+        named_roots: Some(roots),
         home: dirs::home_dir().map(|h| h.to_string_lossy().into_owned()),
         git,
         suggested_name,
@@ -64,9 +66,15 @@ fn folder_name(dir: &Path) -> String {
     dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.to_string_lossy().into_owned())
 }
 
+/// A distro's root (`\\wsl.localhost\<distro>`) suggests the distro's name: it is the whole path, not a folder.
+fn distro_name(dir: &Path) -> Option<String> {
+    let (distro, path) = wsl::locate(&dir.to_string_lossy())?;
+    (path == "/").then_some(distro)
+}
+
 /// The repository name of `origin` (else the first remote): the last URL segment without `.git`.
-async fn repo_name(dir: &Path) -> Option<String> {
-    let mut remotes = git::remotes(dir).await.ok()?;
+async fn repo_name(dir: &Path, wsl: &[String]) -> Option<String> {
+    let mut remotes = git::remotes(dir, wsl).await.ok()?;
     remotes.sort_by_key(|(name, _)| name != "origin");
     repo_name_from_url(&remotes.first()?.1)
 }
@@ -91,6 +99,7 @@ fn repo_name_from_url(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::repo_name_from_url as name;
+    use std::path::Path;
 
     #[test]
     fn repository_names_from_remote_urls() {
@@ -100,6 +109,19 @@ mod tests {
         assert_eq!(name("file:///srv/git/tools.git").as_deref(), Some("tools"));
         assert_eq!(name(r"C:\repos\local.git").as_deref(), Some("local"));
         assert_eq!(name("https://github.com/"), None);
+    }
+
+    #[test]
+    fn a_distro_root_suggests_the_distros_name_and_nothing_else_does() {
+        // A4: the root has no folder name of its own (a trailing slash gives the whole path back).
+        let root = |p: &str| super::distro_name(Path::new(p));
+        assert_eq!(root(r"\\wsl.localhost\Ubuntu-24.04").as_deref(), Some("Ubuntu-24.04"));
+        assert_eq!(root(r"\\wsl.localhost\Ubuntu-24.04\").as_deref(), Some("Ubuntu-24.04"));
+        assert_eq!(root("//wsl.localhost/Ubuntu-24.04").as_deref(), Some("Ubuntu-24.04"));
+        assert_eq!(root(r"\\WSL$\Debian").as_deref(), Some("Debian"));
+        assert_eq!(root(r"\\wsl.localhost\Ubuntu-24.04\home\u\proj"), None, "a folder inside it keeps its own name");
+        assert_eq!(root(r"C:\proyectos\hydro"), None);
+        assert_eq!(root(r"\\server\share"), None);
     }
 }
 
@@ -136,10 +158,15 @@ fn list(dir: &Path) -> std::io::Result<Vec<DirEntry>> {
     Ok(out)
 }
 
-fn roots() -> Vec<String> {
-    if cfg!(windows) {
-        (b'A'..=b'Z').map(|d| format!("{}:\\", d as char)).filter(|d| Path::new(d).is_dir()).collect()
-    } else {
-        vec!["/".into()]
+/// Drives named by their path, then each WSL distro's filesystem as `<distro> (WSL)`; `/` elsewhere.
+fn roots(distros: &[hydro_proto::WslDistro]) -> Vec<Root> {
+    if !cfg!(windows) {
+        return vec![Root { name: "/".into(), path: "/".into() }];
     }
+    let drives = (b'A'..=b'Z').map(|d| format!("{}:\\", d as char)).filter(|d| Path::new(d).is_dir());
+    let mut roots: Vec<Root> = drives.map(|d| Root { name: d.clone(), path: d }).collect();
+    for distro in distros {
+        roots.push(Root { path: format!(r"\\wsl.localhost\{}", distro.name), name: format!("{} (WSL)", distro.name) });
+    }
+    roots
 }

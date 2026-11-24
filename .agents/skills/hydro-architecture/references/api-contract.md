@@ -1,15 +1,15 @@
 # API contract (hydrod)
 
-Source of truth: `crates/hydrod/src/api.rs` (router `api.rs:68-112`) and `crates/hydro-proto/src/lib.rs` (types).
+Source of truth: `crates/hydrod/src/api.rs` (router `api.rs:68-115`) and `crates/hydro-proto/src/lib.rs` (types).
 Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together when the contract changes.
 
 ## Conventions
 
-- Base: `http://<listen addr>/api`. Static UI at every other path, SPA fallback to `index.html` (`api.rs:108-111`).
+- Base: `http://<listen addr>/api`. Static UI at every other path, SPA fallback to `index.html` (`api.rs:110-113`).
 - Errors: JSON `{"error": "<text>"}` (`api.rs:60-64`). Shared texts (`api.rs:39-56`): 401 `unauthorized`,
   403 `owner only` (`auth.rs:113`), 429 `too many attempts, try again later`, 404 `<thing> not found`
   (`space`, `console`, `device`, `process`), 500 `internal error` (logged). Unknown `/api/*` → 404 `not found`
-  (`api.rs:105`).
+  (`api.rs:107`).
 - Exceptions (axum plain text, not JSON): malformed JSON bodies on routes that take `Json<T>` directly
   (spaces, consoles, rename device) and invalid UUID path segments (phase 1 L6 open follow-up); 413 from body limits.
 - Auth column: **any** = owner or device; **owner** = `auth::Owner` (device → 403 `owner only`); **device** = device
@@ -21,38 +21,74 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
   `GET, POST, PUT, PATCH, DELETE`, headers `authorization, content-type`, max-age 600, before auth; other responses
   get `Access-Control-Allow-Origin: *`; never credentials.
 
+## Auth model
+
+- **Owner** = `<state>/token` (≥32 chars `[A-Za-z0-9_-]`, `store.rs:57-69`). Desktop opens `/?token=…&client=desktop`
+  (`apps/desktop/src-tauri/src/plan.rs:58-60`). Owner-only routes use the `auth::Owner` extractor → 403 `owner only`.
+- **Device** = key from pairing, stored only as SHA-256 in `devices.json`; revocation cancels its WebSockets
+  (close 1008 `device revoked`, `api.rs:629-632`).
+- **Pairing**: `HYD-XXXX-XXXX`, 5 min, single use, one open code (`pairing.rs:8`, `pairing.rs:51`).
+- **Lockout**: 10 failures/IP in 5 min → 429 for 5 min (`limit.rs:8-10`); the exact owner token bypasses it
+  (`auth.rs:75-78`).
+- **CORS**: `*`, no credentials, `GET, POST, PUT, PATCH, DELETE` (`cors.rs:14`).
+- **Hooks**: per-console secret, local addresses only (`api.rs:553-586`).
+- Bind: loopback `127.0.0.1:7420` by default, never `0.0.0.0` implicitly (`bind.rs:5-22`).
+
 ## Unauthenticated
 
 | Method path | Auth | Request → response | Errors | Code |
 |---|---|---|---|---|
-| `GET /api/health` | none | → 200 `ok`, header `x-hydrod-pid` | — | `api.rs:104`, `service.rs:99` |
-| `POST /api/pair` | none (lockout applies) | `{code, name, platform}` → 201 `{device_id, key, machine:{name,os,version,url}}` | 429; 413 over 4 KiB (`api.rs:31`); JSON rejection status with axum's text; 400 `name must not be empty`, `name too long`, `platform too long` (64 chars, checked before the code); 400 `missing Host header`; 400 `invalid or expired code` (counts as a failure, audited `pairing.failed`) | `api.rs:397-427` |
-| `POST /api/hooks/{agent}` | hook | see Hooks | see Hooks | `api.rs:527-560` |
+| `GET /api/health` | none | → 200 `ok`, header `x-hydrod-pid` | — | `api.rs:106`, `service.rs:99` |
+| `POST /api/pair` | none (lockout applies) | `{code, name, platform}` → 201 `{device_id, key, machine:{name,os,version,url}}` | 429; 413 over 4 KiB (`api.rs:31`); JSON rejection status with axum's text; 400 `name must not be empty`, `name too long`, `platform too long` (64 chars, checked before the code); 400 `missing Host header`; 400 `invalid or expired code` (counts as a failure, audited `pairing.failed`) | `api.rs:423-453` |
+| `POST /api/hooks/{agent}` | hook | see Hooks | see Hooks | `api.rs:553-586` |
 
 ## Spaces and consoles (any)
 
 | Method path | Request → response | Errors | Code |
 |---|---|---|---|
-| `GET /api/spaces` | → `Space[]` `{id, name, cwd, consoles: Console[]}` | — | `api.rs:124` |
-| `POST /api/spaces` | `{name, cwd}` → 201 `Space` | 400 `name must not be empty`, `cwd must be an absolute path`, `cwd is not a directory` | `api.rs:146-167` |
-| `PATCH /api/spaces/{id}` | `{name}` → `Space` | 400 `name must not be empty`; 404 `space not found` | `api.rs:169-184` |
-| `DELETE /api/spaces/{id}` | → 204; kills every console tree | 404 `space not found` | `api.rs:194-213` |
-| `POST /api/spaces/{id}/consoles` | `{title?, command?: string[], cols?, rows?}` (default shell, 80×24) → 201 `Console` `{id, space_id, title, exited, pid, agent}` | 404 `space not found`; 400 `command must not be empty`; 400 `failed to start console: <e>` | `api.rs:215-250` |
-| `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:252-259` |
-| `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:501-520` |
+| `GET /api/spaces` | → `Space[]` `{id, name, cwd, consoles: Console[], wsl?: {distro, path}}` | — | `api.rs:127` |
+| `POST /api/spaces` | `{name, cwd}` → 201 `Space` | 400 `name must not be empty`, `cwd must be an absolute path`, `cwd is not a directory` | `api.rs:149-170` |
+| `PATCH /api/spaces/{id}` | `{name}` → `Space` | 400 `name must not be empty`; 404 `space not found` | `api.rs:172-187` |
+| `DELETE /api/spaces/{id}` | → 204; kills every console tree | 404 `space not found` | `api.rs:197-220` |
+| `POST /api/spaces/{id}/consoles` | `{title?, command?: string[], cols?, rows?, wsl?: bool}` (default shell, 80×24) → 201 `Console` `{id, space_id, title, exited, pid, agent, wsl?}` | 404 `space not found`; 400 `command must not be empty`; 400 `WSL is not installed on this machine`; 400 `failed to start console: <e>` | `api.rs:222-270` |
+| `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:272-280` |
+| `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:527-547` |
 
 `Console.agent` = `AgentInfo` `{kind, label, pid, state, activity?: {text, since}, source: "hook"|"terminal",
 hooks?: "reporting"|"silent"}`; `state` ∈ `working | waiting | starting | idle`; `kind` ∈ `pi, claude, codex,
-opencode, gemini, aider` (`hydro-proto/src/lib.rs:31-92`).
+opencode, gemini, aider` (`hydro-proto/src/lib.rs:54-115`).
 
-### Console WebSocket (`api.rs:612-658`, `hydro-proto/src/lib.rs:139-161`)
+### WSL (phase 16 slices A-C) — `crates/hydrod/src/wsl.rs`, `hooks/wsl.rs`
+
+All WSL fields are optional and omitted when absent, so older clients and daemons keep parsing (pinned by
+`hydro-proto/src/lib.rs:640` `wire_types_from_before_wsl_parse_and_omit_the_wsl_fields`).
+
+- `Space.wsl` = `{distro, path}` (absolute Linux path) when `cwd` is `\\wsl.localhost\<distro>\…` or
+  `\\wsl$\<distro>\…` (either slash, any case, also `\\?\UNC\…`); computed on every read, not stored
+  (`api.rs:123`, `wsl.rs:21-40`). `POST /api/spaces` needs no change: a UNC `cwd` that is a directory is accepted.
+- Consoles of a WSL space always run `wsl.exe -d <distro> --cd <linux path>`; a Windows space gets one only with
+  `wsl: true`, in the default distro (else the first listed) with `--cd <Windows cwd>`. `command` is appended as
+  `--exec <command…>` (no Linux shell); without it the distro's login shell starts (`api.rs:236-244`,
+  `wsl.rs:250-259`). `wsl: true` with no distro → 400 `WSL is not installed on this machine`, nothing started.
+  `wsl: true` in a WSL space and `wsl: false` change nothing. `Console.wsl` = the distro of a console started so
+  (`console.rs:156`); a console where the user typed `wsl` stays a Windows console (no `wsl` field).
+- Every WSL console start installs Hydro's hooks into the distro, in the background (`api.rs:271-273`); the daemon
+  never installs at start-up and never starts a stopped distro. Hooks, `WSLENV`, the Linux probe and their tests:
+  `hydro-daemon/references/modules.md` (hooks/wsl.rs).
+- A hook from inside a distro carries `x-hydro-linux` (its Linux ancestors, nearest first, `pid:name`) and
+  optionally `x-hydro-distro` (`WSL_DISTRO_NAME`). It is judged by those pids alone and may be up to 1 MiB, reduced
+  server-side (`hooks.rs:37-44`, `api.rs:574-600`). Only the running distros are used, so a wrong or stopped name
+  never invents an agent.
+- A symlinked agent config in a distro is written through when its target stays under that home; a link pointing
+  outside is refused and left as it is (`hooks/wsl.rs` `WslFiles::write`).
+### Console WebSocket (`api.rs:638-684`, `hydro-proto/src/lib.rs:166-188`)
 
 - Server → client: binary scrollback (if any), then text `{"type":"replayed"}`, then `{"type":"exit","code":<n|null>}`
   if already exited; then live binary output and `exit` when the process ends. Slow clients skip lagged output.
 - Client → server text: `{"type":"input","data":"..."}`; `{"type":"resize","cols":C,"rows":R,"in_use":true|false}`
   (`in_use` optional: absent = only a client's first size claims the console). Sizes < 10 cols or < 3 rows are
   ignored (`console.rs:24-25`). Unknown frames are ignored.
-- Revoked device → close 1008 `device revoked` (`api.rs:603-606`). Attach audited `console.attached`; keystrokes never.
+- Revoked device → close 1008 `device revoked` (`api.rs:629-632`). Attach audited `console.attached`; keystrokes never.
 
 ## Files (any) — `crates/hydrod/src/files.rs`
 
@@ -64,28 +100,32 @@ space → same; forbidden characters → 400 `invalid path` (`files.rs:89-101`, 
 | `GET /api/spaces/{id}/tree?path=&all=1` | → `TreeEntry[]` `{name, path, dir, size}`, dirs first, `.git` hidden, ignored files hidden unless `all=1` | 404 `path not found`; 400 `not a directory` | `files.rs:146-189` |
 | `GET /api/spaces/{id}/file/view?path=` | → `{path, size, content}` with `content.kind` `text` (+`text`) \| `binary` \| `too_large` (> 2 MiB) | 400 `not a file` | `files.rs:197-225` |
 | `GET /api/spaces/{id}/file?path=` | → raw bytes, always `application/octet-stream` attachment, `nosniff`; audited `file.downloaded` | 400 `not a file` | `files.rs:227-251` |
-| `POST /api/consoles/{id}/attachments` | one multipart part `file`, png/jpg/jpeg/gif/webp (≤ 20 MiB) → 201 `{path, name, size}`; stored in `<state>/attachments/<console>/`, never the project; files > 7 days pruned on each attach; console/space delete clears its folder | 400 `only images can be attached (png, jpg, gif, webp)`, `attach one image in a part named "file"`, `attach one image at a time`; 404 `console not found`; 413 `image too large (max 20 MiB)` | `attachments.rs` |
+| `POST /api/consoles/{id}/attachments` | one multipart part `file`, png/jpg/jpeg/gif/webp (≤ 20 MiB) → 201 `{path, name, size, wsl_path?}` (`wsl_path` = `/mnt/<drive lower>/…` when the console was started as WSL or `wsl.exe` is in its process tree, `attachments.rs:155-168`); stored in `<state>/attachments/<console>/`, never the project; files > 7 days pruned on each attach; console/space delete clears its folder | 400 `only images can be attached (png, jpg, gif, webp)`, `attach one image in a part named "file"`, `attach one image at a time`; 404 `console not found`; 413 `image too large (max 20 MiB)` | `attachments.rs` |
 | `POST /api/spaces/{id}/upload?path=&overwrite=1` | multipart files (≤ 1 GiB request, `api.rs:29`) → 201 `TreeEntry[]`; all-or-nothing | 400 `not a directory`, `invalid file name`, `duplicate file name: <n>`, multipart text; 409 `file exists: <n>` (without `overwrite=1`), `cannot replace: <n>` | `files.rs:299-347`, `files.rs:46-60` |
 
 ## Git (any) — `crates/hydrod/src/git.rs`
 
-Common errors (`git.rs:39-55`): 400 `not a git repository`; 400 `git refuses this repository (dubious ownership); add it
+Common errors (`git.rs:42-58`): 400 `not a git repository`; 400 `git refuses this repository (dubious ownership); add it
 to safe.directory`; 400 `invalid ref`; 400 `unknown ref: <ref>`; 500 `git failed: <git's fatal/error text ≤500>`
 or `git failed: timed out after 30 s`.
 
+A WSL space runs the distro's own git in its Linux path, same routes and answers (`git.rs:73-121`); WSL's own errors
+(an unknown distro) come back as `git failed: …` text.
+
 | Method path | Query → response | Code |
 |---|---|---|
-| `GET /api/spaces/{id}/git/status` | → `{branch, head, files:[{path, old_path, kind, staged, unstaged}]}`; `kind` ∈ added, modified, deleted, renamed, copied, type_changed, untracked, conflicted. Paths are repo-relative. | `git.rs:202-206` |
-| `GET /api/spaces/{id}/git/branches` | → `{current, local[], remote[]}` | `git.rs:279-299` |
-| `GET /api/spaces/{id}/git/diff` | `source=worktree` (default; + untracked) \| `staged` \| `refs&base=&head=` (`base...head`), `path=` → `{files: FileDiff[], truncated}` (8 MiB / 200 000 lines cut) | `git.rs:319-365` |
-| `GET /api/spaces/{id}/git/log` | `ref=`, `base=`, `limit=` (1-200, default 50; else 400 `limit must be between 1 and 200`), `skip=` → `{commits: CommitInfo[], has_more}` | `git.rs:399-433` |
-| `GET /api/spaces/{id}/git/commit?rev=` | → `{commit: CommitInfo (with body), diff}` (first parent) | `git.rs:441-460` |
+| `GET /api/spaces/{id}/git/status` | → `{branch, head, files:[{path, old_path, kind, staged, unstaged}]}`; `kind` ∈ added, modified, deleted, renamed, copied, type_changed, untracked, conflicted. Paths are repo-relative. | `git.rs:215-219` |
+| `GET /api/spaces/{id}/git/branches` | → `{current, local[], remote[]}` | `git.rs:292-312` |
+| `GET /api/spaces/{id}/git/diff` | `source=worktree` (default; + untracked) \| `staged` \| `refs&base=&head=` (`base...head`), `path=` → `{files: FileDiff[], truncated}` (8 MiB / 200 000 lines cut) | `git.rs:332-378` |
+| `GET /api/spaces/{id}/git/log` | `ref=`, `base=`, `limit=` (1-200, default 50; else 400 `limit must be between 1 and 200`), `skip=` → `{commits: CommitInfo[], has_more}` | `git.rs:412-446` |
+| `GET /api/spaces/{id}/git/commit?rev=` | → `{commit: CommitInfo (with body), diff}` (first parent) | `git.rs:454-484` |
 
 ## GitHub (any) — `crates/hydrod/src/github.rs`
 
 Errors (`github.rs:36-47`): 502 `gh CLI not found; install it from https://cli.github.com`; 502 `gh is not logged in;
 run \`gh auth login\``; 404 `not found on GitHub`; 400 GitHub's validation message; 502 other gh failures and
-`unexpected gh output: …`; 400 `no GitHub remote`; 400 `invalid pull request number`.
+`unexpected gh output: …`; 400 `no GitHub remote`; 400 `invalid pull request number`. In a WSL space the remotes come
+from the distro's git and `gh api` still runs on Windows (`github.rs:174`).
 
 | Method path | Request → response | Code |
 |---|---|---|
@@ -100,38 +140,39 @@ Never post to real GitHub from tests or verification (phase 4 L3); tests use `te
 
 | Method path | Request → response | Errors | Code |
 |---|---|---|---|
-| `GET /api/processes` | → `{consoles: ConsoleProcess[], orphans: Orphan[]}` | — | `api.rs:447-480` |
-| `DELETE /api/orphans/{pid}` | → 204, kills a recorded orphan's tree | 404 `process not found` | `api.rs:483-499` |
-| `GET /api/fs/dirs?path=` | → `DirListing` `{path, parent, roots, home, git, suggested_name, name_source: "git"\|"folder", entries:[{name,path,git}]}` (default: home) | 400 `path must be absolute`, `not a directory`, `cannot read directory`; 404 `path not found` | `browse.rs:24-56` |
-| `GET /api/machine` | → `{name, os, version, url}` (Tailscale URL while listening there, else `http://<Host>`) | 400 `missing Host header` | `api.rs:336-358` |
+| `GET /api/processes` | → `{consoles: ConsoleProcess[], orphans: Orphan[]}`; `ConsoleProcess.linux_processes?` = the names of the console's processes inside its distro, omitted when empty, never mixed into `processes`, CPU, memory or orphans | — | `api.rs:478-506` |
+| `DELETE /api/orphans/{pid}` | → 204, kills a recorded orphan's tree | 404 `process not found` | `api.rs:509-525` |
+| `GET /api/fs/dirs?path=` | → `DirListing` `{path, parent, roots, named_roots?, home, git, suggested_name, name_source: "git"\|"folder", entries:[{name,path,git}]}` (default: home). `roots`: drives, then `\\wsl.localhost\<distro>` per distro; `named_roots` `[{name, path}]` names them (a drive by its path, a distro `<distro> (WSL)`, `browse.rs:162-172`); a distro root suggests the distro name (`browse.rs:70-73`); the distro list is cached 30 s (`lib.rs:60,598`) | 400 `path must be absolute`, `not a directory`, `cannot read directory`; 404 `path not found` | `browse.rs:24-58` |
+| `GET /api/wsl/distros` | → `[{name, default}]` from `wsl.exe -l -v` (10 s), cached 30 s; `[]` when WSL is missing, has no distro or does not answer | never an error | `api.rs:288-290`, `wsl.rs:82-97` |
+| `GET /api/machine` | → `{name, os, version, url}` (Tailscale URL while listening there, else `http://<Host>`) | 400 `missing Host header` | `api.rs:363-384` |
 
 ## Owner only
 
 | Method path | Request → response | Errors | Code |
 |---|---|---|---|
-| `POST /api/shutdown` | → 202; daemon closes consoles and exits | — | `api.rs:262-266` |
-| `GET /api/devices` | → `Device[]` `{id, name, platform, paired_at, first_seen, last_seen, last_ip, revoked_at}` incl. revoked | — | `api.rs:269-271` |
-| `PATCH /api/devices/{id}` | `{name}` → `Device` | 400 `name too long`, `name must not be empty`; 404 `device not found` | `api.rs:273-285` |
-| `DELETE /api/devices/{id}` | → 204; key 401 at once, its WebSockets closed | 404 `device not found` | `api.rs:288-300` |
-| `POST /api/devices/pairing` | → 201 `{code: "HYD-XXXX-XXXX", expires_at, url, qr: "hydro://pair?url=<url>&code=<code>"}`; replaces the open code | 400 `missing Host header` | `api.rs:382-394` |
-| `GET /api/audit?limit=&before=&kind=` | → `AuditEvent[]` `{at, kind, actor, ip, detail}` newest first; limit 100, max 1000 | 400 `invalid limit`, `invalid before` | `api.rs:430-437`, `audit.rs:146-170` |
-| `GET /api/audit.csv` | → CSV `at,kind,actor,ip,detail` attachment; all events unless `limit` | same | `api.rs:440-445` |
-| `GET /api/network` | → `{tailscale:{installed, running, ip, dns_name, listening}, port}`; never runs `tailscale up` | — | `api.rs:361-363` |
-| `POST /api/network/tailscale` | → 200 network JSON + `"state":"ready"`, or 200 `{"state":"needs_login","login_url"}` | 409 `tailscale is not installed`; 502 `tailscale did not start: …` / `cannot listen on …` | `api.rs:368-379`, `lib.rs:766-809` |
+| `POST /api/shutdown` | → 202; daemon closes consoles and exits | — | `api.rs:288-292` |
+| `GET /api/devices` | → `Device[]` `{id, name, platform, paired_at, first_seen, last_seen, last_ip, revoked_at}` incl. revoked | — | `api.rs:295-297` |
+| `PATCH /api/devices/{id}` | `{name}` → `Device` | 400 `name too long`, `name must not be empty`; 404 `device not found` | `api.rs:299-311` |
+| `DELETE /api/devices/{id}` | → 204; key 401 at once, its WebSockets closed | 404 `device not found` | `api.rs:314-326` |
+| `POST /api/devices/pairing` | → 201 `{code: "HYD-XXXX-XXXX", expires_at, url, qr: "hydro://pair?url=<url>&code=<code>"}`; replaces the open code | 400 `missing Host header` | `api.rs:408-420` |
+| `GET /api/audit?limit=&before=&kind=` | → `AuditEvent[]` `{at, kind, actor, ip, detail}` newest first; limit 100, max 1000 | 400 `invalid limit`, `invalid before` | `api.rs:456-463`, `audit.rs:146-170` |
+| `GET /api/audit.csv` | → CSV `at,kind,actor,ip,detail` attachment; all events unless `limit` | same | `api.rs:466-471` |
+| `GET /api/network` | → `{tailscale:{installed, running, ip, dns_name, listening}, port}`; never runs `tailscale up` | — | `api.rs:387-389` |
+| `POST /api/network/tailscale` | → 200 network JSON + `"state":"ready"`, or 200 `{"state":"needs_login","login_url"}` | 409 `tailscale is not installed`; 502 `tailscale did not start: …` / `cannot listen on …` | `api.rs:394-405`, `lib.rs:772-815` |
 
-`actor` is `"owner"`, `"unknown"`, or `{id, name}` (`hydro-proto/src/lib.rs:535-572`). Audit detail never holds keys,
+`actor` is `"owner"`, `"unknown"`, or `{id, name}` (`hydro-proto/src/lib.rs:586-623`). Audit detail never holds keys,
 tokens, codes, comment text or file contents.
 
 ## Device only
 
 | Method path | Request → response | Errors | Code |
 |---|---|---|---|
-| `PUT /api/devices/self/push` | `{token}` (FCM) → 204 | 403 `owner cannot register a push token`; 400 `invalid push token` / JSON text; 401 if the device is gone | `api.rs:302-325` |
-| `DELETE /api/devices/self/push` | → 204 | 403 for owner | `api.rs:328-333` |
+| `PUT /api/devices/self/push` | `{token}` (FCM) → 204 | 403 `owner cannot register a push token`; 400 `invalid push token` / JSON text; 401 if the device is gone | `api.rs:337-351` |
+| `DELETE /api/devices/self/push` | → 204 | 403 for owner | `api.rs:354-359` |
 
 ## Events WebSocket — `GET /api/events` (any; `?token=`)
 
-Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:94-113`, `api.rs:563-600`); client frames ignored; revoked
+Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:117-136`, `api.rs:589-626`); client frames ignored; revoked
 device → close 1008.
 
 ```json
@@ -142,28 +183,30 @@ device → close 1008.
 
 `agent` fields other than the ids are `null` when the console has no agent; `hooks` is omitted for agents without
 hooks. Notify titles: `<Label> is waiting in <space>` / `<Label> finished in <space>`; default bodies
-`Waiting for your input` / `Finished its turn` (`lib.rs:386-399`). The push worker sends every `notify` to devices
-with push tokens (`lib.rs:912-928`).
+`Waiting for your input` / `Finished its turn` (`lib.rs:392-405`). The push worker sends every `notify` to devices
+with push tokens (`lib.rs:918-934`).
 
-## Hooks — `POST /api/hooks/{agent}` (`api.rs:527-560`, `hooks.rs`)
+## Hooks — `POST /api/hooks/{agent}` (`api.rs:553-586`, `hooks.rs`)
 
-Sent by `hydrod hook <agent> [json]` (`main.rs:487-529`) or the Pi extension (`crates/hydrod/assets/pi-hooks.mjs`).
+Sent by `hydrod hook <agent> [json]` (`main.rs:488-530`) or the Pi extension (`crates/hydrod/assets/pi-hooks.mjs`).
 
 - Headers: `Authorization: Bearer <HYDRO_HOOK_SECRET>`, `x-hydro-console: <HYDRO_CONSOLE_ID>`, optional
   `x-hydro-pids: <pid>,<pid>,…` nearest first, ≤ 16 (`hooks.rs:27-34`).
-- Body > 64 KiB → 413 (`DefaultBodyLimit` on the route, `api.rs:103`, rejected while the body is read). Then, in
-  order (`api.rs:534-558`): non-local client → 403 `hooks are local only`; right secret for the named console passes even
+- Body > 64 KiB → 413 (`DefaultBodyLimit` on the route, `api.rs:105`, rejected while the body is read). Then, in
+  order (`api.rs:560-584`): non-local client → 403 `hooks are local only`; right secret for the named console passes even
   from a locked IP; otherwise locked IP → 429; missing secret → 401; wrong secret or unknown console → 401 (counted
   + audited `auth.failed`);
   agent not `claude|codex|pi` → 404 `unknown agent`; invalid JSON → 400 `invalid JSON`; else 204 after the hook is
-  applied or after 1.5 s (`HOOK_REPLY`, `lib.rs:48`) while it is still applied in arrival order.
+  applied or after 1.5 s (`HOOK_REPLY`, `lib.rs:50`) while it is still applied in arrival order.
 - Hooks not from the console's main agent chain, or of another agent kind, are accepted (204) and dropped with a log
   line.
 - Bodies: Claude/Codex hook JSON (`hook_event_name`, `tool_name`, `tool_input`, `notification_type`, `message`,
   `last_assistant_message`, `agent_id` ⇒ subagent, ignored); Codex `notify` JSON with `type`
   (`agent-turn-complete`, `approval-requested`); Pi `{event, mode?, child?, toolName?, args?, message?,
-  last_message?, prompt?}` (`child` or `mode != "tui"` ignored). Mapping in `hooks.rs:97-162`: only
+  kind?, tools?, last_message?, prompt?}` (`child` or `mode != "tui"` ignored). Mapping in `hooks.rs:97-162`: only
   PermissionRequest, permission/elicitation Notifications, Codex `approval-requested` and Pi `ui_prompt_start` make
   an agent **waiting**; `SessionStart`/`session_start`/`idle_prompt` are idle reminders, never waiting.
 - Console env set by hydrod: `HYDRO_URL` (listen address, loopback when bound to 0.0.0.0), `HYDRO_CONSOLE_ID`,
-  `HYDRO_HOOK_SECRET` (`console.rs:197-205`, `lib.rs:813-817`). Never print them.
+  `HYDRO_HOOK_SECRET` (`console.rs:204-206`, `lib.rs:1070-1074`), plus `WSLENV` listing the three so they reach an
+  agent inside a distro (`console.rs:207-210`). Never print them. Detail:
+  `hydro-daemon/references/modules.md` (hooks/wsl.rs).

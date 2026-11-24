@@ -3,6 +3,9 @@
 //! git runs without a shell, with `--` before pathspecs, validated refs, and every repository-configurable way to
 //! execute commands switched off: external diff, textconv, fsmonitor, pager, filters the repository itself defines,
 //! lazy fetches of partial clones, transports, and submodules (which carry their own config).
+//!
+//! A space inside WSL (`\\wsl.localhost\<distro>\…`) runs the distro's own git, in its Linux folder, with the same
+//! settings: Windows git would refuse the folder (dubious ownership) and read it slowly.
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -58,19 +61,36 @@ impl From<GitErr> for ApiErr {
 /// A repository seen from a space directory.
 struct Repo<'a> {
     space: &'a Path,
+    /// The program that runs WSL, for a space inside it.
+    wsl: &'a [String],
     /// Path of the space directory inside the repository (`sub/dir/`), empty at the top level.
     prefix: String,
     /// `-c` settings that disable the filter drivers the repository's own config defines.
     filter_overrides: Vec<String>,
 }
 
-async fn git<I, S>(dir: &Path, overrides: &[String], args: I) -> Result<Vec<u8>, GitErr>
+/// Runs git in `dir`: Windows git, or for a folder inside WSL the distro's git through `wsl` in its Linux path.
+async fn git<I, S>(dir: &Path, wsl: &[String], overrides: &[String], args: I) -> Result<Vec<u8>, GitErr>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C").arg(dir);
+    // Partial clones would otherwise fetch missing objects from the remote, and a crafted remote runs commands.
+    let vars = [("GIT_NO_LAZY_FETCH", "1"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_OPTIONAL_LOCKS", "0"), ("GIT_PAGER", "cat"), ("LC_ALL", "C")];
+    let in_wsl = crate::wsl::locate(&dir.to_string_lossy());
+    let mut cmd = match &in_wsl {
+        None => {
+            let mut cmd = tokio::process::Command::new("git");
+            cmd.arg("-C").arg(dir).envs(vars);
+            cmd
+        }
+        Some((distro, path)) => {
+            let mut cmd = crate::wsl::command(wsl).ok_or_else(|| GitErr::Failed("cannot run WSL".into()))?;
+            // Without a shell; Windows variables do not reach Linux, so `env` sets them there.
+            cmd.args(["-d", distro, "--cd", path, "--exec", "env"]).args(vars.map(|(k, v)| format!("{k}={v}"))).arg("git");
+            cmd
+        }
+    };
     let fixed = ["core.quotepath=false", "core.fsmonitor=false", "color.ui=never", "diff.noprefix=false", "protocol.allow=never"];
     for setting in fixed.iter().map(|s| s.to_string()).chain(overrides.iter().cloned()) {
         cmd.arg("-c").arg(setting);
@@ -81,23 +101,24 @@ where
             cmd.env_remove(key);
         }
     }
-    cmd.args(args)
-        // Partial clones would otherwise fetch missing objects from the remote, and a crafted remote runs commands.
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_PAGER", "cat")
-        .env("LC_ALL", "C")
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let out = tokio::time::timeout(TIMEOUT, cmd.output())
-        .await
-        .map_err(|_| GitErr::Failed(format!("timed out after {} s", TIMEOUT.as_secs())))?
-        .map_err(|e| GitErr::Failed(format!("cannot run git: {e}")))?;
+    cmd.args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    // A WSL space's git runs through `wsl.exe`, which must end when the daemon stops (a hung one never outlives it);
+    // Windows git keeps its own timeout, exactly as before.
+    let out = match &in_wsl {
+        Some(_) => crate::wsl::output_within(cmd, TIMEOUT).await.ok_or_else(|| {
+            let why = if crate::wsl::stopping() { "hydrod is stopping".to_string() } else { format!("timed out after {} s", TIMEOUT.as_secs()) };
+            GitErr::Failed(why)
+        })?,
+        None => tokio::time::timeout(TIMEOUT, cmd.output())
+            .await
+            .map_err(|_| GitErr::Failed(format!("timed out after {} s", TIMEOUT.as_secs())))?
+            .map_err(|e| GitErr::Failed(format!("cannot run git: {e}")))?,
+    };
     if out.status.success() {
         return Ok(out.stdout);
     }
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    // wsl.exe's own errors (an unknown distro) are UTF-16.
+    let stderr = if in_wsl.is_some() { crate::wsl::decode(&out.stderr) } else { String::from_utf8_lossy(&out.stderr).into_owned() };
     if stderr.contains("not a git repository") {
         Err(GitErr::NotRepo)
     } else if stderr.contains("dubious ownership") {
@@ -120,10 +141,10 @@ fn failure(stderr: &str) -> String {
 }
 
 impl<'a> Repo<'a> {
-    async fn open(space: &'a Path) -> Result<Self, GitErr> {
-        let out = git(space, &[], ["rev-parse", "--show-prefix"]).await?;
+    async fn open(space: &'a Path, wsl: &'a [String]) -> Result<Self, GitErr> {
+        let out = git(space, wsl, &[], ["rev-parse", "--show-prefix"]).await?;
         let prefix = String::from_utf8_lossy(&out).trim().to_string();
-        Ok(Self { space, prefix, filter_overrides: repo_filter_overrides(space).await })
+        Ok(Self { space, wsl, prefix, filter_overrides: repo_filter_overrides(space, wsl).await })
     }
 
     async fn run<I, S>(&self, args: I) -> Result<Vec<u8>, GitErr>
@@ -131,7 +152,7 @@ impl<'a> Repo<'a> {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        git(self.space, &self.filter_overrides, args).await
+        git(self.space, self.wsl, &self.filter_overrides, args).await
     }
 
     async fn has_head(&self) -> bool {
@@ -169,12 +190,12 @@ impl<'a> Repo<'a> {
 /// Filter drivers defined by the repository's own config (and files it includes) run commands while git reads the
 /// working tree. They are emptied for every call; drivers from the user's global or system config (git-lfs) stay,
 /// since the user installed them.
-async fn repo_filter_overrides(space: &Path) -> Vec<String> {
+async fn repo_filter_overrides(space: &Path, wsl: &[String]) -> Vec<String> {
     let mut drivers = std::collections::BTreeSet::new();
     for scope in ["--local", "--worktree"] {
         let args = ["config", scope, "--includes", "--name-only", "--get-regexp", r"^filter\..*\.[a-z]+$"];
         // No match (exit 1) or no worktree config simply means nothing to disable.
-        let Ok(out) = git(space, &[], args).await else { continue };
+        let Ok(out) = git(space, wsl, &[], args).await else { continue };
         for name in String::from_utf8_lossy(&out).lines() {
             if let Some(driver) = name.strip_prefix("filter.").and_then(|rest| rest.rsplit_once('.')).map(|(d, _)| d) {
                 drivers.insert(driver.to_string());
@@ -201,7 +222,7 @@ async fn space_dir(d: &Daemon, space: Uuid) -> Result<std::path::PathBuf, ApiErr
 
 pub async fn status(State(d): State<Daemon>, UrlPath(space): UrlPath<Uuid>) -> Result<Json<GitStatus>, ApiErr> {
     let dir = space_dir(&d, space).await?;
-    let repo = Repo::open(&dir).await?;
+    let repo = Repo::open(&dir, &d.inner.wsl_command).await?;
     Ok(Json(read_status(&repo, ":(literal).").await?))
 }
 
@@ -263,8 +284,8 @@ fn parse_status(text: &str) -> GitStatus {
 }
 
 /// (remote name, fetch URL) pairs of the space's repository.
-pub(crate) async fn remotes(dir: &Path) -> Result<Vec<(String, String)>, ApiErr> {
-    let repo = Repo::open(dir).await?;
+pub(crate) async fn remotes(dir: &Path, wsl: &[String]) -> Result<Vec<(String, String)>, ApiErr> {
+    let repo = Repo::open(dir, wsl).await?;
     let out = repo.run(["remote", "-v"]).await?;
     Ok(String::from_utf8_lossy(&out)
         .lines()
@@ -278,7 +299,7 @@ pub(crate) async fn remotes(dir: &Path) -> Result<Vec<(String, String)>, ApiErr>
 
 pub async fn branches(State(d): State<Daemon>, UrlPath(space): UrlPath<Uuid>) -> Result<Json<Branches>, ApiErr> {
     let dir = space_dir(&d, space).await?;
-    let repo = Repo::open(&dir).await?;
+    let repo = Repo::open(&dir, &d.inner.wsl_command).await?;
     let out = repo.run(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"]).await?;
     let mut branches = Branches { current: None, local: Vec::new(), remote: Vec::new() };
     for name in String::from_utf8_lossy(&out).lines() {
@@ -323,7 +344,7 @@ pub async fn diff(
 ) -> Result<Json<Diff>, ApiErr> {
     let sb = files::sandbox(&d, space).await?;
     let spec = pathspec(q.path.as_deref())?;
-    let repo = Repo::open(sb.root()).await?;
+    let repo = Repo::open(sb.root(), &d.inner.wsl_command).await?;
 
     let mut args: Vec<String> =
         ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "-M", "--src-prefix=a/", "--dst-prefix=b/"]
@@ -406,7 +427,7 @@ pub async fn log(
         return Err(ApiErr(StatusCode::BAD_REQUEST, "limit must be between 1 and 200".into()));
     }
     let dir = space_dir(&d, space).await?;
-    let repo = Repo::open(&dir).await?;
+    let repo = Repo::open(&dir, &d.inner.wsl_command).await?;
     let head = match q.reference.filter(|r| !r.is_empty()) {
         Some(r) => repo.resolve_commit(&r).await?,
         // A repository without commits has no history yet.
@@ -444,7 +465,7 @@ pub async fn commit(
     Query(q): Query<CommitQuery>,
 ) -> Result<Json<CommitDetail>, ApiErr> {
     let dir = space_dir(&d, space).await?;
-    let repo = Repo::open(&dir).await?;
+    let repo = Repo::open(&dir, &d.inner.wsl_command).await?;
     let sha = repo.resolve_commit(q.rev.as_deref().unwrap_or_default()).await?;
     let meta = repo.run(["log", "-1", "--no-color", LOG_FORMAT, sha.as_str(), "--"]).await?;
     let commit = parse_log(&String::from_utf8_lossy(&meta), true)
@@ -718,6 +739,35 @@ mod tests {
         assert_eq!(lines[1].kind, LineKind::Add);
         assert_eq!(lines[1].text, "++ new rule");
         assert_eq!(files[0].path, "x.md");
+    }
+
+    #[tokio::test]
+    async fn a_git_call_in_a_wsl_space_ends_when_the_daemon_stops() {
+        // T5 (e) / L24: a hung `wsl.exe` kept a WSL space's git call for its own 30 s, past `hydrod stop`. The call now
+        // races the daemon's stop, exactly like every other `wsl.exe` hydrod runs.
+        let _serial = crate::wsl::STOP_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let scenario = dir.path().join("wsl");
+        std::fs::create_dir_all(&scenario).unwrap();
+        std::fs::write(scenario.join("hang-all.txt"), "").unwrap();
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-wsl.mjs");
+        let wsl = vec!["node".to_string(), script.to_string_lossy().into_owned(), scenario.to_string_lossy().into_owned()];
+        // A folder inside the distro: `git` never touches Windows' filesystem for it, it only runs `wsl.exe`.
+        let call = tokio::spawn(async move {
+            git(std::path::Path::new(r"\\wsl.localhost\Ubuntu-24.04\proj"), &wsl, &[], ["status"]).await
+        });
+        for _ in 0..100 {
+            if scenario.join("hang-all.pid").is_file() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(scenario.join("hang-all.pid").is_file(), "the git call never reached the hung `wsl.exe`");
+        crate::wsl::stop();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), call).await;
+        crate::wsl::resume();
+        let err = ended.expect("the git call ended with the daemon").unwrap().expect_err("not a success");
+        assert!(matches!(err, GitErr::Failed(ref why) if why.contains("stopping")), "{err:?}");
     }
 
     #[test]

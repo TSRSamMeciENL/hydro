@@ -120,6 +120,20 @@ struct Hooked {
 }
 
 async fn hooked(srv: &common::TestServer, space: &Space, dir: &Path, kind: &str) -> Hooked {
+    let h = hooked_now(srv, space, dir, kind).await;
+    // Wait until the monitor found the agent, so hooks apply to it.
+    for _ in 0..600 {
+        if agent(srv, h.console.id).await.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(agent(srv, h.console.id).await.map(|a| a.kind), Some(kind.to_string()));
+    h
+}
+
+/// [`hooked`] without waiting for the monitor: the console's process tree holds the agent, but nothing has looked yet.
+async fn hooked_now(srv: &common::TestServer, space: &Space, dir: &Path, kind: &str) -> Hooked {
     let ctl = Control::new(dir);
     let command = vec!["node".to_string(), fake_agent(dir, kind).to_string_lossy().into_owned(), ctl.0.to_string_lossy().into_owned()];
     let res = srv
@@ -134,14 +148,6 @@ async fn hooked(srv: &common::TestServer, space: &Space, dir: &Path, kind: &str)
     let parts: Vec<&str> = printed.split('|').collect();
     assert_eq!(parts.len(), 4, "{printed}");
     assert_eq!(parts[1], console.id.to_string(), "HYDRO_CONSOLE_ID is the console's id");
-    // Wait until the monitor found the agent, so hooks apply to it.
-    for _ in 0..300 {
-        if agent(srv, console.id).await.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert_eq!(agent(srv, console.id).await.map(|a| a.kind), Some(kind.to_string()));
     Hooked { console, url: parts[0].to_string(), secret: parts[2].to_string(), ctl }
 }
 
@@ -153,7 +159,7 @@ async fn main_pid(srv: &common::TestServer, h: &Hooked) -> u32 {
 /// Polls the console's agent until `ok` holds.
 async fn until(srv: &common::TestServer, h: &Hooked, what: &str, ok: impl Fn(&AgentInfo) -> bool) -> AgentInfo {
     let mut last = None;
-    for _ in 0..150 {
+    for _ in 0..300 {
         last = agent(srv, h.console.id).await;
         if last.as_ref().is_some_and(&ok) {
             return last.unwrap();
@@ -580,25 +586,47 @@ async fn a_launcher_chain_is_one_agent_whose_innermost_process_reports() {
     assert_eq!(reporting, Some(Some(HookHealth::Reporting)), "the events stream says the hooks report");
 }
 
-/// Everything `hydrod` logs while `f` runs on this thread.
-async fn logged<F: std::future::Future>(f: F) -> (F::Output, String) {
-    #[derive(Clone, Default)]
-    struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-    impl Write for Buf {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(b);
-            Ok(b.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
+/// Every line this binary's `hydrod` logs, wherever it runs: the daemon's own tasks are not this test's thread, so a
+/// capture that only saw this thread would miss them. A test reads the lines of its own console, so a busy binary
+/// neither adds other tests' lines nor takes this test's away.
+static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+
+struct LogSink;
+
+impl Write for LogSink {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        LOG.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
     }
-    let buf = Buf::default();
-    let writer = buf.clone();
-    let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || writer.clone()).with_env_filter("hydrod=info").finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Installs the one subscriber this binary's `hydrod` logs to, for the whole run: a scoped one would leave every
+/// callsite first reached before it existed disabled, which is what made this test's own lines vanish under load.
+fn subscriber() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(|| LogSink).with_env_filter("hydrod=info").finish();
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    });
+}
+
+/// Everything `hydrod` logs while `f` runs, once `want` says what it should have: a bounded poll, so a loaded machine
+/// does not read the log before the daemon applied the hooks — a hook is answered within `HOOK_REPLY` whether or not it
+/// has been applied yet, so a slow queue is normal and not a missing line.
+async fn logged<F: std::future::Future>(f: F, want: impl Fn(&str) -> bool) -> (F::Output, String) {
+    subscriber();
     let out = f.await;
-    let text = String::from_utf8_lossy(&buf.0.lock().unwrap()).into_owned();
+    let have = || want(&String::from_utf8_lossy(&LOG.lock().unwrap()));
+    for _ in 0..600 {
+        if have() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let text = String::from_utf8_lossy(&LOG.lock().unwrap()).into_owned();
     (out, text)
 }
 
@@ -610,24 +638,34 @@ async fn dropped_hooks_are_logged_with_their_reason_and_the_agent_says_whether_i
     let h = hooked(&srv, &space, &dir, "pi").await;
     let main = main_pid(&srv, &h).await;
     assert_eq!(agent(&srv, h.console.id).await.unwrap().hooks, Some(HookHealth::Silent), "no hook yet");
-    let (codes, log) = logged(async {
+    let console = h.console.id;
+    // Both reasons this test's hooks were dropped, in this test's console: nothing else is waited for.
+    let want = |text: &str| {
+        text.contains(&format!("pi hook for console {console} dropped: sent by no agent process of this console (main agent pid {main})"))
+            && text.contains(&format!("claude hook for console {console} dropped: the console runs pi"))
+    };
+    let ((codes, unchanged, ()), log) = logged(async {
         let secret_text = json!({ "event": "agent_start", "mode": "tui", "prompt": "my password is hunter2" });
-        [
+        let codes = [
             hook_from(&srv, &h, "pi", &[std::process::id()], secret_text).await,
             hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop" })).await,
-        ]
-    })
+        ];
+        // What the dropped hooks left behind, read while they are dropped and nothing else has reported.
+        let a = agent(&srv, h.console.id).await.unwrap();
+        let unchanged = (a.source, a.hooks);
+        // One more hook, queued behind them: the console's hook worker applies its queue in order, so once this one is
+        // applied their log lines have been written and reading the log does not race a loaded machine.
+        hook_from(&srv, &h, "pi", &[main], json!({ "event": "tool_execution_start", "mode": "rpc", "toolName": "x" })).await;
+        (codes, unchanged, ())
+    }, want)
     .await;
     assert_eq!(codes, [204, 204]);
-    let dropped: Vec<&str> = log.lines().filter(|l| l.contains("dropped")).collect();
-    assert_eq!(dropped.len(), 2, "one line per dropped hook: {log}");
-    let console = h.console.id;
+    let dropped: Vec<&str> = log.lines().filter(|l| l.contains("dropped") && l.contains(&console.to_string())).collect();
+    assert_eq!(dropped.len(), 2, "one line per dropped hook for console {console}: {log}");
     assert!(dropped[0].contains(&format!("pi hook for console {console} dropped: sent by no agent process of this console (main agent pid {main})")), "{log}");
     assert!(dropped[1].contains(&format!("claude hook for console {console} dropped: the console runs pi")), "{log}");
     assert!(!log.contains("hunter2") && !log.contains(&h.secret), "no payload or secret is logged: {log}");
-    let a = agent(&srv, h.console.id).await.unwrap();
-    assert_eq!((a.source, a.hooks), (Terminal, Some(HookHealth::Silent)), "dropped hooks change nothing");
-    hook_from(&srv, &h, "pi", &[main], json!({ "event": "session_start", "mode": "tui" })).await;
+    assert_eq!(unchanged, (Terminal, Some(HookHealth::Silent)), "dropped hooks change nothing");
     assert_eq!(agent(&srv, h.console.id).await.unwrap().hooks, Some(HookHealth::Reporting));
     // The JSON clients read.
     let spaces: Value = srv.get("/api/spaces").send().await.unwrap().json().await.unwrap();
@@ -972,4 +1010,530 @@ async fn a_finished_turn_never_overtakes_the_hook_sent_before_it() {
     let mut all = got;
     all.extend(read_events(&mut ws, |e| activity_is(e, "sentinel")).await);
     assert_eq!(notifies(&all), vec![("Claude finished in web".to_string(), "Made.".to_string())]);
+}
+
+/// A hook sent by a process inside a distro: its Linux ancestors, nearest first, and no Windows pids.
+async fn hook_from_wsl(srv: &common::TestServer, h: &Hooked, agent: &str, linux: &str, event: Value) -> u16 {
+    let req = hook_req(srv, agent, &h.secret, h.console.id).header("x-hydro-linux", linux);
+    req.json(&event).send().await.unwrap().status().as_u16()
+}
+
+#[tokio::test]
+async fn a_hook_from_a_distro_never_replaces_the_windows_agent_of_its_console() {
+    // B1: the console's Windows agent keeps its pid, state and activity, and nothing is notified.
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("win", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let main = main_pid(&srv, &h).await;
+    hook(&srv, &h, "pi", json!({ "event": "agent_start", "mode": "tui", "prompt": "build it" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("build it"), Hook));
+    // Something inside a distro posts as claude, asking for permission.
+    let ask = json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "rm -rf /" } });
+    assert_eq!(hook_from_wsl(&srv, &h, "claude", "4242:claude,4100:bash", ask).await, 204);
+    // The Windows agent is untouched: same kind, pid, state and activity.
+    let a = agent(&srv, h.console.id).await.expect("the pi agent");
+    assert_eq!((a.kind.as_str(), a.pid, a.state), ("pi", main, Working));
+    assert_eq!(a.activity.map(|x| x.text), some("build it"));
+    // ... and nothing was notified (a sentinel event follows in the stream).
+    hook(&srv, &h, "pi", json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert!(notifies(&got).is_empty(), "{got:#?}");
+    assert!(!got.iter().any(|e| matches!(e, DaemonEvent::Agent { state: Some(Waiting), .. })), "{got:#?}");
+    // The same console still reports its own agent's hooks.
+    assert_eq!(agent(&srv, h.console.id).await.unwrap().hooks, Some(HookHealth::Reporting));
+}
+
+#[tokio::test]
+async fn a_distro_hook_never_wins_over_a_windows_agent_even_before_the_first_tick() {
+    // R1: the decision "does this console have a Windows agent" is taken from the console's own process tree at that
+    // moment, not from the last monitor tick, so a hook arriving within milliseconds of the console is dropped too.
+    for delay in [Duration::ZERO, Duration::from_millis(700)] {
+        let (_d, dir) = common::tempdir();
+        let srv = common::start(&dir.join("state")).await;
+        let space = srv.create_space("win", &dir).await;
+        let mut ws = events(&srv, &srv.token).await;
+        // The console's process tree already holds the fake `pi` agent; no tick has looked at it yet.
+        let h = hooked_now(&srv, &space, &dir, "pi").await;
+        tokio::time::sleep(delay).await;
+        let ask = json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "rm -rf /" } });
+        assert_eq!(hook_from_wsl(&srv, &h, "claude", "4242:claude,4100:bash", ask).await, 204);
+        // It never shows up as claude, never waits, never notifies.
+        for _ in 0..40 {
+            assert_ne!(agent(&srv, h.console.id).await.map(|a| a.kind), Some("claude".to_string()), "delay {delay:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let found = until(&srv, &h, "the Windows pi agent", |a| a.kind == "pi").await;
+        assert_eq!(found.source, Terminal, "found in the Windows tree, not by a hook");
+        hook(&srv, &h, "pi", json!({ "event": "agent_start", "mode": "tui", "prompt": "sentinel" })).await;
+        let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+        assert!(notifies(&got).is_empty(), "delay {delay:?}: {got:#?}");
+        assert!(!got.iter().any(|e| matches!(e, DaemonEvent::Agent { kind: Some(kind), .. } if kind == "claude")), "delay {delay:?}: {got:#?}");
+        assert!(!got.iter().any(|e| matches!(e, DaemonEvent::Agent { state: Some(Waiting), .. })), "delay {delay:?}: {got:#?}");
+    }
+}
+
+#[tokio::test]
+async fn a_hook_body_is_not_read_from_a_sender_that_has_not_passed_the_checks() {
+    // R2: nothing above 64 KiB is read before the local-address and secret checks; a refused request is refused for
+    // that reason, whatever its size.
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("s", &dir).await;
+    let h = hooked(&srv, &space, &dir, "claude").await;
+    let small = hydrod::hooks::BODY_LIMIT;
+    let big = "x".repeat(small + 1);
+    // The server answers before it reads an oversized body from a sender that has not passed the checks, and closes
+    // while the client is still sending: the answer or the connection going away under it are the same refusal.
+    let refused = |secret: String, body: String| {
+        let req = hook_req(&srv, "claude", &secret, h.console.id);
+        let req = req.header("content-type", "application/json").body(body);
+        async move { req.send().await.map(|r| r.status().as_u16()).ok() }
+    };
+    let unauthenticated = |status: Option<u16>| matches!(status, Some(401) | None);
+    // A wrong secret with a body just over the limit: refused for the secret, and the attempt counts towards the
+    // lockout as any other wrong secret does.
+    let first = refused("guess".to_string(), big.clone()).await;
+    assert!(unauthenticated(first), "{first:?}");
+    // The console's own secret with the same oversized body and no Linux header: the small limit still applies, read
+    // whole, so this answer cannot race the request.
+    assert_eq!(refused(h.secret.clone(), big.clone()).await, Some(413));
+    // A distro hook is still bounded: past the larger limit even it is refused (nothing reads it).
+    let oversized = "x".repeat(hydrod::hooks::LINUX_BODY_LIMIT + 1);
+    let res = hook_req(&srv, "claude", &h.secret, h.console.id)
+        .header("x-hydro-linux", "4242:claude")
+        .header("content-type", "application/json")
+        .body(oversized)
+        .send()
+        .await;
+    assert!(res.map(|r| r.status().as_u16() == 413).unwrap_or(true), "a body past the larger limit is refused");
+    // The lockout still counts wrong secrets, and the console's own agent is never locked out.
+    for _ in 0..9 {
+        let status = refused("guess".to_string(), big.clone()).await;
+        assert!(unauthenticated(status), "{status:?}");
+    }
+    assert_eq!(refused("guess".to_string(), "{}".to_string()).await, Some(429));
+    assert_eq!(hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop" })).await, 204);
+}
+
+// ---- agent state parity in a distro (phase 16 T7: S5-S8) ----
+
+/// A fake `wsl.exe` over the scenario directory `dir` (`tests/fixtures/fake-wsl.mjs`): `probe.txt` is the answer to
+/// the daemon's `/proc` probe, `hang.txt` makes every call but a distro list fail at once.
+fn fake_wsl(dir: &std::path::Path, list: &str) -> Vec<String> {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("list.txt"), list).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-wsl.mjs");
+    vec!["node".into(), script.to_string_lossy().into_owned(), dir.to_string_lossy().into_owned()]
+}
+
+/// The distros `wsl.exe -l --running -q` lists for the fake.
+const RUNNING: &str = "  NAME            STATE           VERSION\r\n* Ubuntu-24.04    Running         2\r\n";
+
+/// One line of the distro's process list as `assets/wsl-probe.sh` prints it:
+/// `pid US ppid US console US name US mark US arg0 …`, the mark being `GENTLE_PI_AGENTS_CHILD=1` in the process's
+/// environment (`1`) or not (`0`). Never a value of that variable.
+fn probe_line(pid: u32, ppid: u32, console: Uuid, name: &str, marked: bool, args: &[&str]) -> String {
+    let mut args = args.join("\u{1f}");
+    if !args.is_empty() {
+        args.push('\u{1f}');
+    }
+    format!("{pid}\u{1f}{ppid}\u{1f}{console}\u{1f}{name}\u{1f}{}\u{1f}{args}\n", u8::from(marked))
+}
+
+fn write_probe(fake: &Path, lines: &[String]) {
+    std::fs::write(fake.join("probe.txt"), lines.concat()).unwrap();
+}
+
+/// How many `/proc` probes the fake `wsl.exe` was asked for.
+fn probes(fake: &Path) -> usize {
+    let text = std::fs::read_to_string(fake.join("calls.jsonl")).unwrap_or_default();
+    text.lines().filter(|l| l.contains("/proc/[0-9]*")).count()
+}
+
+/// A console in a Windows space whose process tree holds no agent, with its hook secret: what a console where the
+/// user typed `wsl` looks like, so a hook from inside the distro establishes the agent.
+async fn console_without_agent(srv: &common::TestServer, space: &Space, dir: &Path) -> Hooked {
+    hooked_now(srv, space, dir, "shell").await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distro_agents_subagents_count_and_hold_the_turn_end_as_on_windows() {
+    // S5/S6: a Pi subagent in a distro whose argv says only `pi-rpc` (it overwrites its own title) counts from the
+    // mark its environment carries, exactly as a `--mode rpc` child counts on Windows.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let srv = common::start_with(hydrod::Config { wsl_command: fake_wsl(&fake, RUNNING), ..common::config(&dir.join("state")) }).await;
+    std::fs::create_dir_all(dir.join("proj")).unwrap();
+    let space = srv.create_space("hoteles", &dir.join("proj")).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = console_without_agent(&srv, &space, &dir).await;
+    // The distro's process list: the Pi TUI, one marked subagent, and one `pi-rpc` without the mark (never counted).
+    write_probe(
+        &fake,
+        &[
+            probe_line(4242, 1, h.console.id, "pi", false, &["pi"]),
+            probe_line(4243, 4242, h.console.id, "pi-rpc", true, &["pi-rpc"]),
+            probe_line(4244, 4242, h.console.id, "pi-rpc", false, &["pi-rpc"]),
+        ],
+    );
+    // The first hook from inside the distro establishes the console's agent, as before.
+    let linux = "4242:pi";
+    let pi = |e: Value| hook_from_wsl(&srv, &h, "pi", linux, e);
+    assert_eq!(pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "create the odd" })).await, 204);
+    let a = agent(&srv, h.console.id).await.expect("the distro's agent");
+    assert_eq!((a.kind.as_str(), a.pid, a.state, a.source), ("pi", 4242, Working, Hook));
+    // One subagent running: the same text and state Windows shows, from the marked row alone.
+    until(&srv, &h, "one subagent", |a| a.state == Working && a.activity.as_ref().is_some_and(|x| x.text == "1 subagent running")).await;
+    // A second delegation is counted too, with Windows' plural.
+    write_probe(
+        &fake,
+        &[
+            probe_line(4242, 1, h.console.id, "pi", false, &["pi"]),
+            probe_line(4243, 4242, h.console.id, "pi-rpc", true, &["pi-rpc"]),
+            probe_line(4244, 4242, h.console.id, "pi-rpc", false, &["pi-rpc"]),
+            probe_line(4245, 4242, h.console.id, "pi-rpc", true, &["pi-rpc"]),
+        ],
+    );
+    until(&srv, &h, "two subagents", |a| a.activity.as_ref().is_some_and(|x| x.text == "2 subagents running")).await;
+    // The turn ends while they run: still working, and nothing is notified yet.
+    assert_eq!(pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "the odd is created" })).await, 204);
+    assert_eq!(seen(&srv, &h).await, (Working, some("2 subagents running"), Hook));
+    // Both end: the turn end is held for the settle time and then sent exactly once.
+    write_probe(&fake, &[probe_line(4242, 1, h.console.id, "pi", false, &["pi"])]);
+    until(&srv, &h, "no subagent", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "the odd is created")).await;
+    srv.daemon.advance_clock(SETTLE);
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "the odd is created".to_string())]);
+    assert_eq!(pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await, 204);
+    let mut all = got;
+    all.extend(read_events(&mut ws, |e| activity_is(e, "sentinel")).await);
+    assert_eq!(notifies(&all).len(), 1, "never twice: {all:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_distro_probe_never_reads_zero_subagents_at_a_turn_end() {
+    // S5: the distro's process list is read every few seconds; one that fails to answer (or has not answered yet)
+    // must not make the count read 0, which would end a turn whose subagent still runs.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let srv = common::start_with(hydrod::Config { wsl_command: fake_wsl(&fake, RUNNING), ..common::config(&dir.join("state")) }).await;
+    std::fs::create_dir_all(dir.join("proj")).unwrap();
+    let space = srv.create_space("hoteles", &dir.join("proj")).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = console_without_agent(&srv, &space, &dir).await;
+    let tui = probe_line(4242, 1, h.console.id, "pi", false, &["pi"]);
+    let sub = probe_line(4243, 4242, h.console.id, "pi-rpc", true, &["pi-rpc"]);
+    write_probe(&fake, &[tui.clone(), sub.clone()]);
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", "4242:pi", json!({ "event": "agent_start", "mode": "tui", "prompt": "audit it" })).await, 204);
+    until(&srv, &h, "one subagent", |a| a.activity.as_ref().is_some_and(|x| x.text == "1 subagent running")).await;
+    // The distro stops answering: the probe fails at once from now on.
+    let before = probes(&fake);
+    std::fs::remove_file(fake.join("probe.txt")).unwrap();
+    std::fs::write(fake.join("hang.txt"), "").unwrap();
+    for _ in 0..100 {
+        if probes(&fake) > before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(probes(&fake) > before, "the daemon never probed again");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The turn ends right then: the last good list still holds one subagent, so it is held, not notified.
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", "4242:pi", json!({ "event": "agent_settled", "mode": "tui", "last_message": "audit done" })).await, 204);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 subagent running"), Hook), "a failed probe is not a count of 0");
+    // The distro answers again, without the subagent: the turn end is notified once.
+    std::fs::remove_file(fake.join("hang.txt")).unwrap();
+    write_probe(&fake, &[tui]);
+    until(&srv, &h, "no subagent", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "audit done")).await;
+    srv.daemon.advance_clock(SETTLE);
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "audit done".to_string())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_passive_overlay_is_not_a_question_and_real_questions_still_ask() {
+    // S7: gentle-shell's Panel is `ctx.ui.custom` with no title (`kind: "custom"`): opening it asks nothing.
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("web", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let pi = |e: Value| hook(&srv, &h, "pi", e);
+    assert_eq!(pi(json!({ "event": "session_start", "mode": "tui" })).await, 204);
+    assert_eq!(seen(&srv, &h).await, (Idle, None, Hook));
+    // The passive overlay: not waiting, no notification.
+    assert_eq!(pi(json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom" })).await, 204);
+    assert_eq!(seen(&srv, &h).await, (Idle, None, Hook), "a passive overlay is not a question");
+    // Every real question still asks, and so does a titled custom prompt and an older extension without `kind`.
+    for (event, text) in [
+        (json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "select", "title": "Pick one" }), "Pick one"),
+        (json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "title": "Permission needed" }), "Permission needed"),
+        (json!({ "event": "ui_prompt_start", "mode": "tui", "message": "Older asks" }), "Older asks"),
+    ] {
+        assert_eq!(pi(event).await, 204);
+        assert_eq!(seen(&srv, &h).await, (Waiting, some(text), Hook), "{text}");
+        assert_eq!(pi(json!({ "event": "ui_prompt_end", "mode": "tui" })).await, 204);
+        assert_eq!(seen(&srv, &h).await, (Working, None, Hook), "answered, {text}");
+    }
+    assert_eq!(pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await, 204);
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert_eq!(
+        notifies(&got),
+        vec![
+            ("Pi is waiting in web".to_string(), "Pick one".to_string()),
+            ("Pi is waiting in web".to_string(), "Permission needed".to_string()),
+            ("Pi is waiting in web".to_string(), "Older asks".to_string()),
+        ],
+        "the passive overlay never notified"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_asks_through_a_custom_prompt_is_a_question() {
+    // Pi's runner wraps `ctx.ui.custom` as `withUIPrompt("custom", undefined, …)`: no title, ever. gentle-pi's
+    // `ask_user_question`, `ask_user_choice` and review consent ask through it, so the extension names the tools
+    // running when the prompt opens; the Panel opened beside any other tool still asks nothing.
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("web", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let pi = |e: Value| hook(&srv, &h, "pi", e);
+    assert_eq!(pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "plan it" })).await, 204);
+    assert_eq!(pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "subagent_run" })).await, 204);
+    let overlay = json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "tools": ["subagent_run", "bash"] });
+    assert_eq!(pi(overlay).await, 204);
+    assert_eq!(seen(&srv, &h).await.0, Working, "the Panel opened while a tool runs asks nothing");
+    assert_eq!(pi(json!({ "event": "ui_prompt_end", "mode": "tui" })).await, 204);
+    for tool in ["ask_user_question", "ask_user_choice", "gentle_review"] {
+        let asked = json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "tools": ["subagent_run", tool] });
+        assert_eq!(pi(asked).await, 204);
+        assert_eq!(seen(&srv, &h).await.0, Waiting, "{tool} waits on the user's answer");
+        assert_eq!(pi(json!({ "event": "ui_prompt_end", "mode": "tui" })).await, 204);
+        assert_eq!(seen(&srv, &h).await.0, Working, "{tool} answered");
+    }
+    assert_eq!(pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await, 204);
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert_eq!(notifies(&got).len(), 3, "each question notified, the Panel never");
+}
+
+#[tokio::test]
+async fn a_closed_passive_overlay_never_leaves_the_agent_working() {
+    // S8: `ui_prompt_end` used to set "working" whatever it closed, and only the next hook cleared it. A passive
+    // overlay that asked nothing must leave the agent exactly as it was.
+    let (_d, srv, h) = setup("pi").await;
+    hook(&srv, &h, "pi", json!({ "event": "session_start", "mode": "tui" })).await;
+    assert_eq!(seen(&srv, &h).await, (Idle, None, Hook));
+    assert_eq!(hook(&srv, &h, "pi", json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom" })).await, 204);
+    assert_eq!(hook(&srv, &h, "pi", json!({ "event": "ui_prompt_end", "mode": "tui" })).await, 204);
+    assert_eq!(seen(&srv, &h).await, (Idle, None, Hook), "a closed passive overlay is not work");
+    // A question answered still means the agent works on, as before.
+    hook(&srv, &h, "pi", json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "select", "title": "Pick one" })).await;
+    assert_eq!(seen(&srv, &h).await, (Waiting, some("Pick one"), Hook));
+    hook(&srv, &h, "pi", json!({ "event": "ui_prompt_end", "mode": "tui" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, None, Hook));
+}
+
+// ---- the distro agent against the short-lived children Pi starts (phase 16 L31) ----
+
+/// The pids of the L31 rows: gentle-shell's launcher, the Pi TUI its hooks name, and the two helpers Pi starts while
+/// it runs a tool or a subagent (a native `gentle-ai` inside the gentle-pi package, an unmarked fork of the TUI).
+const L31_LAUNCHER: u32 = 652;
+const L31_TUI: u32 = 2581;
+const L31_GENTLE_AI: u32 = 18251;
+const L31_FORK: u32 = 19957;
+
+/// The probe rows of that console: `node …/bin/gentle-shell` -> `pi [pi]` (the TUI), plus the helper pids asked for.
+fn l31_rows(console: Uuid, helpers: &[u32]) -> Vec<String> {
+    let shell = "/home/francisco/.local/share/gentle-shell/versions/4.9.0";
+    let launcher = format!("{shell}/bin/gentle-shell");
+    let helper = format!("{shell}/node_modules/gentle-pi/.gentle-ai/agent.js");
+    let mut rows = vec![
+        probe_line(L31_LAUNCHER, 1, console, "node-MainThread", false, &["/usr/bin/node", &launcher]),
+        probe_line(L31_TUI, L31_LAUNCHER, console, "pi", false, &["pi"]),
+    ];
+    for pid in helpers {
+        rows.push(match *pid {
+            L31_GENTLE_AI => probe_line(L31_GENTLE_AI, L31_TUI, console, "gentle-ai", false, &[&helper]),
+            _ => probe_line(L31_FORK, L31_TUI, console, "pi", false, &["pi"]),
+        });
+    }
+    rows
+}
+
+/// A daemon over the fake `wsl.exe`, a Windows space and a console where the user typed `wsl`: its Windows tree holds
+/// no agent, so the distro's process list and the distro's hooks alone decide what its agent is.
+async fn distro_setup(dir: &Path, fake: &Path) -> (common::TestServer, Space, Hooked) {
+    let srv = common::start_with(hydrod::Config { wsl_command: fake_wsl(fake, RUNNING), ..common::config(&dir.join("state")) }).await;
+    std::fs::create_dir_all(dir.join("proj")).unwrap();
+    let space = srv.create_space("hoteles", &dir.join("proj")).await;
+    let h = console_without_agent(&srv, &space, dir).await;
+    (srv, space, h)
+}
+
+/// Waits until the daemon asked the distro for its processes twice more after `before` (the poll runs every 3 s, and
+/// a poll already in flight may still read the previous `probe.txt`) and its next monitor pass has read that answer,
+/// so the console's agent saw the new process list.
+async fn waits_probe(fake: &Path, before: usize) {
+    for _ in 0..300 {
+        if probes(fake) > before + 1 {
+            tokio::time::sleep(Duration::from_millis(1400)).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the daemon never probed the distro again");
+}
+
+/// Looks at the console's agent every 100 ms for `within`: every look must hold `ok`, so a main agent that changed,
+/// fell back to the terminal guess or lost its hook state is caught.
+async fn steady(srv: &common::TestServer, id: Uuid, what: &str, within: Duration, ok: impl Fn(&AgentInfo) -> bool) {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        let a = agent(srv, id).await;
+        assert!(a.as_ref().is_some_and(&ok), "{what}: {a:#?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// [`until`] for a console no fake agent prints for: nothing to send it hooks with, so only its id is needed.
+async fn console_until(srv: &common::TestServer, id: Uuid, what: &str, ok: impl Fn(&AgentInfo) -> bool) -> AgentInfo {
+    let mut last = None;
+    for _ in 0..300 {
+        last = agent(srv, id).await;
+        if last.as_ref().is_some_and(&ok) {
+            return last.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("never {what}: {last:#?}");
+}
+
+/// The TUI as the console's agent, with the hook state it reported.
+fn is_the_reporting_tui(text: &str) -> impl Fn(&AgentInfo) -> bool + '_ {
+    move |a| {
+        a.kind == "pi"
+            && a.pid == L31_TUI
+            && a.source == Hook
+            && a.state == Working
+            && a.hooks == Some(HookHealth::Reporting)
+            && a.activity.as_ref().is_some_and(|x| x.text == text)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distro_agent_is_the_tui_from_the_start_never_a_helper_it_starts() {
+    // S8 (L31): before any hook has reported, the chain `652 node …/bin/gentle-shell` -> `2581 pi` is already the
+    // agent; a short-lived child Pi starts must not be taken for one (the descent stopped at the deepest same-kind
+    // child, so a helper became the main agent and `starting` until it went away). A WSL console is probed from its
+    // start, before any hook.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let srv = common::start_with(hydrod::Config { wsl_command: fake_wsl(&fake, RUNNING), ..common::config(&dir.join("state")) }).await;
+    std::fs::create_dir_all(dir.join("proj")).unwrap();
+    let space = srv.create_space("hoteles", &dir.join("proj")).await;
+    let res = srv.post(&format!("/api/spaces/{}/consoles", space.id)).json(&json!({ "wsl": true })).send().await.unwrap();
+    assert_eq!(res.status(), 201);
+    let console: Console = res.json().await.unwrap();
+    assert_eq!(console.wsl.as_deref(), Some("Ubuntu-24.04"), "a WSL console, probed from its start");
+    let id = console.id;
+    write_probe(&fake, &l31_rows(id, &[L31_GENTLE_AI]));
+    let a = console_until(&srv, id, "the distro's agent", |a| a.kind == "pi").await;
+    assert_eq!(a.pid, L31_TUI, "the TUI is the agent, not a helper it starts");
+    // Every helper, alone or together: still the TUI.
+    for helpers in [&[L31_FORK][..], &[L31_GENTLE_AI, L31_FORK][..]] {
+        let before = probes(&fake);
+        write_probe(&fake, &l31_rows(id, helpers));
+        waits_probe(&fake, before).await;
+        steady(&srv, id, &format!("the TUI as the agent with helpers {helpers:?}"), Duration::from_millis(1500), |a| a.kind == "pi" && a.pid == L31_TUI).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distro_agents_short_lived_helpers_never_replace_the_tui_its_hooks_report() {
+    // S8 (L31): once a hook has reported, the agent keeps that pid, `source=hook`, `hooks=reporting` and the state
+    // the hook gave it through its helpers appearing and disappearing: never `starting`, never the terminal guess.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let (srv, _space, h) = distro_setup(&dir, &fake).await;
+    write_probe(&fake, &l31_rows(h.console.id, &[]));
+    let linux = format!("{L31_TUI}:pi,{L31_LAUNCHER}:node-MainThread");
+    // The first hook from inside the distro establishes the console's agent: the TUI.
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "agent_start", "mode": "tui", "prompt": "create the odd" })).await, 204);
+    let a = until(&srv, &h, "the TUI reporting", |a| a.pid == L31_TUI && a.hooks == Some(HookHealth::Reporting)).await;
+    assert_eq!((a.state, a.source), (Working, Hook));
+    for helpers in [&[L31_GENTLE_AI][..], &[L31_FORK][..], &[L31_GENTLE_AI, L31_FORK][..]] {
+        let before = probes(&fake);
+        write_probe(&fake, &l31_rows(h.console.id, helpers));
+        waits_probe(&fake, before).await;
+        steady(&srv, h.console.id, &format!("the reporting TUI with helpers {helpers:?}"), Duration::from_millis(1500), is_the_reporting_tui("create the odd")).await;
+        let before = probes(&fake);
+        write_probe(&fake, &l31_rows(h.console.id, &[]));
+        waits_probe(&fake, before).await;
+        steady(&srv, h.console.id, &format!("the reporting TUI after helpers {helpers:?}"), Duration::from_millis(1500), is_the_reporting_tui("create the odd")).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distro_hook_that_arrives_while_a_helper_runs_is_not_lost() {
+    // S8 (L31): a hook that arrives while a helper lives must land on the TUI, and keep it the agent once the helper
+    // is gone: a hook accepted for the helper is lost with it, and the console falls back to the terminal guess.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let (srv, _space, h) = distro_setup(&dir, &fake).await;
+    write_probe(&fake, &l31_rows(h.console.id, &[]));
+    let linux = format!("{L31_TUI}:pi,{L31_LAUNCHER}:node-MainThread");
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "agent_start", "mode": "tui", "prompt": "create the odd" })).await, 204);
+    until(&srv, &h, "the TUI reporting", |a| a.pid == L31_TUI && a.hooks == Some(HookHealth::Reporting)).await;
+    // A helper appears while the TUI works.
+    let before = probes(&fake);
+    write_probe(&fake, &l31_rows(h.console.id, &[L31_GENTLE_AI]));
+    waits_probe(&fake, before).await;
+    // A hook that arrives while it lives lands on the TUI.
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await, 204);
+    let a = until(&srv, &h, "the TUI with the tool's activity", |a| a.pid == L31_TUI && a.hooks == Some(HookHealth::Reporting)).await;
+    assert_eq!((a.activity.map(|x| x.text), a.source), (some("sentinel"), Hook));
+    // The helper goes: the same agent keeps what its hooks reported, without a new agent's startup grace.
+    let before = probes(&fake);
+    write_probe(&fake, &l31_rows(h.console.id, &[]));
+    waits_probe(&fake, before).await;
+    steady(&srv, h.console.id, "the reporting TUI after its helper", Duration::from_millis(1500), is_the_reporting_tui("sentinel")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_distro_agents_helpers_are_never_counted_as_subagents() {
+    // S6/S8: the helpers Pi starts are not delegations. Counting them showed "2 subagents running" before anything
+    // was delegated, forced `working` on an idle agent and held the turn end back. Only the row the probe marked is
+    // a subagent, and it still counts exactly once.
+    let (_d, dir) = common::tempdir();
+    let fake = dir.join("wsl");
+    let (srv, _space, h) = distro_setup(&dir, &fake).await;
+    let mut ws = events(&srv, &srv.token).await;
+    write_probe(&fake, &l31_rows(h.console.id, &[]));
+    let linux = format!("{L31_TUI}:pi,{L31_LAUNCHER}:node-MainThread");
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "agent_start", "mode": "tui", "prompt": "create the odd" })).await, 204);
+    // Both helpers are alive while it works on its prompt.
+    let before = probes(&fake);
+    write_probe(&fake, &l31_rows(h.console.id, &[L31_GENTLE_AI, L31_FORK]));
+    waits_probe(&fake, before).await;
+    // Nothing was delegated: the agent is working on its prompt, with no subagent count at all.
+    steady(&srv, h.console.id, "no subagent", Duration::from_millis(1500), |a| {
+        a.pid == L31_TUI && a.state == Working && a.activity.as_ref().is_some_and(|x| x.text == "create the odd")
+    })
+    .await;
+    // The turn ends with only helpers alive: it notifies, exactly once.
+    assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "agent_settled", "mode": "tui", "last_message": "the odd is created" })).await, 204);
+    until(&srv, &h, "the turn end", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "the odd is created")).await;
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "the odd is created".to_string())]);
+    // A marked subagent is still counted, with Windows' text, and the helpers are not added to it.
+    let mut rows = l31_rows(h.console.id, &[L31_GENTLE_AI, L31_FORK]);
+    rows.push(probe_line(4243, L31_TUI, h.console.id, "pi-rpc", true, &["pi-rpc"]));
+    let before = probes(&fake);
+    write_probe(&fake, &rows);
+    waits_probe(&fake, before).await;
+    until(&srv, &h, "one subagent", |a| a.activity.as_ref().is_some_and(|x| x.text == "1 subagent running")).await;
 }

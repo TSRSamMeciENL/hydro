@@ -127,7 +127,7 @@
           {/if}
           <div class="main">
             <span class="title">{c.agent ? `${c.agent.label} · ${c.title}` : c.title} <span class="muted">· {c.space_name}</span></span>
-            <span class="muted">PID {c.pid ?? "?"} · {c.processes.length} proc · CPU {c.cpu.toFixed(0)}% · {formatSize(c.memory)}</span>
+            <span class="muted">PID {c.pid ?? "?"} · {c.processes.length + (c.linux_processes?.length ?? 0)} proc · CPU {c.cpu.toFixed(0)}% · {formatSize(c.memory)}</span>
           </div>
           {#if hooks}<span class="chip hooks" class:silent={hooks === "silent"} title={hookTip(hooks)}>hooks: {hookWords(hooks)}</span>{/if}
           <span class="chip status {chip[status]}">{#if chip[status]}<span class="dot {chip[status]}"></span>{/if}{consoleLabel(c)}</span>
@@ -138,9 +138,15 @@
           <div class="tree">
             {#each c.processes as p, i (p.pid)}
               <div class="proc"><span class="name">{i === 0 ? "" : "└ "}{p.name}</span><span class="muted">PID {p.pid} · CPU {p.cpu.toFixed(1)}% · {formatSize(p.memory)}</span></div>
-            {:else}
-              <div class="muted">No live processes.</div>
             {/each}
+            {#if c.linux_processes?.length}
+              <div class="muted">Inside its distro</div>
+              {#each c.linux_processes as name, i (i)}
+                <div class="proc"><span class="name">{i === 0 ? "" : "└ "}{name}</span></div>
+              {/each}
+            {:else if !c.processes.length}
+              <div class="muted">No live processes.</div>
+            {/if}
           </div>
         {/if}
       </div>
