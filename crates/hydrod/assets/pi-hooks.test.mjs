@@ -118,6 +118,26 @@ test("forwards the kind of a prompt, so a passive overlay is never a question", 
 	]);
 });
 
+test("names the tools running when a custom prompt opens, so a tool's question is told from the Panel", () => {
+	const { pi, sent } = loaded(HYDRO);
+	const tui = { mode: "tui" };
+	const custom = { type: "ui_prompt_start", reason: "ui_prompt", kind: "custom" };
+	pi.fire("tool_execution_start", { toolCallId: "a", toolName: "subagent_run" }, tui);
+	pi.fire("tool_execution_start", { toolCallId: "b", toolName: "ask_user_question" }, tui);
+	pi.fire("ui_prompt_start", custom, tui);
+	pi.fire("tool_execution_end", { toolCallId: "b", toolName: "ask_user_question" }, tui);
+	pi.fire("ui_prompt_start", custom, tui);
+	// A new turn starts with no tool running, whatever end event was missed.
+	pi.fire("agent_start", {}, tui);
+	pi.fire("ui_prompt_start", custom, tui);
+	const prompts = sent.map((s) => JSON.parse(JSON.stringify(s.body))).filter((b) => b.event === "ui_prompt_start");
+	assert.deepEqual(prompts, [
+		{ event: "ui_prompt_start", kind: "custom", tools: ["subagent_run", "ask_user_question"], mode: "tui" },
+		{ event: "ui_prompt_start", kind: "custom", tools: ["subagent_run"], mode: "tui" },
+		{ event: "ui_prompt_start", kind: "custom", mode: "tui" },
+	]);
+});
+
 test("reports the main TUI session as soon as it starts", () => {
 	const { pi, sent } = loaded(HYDRO);
 	pi.fire("session_start", { type: "session_start", reason: "startup" }, { mode: "tui" });

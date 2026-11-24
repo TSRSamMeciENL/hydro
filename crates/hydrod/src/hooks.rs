@@ -156,9 +156,10 @@ fn codex_notify(e: &Value) -> Signal {
 }
 
 /// Events the gentle-shell extension (`assets/pi-hooks.mjs`) forwards:
-/// `{ "event", "toolName"?, "args"?, "message"?, "kind"?, "last_message"?, "prompt"?, "mode"?, "child"? }`;
+/// `{ "event", "toolName"?, "args"?, "message"?, "kind"?, "tools"?, "last_message"?, "prompt"?, "mode"?, "child"? }`;
 /// `session_start` when its session starts (on load, `/new`, `/resume`); `kind` is Pi's prompt kind
-/// (`select`, `confirm`, `input`, `editor`, `custom`), absent from an older extension.
+/// (`select`, `confirm`, `input`, `editor`, `custom`), absent from an older extension; `tools` names the tools
+/// running when a prompt opens.
 fn pi(e: &Value) -> Signal {
     let child = e.get("child").and_then(Value::as_bool).unwrap_or(false);
     let mode = str_of(e, "mode");
@@ -174,10 +175,11 @@ fn pi(e: &Value) -> Signal {
             let name = if e.get("toolName").is_some() { "toolName" } else { "tool_name" };
             set(AgentState::Working, tool(e, name, "args"), false)
         }
-        // gentle-shell's Panel is `ctx.ui.custom` with no title (`kind: "custom"`): a passive overlay that asks the
-        // user nothing, unlike a question (`select`, `confirm`, `input`, `editor`, or a custom prompt with a title).
-        // An older extension names no `kind`: as before.
-        "ui_prompt_start" if str_of(e, "kind") == Some("custom") && message().is_none() => Signal::Ignore,
+        // Pi names no title for `ctx.ui.custom` (`kind: "custom"`), which is both gentle-shell's Panel, a passive
+        // overlay that asks the user nothing, and how a tool such as `ask_user_question` asks: it is a question
+        // only while such a tool runs. `select`, `confirm`, `input`, `editor` always ask. An older extension names
+        // no `kind`: as before.
+        "ui_prompt_start" if str_of(e, "kind") == Some("custom") && message().is_none() && !tool_asks(e) => Signal::Ignore,
         "ui_prompt_start" => set(AgentState::Waiting, message(), true),
         "ui_prompt_end" => Signal::PromptEnd,
         "agent_settled" => {
@@ -186,6 +188,18 @@ fn pi(e: &Value) -> Signal {
         }
         _ => Signal::Ignore,
     }
+}
+
+/// Words in a tool's name that say it puts something to the user (`ask_user_question`, `ask_user_choice`,
+/// `gentle_review` for its consent dialog).
+const ASKING: [&str; 8] = ["ask", "question", "confirm", "consent", "approve", "approval", "permission", "review"];
+
+/// Whether one of the tools running when a Pi prompt opened (`tools`) asks the user something.
+fn tool_asks(e: &Value) -> bool {
+    let asks = |name: &str| {
+        name.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| ASKING.iter().any(|a| word.eq_ignore_ascii_case(a)))
+    };
+    e.get("tools").and_then(Value::as_array).is_some_and(|tools| tools.iter().filter_map(Value::as_str).any(asks))
 }
 
 fn str_of<'a>(e: &'a Value, key: &str) -> Option<&'a str> {
@@ -320,6 +334,13 @@ mod tests {
             Some(Signal::Ignore),
             "a title with nothing in it asks nothing"
         );
+        // Pi never titles a custom prompt: it asks only while a tool that asks the user runs.
+        let custom = |tools: Value| json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "tools": tools });
+        let waits = Some(set(AgentState::Waiting, None, true));
+        assert_eq!(signal("pi", &custom(json!(["bash", "ask_user_question"]))), waits);
+        assert_eq!(signal("pi", &custom(json!(["gentle_review"]))), waits);
+        assert_eq!(signal("pi", &custom(json!(["subagent_run", "task_list", "bash"]))), Some(Signal::Ignore));
+        assert_eq!(signal("pi", &custom(json!("ask"))), Some(Signal::Ignore), "not a list of tools");
         // An older extension names no kind: as before.
         assert_eq!(
             signal("pi", &json!({ "event": "ui_prompt_start", "mode": "tui", "message": "Pick one" })),

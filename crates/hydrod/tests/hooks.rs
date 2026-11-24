@@ -1291,6 +1291,35 @@ async fn a_passive_overlay_is_not_a_question_and_real_questions_still_ask() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_asks_through_a_custom_prompt_is_a_question() {
+    // Pi's runner wraps `ctx.ui.custom` as `withUIPrompt("custom", undefined, …)`: no title, ever. gentle-pi's
+    // `ask_user_question`, `ask_user_choice` and review consent ask through it, so the extension names the tools
+    // running when the prompt opens; the Panel opened beside any other tool still asks nothing.
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("web", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let pi = |e: Value| hook(&srv, &h, "pi", e);
+    assert_eq!(pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "plan it" })).await, 204);
+    assert_eq!(pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "subagent_run" })).await, 204);
+    let overlay = json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "tools": ["subagent_run", "bash"] });
+    assert_eq!(pi(overlay).await, 204);
+    assert_eq!(seen(&srv, &h).await.0, Working, "the Panel opened while a tool runs asks nothing");
+    assert_eq!(pi(json!({ "event": "ui_prompt_end", "mode": "tui" })).await, 204);
+    for tool in ["ask_user_question", "ask_user_choice", "gentle_review"] {
+        let asked = json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "tools": ["subagent_run", tool] });
+        assert_eq!(pi(asked).await, 204);
+        assert_eq!(seen(&srv, &h).await.0, Waiting, "{tool} waits on the user's answer");
+        assert_eq!(pi(json!({ "event": "ui_prompt_end", "mode": "tui" })).await, 204);
+        assert_eq!(seen(&srv, &h).await.0, Working, "{tool} answered");
+    }
+    assert_eq!(pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await, 204);
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert_eq!(notifies(&got).len(), 3, "each question notified, the Panel never");
+}
+
 #[tokio::test]
 async fn a_closed_passive_overlay_never_leaves_the_agent_working() {
     // S8: `ui_prompt_end` used to set "working" whatever it closed, and only the next hook cleared it. A passive

@@ -103,6 +103,8 @@ export function createHydroHooks({ env = process.env, send = post } = {}) {
 		if (!target(env, "tui")) return;
 		let prompt;
 		let last;
+		// Tools running now, by call id: Pi names no title for a `custom` prompt, so they tell who opened it.
+		const running = new Map();
 		const report = (ctx, body) => {
 			try {
 				const where = target(env, ctx?.mode);
@@ -122,14 +124,22 @@ export function createHydroHooks({ env = process.env, send = post } = {}) {
 			report(ctx, { event: "agent_start", prompt });
 			prompt = undefined;
 			last = undefined;
+			running.clear();
 		});
 		pi.on("tool_execution_start", (event, ctx) => {
+			if (event?.toolCallId) running.set(event.toolCallId, cut(event?.toolName));
 			report(ctx, { event: "tool_execution_start", toolName: cut(event?.toolName), args: summarize(event?.args) });
 		});
+		pi.on("tool_execution_end", (event) => {
+			running.delete(event?.toolCallId);
+		});
 		pi.on("ui_prompt_start", (event, ctx) => {
-			// `kind` tells a question (`select`, `confirm`, `input`, `editor`, or a `custom` prompt with a title) from
-			// a passive overlay (`custom`, no title: gentle-shell's Panel), which nobody has to answer.
-			report(ctx, { event: "ui_prompt_start", message: cut(event?.title), kind: cut(event?.kind) });
+			// `kind` tells a question (`select`, `confirm`, `input`, `editor`) from a `custom` prompt, which is either
+			// a tool asking the user (`ask_user_question`) or a passive overlay nobody has to answer (gentle-shell's
+			// Panel): hydrod tells them apart by the tools running when it opens.
+			const tools = [...running.values()].filter(Boolean).slice(0, 16);
+			const body = { event: "ui_prompt_start", message: cut(event?.title), kind: cut(event?.kind) };
+			report(ctx, tools.length ? { ...body, tools } : body);
 		});
 		pi.on("ui_prompt_end", (_event, ctx) => {
 			report(ctx, { event: "ui_prompt_end" });
