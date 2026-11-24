@@ -285,3 +285,18 @@ WSL installed on the dev PC (L6).
     extensions, `~/.codex/hooks.json` and the entries in `~/.claude/settings.json` and `~/.codex/config.toml` gone.
     Left behind: an empty `~/.hydro`, a 22-byte `~/.claude/settings.json`, Codex's own trust entries for the `/tmp`
     test folders in `~/.codex/config.toml`.
+- L29 (user: «reconstruye y prueba ademas haz la ptueba que delegue un subagente con un proceso de 10 segundos en
+  gentle shell luego que tegrese automaticamente el lrauestador delegue 10 segundl mas, al finalizar te debe
+  reportar, el hook solo debe tomarlo una sola vez»). Chained-subagent check with the real gentle-shell,
+  interactive, in a WSL console of a scratch hydrod at `5c3d634`, counting `notify` frames of `GET /api/events` for
+  that console (watched 45 s past the first). The orchestrator delegated one subagent, then a second when the first
+  returned, then answered "finished": exactly one notification ("Pi finished in real", body "finished") at the
+  end, and the agent was never idle from its hooks between the two delegations. Two earlier runs proved nothing
+  (the prompt was typed before gentle-shell finished loading).
+  - Limits: the subagents (gentle-ai-explore) answered that they cannot run shell commands, so no literal
+    `sleep 10` ran; each delegation still took over a minute. One run only.
+  - Seen, not fixed: twice while a subagent ran (about 30 s each) the console's agent fell back to
+    `starting`/`working` with `source=terminal`, `hooks=silent`, then returned to the hook's state. No notification
+    came from it. Not compared with a Windows console.
+  - Hooks uninstalled from the real Ubuntu home again afterwards (`hydrod hooks uninstall` covers a distro only
+    while it runs).
