@@ -91,3 +91,11 @@ test("a new console asks Windows or WSL only in a Windows space on a machine wit
   await consoleBody(space("C:\\p"), [{ name: "Debian", default: false }], choose("wsl"));
   assert.deepEqual(asked, ["Debian"], "without a default, the first distro");
 });
+
+test("every WSL badge selector draws ::after, never styles the row itself", () => {
+  const css = readFileSync(new URL("../src/app.css", import.meta.url), "utf8");
+  const rule = css.split("}").find((r) => r.includes('content: "WSL"'));
+  assert.ok(rule, "the badge rule exists");
+  const selectors = rule.slice(0, rule.indexOf("{")).replace(/\/\*[\s\S]*?\*\//g, "").split(/,(?![^(]*\))/).map((s) => s.trim()).filter(Boolean);
+  for (const s of selectors) assert.ok(s.endsWith("::after"), `badge selector without ::after: ${s}`);
+});

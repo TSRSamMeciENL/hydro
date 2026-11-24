@@ -123,7 +123,7 @@ a.button { background: var(--surface-high); color: var(--on-surface); border-rad
 /* WSL consoles (`.tab.wsl`, from `Console.wsl`) and WSL spaces (their rows' title is the cwd, `\\wsl.localhost\…` or
    `\\wsl$\…`, the daemon's own test for `Space.wsl`): a badge drawn in CSS, so it costs (almost) no first-load JS.
    Every mix of the two separators is covered (`\\WSL$/…` too): a cwd is whatever the user's state holds. */
-:is(.nav-item, .proj):is([title^="\\\\wsl.localhost\\" i], [title^="\\\\wsl.localhost/" i], [title^="//wsl.localhost\\" i], [title^="//wsl.localhost/" i], [title^="\\\\wsl$\\" i], [title^="\\\\wsl$/" i], [title^="//wsl$\\" i], [title^="//wsl$/" i]),
+:is(.nav-item, .proj):is([title^="\\\\wsl.localhost\\" i], [title^="\\\\wsl.localhost/" i], [title^="//wsl.localhost\\" i], [title^="//wsl.localhost/" i], [title^="\\\\wsl$\\" i], [title^="\\\\wsl$/" i], [title^="//wsl$\\" i], [title^="//wsl$/" i])::after,
 .tab.wsl > [role="tab"]::after {
   content: "WSL"; flex: none; padding: 0 5px; border-radius: var(--r-sm); background: var(--surface-highest); color: var(--on-surface-variant); font-size: 10px; font-weight: 600; line-height: 16px; letter-spacing: 0.04em;
 }
