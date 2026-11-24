@@ -5,7 +5,7 @@ import type { AgentInfo, Space } from "./api";
 /** The phone's top level: its bottom navigation on the machines and projects screens (Processes is in a machine's menu). */
 export type Section = "machines" | "agents" | "alerts" | "settings";
 /** A project's bottom navigation. */
-export type ProjectTab = "consoles" | "review" | "files" | "history";
+export type ProjectTab = "consoles" | "agents" | "review" | "files" | "history";
 export type Nav =
   | { screen: "home"; section: Section }
   | { screen: "projects"; machine: string }
@@ -14,7 +14,7 @@ type Store = Pick<Storage, "getItem" | "setItem">;
 
 const KEY = "hydro.mobile";
 const SECTIONS: Section[] = ["machines", "agents", "alerts", "settings"];
-const TABS: ProjectTab[] = ["consoles", "review", "files", "history"];
+const TABS: ProjectTab[] = ["consoles", "agents", "review", "files", "history"];
 
 export function home(section: Section = "machines"): Nav {
   return { screen: "home", section };
@@ -85,6 +85,11 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** "feat/phase6 · 3 consoles"; folders outside git have no branch. */
 export function projectDetail(branch: string | null, consoles: number): string {
   return [branch, consoles ? plural(consoles, "console") : "no consoles"].filter(Boolean).join(" · ");
+}
+
+/** "DESKTOP-1 › proyect-hydro": where an agent runs, so a notification that opens it never hides the project. */
+export function projectLine(machine: string | undefined, project: string): string {
+  return machine ? `${machine} › ${project}` : project;
 }
 
 /** The agent a project row shows: the one waiting for you, else the first one. */

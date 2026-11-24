@@ -23,3 +23,14 @@ export function agentsByMachine(
     return agents.length ? [{ machine, agents }] : [];
   });
 }
+
+/** A machine's agents grouped by project, in the order each project first appears (so one with an agent waiting for you leads). */
+export function byProject(agents: readonly AgentRef[]): { space: Space; agents: AgentRef[] }[] {
+  const groups = new Map<string, { space: Space; agents: AgentRef[] }>();
+  for (const a of agents) {
+    const g = groups.get(a.space.id);
+    if (g) g.agents.push(a);
+    else groups.set(a.space.id, { space: a.space, agents: [a] });
+  }
+  return [...groups.values()];
+}

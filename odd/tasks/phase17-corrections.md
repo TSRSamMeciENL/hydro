@@ -18,9 +18,9 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
 
 - [ ] T1 (S1) Daemon preference `show_ignored` + `GET/PUT` endpoint, Settings toggle, Files uses it.
 - [ ] T2 (S2) File write/create/rename/delete endpoints (Sandbox path safety, audit) + editor UI. Risk item 2: independent verify.
-- [ ] T3 (S3) Agents tab in the phone project navbar.
-- [ ] T4 (S4) Project name visible in the agent/console header on the phone.
-- [ ] T5 (S5) Agents list grouped machine → project (phone and desktop).
+- [x] T3 (S3) Agents tab in the phone project navbar.
+- [x] T4 (S4) Project name visible in the agent/console header on the phone.
+- [x] T5 (S5) Agents list grouped machine → project (phone and desktop).
 - [ ] T6 (S6) Desktop console layout on agent switch.
 - [ ] T7 Docs, verify, beta, merge.
 
@@ -30,3 +30,9 @@ redesign is parked (`design/hydro-m3/`, untracked). Branch `feat/phase17-correct
   non-WSL ones; 7–9 were fixed in phase 16 T7.
 - L2 (user, verbatim, parking the redesign): «El rediseño para otro dia mejor dejalo asi solo sigmaos con lo que tenemos de correcciones»
 - L3 (user): «Todo perfecto integra y arranca la fase 17». Phase 16 merged to master as `27e547c` (local, not pushed).
+- L4 (T3-T5) Phone: `agents` is a fifth `ProjectTab` (between Consoles and Review; `valid()` restores it; the tab renders the lazy
+  `AgentsList` and reveals through `reveal`, not `go(home(...))`, so Android back stays in sync). The console header
+  subtitle is always `machine › project` (`projectLine`), the activity follows it. `byProject` groups a machine's agents
+  by project in order of first appearance (project with a waiting agent leads); used by `AgentsList` (under each machine)
+  and the desktop sidebar. Test-first: RED were missing exports `projectLine`/`byProject`; after: ui 261/261, svelte-check
+  0/0, first-load 120.584 of 121.00 KiB. Not checked in a browser or on a phone yet.
