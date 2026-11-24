@@ -115,6 +115,7 @@ export function createHydroHooks({ env = process.env, send = post } = {}) {
 		};
 		// Reported on load, before anyone prompts: hydrod shows the agent idle and its hooks reporting.
 		pi.on("session_start", (_event, ctx) => {
+			running.clear();
 			report(ctx, { event: "session_start" });
 		});
 		pi.on("before_agent_start", (event) => {
@@ -148,6 +149,7 @@ export function createHydroHooks({ env = process.env, send = post } = {}) {
 			last = lastAssistantText(event?.messages) ?? last;
 		});
 		pi.on("agent_settled", (_event, ctx) => {
+			running.clear();
 			report(ctx, { event: "agent_settled", last_message: last });
 		});
 	};

@@ -377,3 +377,14 @@ WSL installed on the dev PC (L6).
   the main agent after the TUI exits; A5 a same-user process with a newline in its arguments can inject a probe
   line marked as a subagent of another console. Not verified: the real gentle-shell Panel and a real
   `ask_user_question` in a console.
+- L34 (independent verify of `7b150f2`, read-only; then the parent's fix) Verdict: the questions are caught, but S7
+  unmet again: the word rule also matched `gentle_review_run`, `gentle_review_capture` and `gentle_review_scope`
+  (`review`), so the Panel opened while a review runs read as a question. Confirmed from Pi's source by the
+  verifier: `tool_execution_start` is awaited before the tool runs and `tool_execution_end` is always sent
+  (errors, aborts, parallel and truncated calls); a call from a codemode script emits its own start/end. Fix
+  (test first, RED: `gentle_review_run: the Panel asks nothing`, `left: Some(Set { state: Waiting … })`): a tool
+  asks only when its name starts with `ask_user` or is exactly `gentle_review`; the extension also clears its
+  running tools at `session_start` and `agent_settled`. Known limits: the review consent dialog opened by
+  `gentle_review_run` (instead of `gentle_review`) is not seen as a question; neither is another extension's
+  tool that asks through `custom`. After the fix: `pi-hooks.test.mjs` 10/10, lib 85/85, `tests/hooks.rs` 38/38
+  (full suite not re-run after this narrowing).

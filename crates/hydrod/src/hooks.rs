@@ -190,15 +190,11 @@ fn pi(e: &Value) -> Signal {
     }
 }
 
-/// Words in a tool's name that say it puts something to the user (`ask_user_question`, `ask_user_choice`,
-/// `gentle_review` for its consent dialog).
-const ASKING: [&str; 8] = ["ask", "question", "confirm", "consent", "approve", "approval", "permission", "review"];
-
-/// Whether one of the tools running when a Pi prompt opened (`tools`) asks the user something.
+/// Whether one of the tools running when a Pi prompt opened (`tools`) asks the user something: gentle-pi's
+/// `ask_user_question` and `ask_user_choice`, and `gentle_review` for its consent dialog. By name and no looser, so
+/// the Panel opened beside a long tool (`gentle_review_run`, which drives a whole review) still asks nothing.
 fn tool_asks(e: &Value) -> bool {
-    let asks = |name: &str| {
-        name.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| ASKING.iter().any(|a| word.eq_ignore_ascii_case(a)))
-    };
+    let asks = |name: &str| name.starts_with("ask_user") || name == "gentle_review";
     e.get("tools").and_then(Value::as_array).is_some_and(|tools| tools.iter().filter_map(Value::as_str).any(asks))
 }
 
@@ -341,6 +337,11 @@ mod tests {
         assert_eq!(signal("pi", &custom(json!(["gentle_review"]))), waits);
         assert_eq!(signal("pi", &custom(json!(["subagent_run", "task_list", "bash"]))), Some(Signal::Ignore));
         assert_eq!(signal("pi", &custom(json!("ask"))), Some(Signal::Ignore), "not a list of tools");
+        // The Panel opened while a review runs asks nothing; only the tools that put a dialog to the user do.
+        for busy in ["gentle_review_run", "gentle_review_capture", "gentle_review_scope", "codemode", "gentle_guide"] {
+            assert_eq!(signal("pi", &custom(json!([busy]))), Some(Signal::Ignore), "{busy}: the Panel asks nothing");
+        }
+        assert_eq!(signal("pi", &custom(json!(["codemode", "ask_user_choice"]))), waits);
         // An older extension names no kind: as before.
         assert_eq!(
             signal("pi", &json!({ "event": "ui_prompt_start", "mode": "tui", "message": "Pick one" })),
