@@ -332,3 +332,19 @@ WSL installed on the dev PC (L6).
   - S8 candidates: `ui_prompt_end` sets Working with no later settle (`hooks.rs:174`); a probe `main_chain` pid that
     differs from the hook's pid makes the agent `source=terminal`, `hooks=silent` (seen in L29).
   - The notification "al crear el odd" on both platforms is a real turn end before any subagent exists; unchanged.
+- L31 (T7 fix `f4de682`; real check by the parent: scratch hydrod, real gentle-shell in a WSL console, the user's S5
+  prompt, hooks in the real Ubuntu home). Result of the one valid run: exactly one `notify` ("Pi finished", at the
+  end, +798 s); "2 subagents running" / "1 subagent running" shown with `working`, `source=hook` while the
+  background subagents ran. S5 and S6 hold. Still wrong (S8):
+  - The agent fell to `starting|source=terminal|hooks=silent` many times (+405..+483 s, +759..+832 s), and showed
+    "2 subagents running" before anything was delegated (+172 s) and after the subagents ended (+786 s).
+  - Cause seen in a second run that logged the probe rows next to `GET /api/processes` (`agent.pid`), gentle-shell
+    idle: the chain is `652 node-MainThread [node …/bin/gentle-shell]` -> `2581 pi [pi]` (the TUI, the pid hooks
+    name). Pi starts short-lived children that `classify` takes for Pi: `18251<2581 gentle-ai
+    [/…/node_modules/gentle-pi/.gentle-a…]` (a native binary inside the package) and `19957<2581 pi [pi]` (an
+    unmarked fork with the TUI's title). While one lives, `main_chain` descends into it: `agent.pid` went 2581 ->
+    18251 -> 2581, each change a new agent (`starting` for the startup grace, hooks `silent`); in that run the
+    hooks never reported again in 270 s (`idle|terminal` to the end), as in an earlier run where 300 s passed
+    without `source=hook`. When the TUI stays the main agent, such a child counts as a subagent instead.
+  - Two earlier runs were void (console creation answered 400 once, unexplained and not seen again; prompt typed
+    before gentle-shell had loaded).
