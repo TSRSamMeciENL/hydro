@@ -586,8 +586,9 @@ async fn a_launcher_chain_is_one_agent_whose_innermost_process_reports() {
     assert_eq!(reporting, Some(Some(HookHealth::Reporting)), "the events stream says the hooks report");
 }
 
-/// Every line this test binary's `hydrod` logs, wherever it runs: a hook is applied on the daemon's own task, which
-/// may not be this thread, so a thread-local capture can miss it.
+/// Every line this binary's `hydrod` logs, wherever it runs: the daemon's own tasks are not this test's thread, so a
+/// capture that only saw this thread would miss them. A test reads the lines of its own console, so a busy binary
+/// neither adds other tests' lines nor takes this test's away.
 static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 
 struct LogSink;
@@ -602,25 +603,30 @@ impl Write for LogSink {
     }
 }
 
-/// Everything `hydrod` logs while `f` runs, once the drop lines it should have caused are there: a bounded poll, so a
-/// loaded machine does not read the log before the daemon applied the hook.
-async fn logged<F: std::future::Future>(f: F) -> (F::Output, String) {
+/// Installs the one subscriber this binary's `hydrod` logs to, for the whole run: a scoped one would leave every
+/// callsite first reached before it existed disabled, which is what made this test's own lines vanish under load.
+fn subscriber() {
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(|| {
-        let subscriber =
-            tracing_subscriber::fmt().with_ansi(false).with_writer(|| LogSink).with_env_filter("hydrod=info").finish();
+        let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(|| LogSink).with_env_filter("hydrod=info").finish();
         let _ = tracing::subscriber::set_global_default(subscriber);
     });
-    let start = LOG.lock().unwrap().len();
+}
+
+/// Everything `hydrod` logs while `f` runs, once `want` says what it should have: a bounded poll, so a loaded machine
+/// does not read the log before the daemon applied the hooks — a hook is answered within `HOOK_REPLY` whether or not it
+/// has been applied yet, so a slow queue is normal and not a missing line.
+async fn logged<F: std::future::Future>(f: F, want: impl Fn(&str) -> bool) -> (F::Output, String) {
+    subscriber();
     let out = f.await;
-    for _ in 0..100 {
-        let written = LOG.lock().unwrap()[start..].windows(b"dropped".len()).filter(|w| *w == b"dropped").count();
-        if written >= 2 {
+    let have = || want(&String::from_utf8_lossy(&LOG.lock().unwrap()));
+    for _ in 0..600 {
+        if have() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let text = String::from_utf8_lossy(&LOG.lock().unwrap()[start..]).into_owned();
+    let text = String::from_utf8_lossy(&LOG.lock().unwrap()).into_owned();
     (out, text)
 }
 
@@ -632,6 +638,12 @@ async fn dropped_hooks_are_logged_with_their_reason_and_the_agent_says_whether_i
     let h = hooked(&srv, &space, &dir, "pi").await;
     let main = main_pid(&srv, &h).await;
     assert_eq!(agent(&srv, h.console.id).await.unwrap().hooks, Some(HookHealth::Silent), "no hook yet");
+    let console = h.console.id;
+    // Both reasons this test's hooks were dropped, in this test's console: nothing else is waited for.
+    let want = |text: &str| {
+        text.contains(&format!("pi hook for console {console} dropped: sent by no agent process of this console (main agent pid {main})"))
+            && text.contains(&format!("claude hook for console {console} dropped: the console runs pi"))
+    };
     let ((codes, unchanged, ()), log) = logged(async {
         let secret_text = json!({ "event": "agent_start", "mode": "tui", "prompt": "my password is hunter2" });
         let codes = [
@@ -645,12 +657,11 @@ async fn dropped_hooks_are_logged_with_their_reason_and_the_agent_says_whether_i
         // applied their log lines have been written and reading the log does not race a loaded machine.
         hook_from(&srv, &h, "pi", &[main], json!({ "event": "tool_execution_start", "mode": "rpc", "toolName": "x" })).await;
         (codes, unchanged, ())
-    })
+    }, want)
     .await;
     assert_eq!(codes, [204, 204]);
-    let dropped: Vec<&str> = log.lines().filter(|l| l.contains("dropped")).collect();
-    assert_eq!(dropped.len(), 2, "one line per dropped hook: {log}");
-    let console = h.console.id;
+    let dropped: Vec<&str> = log.lines().filter(|l| l.contains("dropped") && l.contains(&console.to_string())).collect();
+    assert_eq!(dropped.len(), 2, "one line per dropped hook for console {console}: {log}");
     assert!(dropped[0].contains(&format!("pi hook for console {console} dropped: sent by no agent process of this console (main agent pid {main})")), "{log}");
     assert!(dropped[1].contains(&format!("claude hook for console {console} dropped: the console runs pi")), "{log}");
     assert!(!log.contains("hunter2") && !log.contains(&h.secret), "no payload or secret is logged: {log}");
@@ -1073,16 +1084,21 @@ async fn a_hook_body_is_not_read_from_a_sender_that_has_not_passed_the_checks() 
     let h = hooked(&srv, &space, &dir, "claude").await;
     let small = hydrod::hooks::BODY_LIMIT;
     let big = "x".repeat(small + 1);
-    // A wrong secret with a body just over the limit: refused for the secret, and the attempt counts towards the
-    // lockout as any other wrong secret does.
+    // The server answers before it reads an oversized body from a sender that has not passed the checks, and closes
+    // while the client is still sending: the answer or the connection going away under it are the same refusal.
     let refused = |secret: String, body: String| {
         let req = hook_req(&srv, "claude", &secret, h.console.id);
         let req = req.header("content-type", "application/json").body(body);
-        async move { req.send().await.unwrap().status().as_u16() }
+        async move { req.send().await.map(|r| r.status().as_u16()).ok() }
     };
-    assert_eq!(refused("guess".to_string(), big.clone()).await, 401);
-    // The console's own secret with the same oversized body and no Linux header: the small limit still applies.
-    assert_eq!(refused(h.secret.clone(), big.clone()).await, 413);
+    let unauthenticated = |status: Option<u16>| matches!(status, Some(401) | None);
+    // A wrong secret with a body just over the limit: refused for the secret, and the attempt counts towards the
+    // lockout as any other wrong secret does.
+    let first = refused("guess".to_string(), big.clone()).await;
+    assert!(unauthenticated(first), "{first:?}");
+    // The console's own secret with the same oversized body and no Linux header: the small limit still applies, read
+    // whole, so this answer cannot race the request.
+    assert_eq!(refused(h.secret.clone(), big.clone()).await, Some(413));
     // A distro hook is still bounded: past the larger limit even it is refused (nothing reads it).
     let oversized = "x".repeat(hydrod::hooks::LINUX_BODY_LIMIT + 1);
     let res = hook_req(&srv, "claude", &h.secret, h.console.id)
@@ -1094,8 +1110,9 @@ async fn a_hook_body_is_not_read_from_a_sender_that_has_not_passed_the_checks() 
     assert!(res.map(|r| r.status().as_u16() == 413).unwrap_or(true), "a body past the larger limit is refused");
     // The lockout still counts wrong secrets, and the console's own agent is never locked out.
     for _ in 0..9 {
-        assert_eq!(refused("guess".to_string(), big.clone()).await, 401);
+        let status = refused("guess".to_string(), big.clone()).await;
+        assert!(unauthenticated(status), "{status:?}");
     }
-    assert_eq!(refused("guess".to_string(), "{}".to_string()).await, 429);
+    assert_eq!(refused("guess".to_string(), "{}".to_string()).await, Some(429));
     assert_eq!(hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop" })).await, 204);
 }

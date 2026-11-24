@@ -114,14 +114,26 @@ impl Target {
     }
 }
 
-/// The distros `hydrod hooks …` covers: [`running_distros`], and none when the caller overrode the hook home
-/// (`HYDRO_HOOKS_HOME` without [`HOME_OVERRIDE`]): that points Hydro at other files, as a test does, and must never
-/// reach a distro the user runs.
-pub fn covered_distros() -> Vec<String> {
+/// The distros `hydrod hooks …` covers: [`covered_distros_with`] over this machine's `wsl.exe`.
+pub fn covered_distros() -> Result<Vec<String>, String> {
+    covered_distros_with(&["wsl.exe".to_string()])
+}
+
+/// The distros `hydrod hooks …` covers: those already running, so asking never starts a stopped one, and none when the
+/// caller overrode the hook home (`HYDRO_HOOKS_HOME` without [`HOME_OVERRIDE`]): that points Hydro at other files, as a
+/// test does, and must never reach a distro the user runs. `Err` when the list of running distros cannot be read, which
+/// the caller reports rather than leaving WSL out in silence.
+pub fn covered_distros_with(wsl: &[String]) -> Result<Vec<String>, String> {
     if home_override().is_none() && std::env::var_os(install::HOME_OVERRIDE).is_some() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    running_distros()
+    crate::wsl::running_list(wsl)
+}
+
+/// What `hydrod hooks …` reports when the list of running distros cannot be read: one failed line for WSL, so a distro
+/// that does not answer is never left out of the answer in silence.
+pub fn coverage_failure(why: String) -> Outcome {
+    Outcome::new("wsl", Path::new("the running distros"), State::Failed(why))
 }
 
 /// The install target from the environment, for `hydrod hooks …`; the distro user's home when unset.
@@ -273,20 +285,42 @@ const EXEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// The `wsl.exe` processes in flight, so a daemon shutting down leaves none behind.
 static IN_FLIGHT: std::sync::Mutex<Vec<std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>>> = std::sync::Mutex::new(Vec::new());
 
-/// Kills every `wsl.exe` still in flight: a daemon shutting down does not wait for them, so none may be left behind.
+/// Kills every `wsl.exe` still in flight, and makes sure hydrod starts no new one: a daemon shutting down does not wait
+/// for them, so none may be left behind (nor may an interrupted install start another). Returns once no call is in
+/// flight any more — at most a few seconds — because a thread that had just started one when the daemon began stopping
+/// would otherwise leave its child behind when the process exits.
 pub fn kill_in_flight() {
-    let handles = std::mem::take(&mut *IN_FLIGHT.lock().unwrap());
-    for handle in handles {
-        if let Some(mut child) = handle.lock().unwrap().take() {
-            let _ = child.kill();
-            let _ = child.wait();
+    crate::wsl::stop();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut idle = 0;
+    loop {
+        let handles = std::mem::take(&mut *IN_FLIGHT.lock().unwrap());
+        for handle in handles {
+            if let Some(mut child) = handle.lock().unwrap().take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
+        // Two quiet rounds: a call that started just before the flag was set has registered by then.
+        idle = if IN_FLIGHT.lock().unwrap().is_empty() { idle + 1 } else { 0 };
+        if idle >= 2 {
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            tracing::warn!("a wsl.exe did not go away while hydrod stops");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
 /// Runs `sh -c <script> hydro <args…>` in `distro`, with `stdin` as its input; a call that does not answer within
 /// [`EXEC_TIMEOUT`] is killed. Blocking.
 fn exec(wsl: &[String], distro: &str, script: &str, args: &[&str], stdin: Option<&[u8]>) -> Result<std::process::Output, String> {
+    // Nothing is started while hydrod stops: an interrupted install must not leave a new `wsl.exe` behind.
+    if crate::wsl::stopping() {
+        return Err("wsl.exe did not answer: hydrod is stopping".into());
+    }
     let Some(mut cmd) = crate::wsl::sync_command(wsl) else { return Err("wsl.exe is not available".into()) };
     cmd.args(["-d", distro, "--exec", "sh", "-c", script, "hydro"]);
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -329,6 +363,13 @@ fn run_and_wait(handle: &std::sync::Arc<std::sync::Mutex<Option<std::process::Ch
     let status = loop {
         let mut guard = handle.lock().unwrap();
         let Some(child) = guard.as_mut() else { return Err("wsl.exe was stopped".into()) };
+        if crate::wsl::stopping() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = writer.join();
+            let _ = (stdout.join(), stderr.join());
+            return Err("wsl.exe did not answer: hydrod is stopping".into());
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if std::time::Instant::now() >= deadline => {

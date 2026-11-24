@@ -81,9 +81,9 @@ pub fn parse_list(text: &str) -> Vec<WslDistro> {
 /// The installed distros, from `<wsl> -l -v`; empty when WSL is missing, has no distro, or does not answer.
 pub async fn distros(wsl: &[String]) -> Vec<WslDistro> {
     let Some(mut cmd) = command(wsl) else { return Vec::new() };
-    cmd.args(["-l", "-v"]).stdin(std::process::Stdio::null()).kill_on_drop(true);
-    match tokio::time::timeout(LIST_TIMEOUT, cmd.output()).await {
-        Ok(Ok(out)) if out.status.success() => parse_list(&decode(&out.stdout)),
+    cmd.args(["-l", "-v"]);
+    match output_within(cmd, LIST_TIMEOUT).await {
+        Some(out) if out.status.success() => parse_list(&decode(&out.stdout)),
         _ => Vec::new(),
     }
 }
@@ -125,16 +125,77 @@ pub fn sync_command(wsl: &[String]) -> Option<std::process::Command> {
 /// How long a `wsl.exe` call hydrod makes for itself (listing the running distros) may take before it is killed.
 pub const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// Whether hydrod is stopping: no `wsl.exe` is started then, and every call still in flight is killed, so a hung one
+/// can never keep it from stopping. Set by [`super::hooks::wsl::kill_in_flight`], cleared by [`resume`] when a daemon
+/// opens (`hydrod start`, and the tests' daemons).
+static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Wakes every [`output_within`] waiting on a `wsl.exe` when hydrod stops.
+static STOP: std::sync::OnceLock<tokio::sync::watch::Sender<bool>> = std::sync::OnceLock::new();
+
+fn stop_channel() -> &'static tokio::sync::watch::Sender<bool> {
+    STOP.get_or_init(|| tokio::sync::watch::channel(false).0)
+}
+
+/// Whether hydrod is stopping, so no new `wsl.exe` call may start.
+pub fn stopping() -> bool {
+    STOPPING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Marks hydrod as stopping: every call still waiting returns at once and no new `wsl.exe` is started.
+pub fn stop() {
+    STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = stop_channel().send_replace(true);
+}
+
+/// A new daemon runs `wsl.exe` again (a test process may open several).
+pub fn resume() {
+    STOPPING.store(false, std::sync::atomic::Ordering::SeqCst);
+    let _ = stop_channel().send_replace(false);
+}
+
+/// Resolves once hydrod stops: not on a new daemon opening ([`resume`]), which wakes the same channel.
+async fn stopped() {
+    let mut stopped = stop_channel().subscribe();
+    loop {
+        if *stopped.borrow_and_update() {
+            return;
+        }
+        if stopped.changed().await.is_err() {
+            // The channel is gone with the process: nothing is stopping this call.
+            return;
+        }
+    }
+}
+
+/// The output of an async `cmd`, or `None` when it fails, does not answer within `limit`, or hydrod stops first: the
+/// call is killed rather than awaited, and a daemon shutting down never waits for one.
+pub async fn output_within(mut cmd: tokio::process::Command, limit: std::time::Duration) -> Option<std::process::Output> {
+    if stopping() {
+        return None;
+    }
+    cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
+    let call = cmd.output();
+    tokio::pin!(call);
+    tokio::select! {
+        answered = tokio::time::timeout(limit, &mut call) => answered.ok()?.ok(),
+        _ = stopped() => None,
+    }
+}
+
 /// The output of `cmd`, or `None` when it does not answer within `limit`: such a call is killed, so a hung `wsl.exe`
-/// can never hold hydrod up. Blocking.
+/// can never hold hydrod up — and one still in flight when hydrod stops is killed too. Blocking.
 pub fn output_with_timeout(mut cmd: std::process::Command, limit: std::time::Duration) -> Option<std::process::Output> {
+    if stopping() {
+        return None;
+    }
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = cmd.spawn().ok()?;
     let deadline = std::time::Instant::now() + limit;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => return child.wait_with_output().ok(),
-            Ok(None) if std::time::Instant::now() >= deadline => {
+            Ok(None) if stopping() || std::time::Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -148,15 +209,23 @@ pub fn output_with_timeout(mut cmd: std::process::Command, limit: std::time::Dur
     }
 }
 
-/// The distros `wsl.exe -l --running -q` lists: those already running, so asking never starts a stopped one, and a
-/// call that hangs is killed ([`CALL_TIMEOUT`]). Blocking.
-pub fn running(wsl: &[String]) -> Vec<String> {
-    let Some(mut cmd) = sync_command(wsl) else { return Vec::new() };
+/// The distros `wsl.exe -l --running -q` lists, so asking never starts a stopped one, or why it cannot be asked (WSL
+/// missing, a call that fails, or no answer within [`CALL_TIMEOUT`]). Blocking.
+pub fn running_list(wsl: &[String]) -> Result<Vec<String>, String> {
+    let Some(mut cmd) = sync_command(wsl) else { return Err("wsl.exe is not available".into()) };
     cmd.args(["-l", "--running", "-q"]);
     match output_with_timeout(cmd, CALL_TIMEOUT) {
-        Some(out) if out.status.success() => decode(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect(),
-        _ => Vec::new(),
+        Some(out) if out.status.success() => {
+            Ok(decode(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
+        }
+        Some(out) => Err(format!("wsl.exe exited with {:?}: {}", out.status.code(), decode(&out.stderr).trim())),
+        None => Err(format!("wsl.exe did not answer within {} s", CALL_TIMEOUT.as_secs())),
     }
+}
+
+/// The distros `wsl.exe -l --running -q` lists: those already running, or none when it cannot be asked. Blocking.
+pub fn running(wsl: &[String]) -> Vec<String> {
+    running_list(wsl).unwrap_or_default()
 }
 
 /// What a console runs to start `distro` in `cd` (a Linux path, or a Windows one WSL translates): its login shell,

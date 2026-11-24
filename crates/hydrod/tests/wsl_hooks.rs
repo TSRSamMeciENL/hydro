@@ -87,17 +87,29 @@ fn unlink(distro: &str, path: &str) {
     wsl_run(distro, &["rm", "-rf", "--", path]);
 }
 
-/// A scratch folder under the distro's `/tmp`, removed when dropped.
+/// A scratch folder under the distro's `/tmp`, removed when dropped, with a process that keeps the distro up while the
+/// test runs: WSL shuts an idle distro down about a minute after its last process ends, and that wipes `/tmp`
+/// (tmpfs), so a scratch folder must never be the only thing keeping the distro alive.
 struct Scratch {
     distro: String,
     linux: String,
+    /// A process of this test's own in the distro (`cat` reading a pipe this test holds): the distro stays up until it
+    /// is dropped, and `cat` ends with its stdin, so nothing is left behind.
+    keeper: Option<std::process::Child>,
 }
 
 impl Scratch {
     fn new(distro: &str) -> Self {
+        let keeper = Command::new("wsl.exe")
+            .args(["-d", distro, "--exec", "sh", "-c", "exec cat > /dev/null"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok();
         let linux = format!("/tmp/hydro-test-{}", Uuid::new_v4().simple());
         wsl_run(distro, &["mkdir", "-p", &linux]);
-        Self { distro: distro.into(), linux: linux }
+        Self { distro: distro.into(), linux, keeper }
     }
 
     /// `<linux>/<name>`.
@@ -114,7 +126,7 @@ impl Scratch {
 impl Drop for Scratch {
     /// Removes the scratch folder, also when its test panicked. A console start installs Hydro's hooks in the
     /// background ([`hydrod::Daemon`]), so a straggling install can write again just after a removal: remove, let it
-    /// finish, then remove again.
+    /// finish, then remove again. The keeper is ended last: closing its stdin ends it inside the distro.
     fn drop(&mut self) {
         for wait in [0u64, 1500, 500] {
             std::thread::sleep(Duration::from_millis(wait));
@@ -122,6 +134,17 @@ impl Drop for Scratch {
                 .args(["-d", &self.distro, "--exec", "rm", "-rf", "--", &self.linux])
                 .stdin(Stdio::null())
                 .output();
+        }
+        if let Some(mut keeper) = self.keeper.take() {
+            drop(keeper.stdin.take());
+            for _ in 0..50 {
+                if keeper.try_wait().ok().flatten().is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = keeper.kill();
+            let _ = keeper.wait();
         }
     }
 }
@@ -564,18 +587,25 @@ async fn real_an_agent_in_a_windows_console_ends_when_its_distro_process_is_gone
     assert_eq!(res.status(), 201);
     let console: Console = res.json().await.unwrap();
     assert!(console.wsl.is_none(), "a Windows console: {console:?}");
-    // Found from its hook, then gone with its process.
+    // Found from its hook, then gone with its process. The window is bounded but sized by what it waits for: the poll
+    // asks the distro list and then the distro itself, and those `wsl.exe` calls answer in a fraction of a second on a
+    // healthy distro while a loaded one takes tens of seconds (phase 16 L22). Six calls, never under 15 s.
     let found = until(&srv, console.id, "the distro agent in the Windows console", |a| a.kind == "claude").await;
     assert_eq!(found.source, AgentSource::Hook);
+    let call = std::time::Instant::now();
+    wsl_run(&distro, &["true"]);
+    let window = (call.elapsed() * 6).max(Duration::from_secs(15));
+    let gone = std::time::Instant::now();
     let mut last = Some(found);
-    for _ in 0..150 {
+    while gone.elapsed() < window {
         last = agent(&srv, console.id).await;
         if last.is_none() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(last.is_none(), "the agent outlived its distro process: {last:#?}");
+    eprintln!("the agent ended {:?} after its process (a `wsl.exe` call: {:?}, window {window:?})", gone.elapsed(), call.elapsed());
+    assert!(last.is_none(), "the agent outlived its distro process ({window:?}): {last:#?}");
     assert_eq!(srv.delete(&format!("/api/consoles/{}", console.id)).send().await.unwrap().status(), 204);
 }
 
@@ -912,8 +942,8 @@ fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
-/// The fake `wsl.exe` processes still running for the scenario directory `dir`.
-fn fake_processes(dir: &std::path::Path) -> Vec<u32> {
+/// The fake `wsl.exe` processes still running for the scenario directory `dir`, with what they were asked.
+fn fake_processes(dir: &std::path::Path) -> Vec<String> {
     let Ok(mut sys) = sysinfo::System::new() else { return Vec::new() };
     sys.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
@@ -924,13 +954,12 @@ fn fake_processes(dir: &std::path::Path) -> Vec<u32> {
     sys.processes()
         .iter()
         .filter(|(_, process)| process.cmd().iter().any(|arg| arg.to_string_lossy().contains(&dir)))
-        .map(|(pid, _)| pid.as_u32())
+        .map(|(pid, process)| format!("{} {:?}", pid.as_u32(), process.cmd().iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>()))
         .collect()
 }
 
 /// Stops a daemon started by a test even when an assertion fails midway.
 struct StopOnDrop(std::path::PathBuf, std::path::PathBuf, String);
-
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
         let _ = Command::new(env!("CARGO_BIN_EXE_hydrod"))
@@ -939,6 +968,26 @@ impl Drop for StopOnDrop {
             .env("HYDRO_WSL_HOOKS_HOME", &self.2)
             .output();
     }
+}
+
+/// Starts `hydrod start` over the fake `wsl.exe` `fake`, with scratch hook homes (the Windows one and the distro
+/// one). The daemon logs its own shutdown, so the caller can see where the time went when it does not stop.
+fn started_daemon(fake: &[String], state: &std::path::Path, port: u16, homes: &(std::path::PathBuf, String)) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_hydrod"))
+        .args(["start", "--port", &port.to_string(), "--state-dir", &state.to_string_lossy(), "--wsl", "node", &fake[1], &fake[2]])
+        .env("HYDRO_HOOKS_HOME", &homes.0)
+        .env("HYDRO_WSL_HOOKS_HOME", &homes.1)
+        .output()
+        .unwrap()
+}
+
+fn hydrod_stop(state: &std::path::Path, homes: &(std::path::PathBuf, String)) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_hydrod"))
+        .args(["stop", "--state-dir", &state.to_string_lossy()])
+        .env("HYDRO_HOOKS_HOME", &homes.0)
+        .env("HYDRO_WSL_HOOKS_HOME", &homes.1)
+        .output()
+        .unwrap()
 }
 
 #[test]
@@ -960,4 +1009,268 @@ fn a_hung_distro_is_asked_once_and_reported_as_not_answering() {
         assert!(why.contains("did not answer"), "{op:?}: {why}");
         std::fs::remove_file(dir.join("wsl").join("hang.pid")).ok();
     }
+}
+
+// ---- third verification round (L22: R5, the daemon's own `wsl.exe` calls) ----
+
+/// A console that writes its Hydro variables to a file once and then stays: what a test needs to post a hook as that
+/// console's agent, without a distro.
+const VARS_JS: &str = r#"
+const fs = require("fs");
+const v = process.env;
+fs.writeFileSync(process.argv[2], JSON.stringify({ id: v.HYDRO_CONSOLE_ID, secret: v.HYDRO_HOOK_SECRET }));
+setInterval(() => {}, 1000);
+"#;
+
+/// The fake `wsl.exe` calls in the scenario's log: one argument array each.
+fn wsl_calls(dir: &std::path::Path) -> Vec<Vec<String>> {
+    let Ok(text) = std::fs::read_to_string(dir.join("calls.jsonl")) else { return Vec::new() };
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| v["args"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()))
+        .collect()
+}
+
+/// Whether the daemon asked the fake for the running distros (`-l --running -q`), which a hung list never answers.
+fn asked_for_running_distros(dir: &std::path::Path) -> bool {
+    wsl_calls(dir).iter().any(|a| a.windows(2).any(|w| w[0] == "-l" && w[1] == "--running"))
+}
+
+#[tokio::test]
+async fn a_daemon_stops_in_seconds_when_the_distro_list_hangs_and_leaves_no_wsl_exe_behind() {
+    // R5: the daemon asks `wsl -l --running -q` for a console whose agent lives in a distro. A list that never
+    // answers must not keep it from stopping, and must not leave the hung `wsl.exe` behind.
+    let (_tmp, dir) = common::tempdir();
+    let list = "  NAME            STATE           VERSION\r\n* Ubuntu-24.04    Running         2\r\n";
+    let fake = fake_wsl(&dir.join("wsl"), Some(list));
+    std::fs::write(dir.join("wsl").join("hang-list.txt"), "").unwrap();
+    let windows_home = dir.join("windows-home");
+    std::fs::create_dir_all(&windows_home).unwrap();
+    // A distro home of the fake: nothing is ever written into a real one.
+    let homes = (windows_home.clone(), format!("/tmp/hydro-test-{}", Uuid::new_v4().simple()));
+    let state = dir.join("state");
+    let port = free_port();
+    let started = started_daemon(&fake, &state, port, &homes);
+    assert_eq!(started.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&started.stdout), String::from_utf8_lossy(&started.stderr));
+    let _guard = StopOnDrop(state.clone(), homes.0.clone(), homes.1.clone());
+    let token = std::fs::read_to_string(state.join("token")).unwrap().trim().to_string();
+    let client = reqwest::Client::new();
+    let base = format!("http://127.0.0.1:{port}/api");
+    let space = client
+        .post(format!("{base}/spaces"))
+        .bearer_auth(&token)
+        .json(&json!({ "name": "win", "cwd": dir.to_string_lossy() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(space.status(), 201);
+    let space: Value = space.json().await.unwrap();
+    // A console that writes its Hydro variables, so this test can post a hook as its agent.
+    let printer = dir.join("print-vars.js");
+    std::fs::write(&printer, VARS_JS).unwrap();
+    let vars_file = dir.join("console-vars.json");
+    let res = client
+        .post(format!("{base}/spaces/{}/consoles", space["id"].as_str().unwrap()))
+        .bearer_auth(&token)
+        .json(&json!({ "command": ["node", printer.to_string_lossy(), vars_file.to_string_lossy()] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let mut read = None;
+    for _ in 0..100 {
+        if let Ok(text) = std::fs::read_to_string(&vars_file) {
+            read = serde_json::from_str::<Value>(&text).ok();
+            if read.is_some() {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let read = read.expect("the console wrote its Hydro variables");
+    let (console, secret) = (read["id"].as_str().unwrap().to_string(), read["secret"].as_str().unwrap().to_string());
+    // A hook from inside the distro: its Linux ancestors and the distro it came from, as the script sends them.
+    let hooked = client
+        .post(format!("{base}/hooks/claude"))
+        .header("authorization", format!("Bearer {secret}"))
+        .header("x-hydro-console", &console)
+        .header("x-hydro-linux", "4242:claude,1:systemd")
+        .header("x-hydro-distro", "Ubuntu-24.04")
+        .header("content-type", "application/json")
+        .json(&json!({ "hook_event_name": "Stop", "last_assistant_message": "Done." }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hooked.status(), 204);
+    // From here on the daemon asks the (hung) distro list every poll.
+    for _ in 0..100 {
+        if asked_for_running_distros(&dir.join("wsl")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(asked_for_running_distros(&dir.join("wsl")), "the daemon never asked for the running distros");
+    // A stop neither waits for it nor leaves it behind.
+    let stopping = std::time::Instant::now();
+    let stopped = hydrod_stop(&state, &homes);
+    let took = stopping.elapsed();
+    assert_eq!(stopped.status.code(), Some(0), "after {took:?}: {}{}", String::from_utf8_lossy(&stopped.stdout), String::from_utf8_lossy(&stopped.stderr));
+    assert!(took < Duration::from_secs(10), "stopped after {took:?}");
+    for _ in 0..50 {
+        if fake_processes(&dir.join("wsl")).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(fake_processes(&dir.join("wsl")).is_empty(), "left behind: {:?}", fake_processes(&dir.join("wsl")));
+}
+
+#[tokio::test]
+async fn a_daemon_stops_in_seconds_while_a_console_waits_on_a_hung_wsl_exe() {
+    // R5: the daemon's own `wsl.exe` calls (`-l -v` for a console) are not in the installs' kill list. One that never
+    // answers must not make the daemon wait for the request it was asked by.
+    let (_tmp, dir) = common::tempdir();
+    let list = "  NAME            STATE           VERSION\r\n* Ubuntu-24.04    Running         2\r\n";
+    let fake = fake_wsl(&dir.join("wsl"), Some(list));
+    let scenario = dir.join("wsl");
+    std::fs::write(scenario.join("hang-list.txt"), "").unwrap();
+    let windows_home = dir.join("windows-home");
+    std::fs::create_dir_all(&windows_home).unwrap();
+    let homes = (windows_home.clone(), format!("/tmp/hydro-test-{}", Uuid::new_v4().simple()));
+    let state = dir.join("state");
+    let port = free_port();
+    let started = started_daemon(&fake, &state, port, &homes);
+    assert_eq!(started.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&started.stdout), String::from_utf8_lossy(&started.stderr));
+    let _guard = StopOnDrop(state.clone(), homes.0.clone(), homes.1.clone());
+    let token = std::fs::read_to_string(state.join("token")).unwrap().trim().to_string();
+    let client = reqwest::Client::new();
+    let base = format!("http://127.0.0.1:{port}/api");
+    let space: Value = client
+        .post(format!("{base}/spaces"))
+        .bearer_auth(&token)
+        .json(&json!({ "name": "win", "cwd": dir.to_string_lossy() }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    // A console in the default distro: the daemon asks `wsl -l -v`, which never answers.
+    let asking = {
+        let client = client.clone();
+        let url = format!("{base}/spaces/{}/consoles", space["id"].as_str().unwrap());
+        let token = token.clone();
+        tokio::spawn(async move { client.post(url).bearer_auth(&token).json(&json!({ "wsl": true })).send().await.map(|r| r.status().as_u16()) })
+    };
+    // Once the fake has been asked, the request is inside it.
+    for _ in 0..100 {
+        if wsl_calls(&scenario).iter().any(|a| a.iter().any(|x| x == "-v")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(wsl_calls(&scenario).iter().any(|a| a.iter().any(|x| x == "-v")), "the daemon never asked for the distros");
+    let stopping = std::time::Instant::now();
+    let stopped = hydrod_stop(&state, &homes);
+    let took = stopping.elapsed();
+    assert_eq!(stopped.status.code(), Some(0), "after {took:?}: {}{}", String::from_utf8_lossy(&stopped.stdout), String::from_utf8_lossy(&stopped.stderr));
+    assert!(took < Duration::from_secs(8), "waited for the hung `wsl -l -v`: stopped after {took:?}");
+    let _ = asking.await;
+    for _ in 0..50 {
+        if fake_processes(&scenario).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(fake_processes(&scenario).is_empty(), "left behind: {:?}", fake_processes(&scenario));
+}
+
+#[tokio::test]
+async fn a_daemon_leaves_no_wsl_exe_behind_when_it_stops_during_a_hung_install() {
+    // R5: an install that was interrupted starts no further `wsl.exe` once the daemon is stopping, so the daemon
+    // leaves none behind.
+    let (_tmp, dir) = common::tempdir();
+    let list = "  NAME            STATE           VERSION\r\n* Ubuntu-24.04    Running         2\r\n";
+    let fake = fake_wsl(&dir.join("wsl"), Some(list));
+    let scenario = dir.join("wsl");
+    std::fs::write(scenario.join("hang-all.txt"), "").unwrap();
+    let windows_home = dir.join("windows-home");
+    std::fs::create_dir_all(&windows_home).unwrap();
+    let homes = (windows_home.clone(), format!("/tmp/hydro-test-{}", Uuid::new_v4().simple()));
+    let state = dir.join("state");
+    let port = free_port();
+    let started = started_daemon(&fake, &state, port, &homes);
+    assert_eq!(started.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&started.stdout), String::from_utf8_lossy(&started.stderr));
+    let _guard = StopOnDrop(state.clone(), homes.0.clone(), homes.1.clone());
+    let token = std::fs::read_to_string(state.join("token")).unwrap().trim().to_string();
+    let client = reqwest::Client::new();
+    let base = format!("http://127.0.0.1:{port}/api");
+    let space: Value = client
+        .post(format!("{base}/spaces"))
+        .bearer_auth(&token)
+        .json(&json!({ "name": "win", "cwd": dir.to_string_lossy() }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let res = client
+            .post(format!("{base}/spaces/{}/consoles", space["id"].as_str().unwrap()))
+            .bearer_auth(&token)
+            .json(&json!({ "wsl": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 201);
+    }
+    // Each console's install is now inside a `wsl.exe` that never answers.
+    for _ in 0..100 {
+        if scenario.join("hang-all.pid").is_file() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(scenario.join("hang-all.pid").is_file(), "no install hung");
+    let stopping = std::time::Instant::now();
+    let stopped = hydrod_stop(&state, &homes);
+    let took = stopping.elapsed();
+    assert_eq!(stopped.status.code(), Some(0), "after {took:?}: {}{}", String::from_utf8_lossy(&stopped.stdout), String::from_utf8_lossy(&stopped.stderr));
+    assert!(took < Duration::from_secs(10), "stopped after {took:?}");
+    for _ in 0..50 {
+        if fake_processes(&scenario).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(fake_processes(&scenario).is_empty(), "left behind: {:?}", fake_processes(&scenario));
+}
+
+// ---- third verification round (L22: R5, `hydrod hooks …` and a distro list that does not answer) ----
+
+#[test]
+fn a_hung_distro_list_is_reported_instead_of_leaving_wsl_out() {
+    // R5: `hydrod hooks status|install|uninstall` covers the running distros. A list that never answers is said so,
+    // with the reason, instead of being taken for "no distro runs".
+    let (_d, dir) = common::tempdir();
+    let fake = fake_wsl(&dir.join("wsl"), None);
+    std::fs::write(dir.join("wsl").join("hang-list.txt"), "").unwrap();
+    let started = std::time::Instant::now();
+    let why = within(Duration::from_secs(45), "a hung wsl.exe -l --running -q", move || {
+        hydrod::hooks::wsl::covered_distros_with(&fake).unwrap_err()
+    });
+    assert!(why.contains("did not answer"), "{why}");
+    assert!(started.elapsed() < Duration::from_secs(30), "answered after {:?}", started.elapsed());
+}
+
+#[test]
+fn hydrod_hooks_status_says_so_when_the_running_distros_cannot_be_listed() {
+    // R5: the same from the command line: one failed `wsl: …` line and the exit code every other failure gives. A
+    // child process resolves `wsl.exe` with *this* process's PATH, so the command itself is run by hand (reported
+    // with this round); what it prints and its exit code come from this outcome (`main.rs`, `hooks`).
+    let outcome = hydrod::hooks::wsl::coverage_failure("wsl.exe did not answer within 20 s".into());
+    assert!(outcome.failed(), "{outcome:?}");
+    assert_eq!(outcome.to_string(), "wsl: failed: the running distros");
+    assert_eq!(outcome.detail(), Some("wsl.exe did not answer within 20 s"));
 }

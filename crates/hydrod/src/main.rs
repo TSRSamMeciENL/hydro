@@ -364,6 +364,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
                 _ = tokio::signal::ctrl_c() => {}
                 _ = requested.shutdown_requested() => {}
             }
+            // A request still waiting on a hung `wsl.exe` ends now, so draining the connections cannot outlast a few
+            // seconds.
+            hydrod::hooks::wsl::kill_in_flight();
             requested.stop_listeners();
         })
         .await;
@@ -558,8 +561,15 @@ fn hooks(action: HooksCmd) -> anyhow::Result<ExitCode> {
     // The same inside every distro that is already running: asking never starts a stopped one, whose hooks are
     // installed when one of its consoles starts.
     let target = hydrod::hooks::wsl::Target::from_env();
-    for distro in hydrod::hooks::wsl::covered_distros() {
-        outcomes.extend(hydrod::hooks::wsl::run(&["wsl.exe".to_string()], &distro, &target, op));
+    match hydrod::hooks::wsl::covered_distros() {
+        Ok(distros) => {
+            for distro in distros {
+                outcomes.extend(hydrod::hooks::wsl::run(&["wsl.exe".to_string()], &distro, &target, op));
+            }
+        }
+        // A list that does not answer is said so, instead of leaving WSL out in silence: same line, same exit code as
+        // any other failure.
+        Err(why) => outcomes.push(hydrod::hooks::wsl::coverage_failure(why)),
     }
     for o in &outcomes {
         println!("{o}");

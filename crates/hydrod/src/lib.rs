@@ -137,6 +137,9 @@ struct Inner {
     linux_distros: Mutex<HashMap<Uuid, Option<String>>>,
     /// The distros `wsl.exe -l --running -q` listed, and when, so a console that typed `wsl` never starts a stopped one.
     running_distros: Mutex<Option<(Vec<String>, std::time::Instant)>>,
+    /// The loop that reads each distro's process list, aborted when the daemon shuts down so no `wsl.exe` of it
+    /// outlives the daemon.
+    linux: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Processes from consoles of a previous run that are still alive.
     orphans: Mutex<Vec<procs::Tracked>>,
     /// The main agent found in each console at the last monitor tick.
@@ -212,6 +215,7 @@ impl Daemon {
                 linux_trees: Mutex::new(HashMap::new()),
                 linux_distros: Mutex::new(HashMap::new()),
                 running_distros: Mutex::new(None),
+                linux: Mutex::new(None),
                 orphans: Mutex::new(Vec::new()),
                 agents: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
@@ -245,8 +249,11 @@ impl Daemon {
         })
         .await?;
         *daemon.inner.orphans.lock().unwrap() = orphans;
+        // A new daemon runs `wsl.exe` again (a test process may open more than one).
+        wsl::resume();
         tokio::spawn(monitor_loop(Arc::downgrade(&daemon.inner)));
-        tokio::spawn(linux_loop(Arc::downgrade(&daemon.inner)));
+        let linux = tokio::spawn(linux_loop(Arc::downgrade(&daemon.inner)));
+        *daemon.inner.linux.lock().unwrap() = Some(linux);
         Ok(daemon)
     }
 
@@ -719,9 +726,15 @@ impl Daemon {
 
     /// Kills a console's shell and everything it started, including children whose shell already exited. Blocking.
     fn kill_console_tree(&self, console: &Console) {
+        let table = console.pid.map(|_| self.inner.monitor.refresh());
+        self.kill_console_tree_with(table.as_ref(), console);
+    }
+
+    /// [`Daemon::kill_console_tree`] over a process table already read ([`Daemon::shutdown`] kills every console, and
+    /// a full scan of the machine's processes per console takes seconds on a loaded machine). Blocking.
+    fn kill_console_tree_with(&self, table: Option<&procs::Table>, console: &Console) {
         let mut targets: Vec<(u32, u64)> = Vec::new();
-        if let Some(pid) = console.pid {
-            let table = self.inner.monitor.refresh();
+        if let (Some(pid), Some(table)) = (console.pid, table) {
             targets.extend(table.tree(pid).iter().map(|r| (r.pid, r.start_time)));
         }
         if let Some(known) = self.inner.trees.lock().unwrap().remove(&console.id) {
@@ -738,12 +751,25 @@ impl Daemon {
     /// Kills every console's process tree; for a clean daemon shutdown. Blocking.
     pub fn shutdown(&self) {
         self.stop_listeners();
-        // A `wsl.exe` in flight (an install, a probe's list of distros) is killed rather than awaited: a hung one must
-        // not keep the daemon from stopping.
+        // Every `wsl.exe` the daemon runs (installs, probes, the distro list) is killed rather than awaited, and none is
+        // started afterwards: a hung one must not keep the daemon from stopping.
         hooks::wsl::kill_in_flight();
+        // Also its distro poll, so the `wsl.exe` it is waiting on does not outlive the daemon: the task is aborted and
+        // then awaited, because aborting drops the call (and dropping it is what kills the child).
+        if let Some(linux) = self.inner.linux.lock().unwrap().take() {
+            linux.abort();
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.block_on(async move {
+                    let _ = linux.await;
+                });
+            }
+        }
         let consoles = std::mem::take(&mut *self.inner.consoles.lock().unwrap());
+        // One process scan for all of them: six full scans of a loaded machine took fifteen seconds, and
+        // `hydrod stop` waits for the daemon.
+        let table = consoles.iter().any(|c| c.pid.is_some()).then(|| self.inner.monitor.refresh());
         for console in consoles {
-            self.kill_console_tree(&console);
+            self.kill_console_tree_with(table.as_ref(), &console);
         }
         let _ = procs::save_tracked(&self.tracked_path(), &self.inner.orphans.lock().unwrap());
         if let Err(e) = self.inner.devices.blocking_lock().flush() {
@@ -1272,17 +1298,15 @@ async fn running_distros(inner: &Arc<Inner>) -> Option<Vec<String>> {
         return fresh;
     }
     let wsl = inner.wsl_command.clone();
-    let listed = tokio::time::timeout(WSL_POLL_TIMEOUT, async move {
+    let listed = async move {
         let mut cmd = wsl::command(&wsl)?;
-        cmd.args(["-l", "--running", "-q"]).stdin(std::process::Stdio::null()).kill_on_drop(true);
-        match cmd.output().await {
-            Ok(out) if out.status.success() => Some(wsl::decode(&out.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<String>>()),
+        cmd.args(["-l", "--running", "-q"]);
+        match wsl::output_within(cmd, WSL_POLL_TIMEOUT).await {
+            Some(out) if out.status.success() => Some(wsl::decode(&out.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<String>>()),
             _ => None,
         }
-    })
-    .await
-    .ok()
-    .flatten();
+    }
+    .await;
     if let Some(list) = &listed {
         *inner.running_distros.lock().unwrap() = Some((list.clone(), std::time::Instant::now()));
     }
@@ -1291,16 +1315,15 @@ async fn running_distros(inner: &Arc<Inner>) -> Option<Vec<String>> {
 
 /// One distro's processes that belong to a Hydro console, from [`hooks::wsl::PROBE`]; `None` when it cannot be read.
 async fn probe(wsl: &[String], distro: &str) -> Option<Vec<(Uuid, procs::Row)>> {
-    let Some(mut cmd) = wsl::command(wsl) else { return None };
+    let mut cmd = wsl::command(wsl)?;
     cmd.args(["-d", distro, "--exec", "sh", "-c", hooks::wsl::PROBE]);
-    cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
-    match tokio::time::timeout(WSL_POLL_TIMEOUT, cmd.output()).await {
-        Ok(Ok(out)) if out.status.success() => Some(hooks::wsl::parse_probe(&String::from_utf8_lossy(&out.stdout))),
-        Ok(Ok(out)) => {
+    match wsl::output_within(cmd, WSL_POLL_TIMEOUT).await {
+        Some(out) if out.status.success() => Some(hooks::wsl::parse_probe(&String::from_utf8_lossy(&out.stdout))),
+        Some(out) => {
             tracing::debug!("cannot list the processes of {distro}: {}", wsl::decode(&out.stderr).trim());
             None
         }
-        _ => None,
+        None => None,
     }
 }
 

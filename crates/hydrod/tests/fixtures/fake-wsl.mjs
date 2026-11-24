@@ -16,10 +16,14 @@ const line = (text) => Buffer.concat([Buffer.from(text, "utf8"), CRLF]);
 // than hanging the suite). Their pid is written for the test to check they are killed.
 //   hang-list.txt: listing the distros (`-l`) never answers.
 //   hang.txt:     the call for the script's own file never answers; every other call answers "nothing here".
+//   hang-all.txt: every call but a list never answers (a distro whose files, or anything else, never answer).
 const path = args[7] ?? "";
 if (existsSync(join(dir, "hang-list.txt")) && args.includes("-l")) {
   writeFileSync(join(dir, "hang-list.pid"), String(process.pid));
   setTimeout(() => process.exit(0), 60_000);
+} else if (existsSync(join(dir, "hang-all.txt")) && !args.includes("-l")) {
+  writeFileSync(join(dir, "hang-all.pid"), String(process.pid));
+  setTimeout(() => process.exit(1), 30_000);
 } else if (existsSync(join(dir, "hang.txt")) && path.endsWith("/.hydro/hook.sh")) {
   writeFileSync(join(dir, "hang.pid"), String(process.pid));
   setTimeout(() => process.exit(0), 12_000);
