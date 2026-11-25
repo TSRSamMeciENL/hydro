@@ -67,3 +67,4 @@ push and PR are the user's decision. AGENTS.md critical rules apply (never touch
   new socket. Not verified live here: `npm run check -w ui`, `npm run build -w ui` and the first-load measurement
   (no `node_modules`, installing them was not authorized); the added first-load source is 2810 B, 1.126 KiB gzipped
   as-is, against the 2.3 KiB of headroom.
+- L6 (evidence, parent): `npm ci`; `npm run check -w ui` → svelte-check 0 errors, 0 warnings; `npm run build -w ui` ok; `npm test -w ui` → 420 passed, 0 failed (highlight now passes with `shiki` installed); first-load JS 119.018 KiB gzip (≤ 121.00; 118.679 before, +0.34 KiB). Desktop (Tauri) not built: no Rust toolchain on the Windows side (no %USERPROFILE%\.cargo\bin, no rustc, no MSVC link.exe) and no GTK/WebKit in WSL; the `listen` focus branch stays compiled only through plan.rs.
