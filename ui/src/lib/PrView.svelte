@@ -276,34 +276,40 @@
 
 <style>
   .prview { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .top { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px; border-bottom: 1px solid var(--outline-variant); min-width: 0; min-height: 56px; }
-  .top .title { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .num { color: var(--on-surface-variant); font-weight: 400; font-family: var(--mono); font-size: 13px; }
-  .top .meta { display: flex; align-items: center; gap: 8px; color: var(--on-surface-variant); font-size: 12px; white-space: nowrap; flex: 1; min-width: 0; overflow: hidden; }
-  .top .meta .chip { font-family: var(--mono); overflow: hidden; flex-shrink: 1; }
+  /* Compact head (artboard 07's PR tab): back, title + number, branches chip and author, GitHub link. */
+  .top { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 6px; border-bottom: var(--hair); min-width: 0; min-height: 36px; flex: none; }
+  .top .title { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .num { color: var(--outline); font-weight: 400; font-family: var(--mono); font-size: 11.5px; }
+  .top .meta { display: flex; align-items: center; gap: 6px; color: var(--on-surface-variant); font-size: 11.5px; white-space: nowrap; flex: 1; min-width: 0; overflow: hidden; }
+  .top .meta .chip { height: 20px; padding: 0 6px; font: 11px var(--mono); overflow: hidden; flex-shrink: 1; }
+  .top .meta .chip :global(svg) { width: 14px; height: 14px; flex: none; }
   .gh { white-space: nowrap; text-decoration: none; }
   .cols { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; flex: 1; min-height: 0; }
-  .files { overflow: auto; border-right: 1px solid var(--outline-variant); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
-  .list-card { padding: 4px 0; flex: none; }
-  .row { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; background: transparent; border-radius: 0; padding: 0 12px; font-size: 13px; text-align: left; }
-  .row.active { background: rgba(158, 202, 255, 0.12); }
+  .files { overflow: auto; border-right: var(--hair); padding: 4px 0; display: flex; flex-direction: column; }
+  .list-card { padding: 0; flex: none; border: 0; border-radius: 0; background: transparent; }
+  .list-card + .list-card { border-top: var(--hair); margin-top: 4px; padding-top: 4px; }
+  .row { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; height: var(--row); background: transparent; border-radius: 0; padding: 0 8px 0 10px; font-size: 12.5px; text-align: left; white-space: nowrap; }
+  .row :global(svg) { width: 14px; height: 14px; flex: none; }
+  .row.active { background: var(--row-on); }
+  .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
   .row .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dir { color: var(--on-surface-variant); }
-  .count { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--on-surface-variant); }
+  .dir { color: var(--outline); }
+  .row:hover .dir, .row.active .dir { color: var(--on-surface-variant); }
+  .count { display: inline-flex; align-items: center; gap: 3px; font: 11px var(--mono); color: var(--on-surface-variant); }
   .view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .filebar { display: flex; align-items: center; gap: 10px; padding: 10px 12px 8px 16px; min-width: 0; }
-  .filebar .path { flex: 1; min-width: 0; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hint { color: var(--on-surface-variant); font-size: 12px; white-space: nowrap; }
-  .body { flex: 1; min-height: 0; margin: 0 8px 8px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
-  .conversation { overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; max-width: 900px; }
+  .filebar { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 6px 3px 10px; min-width: 0; flex: none; }
+  .filebar .path { flex: 1; min-width: 0; font: 500 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hint { color: var(--outline); font-size: 11.5px; white-space: nowrap; }
+  .body { flex: 1; min-height: 0; margin: 0 6px 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
+  .conversation { overflow: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; max-width: 900px; }
   .add { align-self: flex-start; }
-  .thread { position: sticky; left: 0; max-width: min(760px, 92vw); padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
-  .comment { border-radius: var(--r-md); background: var(--surface-container); overflow: hidden; }
+  .thread { position: sticky; left: 0; max-width: min(760px, 92vw); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+  .comment { border: var(--hair); border-radius: var(--r-sm); background: var(--surface-container); overflow: hidden; }
   .comment .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px 0; font-size: 12px; color: var(--on-surface-variant); }
   .comment .head b { color: var(--on-surface); font-weight: 500; }
   .comment .head a { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
   .comment .body { margin: 0; padding: 6px 12px 10px; background: transparent; border-radius: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
-  .tag { background: var(--surface-highest); border-radius: var(--r-full); padding: 0 8px; }
+  .tag { background: var(--surface-highest); border-radius: var(--r-xs); padding: 0 4px; font: 600 10px/14px var(--mono); }
   .where { font-family: var(--mono); }
   .reply { align-self: flex-start; }
   .compose { display: flex; flex-direction: column; gap: 6px; }
@@ -311,11 +317,15 @@
   .compose textarea:focus { border-color: var(--primary); outline: none; }
   .actions { display: flex; justify-content: flex-end; gap: 6px; }
   .placeholder { display: grid; place-items: center; height: 100%; color: var(--on-surface-variant); }
+  @media (max-width: 760px), (pointer: coarse) {
+    .top { min-height: 48px; }
+    .row { height: 44px; }
+    .icon-btn.sm { width: 40px; height: 40px; }
+  }
   @container (max-width: 760px) {
     .top .meta, .gh, .hint { display: none; }
     .cols { grid-template-columns: 1fr; }
     .files { border-right: 0; }
-    .row { height: 44px; }
     .view { display: none; }
     .viewing .files { display: none; }
     .viewing .view { display: flex; }

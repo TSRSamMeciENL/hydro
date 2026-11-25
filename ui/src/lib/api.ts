@@ -75,6 +75,9 @@ export interface FileView {
   /** `false` when the daemon cannot save the file as text (its bytes are not UTF-8); absent means editable, and
    * older daemons never send it. */
   editable?: boolean;
+  /** `true` when `file/view?head=1` sent only the first 2 MiB of a bigger text file (`size` is the real size); such a
+   * text is read-only, since saving it would cut the file. */
+  truncated?: boolean;
 }
 
 export type ChangeKind = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "untracked" | "conflicted";

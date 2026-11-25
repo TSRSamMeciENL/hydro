@@ -8,6 +8,20 @@ export function nextActive(ids: string[], closing: string, active: string | null
   return ids[i + 1] ?? ids[i - 1] ?? null;
 }
 
+/** The console each space was left on, so coming back to it restores that one instead of the last. */
+export type ConsoleMemory = Record<string, string>;
+
+/** Remembers `consoleId` as the console `spaceId` comes back to; the same object when it already is. */
+export function rememberConsole(memory: ConsoleMemory, spaceId: string, consoleId: string): ConsoleMemory {
+  return memory[spaceId] === consoleId ? memory : { ...memory, [spaceId]: consoleId };
+}
+
+/** The console to show in a space: the remembered one while it is still there, else the last one, as before. */
+export function recallConsole(memory: ConsoleMemory, spaceId: string, consoleIds: string[]): string | null {
+  const remembered = memory[spaceId];
+  return remembered !== undefined && consoleIds.includes(remembered) ? remembered : (consoleIds.at(-1) ?? null);
+}
+
 /**
  * Whether picking a console (its tab, a space or an agent) puts the cursor in it. With a keyboard it does, so typing
  * does not go to the button that was clicked; on touch screens and phones it would raise the on-screen keyboard.
@@ -48,14 +62,33 @@ export function openFiles(state: OpenFiles, action: OpenFilesAction): OpenFiles 
   }
 }
 
-/** Desktop: open files are tabs of the center strip, after the consoles; `file` is the one on screen, null the console. */
-export interface CenterFiles { files: string[]; file: string | null }
+/**
+ * Desktop: open files are tabs of the center strip, after the consoles; `file` is the one on screen, null the console.
+ * `preview` is the one tab a single click in Files replaced last (italic); absent when every tab is kept, as older
+ * clients saved them.
+ */
+export interface CenterFiles { files: string[]; file: string | null; preview?: string }
 export type CenterState = Record<string, CenterFiles>;
 export const NO_FILES: CenterFiles = { files: [], file: null };
 
-export const openCenterFile = (c: CenterFiles, path: string): CenterFiles => ({ files: openTab(c.files, path), file: path });
+const center = (files: string[], file: string | null, preview?: string | null): CenterFiles =>
+  preview && files.includes(preview) ? { files, file, preview } : { files, file };
 
-export const pickCenterConsole = (c: CenterFiles): CenterFiles => ({ files: c.files, file: null });
+/**
+ * Puts a file on screen. An open one only gets the focus (opening to keep also keeps its preview tab); a new one in
+ * `preview` takes the place of the preview tab, else it goes to the end.
+ */
+export function openCenterFile(c: CenterFiles, path: string, preview = false): CenterFiles {
+  if (c.files.includes(path)) return center(c.files, path, preview || c.preview !== path ? c.preview : null);
+  if (!preview) return center([...c.files, path], path, c.preview);
+  const i = c.preview ? c.files.indexOf(c.preview) : -1;
+  return center(i < 0 ? [...c.files, path] : c.files.map((f, j) => (j === i ? path : f)), path, path);
+}
+
+/** A double click on the preview tab or its first edit keeps it. */
+export const pinCenterFile = (c: CenterFiles, path: string): CenterFiles => (c.preview === path ? center(c.files, c.file) : c);
+
+export const pickCenterConsole = (c: CenterFiles): CenterFiles => center(c.files, null, c.preview);
 
 /** Closing a center tab follows the console tab rule over the whole strip: consoles, then files. */
 export function closeCenterTab(
@@ -72,9 +105,55 @@ export function closeCenterTab(
   const left = "console" in tab ? consoles.filter((id) => id !== tab.console) : consoles;
   if (next?.startsWith("f:")) {
     const console = "console" in tab ? nextActive(consoles, tab.console, activeConsole) : activeConsole;
-    return { files: { files, file: next.slice(2) }, console: console && left.includes(console) ? console : (left.at(-1) ?? null) };
+    return { files: center(files, next.slice(2), c.preview), console: console && left.includes(console) ? console : (left.at(-1) ?? null) };
   }
-  return { files: { files, file: null }, console: next ? next.slice(2) : null };
+  return { files: center(files, null, c.preview), console: next ? next.slice(2) : null };
+}
+
+/**
+ * Closing several file tabs at once (a confirmed delete in Files): the strip's next-tab rule applies to each, in the
+ * order they are given, and the file on screen hands over to its neighbour or back to the console. The same files
+ * object comes back when none of `paths` was open.
+ */
+export function closeCenterFiles(
+  c: CenterFiles,
+  consoles: string[],
+  activeConsole: string | null,
+  paths: string[],
+): { files: CenterFiles; console: string | null } {
+  let files = c;
+  let console = activeConsole;
+  for (const path of paths) {
+    if (!files.files.includes(path)) continue;
+    const next = closeCenterTab(files, consoles, console, { file: path });
+    files = next.files;
+    console = next.console;
+  }
+  return { files, console };
+}
+
+/** The exact key App keeps an unsaved file under: its space id and path. */
+export const dirtyKey = (spaceId: string, path: string) => `${spaceId}\n${path}`;
+
+/**
+ * Unsaved marks after a tree change: those of `from` (or under it) follow a rename to `to`, or go with a delete
+ * (`to` null). A path is inside `from` only after a `/`, so `ab` is not inside `a`. Other spaces are untouched.
+ */
+export function moveDirty(dirty: Record<string, true>, spaceId: string, from: string, to: string | null): Record<string, true> {
+  const prefix = `${spaceId}\n`;
+  const out: Record<string, true> = {};
+  let changed = false;
+  for (const [key, on] of Object.entries(dirty)) {
+    if (!key.startsWith(prefix)) {
+      out[key] = on;
+      continue;
+    }
+    const path = key.slice(prefix.length);
+    const move = path === from || path.startsWith(`${from}/`) ? (to === null ? null : `${to}${path.slice(from.length)}`) : path;
+    if (move !== path) changed = true;
+    if (move !== null) out[move === path ? key : `${prefix}${move}`] = on;
+  }
+  return changed ? out : dirty;
 }
 
 const CENTER_KEY = "hydro.centerFiles";
@@ -91,7 +170,7 @@ export function loadCenter(store: Pick<Storage, "getItem">): CenterState {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return state;
   for (const [id, v] of Object.entries(saved)) {
     const files = Array.isArray(v?.files) ? v.files.filter((p: unknown) => typeof p === "string") : [];
-    if (files.length) state[id] = { files, file: files.includes(v.file) ? v.file : null };
+    if (files.length) state[id] = center(files, files.includes(v.file) ? v.file : null, typeof v.preview === "string" ? v.preview : null);
   }
   return state;
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { closeCenterTab, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pruneCenter, saveCenter, type CenterFiles } from "../src/lib/tabs.ts";
+import { closeCenterFiles, closeCenterTab, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, saveCenter, type CenterFiles } from "../src/lib/tabs.ts";
 
 /** An in-memory stand-in for localStorage. */
 function store(initial: Record<string, string> = {}) {
@@ -63,4 +63,84 @@ test("file tabs of spaces that no longer exist are dropped", () => {
   const state = { s1: { files: ["a.ts"], file: "a.ts" }, gone: { files: ["b.ts"], file: null } };
   assert.deepEqual(pruneCenter(state, ["s1", "s2"]), { s1: { files: ["a.ts"], file: "a.ts" } });
   assert.equal(pruneCenter(state, ["s1", "gone"]), state, "the same object when nothing is dropped");
+});
+
+// Preview tabs (phase 18 S4, artboard 08 state 16): one preview slot per space, italic in the strip.
+test("a single click opens a preview tab; the next one replaces it in the same place", () => {
+  let c = openCenterFile({ files: ["a.ts", "b.ts"], file: "b.ts" }, "p.ts", true);
+  assert.deepEqual(c, { files: ["a.ts", "b.ts", "p.ts"], file: "p.ts", preview: "p.ts" });
+  c = openCenterFile({ ...c, files: ["a.ts", "p.ts", "b.ts"] }, "q.ts", true);
+  assert.deepEqual(c, { files: ["a.ts", "q.ts", "b.ts"], file: "q.ts", preview: "q.ts" }, "the preview slot keeps its place");
+});
+
+test("opening a file that is already open only focuses it, kept or preview", () => {
+  const c: CenterFiles = { files: ["a.ts", "p.ts"], file: "p.ts", preview: "p.ts" };
+  assert.deepEqual(openCenterFile(c, "a.ts", true), { files: ["a.ts", "p.ts"], file: "a.ts", preview: "p.ts" }, "a kept tab stays kept");
+  assert.deepEqual(openCenterFile(c, "p.ts", true), c, "a second single click leaves it a preview");
+});
+
+test("opening to keep (double click, a link, another view) adds a kept tab or keeps the preview one", () => {
+  const c: CenterFiles = { files: ["a.ts", "p.ts"], file: "a.ts", preview: "p.ts" };
+  assert.deepEqual(openCenterFile(c, "n.ts"), { files: ["a.ts", "p.ts", "n.ts"], file: "n.ts", preview: "p.ts" }, "a new kept tab leaves the preview");
+  assert.deepEqual(openCenterFile(c, "p.ts"), { files: ["a.ts", "p.ts"], file: "p.ts" }, "the preview tab is kept");
+});
+
+test("pinning keeps the preview tab (double click on it, its first edit); other tabs do not change", () => {
+  const c: CenterFiles = { files: ["a.ts", "p.ts"], file: "a.ts", preview: "p.ts" };
+  assert.deepEqual(pinCenterFile(c, "p.ts"), { files: ["a.ts", "p.ts"], file: "a.ts" });
+  assert.equal(pinCenterFile(c, "a.ts"), c, "already kept: the same object");
+});
+
+test("closing or picking keeps the preview slot unless it is the tab closed", () => {
+  const c: CenterFiles = { files: ["a.ts", "p.ts"], file: "p.ts", preview: "p.ts" };
+  assert.deepEqual(pickCenterConsole(c), { files: ["a.ts", "p.ts"], file: null, preview: "p.ts" });
+  assert.deepEqual(closeCenterTab(c, ["c1"], "c1", { file: "a.ts" }), { files: { files: ["p.ts"], file: "p.ts", preview: "p.ts" }, console: "c1" });
+  assert.deepEqual(closeCenterTab(c, ["c1"], "c1", { file: "p.ts" }), { files: { files: ["a.ts"], file: "a.ts" }, console: "c1" });
+});
+
+test("the preview slot is saved; tabs saved without it (older clients) load as kept tabs", () => {
+  const s = store();
+  saveCenter(s, { s1: { files: ["a.ts", "p.ts"], file: "a.ts", preview: "p.ts" } });
+  assert.deepEqual(loadCenter(s), { s1: { files: ["a.ts", "p.ts"], file: "a.ts", preview: "p.ts" } });
+  const old = JSON.stringify({ s1: { files: ["a.ts"], file: "a.ts" } });
+  assert.deepEqual(loadCenter(store({ "hydro.centerFiles": old })), { s1: { files: ["a.ts"], file: "a.ts" } });
+  const odd = JSON.stringify({ s1: { files: ["a.ts"], file: null, preview: "gone.ts" }, s2: { files: ["b.ts"], file: null, preview: 3 } });
+  assert.deepEqual(loadCenter(store({ "hydro.centerFiles": odd })), { s1: { files: ["a.ts"], file: null }, s2: { files: ["b.ts"], file: null } });
+});
+
+// Tree changes reach the centre strip (phase 18 T4e): a rename moves every open tab, a confirmed delete closes them.
+test("unsaved marks of a file or folder follow a rename and go with a delete, inside that space only", () => {
+  const d = { "s1\nui/a.ts": true, "s1\nui/ab.ts": true, "s1\nlib/x.ts": true, "s2\nui/a.ts": true };
+  assert.deepEqual(moveDirty(d, "s1", "ui/a.ts", "ui/b.ts"), {
+    "s1\nui/b.ts": true, "s1\nui/ab.ts": true, "s1\nlib/x.ts": true, "s2\nui/a.ts": true,
+  });
+  assert.deepEqual(moveDirty(d, "s1", "ui", "src"), {
+    "s1\nsrc/a.ts": true, "s1\nsrc/ab.ts": true, "s1\nlib/x.ts": true, "s2\nui/a.ts": true,
+  }, "a folder rewrites everything under it, without false prefix matches");
+  assert.deepEqual(moveDirty(d, "s1", "ui/a.ts", null), {
+    "s1\nui/ab.ts": true, "s1\nlib/x.ts": true, "s2\nui/a.ts": true,
+  }, "a delete drops its mark");
+  assert.equal(moveDirty(d, "s1", "nope", "x"), d, "nothing moved: the same object");
+});
+
+test("a confirmed delete closes its tabs without asking and shows the console when no file is left", () => {
+  const c: CenterFiles = { files: ["a.ts", "b.ts", "c.ts"], file: "b.ts", preview: "c.ts" };
+  assert.deepEqual(closeCenterFiles(c, ["c1", "c2"], "c1", ["b.ts"]), {
+    files: { files: ["a.ts", "c.ts"], file: "c.ts", preview: "c.ts" },
+    console: "c1",
+  }, "the tab after the removed one takes its place");
+  const folder: CenterFiles = { files: ["a/x.ts", "ab.ts", "a/y.ts"], file: "a/y.ts" };
+  assert.deepEqual(closeCenterFiles(folder, ["c1"], "c1", ["a/x.ts", "a/y.ts"]), {
+    files: { files: ["ab.ts"], file: "ab.ts" },
+    console: "c1",
+  }, "a folder takes its tabs, not ab.ts, and the tab on screen steps to the strip's left neighbour");
+  assert.deepEqual(closeCenterFiles({ files: ["a/x.ts"], file: "a/x.ts" }, ["c1", "c2"], "c2", ["a/x.ts"]), {
+    files: NO_FILES,
+    console: "c2",
+  }, "no file left under the folder: the console on screen shows");
+  assert.deepEqual(closeCenterFiles(folder, ["c1"], "c1", ["a/x.ts"]), {
+    files: { files: ["ab.ts", "a/y.ts"], file: "a/y.ts" },
+    console: "c1",
+  }, "a tab that was not on screen leaves the one that was");
+  assert.equal(closeCenterFiles(c, ["c1"], "c1", []).files, c, "no paths: the same files object");
 });

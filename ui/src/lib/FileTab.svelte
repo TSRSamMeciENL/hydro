@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type ChangeKind, type GitStatus } from "./api";
+    import { api, type ChangeKind, type GitStatus } from "./api";
   import Viewer from "./Viewer.svelte";
 
   /** A file tab of the center strip (desktop): the viewer, with changed-line marks when git reports the file changed. */
@@ -9,6 +9,7 @@
     path,
     onback,
     onopen,
+    ondirty,
   }: {
     token: string;
     spaceId: string;
@@ -16,6 +17,8 @@
     onback: () => void;
     /** Opens a file a Markdown link points to as its own tab; without it the file shows in this tab. */
     onopen?: (path: string) => void;
+    /** The editor's text differs from disk (or no longer does), so the strip shows its dot and keeps the tab. */
+    ondirty?: (path: string, dirty: boolean) => void;
   } = $props();
 
   let change = $state<ChangeKind | null>(null);
@@ -42,10 +45,18 @@
     return () => clearInterval(timer);
   });
 
+  /** The viewer says which file its unsaved text belongs to (it follows a rename), so the shell's dot is never put on
+   * another tab's path. */
+  function editDirty(dirty: boolean, p: string) {
+    ondirty?.(p, dirty);
+  }
+
   function open(to: string) {
     if (onopen) onopen(to);
     else jumped = { from: path, to };
   }
 </script>
 
-<Viewer {token} spaceId={id} path={shown} {change} {onback} onopen={open} />
+<!-- The centre's Breadcrumbs row already shows the path, so the viewer leaves out its own. A centre tab switches
+     without asking (phase 18 A1): the strip's unsaved dot and the draft keep the text, and only closing asks. -->
+<Viewer {token} spaceId={id} path={shown} {change} {onback} onopen={open} oneditdirty={editDirty} showCrumbs={false} guardSwitch={false} />

@@ -2,6 +2,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::rejection::JsonRejection;
@@ -9,7 +10,7 @@ use axum::extract::{Multipart, Path as UrlPath, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use hydro_proto::{FileContent, FileView, FileWrite, FileWritten, FsRequest, TreeEntry};
+use hydro_proto::{FileContent, FileList, FileView, FileWrite, FileWritten, FsRequest, TreeEntry};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
@@ -22,6 +23,10 @@ use crate::{auth, Daemon};
 const VIEW_LIMIT: u64 = 2 * 1024 * 1024;
 /// A NUL byte in this prefix marks a file as binary.
 const BINARY_SNIFF: usize = 8000;
+/// Most files `GET …/files` lists; a larger space answers this many with `truncated`.
+const LIST_LIMIT: usize = 20_000;
+/// How long the walk of `GET …/files` may take (a 9P/WSL tree is slow); past it the list so far is truncated.
+const LIST_BUDGET: Duration = Duration::from_secs(5);
 const TEMP_SUFFIX: &str = ".hydro-upload";
 /// The temp file an edit is written to before it replaces the target, in the same directory.
 const EDIT_SUFFIX: &str = ".hydro-edit";
@@ -337,9 +342,67 @@ fn list_dir(sb: &Sandbox, rel: &str, all: bool) -> Result<Vec<TreeEntry>, FsErr>
 }
 
 #[derive(Deserialize)]
+pub struct ListQuery {
+    #[serde(default)]
+    all: Option<String>,
+}
+
+/// `GET /api/spaces/{id}/files`: every file of the space for quick open, with the tree's ignore rules.
+pub async fn list(
+    State(d): State<Daemon>,
+    UrlPath(space): UrlPath<Uuid>,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<FileList>, ApiErr> {
+    let sb = sandbox(&d, space).await?;
+    let all = q.all.as_deref() == Some("1");
+    let list = tokio::task::spawn_blocking(move || list_files(&sb, all)).await.map_err(ApiErr::internal)?;
+    Ok(Json(list))
+}
+
+/// Walks the whole space like `list_dir` lists one level: `.gitignore` honoured unless `all`, `.git` never entered.
+/// Links are never walked, so no folder outside the space is reached; a link to a file stays only while it points
+/// inside the space. Stops at `LIST_LIMIT` files or after `LIST_BUDGET`, and says so.
+fn list_files(sb: &Sandbox, all: bool) -> FileList {
+    let deadline = Instant::now() + LIST_BUDGET;
+    let walker = ignore::WalkBuilder::new(&sb.root)
+        .standard_filters(!all)
+        .hidden(false)
+        .require_git(false)
+        .follow_links(false)
+        .filter_entry(|e| !e.file_name().eq_ignore_ascii_case(".git"))
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .build();
+    let mut files = Vec::new();
+    let mut truncated = false;
+    for item in walker.flatten() {
+        if Instant::now() > deadline {
+            truncated = true;
+            break;
+        }
+        let Some(kind) = item.file_type() else { continue };
+        let file = kind.is_file()
+            || kind.is_symlink()
+                && std::fs::canonicalize(item.path()).is_ok_and(|t| t.starts_with(&sb.root) && t.is_file());
+        if !file {
+            continue;
+        }
+        if files.len() == LIST_LIMIT {
+            truncated = true;
+            break;
+        }
+        files.push(sb.relative(item.path()));
+    }
+    files.sort_by_cached_key(|f| (f.to_lowercase(), f.clone()));
+    FileList { files, truncated }
+}
+
+#[derive(Deserialize)]
 pub struct FileQuery {
     #[serde(default)]
     path: String,
+    /// `head=1` on `file/view`: a text file over the limit answers its first 2 MiB, read-only.
+    #[serde(default)]
+    head: Option<String>,
 }
 
 pub async fn view(
@@ -348,11 +411,13 @@ pub async fn view(
     Query(q): Query<FileQuery>,
 ) -> Result<Json<FileView>, ApiErr> {
     let sb = sandbox(&d, space).await?;
-    let view = tokio::task::spawn_blocking(move || read_view(&sb, &q.path)).await.map_err(ApiErr::internal)??;
+    let head = q.head.as_deref() == Some("1");
+    let view =
+        tokio::task::spawn_blocking(move || read_view(&sb, &q.path, head)).await.map_err(ApiErr::internal)??;
     Ok(Json(view))
 }
 
-fn read_view(sb: &Sandbox, rel: &str) -> Result<FileView, FsErr> {
+fn read_view(sb: &Sandbox, rel: &str, head: bool) -> Result<FileView, FsErr> {
     let path = sb.resolve(rel)?;
     let meta = std::fs::metadata(&path)?;
     if !meta.is_file() {
@@ -360,8 +425,17 @@ fn read_view(sb: &Sandbox, rel: &str) -> Result<FileView, FsErr> {
     }
     let size = meta.len();
     let mut editable = true;
+    let mut truncated = false;
     let content = if size > VIEW_LIMIT {
-        FileContent::TooLarge
+        match if head { read_head(&path)? } else { None } {
+            // Read-only: saving the first 2 MiB back would cut the rest of the file off.
+            Some(text) => {
+                editable = false;
+                truncated = true;
+                FileContent::Text { text }
+            }
+            None => FileContent::TooLarge,
+        }
     } else {
         let bytes = std::fs::read(&path)?;
         if is_binary(&bytes) {
@@ -384,7 +458,29 @@ fn read_view(sb: &Sandbox, rel: &str) -> Result<FileView, FsErr> {
         content,
         modified: Some(mtime_ms(&meta)),
         editable: if editable { None } else { Some(false) },
+        truncated,
     })
+}
+
+/// The first `VIEW_LIMIT` bytes of a file as text, cut before a character the limit splits. `None` for a binary
+/// file or one that is not UTF-8: those stay a download, as without `head`.
+fn read_head(path: &Path) -> Result<Option<String>, FsErr> {
+    let mut bytes = Vec::with_capacity(VIEW_LIMIT as usize);
+    std::fs::File::open(path)?.take(VIEW_LIMIT).read_to_end(&mut bytes)?;
+    if is_binary(&bytes) {
+        return Ok(None);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(Some(text)),
+        // Input that merely ends early is the character the cut split; any other invalid byte is not UTF-8.
+        Err(e) if e.utf8_error().error_len().is_none() => {
+            let valid = e.utf8_error().valid_up_to();
+            let mut bytes = e.into_bytes();
+            bytes.truncate(valid);
+            Ok(String::from_utf8(bytes).ok())
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 /// A NUL byte in the sniffed prefix marks a file as binary, for reading and for writing.

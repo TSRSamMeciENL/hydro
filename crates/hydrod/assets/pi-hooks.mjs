@@ -8,6 +8,13 @@ import { existsSync, readFileSync } from "node:fs";
 const STRING_MAX = 1024;
 /** Tool arguments hydrod summarizes an activity from. */
 const INPUT_KEYS = ["command", "cmd", "file_path", "path", "pattern", "url", "query", "description", "prompt"];
+/**
+ * The event on which gentle-pi's own extension offers its background jobs registry, and the schema it answers with. The
+ * owner reads `context` (its session) and calls `respond` with a service that has `read` and `observe`; only the count
+ * of running jobs is ever reported from it, never a job's command, label, path, id or output.
+ */
+const JOBS_EVENT = "gentle:desktop:jobs-service";
+const JOBS_SCHEMA = "gentle-pi.desktop-jobs-service/v1";
 
 /** The /proc files a distro's process table is read through, replaceable for tests. */
 export const procFs = { exists: (path) => existsSync(path), read: (path) => readFileSync(path, "utf8") };
@@ -105,6 +112,9 @@ export function createHydroHooks({ env = process.env, send = post } = {}) {
 		let last;
 		// Tools running now, by call id: Pi names no title for a `custom` prompt, so they tell who opened it.
 		const running = new Map();
+		// The jobs registry service this session found, once; and how many of its jobs were last reported running.
+		let jobs;
+		let jobsRunning = 0;
 		const report = (ctx, body) => {
 			try {
 				const where = target(env, ctx?.mode);
@@ -113,10 +123,47 @@ export function createHydroHooks({ env = process.env, send = post } = {}) {
 				// Reporting must never break the agent.
 			}
 		};
+		// Only the number of running jobs goes out, and only when it changed.
+		const publishJobs = (ctx) => {
+			try {
+				const list = jobs?.read()?.jobs;
+				const count = Array.isArray(list) ? list.filter((job) => job?.status === "running").length : 0;
+				if (count === jobsRunning) return;
+				jobsRunning = count;
+				report(ctx, { event: "jobs", running: count });
+			} catch {
+				// Reading the registry must never break the agent.
+			}
+		};
+		// The owner (gentle-pi's extension) may load after this hook, so it is asked at every session start and again at
+		// every settle until it answers. A Pi without it answers nothing, and every other report stays as it was.
+		const findJobs = (ctx) => {
+			if (jobs || typeof pi?.events?.emit !== "function") return;
+			try {
+				pi.events.emit(JOBS_EVENT, {
+					context: ctx,
+					respond: (service) => {
+						if (jobs || service?.schema !== JOBS_SCHEMA) return;
+						if (typeof service.read !== "function" || typeof service.observe !== "function") return;
+						try {
+							service.observe(() => publishJobs(ctx));
+							jobs = service;
+							// A job started before this hook found the registry is already running: read it once.
+							publishJobs(ctx);
+						} catch {
+							// A service that cannot be observed is no service: another discovery may still find one.
+						}
+					},
+				});
+			} catch {
+				// No owner yet: nothing to observe, and nothing to report.
+			}
+		};
 		// Reported on load, before anyone prompts: hydrod shows the agent idle and its hooks reporting.
 		pi.on("session_start", (_event, ctx) => {
 			running.clear();
 			report(ctx, { event: "session_start" });
+			findJobs(ctx);
 		});
 		pi.on("before_agent_start", (event) => {
 			prompt = cut(event?.prompt);
@@ -151,6 +198,8 @@ export function createHydroHooks({ env = process.env, send = post } = {}) {
 		pi.on("agent_settled", (_event, ctx) => {
 			running.clear();
 			report(ctx, { event: "agent_settled", last_message: last });
+			// The jobs service is not forgotten: a job of this turn may still run after it settles.
+			findJobs(ctx);
 		});
 	};
 }

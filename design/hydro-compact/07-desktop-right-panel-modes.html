@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>Hydro compact · 07 Desktop right panel, every mode</title>
+<style>
+/* Hydro tokens, copied from ui/src/app.css (values unchanged); density + explorer tokens from 05/06; PR state tokens named below. */
+:root {
+  --primary: #9ecaff; --on-primary: #003258; --primary-container: #00497d; --on-primary-container: #d1e4ff;
+  --secondary-container: #3b4858; --on-secondary-container: #d7e3f8;
+  --surface: #111418; --surface-lowest: #0b0e12; --surface-low: #191c20; --surface-container: #1d2024;
+  --surface-high: #272a2f; --surface-highest: #32353a; --on-surface: #e1e2e8; --on-surface-variant: #c3c7cf;
+  --outline: #8d9199; --outline-variant: #43474e;
+  --working: #9ecaff; --waiting: #ffb951; --waiting-container: #4a3400; --on-waiting-container: #ffddb3;
+  --done: #7ddb9a; --done-container: #00391c; --error: #ffb4ab;
+  --add-bg: rgba(46, 160, 67, 0.16); --add-fg: #7ddb9a; --del-bg: rgba(248, 81, 73, 0.16); --del-fg: #ffb4ab;
+  --hover: rgba(225, 226, 232, 0.08); --pressed: rgba(225, 226, 232, 0.12);
+  --r-xs: 4px; --r-sm: 8px; --r-full: 999px;
+  --font: "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, Menlo, monospace;
+  /* density (05) */
+  --row: 26px; --strip: 32px; --status: 24px; --hair: 1px solid var(--outline-variant);
+  /* explorer (06) */
+  --tree-row: 22px; --guide: rgba(225, 226, 232, 0.09); --sel: rgba(158, 202, 255, 0.24); --pop-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  /* NEW, proposed for app.css: the PR state colours Pulls.svelte already hard-codes, named once */
+  --merged: #c792ea; --merged-bg: rgba(199, 146, 234, 0.16); --closed-bg: #3a1d26;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--surface); color: var(--on-surface); }
+body { width: 1440px; font: 12px/16px var(--font); }
+button { font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; border-radius: var(--r-xs); }
+button:hover { background: var(--hover); }
+input { font: inherit; color: var(--on-surface); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: var(--r-xs); }
+.focus { outline: 2px solid var(--primary); outline-offset: -2px; }
+svg.i { width: 14px; height: 14px; flex: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.mono { font-family: var(--mono); }
+.dim { color: var(--outline); }
+.grow { flex: 1; min-width: 0; }
+kbd { font: 10.5px/14px var(--mono); padding: 0 4px; border-radius: 3px; border: 1px solid var(--outline-variant); color: var(--on-surface-variant); background: var(--surface-lowest); }
+ul { list-style: none; margin: 0; padding: 0; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.ag { width: 16px; height: 16px; flex: none; border-radius: 4px; }
+
+/* git tones (06): letter in the state colour, name in today's explorer colours */
+.gl { font: 600 11px/1 var(--mono); width: 12px; text-align: center; flex: none; }
+.gl.mod { color: var(--waiting); } .gl.new { color: var(--done); } .gl.del { color: var(--del-fg); }
+.nm-mod { color: #f2c97d; } .nm-new { color: var(--add-fg); } .nm-del { color: var(--del-fg); text-decoration: line-through; }
+.plus { color: var(--add-fg); font: 11px/1 var(--mono); } .minus { color: var(--del-fg); font: 11px/1 var(--mono); }
+
+/* ── artboard frame ───────────────────────────────────── */
+.intro { display: flex; align-items: baseline; gap: 16px; padding: 18px 24px 14px; border-bottom: var(--hair); }
+.intro h1 { margin: 0; font: 700 12px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.intro p { margin: 0; color: var(--on-surface-variant); max-width: 1000px; }
+.board { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 24px; padding: 18px 24px 8px; }
+.cell { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.cap { display: flex; align-items: baseline; gap: 10px; }
+.cap h2 { margin: 0; font: 700 11px/14px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.cap p { margin: 0; color: var(--on-surface-variant); }
+/* one window cut: the centre on the left (cut, faded), the right panel at real size */
+.win2 { display: grid; grid-template-columns: minmax(0, 1fr) 400px; height: 640px; border: var(--hair); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); }
+
+/* centre fragment: the tab strip of 06 and the top of the tab the click opened */
+.cfrag { position: relative; min-width: 0; display: flex; flex-direction: column; }
+.cfrag::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 28px; background: linear-gradient(to right, var(--surface), transparent); z-index: 2; pointer-events: none; }
+.bar { height: var(--strip); flex: none; display: flex; align-items: stretch; justify-content: flex-end; background: var(--surface-low); border-bottom: var(--hair); overflow: hidden; }
+.tab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border-left: var(--hair); color: var(--on-surface-variant); white-space: nowrap; flex: none; }
+.tab > .pick { display: flex; align-items: center; gap: 6px; height: 100%; }
+.tab .t { font-size: 12px; }
+.tab .sub { font: 11px var(--mono); color: var(--outline); }
+.tab .x { width: 18px; height: 18px; display: grid; place-items: center; color: var(--outline); }
+.tab.on { background: var(--surface); color: var(--on-surface); }
+.tab.on::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--primary); }
+.tab.preview .t { font-style: italic; }
+.link { position: absolute; right: 10px; bottom: 16px; z-index: 3; display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: var(--r-xs); border: 1px dashed var(--primary); background: var(--surface-lowest); color: var(--primary); font: 600 10.5px/14px var(--mono); }
+.cbody { flex: 1; min-height: 0; margin: 6px 0 6px 6px; border: var(--hair); border-right: 0; border-radius: var(--r-sm) 0 0 var(--r-sm); background: var(--surface-lowest); overflow: hidden; display: flex; flex-direction: column; }
+.chead { height: 26px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: var(--hair); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; font-size: 12px; }
+.chead b { color: var(--on-surface); font-weight: 500; }
+.code { font: 12px/19px var(--mono); padding-top: 4px; white-space: pre; overflow: hidden; }
+.code .l { display: flex; }
+.code .gn { flex: none; width: 40px; padding-right: 10px; text-align: right; color: var(--outline); }
+.code .tx { color: #e6edf3; }
+.code .l.a { background: var(--add-bg); } .code .l.a .gn { color: var(--add-fg); }
+.code .l.d { background: var(--del-bg); } .code .l.d .gn { color: var(--del-fg); }
+.code .l.h { color: var(--outline); background: var(--surface-low); }
+/* Shiki github-dark-default colours (theme output, not tokens) */
+.k { color: #ff7b72; } .s { color: #a5d6ff; } .f { color: #d2a8ff; } .n { color: #79c0ff; } .c { color: #8b949e; } .t { color: #ffa657; }
+
+/* ── right panel: anatomy of 06 ───────────────────────── */
+.panel { display: flex; flex-direction: column; min-height: 0; background: var(--surface-low); border-left: var(--hair); position: relative; }
+.handle { position: absolute; left: -4px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 3; }
+.ptabs { display: flex; align-items: stretch; height: 30px; flex: none; border-bottom: var(--hair); padding: 0 2px 0 4px; }
+.ptab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 9px; color: var(--on-surface-variant); border-radius: 0; font-size: 12px; }
+.ptab .c { font: 11px var(--mono); color: var(--outline); }
+.ptab[aria-selected="true"] { color: var(--on-surface); }
+.ptab[aria-selected="true"]::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--primary); }
+.mini { width: 20px; height: 20px; display: grid; place-items: center; color: var(--outline); flex: none; }
+.mini:hover { color: var(--on-surface); }
+.ptabs .mini { align-self: center; margin-left: auto; }
+.exhead { display: flex; align-items: center; gap: 1px; height: 28px; padding: 0 4px 0 12px; flex: none; }
+.exhead .lb { font: 600 11px var(--mono); letter-spacing: .08em; color: var(--on-surface-variant); text-transform: uppercase; }
+.exhead .pn { margin-left: 6px; font: 11px var(--mono); color: var(--outline); }
+.ib { width: 24px; height: 22px; display: grid; place-items: center; color: var(--on-surface-variant); flex: none; }
+.ib[aria-pressed="true"] { background: var(--secondary-container); color: var(--on-secondary-container); }
+.filter { display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 8px 4px; padding: 0 8px; border: 1px solid var(--outline); border-radius: var(--r-xs); background: var(--surface-lowest); color: var(--on-surface-variant); flex: none; }
+.filter span { color: var(--outline); font-size: 12px; }
+.body { flex: 1; min-height: 0; overflow: hidden; padding: 2px 0 8px; }
+.pfoot { flex: none; display: flex; align-items: center; gap: 6px; height: var(--status); padding: 0 10px; border-top: var(--hair); color: var(--outline); font: 11px var(--mono); white-space: nowrap; overflow: hidden; }
+
+/* Files: tree rows (06) */
+.tr { position: relative; display: flex; align-items: center; gap: 5px; height: var(--tree-row); padding: 0 6px 0 calc(8px + var(--d, 0) * 12px); font-size: 12.5px; white-space: nowrap; cursor: default; }
+.tr:hover, .tr.hov { background: var(--hover); }
+.tr .tw { width: 12px; flex: none; text-align: center; font-size: 9px; color: var(--on-surface-variant); }
+.tr .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tr .dotg { width: 6px; height: 6px; border-radius: 50%; margin: 0 3px; flex: none; }
+.tr .dotg.mod { background: var(--waiting); } .tr .dotg.new { background: var(--done); }
+.tr.open { background: rgba(158, 202, 255, 0.06); }
+.tr.on { background: rgba(158, 202, 255, 0.14); }
+.tr.on::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
+.tr .gd { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--guide); }
+.tr .acts { display: none; align-items: center; gap: 1px; }
+.tr.hov .acts { display: flex; }
+.tr .acts .ib { width: 20px; height: 18px; }
+.tr.edit { background: transparent; }
+.tr.edit input { flex: 1; min-width: 0; height: 20px; padding: 0 4px; border: 1px solid var(--primary); border-radius: 2px; background: var(--surface-lowest); font-size: 12.5px; outline: none; }
+.tr.ghost .tw::before { content: ""; }
+.tip { margin: 0 8px 0 var(--tipx, 53px); padding: 3px 8px; border: 1px solid var(--outline); border-top: 0; border-radius: 0 0 3px 3px; background: var(--surface-high); font-size: 11.5px; color: var(--on-surface-variant); }
+.tip.err { border-color: var(--error); color: var(--error); }
+.ign .nm { color: var(--outline); }
+.ign .tag-ig { font: 10px/14px var(--mono); color: var(--outline); }
+/* inline delete confirmation: replaces the row, focus starts on Cancel */
+.confirm { margin: 0 6px; padding: 6px 8px 7px; border: 1px solid var(--error); border-radius: var(--r-xs); background: var(--closed-bg); }
+.confirm p { margin: 0 0 6px; color: var(--on-surface); font-size: 12px; }
+.confirm p b { font: 500 11.5px var(--mono); }
+.confirm .row { display: flex; gap: 6px; justify-content: flex-end; }
+.sbtn { height: 22px; padding: 0 10px; font-size: 11.5px; border: 1px solid var(--outline); border-radius: var(--r-xs); color: var(--on-surface); }
+.sbtn.danger { border-color: var(--error); background: var(--error); color: var(--on-error, #690005); font-weight: 600; } /* as Ask.svelte's danger button */
+.sbtn.danger:hover { background: var(--error); box-shadow: inset 0 0 0 100px rgba(0,0,0,.1); }
+
+/* compact segmented (05): 22 px, 1 px outline */
+.seg { display: inline-flex; height: 22px; border: 1px solid var(--outline); border-radius: var(--r-xs); overflow: hidden; flex: none; }
+.seg button { padding: 0 8px; font-size: 11.5px; border-radius: 0; color: var(--on-surface-variant); }
+.seg button + button { border-left: 1px solid var(--outline); }
+.seg button[aria-pressed="true"] { background: var(--secondary-container); color: var(--on-secondary-container); }
+.tools { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px 0 10px; flex: none; }
+.chipb { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border: var(--hair); border-radius: var(--r-xs); font: 11px var(--mono); color: var(--on-surface-variant); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sw { position: relative; width: 26px; height: 14px; border-radius: 7px; border: 1.5px solid var(--outline); background: var(--surface-highest); flex: none; }
+.sw::after { content: ""; position: absolute; left: 1.5px; top: 1.5px; width: 8px; height: 8px; border-radius: 50%; background: var(--outline); }
+.sw[aria-checked="true"] { background: var(--primary); border-color: var(--primary); }
+.sw[aria-checked="true"]::after { left: 13.5px; background: var(--on-primary); }
+
+/* Changes */
+.sum { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 0 8px 6px; padding: 6px 8px; border: var(--hair); border-radius: var(--r-xs); font: 11.5px/16px var(--mono); color: var(--on-surface-variant); }
+.sum dt { color: var(--outline); }
+.sum dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sum b { color: var(--on-surface); font-weight: 500; }
+.sec { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px 0 10px; font: 600 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--on-surface-variant); }
+.sec .n { font-weight: 500; letter-spacing: 0; color: var(--outline); }
+.crow { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; height: var(--tree-row); padding: 0 8px 0 var(--pl, 14px); font-size: 12.5px; white-space: nowrap; text-align: left; border-radius: 0; }
+.crow .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.crow .p .dir { color: var(--outline); font-size: 11.5px; margin-left: 6px; }
+.crow .pl, .crow .mi { width: 30px; text-align: right; flex: none; }
+.crow.open { background: rgba(158, 202, 255, 0.06); }
+.crow.on { background: rgba(158, 202, 255, 0.14); }
+.crow.on .dir, .pr.on .me, .pr.on .num { color: var(--on-surface-variant); }
+.crow.on::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
+.ro { display: flex; align-items: flex-start; gap: 6px; margin: 8px 8px 0; padding: 6px 8px; border-radius: var(--r-xs); background: var(--surface-container); color: var(--on-surface-variant); font-size: 11.5px; }
+
+/* History: commit rows with the graph line of History.svelte */
+.cm { position: relative; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; grid-template-rows: 18px 16px; column-gap: 8px; width: 100%; padding: 3px 10px 3px 12px; text-align: left; border-radius: 0; }
+.cm .node { grid-row: 1; align-self: center; width: 9px; height: 9px; margin-left: 2px; border-radius: 50%; border: 2px solid var(--outline); background: var(--surface-low); position: relative; z-index: 1; }
+.cm .line { position: absolute; left: 18px; top: 14px; bottom: -14px; width: 1px; background: var(--outline-variant); }
+.cm .subj { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm .when { font: 11px/18px var(--mono); color: var(--outline); }
+.cm .meta { grid-column: 2 / 4; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--outline); }
+.cm .sha { font: 11px var(--mono); color: var(--on-surface-variant); }
+.cm .merge { margin-left: 6px; font: 600 10px/14px var(--mono); padding: 0 4px; border-radius: 3px; background: var(--surface-highest); color: var(--on-surface-variant); }
+.cm.open { background: rgba(158, 202, 255, 0.06); }
+.cm.open .node { border-color: var(--primary); background: var(--primary); }
+.cm .tw { position: absolute; right: 10px; top: 21px; font-size: 9px; color: var(--on-surface-variant); }
+.cfiles { position: relative; padding: 2px 0 6px; background: rgba(158, 202, 255, 0.06); }
+.cfiles::before { content: ""; position: absolute; left: 18px; top: 0; bottom: 0; width: 1px; background: var(--outline-variant); }
+.cfiles .body-msg { margin: 0 10px 4px 34px; font-size: 11.5px; color: var(--on-surface-variant); white-space: pre-line; }
+.more { display: block; margin: 6px auto 0; height: 22px; padding: 0 10px; font-size: 11.5px; color: var(--primary); }
+
+/* PRs: state = colour + word (Pulls.svelte) */
+.pr { display: grid; grid-template-columns: 64px minmax(0, 1fr) 14px; grid-template-rows: 18px 16px; column-gap: 8px; align-items: center; width: 100%; padding: 4px 8px 4px 10px; text-align: left; border-radius: 0; border-bottom: 1px solid rgba(67, 71, 78, .5); }
+.state { grid-row: 1 / 3; justify-self: start; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px 0 4px; border-radius: var(--r-xs); font: 600 10.5px/1 var(--mono); }
+.state svg { width: 12px; height: 12px; }
+.state.open { background: var(--done-container); color: var(--done); }
+.state.draft { background: transparent; border: 1px dashed var(--outline); color: var(--on-surface-variant); }
+.state.merged { background: var(--merged-bg); color: var(--merged); }
+.state.closed { background: var(--closed-bg); color: var(--error); }
+.pr .ti { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr .ti .num { font: 11.5px var(--mono); color: var(--outline); margin-left: 4px; }
+.pr .me { grid-column: 2; font-size: 11.5px; color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr .me .mono { font-size: 11px; }
+.pr > svg { grid-row: 1 / 3; grid-column: 3; color: var(--outline); }
+.pr.open { background: rgba(158, 202, 255, 0.06); }
+.pr.on { background: rgba(158, 202, 255, 0.14); box-shadow: inset 2px 0 0 var(--primary); }
+
+/* strip: rail, resizer, states */
+.strip { display: grid; grid-template-columns: 330px 520px minmax(0, 1fr); gap: 24px; padding: 20px 24px 8px; }
+.strip h2 { margin: 0 0 8px; font: 700 11px/14px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.strip p.d { margin: 8px 0 0; color: var(--on-surface-variant); }
+.rwin { display: grid; grid-template-columns: minmax(0, 1fr) 46px; height: 230px; border: var(--hair); border-radius: var(--r-sm); overflow: hidden; }
+.rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; background: var(--surface-low); border-left: var(--hair); }
+.rail button { position: relative; width: 34px; height: 32px; display: grid; place-items: center; color: var(--on-surface-variant); }
+.rail svg { width: 18px; height: 18px; }
+.rail .cnt { position: absolute; right: 0; top: 1px; min-width: 15px; height: 13px; padding: 0 3px; border-radius: 7px; background: var(--surface-highest); color: var(--on-surface); font: 600 9.5px/13px var(--mono); text-align: center; }
+.rail .tipr { position: absolute; right: 40px; top: 4px; padding: 3px 7px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface); font-size: 11.5px; white-space: nowrap; box-shadow: var(--pop-shadow); }
+.swin { display: grid; grid-template-columns: minmax(0, 1fr) 7px 260px; height: 230px; border: var(--hair); border-radius: var(--r-sm); overflow: visible; position: relative; }
+.hdl { position: relative; cursor: col-resize; display: grid; place-items: center; background: var(--surface); }
+.hdl::before { content: ""; width: 1px; height: 100%; background: var(--outline-variant); }
+.hdl.act::before { width: 3px; border-radius: 2px; background: var(--primary); }
+.hdl .read { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); padding: 4px 8px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface); font: 11.5px/16px var(--mono); white-space: nowrap; box-shadow: var(--pop-shadow); z-index: 4; }
+.states { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.st-card { border: var(--hair); border-radius: var(--r-sm); background: var(--surface-low); overflow: hidden; }
+.st-card .sec { border-bottom: var(--hair); height: 26px; }
+.empty { padding: 14px 12px; color: var(--on-surface-variant); font-size: 12px; }
+.empty b { color: var(--on-surface); font-weight: 500; }
+.alert { margin: 8px; padding: 6px 8px; border-radius: var(--r-xs); background: var(--closed-bg); color: var(--error); font-size: 12px; }
+.alert .sbtn { margin-top: 6px; color: var(--on-surface); }
+
+/* notes */
+.notes { margin-top: 20px; border-top: 2px solid var(--outline-variant); padding: 14px 24px 22px; display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 24px; font-size: 12px; line-height: 17px; color: var(--on-surface-variant); }
+.notes h2 { margin: 0 0 6px; font: 700 11px/14px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--on-surface); }
+.notes ul { padding-left: 14px; list-style: disc; }
+.notes li { margin: 0 0 3px; }
+.notes b { color: var(--on-surface); font-weight: 600; }
+.tag { display: inline-block; font: 600 10px/14px var(--mono); padding: 0 4px; border-radius: 3px; margin-right: 4px; vertical-align: 1px; }
+.tag.cheap { background: var(--done-container); color: var(--done); }
+.tag.lazy { background: var(--primary-container); color: var(--on-primary-container); }
+.tag.daemon { background: var(--waiting-container); color: var(--on-waiting-container); }
+.tag.kept { background: var(--surface-highest); color: var(--on-surface-variant); }
+.tag.new { background: var(--secondary-container); color: var(--on-secondary-container); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chevd" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 4v10M6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9c0 5-6 4-11.5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-diff" viewBox="0 0 24 24"><path d="M12 3v8M8 7h8M8 18h8M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pr" viewBox="0 0 24 24"><path d="M6 4v16M6 4a2 2 0 1 0 0 .01M18 20a2 2 0 1 0 0-.01M18 18V9a3 3 0 0 0-3-3h-3M14 3l-2 3 2 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-files" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 6h.01M12 12h.01M12 18h.01" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-file-add" viewBox="0 0 24 24"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9zM13 3v6h6M12 12v6M9 15h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-folder-add" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M8 4l4 4 4-4M8 20l4-4 4 4M4 12h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM15 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="a-claude" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#D97757"/><g stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13M7.4 7.4l9.2 9.2M16.6 7.4l-9.2 9.2"/></g></symbol>
+  <symbol id="a-codex" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#10A37F"/><path d="M12 5.5l5.7 3.3v6.4L12 18.5l-5.7-3.3V8.8z" stroke="#fff" fill="none" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2" fill="#fff"/></symbol>
+  <symbol id="a-pi" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#7C4DFF"/><path d="M6.5 8.5h11M9.6 8.5v8.2M14.4 8.5v6.6c0 .9.5 1.5 1.6 1.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="f-ts" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#3178C6"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#fff">TS</text></symbol>
+  <symbol id="f-rs" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#C4643A"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#fff">RS</text></symbol>
+  <symbol id="f-md" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#4F7CAC"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="8.5" fill="#fff">M↓</text></symbol>
+  <symbol id="f-json" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#C9A227"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#231c00">{ }</text></symbol>
+  <symbol id="f-toml" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#8B5E3C"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="8.5" fill="#fff">TO</text></symbol>
+  <symbol id="f-svelte" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#3A1E14"/><path d="M15.6 5.6c-1.6-1.1-3.8-.8-5 .7L8 9.6c-.9 1.2-.8 2.9.3 3.9-.5 1-.3 2.3.6 3.1 1.6 1.4 4 1.1 5.3-.5l2.6-3.3c.9-1.2.8-2.9-.3-3.9.5-1 .3-2.4-.9-3.3z" fill="#FF3E00"/></symbol>
+  <symbol id="f-folder" viewBox="0 0 24 24"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h5.2l2 2H20a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5z" fill="#E8B84B"/><path d="M2.5 9.5h19" stroke="#B88A23" stroke-width="1"/></symbol>
+  <symbol id="f-file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="#5F6670"/><path d="M14 3v5h5" fill="#8D9199"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-comment" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-merge" viewBox="0 0 24 24"><path d="M6 4v16M6 4a2 2 0 1 0 0 .01M18 15a2 2 0 1 0 0-.01M18 13c0-4-6-4-12-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="intro">
+  <h1>07 · Right panel, every mode</h1>
+  <p>Hydro's review panel as it is today (Files · Changes · History · PRs, click the open tab to fold it, resizable), only restyled compact. A click in any mode opens a tab in the centre strip of 06; the fragment left of each panel shows which tab. Real size: panel 400 px wide (min 360, default 540).</p>
+</header>
+
+<main class="board">
+<section class="cell" aria-labelledby="h-files">
+  <div class="cap"><h2 id="h-files">1 · Files</h2><p>Tree with git letters, hover actions, inline rename, inline delete confirm, ignored files shown.</p></div>
+  <div class="win2">
+    <div class="cfrag" aria-label="Centre, cut: the tab a single click in Files opened">
+      <div class="bar" role="tablist" aria-label="Consoles and files (cut)">
+        <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+        <div class="tab on preview"><button class="pick" role="tab" aria-selected="true" title="crates/hydrod/src/auth.rs · preview: the next single click replaces it"><svg class="i"><use href="#f-rs"/></svg><span class="t nm-mod">auth.rs</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close auth.rs" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      </div>
+      <span class="link" aria-hidden="true">click → preview tab</span>
+      <div class="cbody">
+        <div class="chead"><span class="dim">hydrod › src ›</span><svg class="i" style="width:13px;height:13px"><use href="#f-rs"/></svg><b>auth.rs</b></div>
+        <div class="code" aria-hidden="true"><div class="l"><span class="gn">41</span><span class="tx"><span class="c">/// A code is good for ten minutes.</span></span></div><div class="l"><span class="gn">42</span><span class="tx"><span class="k">const</span> <span class="n">PAIR_TTL</span>: <span class="t">Duration</span> =</span></div><div class="l"><span class="gn">43</span><span class="tx">  <span class="t">Duration</span>::<span class="f">from_secs</span>(<span class="n">600</span>);</span></div><div class="l"><span class="gn">44</span><span class="tx"></span></div><div class="l"><span class="gn">45</span><span class="tx"><span class="k">pub fn</span> <span class="f">issue</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">Pairing</span> {</span></div><div class="l"><span class="gn">46</span><span class="tx">  <span class="k">let</span> code = <span class="f">random_code</span>(<span class="n">8</span>);</span></div><div class="l"><span class="gn">47</span><span class="tx">  <span class="k">let</span> now = <span class="t">SystemTime</span>::<span class="f">now</span>();</span></div><div class="l"><span class="gn">48</span><span class="tx">  <span class="k">self</span>.codes.<span class="f">insert</span>(</span></div><div class="l"><span class="gn">49</span><span class="tx">    code.<span class="f">clone</span>(), now);</span></div><div class="l"><span class="gn">50</span><span class="tx">  <span class="t">Pairing</span> { code, now }</span></div><div class="l"><span class="gn">51</span><span class="tx">}</span></div></div>
+      </div>
+    </div>
+    <aside class="panel" aria-label="Review · Files">
+      <span class="handle" role="separator" aria-orientation="vertical" aria-label="Resize review panel" aria-valuenow="400" aria-valuemin="360" aria-valuemax="824" tabindex="0"></span>
+      <div class="ptabs" role="tablist" aria-label="Review">
+        <button class="ptab" role="tab" aria-selected="true" title="Files · click again to fold the panel"><svg class="i"><use href="#i-files"/></svg>Files</button>
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-diff"/></svg>Changes<span class="c">7</span></button>
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-history"/></svg>History</button>
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-pr"/></svg>PRs<span class="c">2</span></button>
+        <button class="mini" aria-label="Fold the review panel to the rail" title="Fold to the rail (or click the open tab)"><svg class="i"><use href="#i-panel"/></svg></button>
+      </div>
+      <div class="exhead">
+        <span class="lb">Explorer</span><span class="pn">hydro-app</span><span class="grow"></span>
+        <button class="ib" aria-label="New file" title="New file in ui/src/lib"><svg class="i"><use href="#i-file-add"/></svg></button>
+        <button class="ib" aria-label="New folder" title="New folder in ui/src/lib"><svg class="i"><use href="#i-folder-add"/></svg></button>
+        <button class="ib" aria-label="Upload files" title="Upload to ui/src/lib (or drop files on a folder)"><svg class="i"><use href="#i-upload"/></svg></button>
+        <button class="ib" aria-label="Collapse all folders" title="Collapse all folders"><svg class="i"><use href="#i-collapse"/></svg></button>
+        <button class="ib" aria-pressed="true" aria-label="Show ignored files" title="Show ignored files: on (this machine's preference, also in Settings)"><svg class="i"><use href="#i-eye"/></svg></button>
+      </div>
+      <label class="filter"><svg class="i"><use href="#i-search"/></svg><span>Filter loaded files…</span></label>
+      <div class="body" role="tree" aria-label="Files of hydro-app">
+        <div class="tr" role="treeitem" aria-level="1" aria-expanded="true" style="--d:0"><span class="tw">▾</span><svg class="i"><use href="#f-folder"/></svg><span class="nm nm-mod">crates</span><span class="dotg mod" title="Has changes"></span></div>
+        <div class="tr" role="treeitem" aria-level="2" aria-expanded="true" style="--d:1"><span class="gd" style="left:14px"></span><span class="tw">▾</span><svg class="i"><use href="#f-folder"/></svg><span class="nm nm-mod">hydrod/src</span><span class="dotg mod" title="Has changes"></span></div>
+        <div class="tr on" role="treeitem" aria-level="3" aria-selected="true" style="--d:2" title="Open as a preview tab"><span class="gd" style="left:14px"></span><span class="gd" style="left:26px"></span><span class="tw"></span><svg class="i"><use href="#f-rs"/></svg><span class="nm nm-mod">auth.rs</span><span class="gl mod" title="Modified">M</span></div>
+        <div class="tr" role="treeitem" aria-level="3" style="--d:2"><span class="gd" style="left:14px"></span><span class="gd" style="left:26px"></span><span class="tw"></span><svg class="i"><use href="#f-rs"/></svg><span class="nm">files.rs</span></div>
+        <div class="tr" role="treeitem" aria-level="2" aria-expanded="true" style="--d:1"><span class="gd" style="left:14px"></span><span class="tw">▾</span><svg class="i"><use href="#f-folder"/></svg><span class="nm nm-new">hydrod/tests</span><span class="dotg new" title="Has new files"></span></div>
+        <div class="tr" role="treeitem" aria-level="3" style="--d:2"><span class="gd" style="left:14px"></span><span class="gd" style="left:26px"></span><span class="tw"></span><svg class="i"><use href="#f-rs"/></svg><span class="nm nm-new">pairing.rs</span><span class="gl new" title="Added">A</span></div>
+        <div class="tr" role="treeitem" aria-level="1" aria-expanded="true" style="--d:0"><span class="tw">▾</span><svg class="i"><use href="#f-folder"/></svg><span class="nm nm-new">docs</span><span class="dotg new" title="Has new files"></span></div>
+        <div class="tr" role="treeitem" aria-level="2" style="--d:1"><span class="gd" style="left:14px"></span><span class="tw"></span><svg class="i"><use href="#f-md"/></svg><span class="nm nm-new">pairing.md</span><span class="gl new" title="Untracked">U</span></div>
+        <div class="tr ign" role="treeitem" aria-level="1" aria-expanded="false" style="--d:0" title="Ignored by .gitignore"><span class="tw">▸</span><svg class="i"><use href="#f-folder"/></svg><span class="nm">node_modules</span><span class="tag-ig">ignored</span></div>
+        <div class="tr" role="treeitem" aria-level="1" aria-expanded="true" style="--d:0"><span class="tw">▾</span><svg class="i"><use href="#f-folder"/></svg><span class="nm nm-mod">ui/src</span><span class="dotg mod" title="Has changes"></span></div>
+        <div class="tr" role="treeitem" aria-level="2" aria-expanded="true" style="--d:1"><span class="gd" style="left:14px"></span><span class="tw">▾</span><svg class="i"><use href="#f-folder"/></svg><span class="nm nm-mod">lib</span><span class="dotg mod" title="Has changes"></span></div>
+        <div class="tr hov" role="treeitem" aria-level="3" style="--d:2"><span class="gd" style="left:14px"></span><span class="gd" style="left:26px"></span><span class="tw"></span><svg class="i"><use href="#f-ts"/></svg><span class="nm">machines.ts</span><span class="acts"><button class="ib" aria-label="Rename machines.ts" title="Rename (F2)"><svg class="i"><use href="#i-edit"/></svg></button><button class="ib" aria-label="Delete machines.ts" title="Delete (Del)"><svg class="i"><use href="#i-trash"/></svg></button><button class="ib" aria-label="Actions for machines.ts" title="More (Shift+F10)"><svg class="i"><use href="#i-more"/></svg></button></span></div>
+        <div class="tr open" role="treeitem" aria-level="3" style="--d:2" title="Open in a tab"><span class="gd" style="left:14px"></span><span class="gd" style="left:26px"></span><span class="tw"></span><svg class="i"><use href="#f-ts"/></svg><span class="nm nm-mod">pairing.ts</span><span class="gl mod" title="Modified">M</span></div>
+        <div class="tr ghost" role="treeitem" aria-level="3" style="--d:2" title="Deleted in the working tree; click shows its diff"><span class="gd" style="left:14px"></span><span class="gd" style="left:26px"></span><span class="tw"></span><svg class="i"><use href="#f-ts"/></svg><span class="nm nm-del">qr-legacy.ts</span><span class="gl del" title="Deleted">D</span></div>
+        <div class="tr edit" role="treeitem" aria-level="3" style="--d:2"><span class="gd" style="left:14px"></span><span class="gd" style="left:26px"></span><span class="tw"></span><svg class="i"><use href="#f-ts"/></svg><input value="qrCode.ts" aria-label="New name for ui/src/lib/qr.ts" aria-describedby="ren-tip" spellcheck="false" autocomplete="off"></div>
+        <div class="tip" id="ren-tip" role="status" style="--tipx:59px">Enter renames <b class="mono" style="font-weight:500">qr.ts → qrCode.ts</b> · Esc cancels</div>
+        <div class="tr" role="treeitem" aria-level="2" style="--d:1"><span class="gd" style="left:14px"></span><span class="tw"></span><svg class="i"><use href="#f-svelte"/></svg><span class="nm">App.svelte</span></div>
+        <div class="confirm" role="alertdialog" aria-labelledby="del-q" style="margin-left:20px">
+          <p id="del-q">Delete <b>ui/src/old.ts</b>? Undo is not possible.</p>
+          <div class="row"><button class="sbtn focus">Cancel</button><button class="sbtn danger">Delete</button></div>
+        </div>
+        <div class="tr" role="treeitem" aria-level="1" style="--d:0"><span class="tw"></span><svg class="i"><use href="#f-toml"/></svg><span class="nm">Cargo.toml</span></div>
+        <div class="tr" role="treeitem" aria-level="1" style="--d:0"><span class="tw"></span><svg class="i"><use href="#f-md"/></svg><span class="nm">README.md</span></div>
+      </div>
+      <footer class="pfoot"><svg class="i" style="width:12px;height:12px"><use href="#i-eye"/></svg>Ignored files shown · this machine<span class="grow"></span>feat/pair-qr</footer>
+    </aside>
+  </div>
+</section>
+<section class="cell" aria-labelledby="h-changes">
+  <div class="cap"><h2 id="h-changes">2 · Changes</h2><p>Branch summary, changed files with letters and +/−; the selected file's diff is a centre tab. Read-only.</p></div>
+  <div class="win2">
+    <div class="cfrag" aria-label="Centre, cut: the diff tab the click opened">
+      <div class="bar" role="tablist" aria-label="Consoles and files (cut)">
+        <div class="tab preview"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-rs"/></svg><span class="t nm-mod">auth.rs</span></button><button class="x" aria-label="Close auth.rs" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+        <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="ui/src/lib/PairPhone.svelte · Working tree changes"><svg class="i" style="color:var(--waiting)"><use href="#i-diff"/></svg><span class="t">PairPhone.svelte</span><span class="sub">Working tree</span></button><button class="x" aria-label="Close diff of PairPhone.svelte" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      </div>
+      <span class="link" aria-hidden="true">click → diff tab</span>
+      <div class="cbody">
+        <div class="chead"><span class="gl mod">M</span><b>PairPhone.svelte</b><span class="plus">+41</span><span class="minus">−9</span></div>
+        <div class="code" aria-hidden="true"><div class="l h"><span class="gn"></span><span class="tx">@@ -18,7 +18,11 @@</span></div><div class="l"><span class="gn">18</span><span class="tx">  <span class="k">let</span> pairing = <span class="f">$state</span>(<span class="n">null</span>);</span></div><div class="l d"><span class="gn">19</span><span class="tx">  <span class="k">let</span> left = <span class="s">""</span>;</span></div><div class="l a"><span class="gn">19</span><span class="tx">  <span class="k">let</span> now = <span class="f">$state</span>(<span class="t">Date</span>.<span class="f">now</span>());</span></div><div class="l a"><span class="gn">20</span><span class="tx">  <span class="k">let</span> line = <span class="f">$derived</span>(</span></div><div class="l a"><span class="gn">21</span><span class="tx">    pairing &amp;&amp; <span class="f">codeLine</span>(</span></div><div class="l a"><span class="gn">22</span><span class="tx">      pairing.code, now));</span></div><div class="l"><span class="gn">23</span><span class="tx"></span></div><div class="l"><span class="gn">24</span><span class="tx">  <span class="k">async function</span> <span class="f">start</span>() {</span></div><div class="l h"><span class="gn"></span><span class="tx">@@ -52,4 +56,9 @@</span></div><div class="l d"><span class="gn">52</span><span class="tx">  &lt;p&gt;{left}&lt;/p&gt;</span></div><div class="l a"><span class="gn">56</span><span class="tx">  &lt;p&gt;{line}&lt;/p&gt;</span></div></div>
+      </div>
+    </div>
+    <aside class="panel" aria-label="Review · Changes">
+      <span class="handle" role="separator" aria-orientation="vertical" aria-label="Resize review panel" aria-valuenow="400" aria-valuemin="360" aria-valuemax="824" tabindex="0"></span>
+      <div class="ptabs" role="tablist" aria-label="Review">
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-files"/></svg>Files</button>
+        <button class="ptab" role="tab" aria-selected="true" title="Changes · click again to fold the panel"><svg class="i"><use href="#i-diff"/></svg>Changes<span class="c">7</span></button>
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-history"/></svg>History</button>
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-pr"/></svg>PRs<span class="c">2</span></button>
+        <button class="mini" aria-label="Fold the review panel to the rail" title="Fold to the rail (or click the open tab)"><svg class="i"><use href="#i-panel"/></svg></button>
+      </div>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="Changes to show"><button aria-pressed="true">Working tree</button><button aria-pressed="false">Staged</button><button aria-pressed="false">Compare</button></div>
+        <span class="grow"></span>
+        <button class="ib" aria-label="Refresh" title="Refresh (also every 5 s)"><svg class="i"><use href="#i-refresh"/></svg></button>
+      </div>
+      <dl class="sum" aria-label="Branch summary">
+        <dt>Branch</dt><dd><svg class="i" style="width:12px;height:12px;vertical-align:-2px"><use href="#i-branch"/></svg> <b>feat/pair-qr</b></dd>
+        <dt>HEAD</dt><dd><b>a41c9e2</b> Show when a pairing code expires</dd>
+        <dt>Changes</dt><dd><b>7 files</b> <span class="plus">+183</span> <span class="minus">−83</span> <span class="dim">· not staged</span></dd>
+      </dl>
+      <div class="sec">Working tree<span class="n">7</span></div>
+      <div class="body" role="listbox" aria-label="Changed files" style="flex:none">
+        <button class="crow" role="option" aria-selected="false" title="crates/hydrod/src/auth.rs"><svg class="i"><use href="#f-rs"/></svg><span class="p"><span class="nm-mod">auth.rs</span><span class="dir">crates/hydrod/src</span></span><span class="gl mod" title="Modified">M</span><span class="pl plus">+38</span><span class="mi minus">−12</span></button>
+        <button class="crow" role="option" aria-selected="false" title="crates/hydrod/tests/pairing.rs"><svg class="i"><use href="#f-rs"/></svg><span class="p"><span class="nm-new">pairing.rs</span><span class="dir">crates/hydrod/tests</span></span><span class="gl new" title="Added">A</span><span class="pl plus">+64</span><span class="mi minus">−0</span></button>
+        <button class="crow" role="option" aria-selected="false" title="docs/pairing.md"><svg class="i"><use href="#f-md"/></svg><span class="p"><span class="nm-new">pairing.md</span><span class="dir">docs</span></span><span class="gl new" title="Untracked">U</span><span class="pl plus">+22</span><span class="mi minus">−0</span></button>
+        <button class="crow on" role="option" aria-selected="true" title="ui/src/lib/PairPhone.svelte · diff open in the centre"><svg class="i"><use href="#f-svelte"/></svg><span class="p"><span class="nm-mod">PairPhone.svelte</span><span class="dir">ui/src/lib</span></span><span class="gl mod" title="Modified">M</span><span class="pl plus">+41</span><span class="mi minus">−9</span></button>
+        <button class="crow" role="option" aria-selected="false" title="ui/src/lib/pairing.ts"><svg class="i"><use href="#f-ts"/></svg><span class="p"><span class="nm-mod">pairing.ts</span><span class="dir">ui/src/lib</span></span><span class="gl mod" title="Modified">M</span><span class="pl plus">+6</span><span class="mi minus">−2</span></button>
+        <button class="crow" role="option" aria-selected="false" title="ui/src/lib/qr-legacy.ts"><svg class="i"><use href="#f-ts"/></svg><span class="p"><span class="nm-del">qr-legacy.ts</span><span class="dir">ui/src/lib</span></span><span class="gl del" title="Deleted">D</span><span class="pl plus">+0</span><span class="mi minus">−57</span></button>
+        <div class="crow tr hov" role="option" aria-selected="false" title="ui/src/lib/tabs.ts" style="--d:0;padding-left:14px"><svg class="i"><use href="#f-ts"/></svg><span class="p"><span class="nm-mod">tabs.ts</span><span class="dir">ui/src/lib</span></span><span class="acts"><button class="ib" aria-label="Open tabs.ts" title="Open the file (not the diff)"><svg class="i"><use href="#i-files"/></svg></button></span><span class="gl mod" title="Modified">M</span><span class="pl plus">+12</span><span class="mi minus">−3</span></div>
+      </div>
+      <p class="ro"><svg class="i" style="margin-top:1px"><use href="#i-lock"/></svg><span>Read-only. Hydro shows git; it never stages, commits or discards. Agents and consoles do that.</span></p>
+      <span class="grow"></span>
+      <footer class="pfoot">Updated 3 s ago · every 5 s<span class="grow"></span>Enter opens · ↑↓ moves</footer>
+    </aside>
+  </div>
+</section>
+<section class="cell" aria-labelledby="h-history">
+  <div class="cap"><h2 id="h-history">3 · History</h2><p>Commits of this branch; one opened in place with its message and files; a file opens that commit's diff as a tab.</p></div>
+  <div class="win2">
+    <div class="cfrag" aria-label="Centre, cut: the commit diff tab the click opened">
+      <div class="bar" role="tablist" aria-label="Consoles and files (cut)">
+        <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i" style="color:var(--waiting)"><use href="#i-diff"/></svg><span class="t">PairPhone.svelte</span></button><button class="x" aria-label="Close diff of PairPhone.svelte" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+        <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="crates/hydrod/src/auth.rs in commit a41c9e2"><svg class="i"><use href="#i-history"/></svg><span class="t">auth.rs</span><span class="sub">a41c9e2</span></button><button class="x" aria-label="Close auth.rs at a41c9e2" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      </div>
+      <span class="link" aria-hidden="true">click → commit diff tab</span>
+      <div class="cbody">
+        <div class="chead"><span class="mono dim">a41c9e2</span><b>auth.rs</b><span class="plus">+18</span><span class="minus">−4</span></div>
+        <div class="code" aria-hidden="true"><div class="l h"><span class="gn"></span><span class="tx">@@ -38,9 +38,23 @@</span></div><div class="l"><span class="gn">38</span><span class="tx"><span class="k">use</span> std::time::<span class="t">Duration</span>;</span></div><div class="l d"><span class="gn">41</span><span class="tx"><span class="k">const</span> <span class="n">PAIR_TTL</span>: <span class="t">u64</span> = <span class="n">600</span>;</span></div><div class="l a"><span class="gn">41</span><span class="tx"><span class="c">/// A code is good for ten minutes.</span></span></div><div class="l a"><span class="gn">42</span><span class="tx"><span class="k">const</span> <span class="n">PAIR_TTL</span>: <span class="t">Duration</span> =</span></div><div class="l a"><span class="gn">43</span><span class="tx">  <span class="t">Duration</span>::<span class="f">from_secs</span>(<span class="n">600</span>);</span></div><div class="l"><span class="gn">44</span><span class="tx"></span></div><div class="l"><span class="gn">45</span><span class="tx"><span class="k">pub fn</span> <span class="f">issue</span>(&amp;<span class="k">self</span>) {</span></div></div>
+      </div>
+    </div>
+    <aside class="panel" aria-label="Review · History">
+      <span class="handle" role="separator" aria-orientation="vertical" aria-label="Resize review panel" aria-valuenow="400" aria-valuemin="360" aria-valuemax="824" tabindex="0"></span>
+      <div class="ptabs" role="tablist" aria-label="Review">
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-files"/></svg>Files</button>
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-diff"/></svg>Changes<span class="c">7</span></button>
+        <button class="ptab" role="tab" aria-selected="true" title="History · click again to fold the panel"><svg class="i"><use href="#i-history"/></svg>History</button>
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-pr"/></svg>PRs<span class="c">2</span></button>
+        <button class="mini" aria-label="Fold the review panel to the rail" title="Fold to the rail (or click the open tab)"><svg class="i"><use href="#i-panel"/></svg></button>
+      </div>
+      <div class="tools">
+        <span class="chipb" title="Current branch"><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg>feat/pair-qr</span>
+        <span class="grow"></span>
+        <label for="only" style="font-size:11.5px;color:var(--on-surface-variant)">Only this branch vs</label>
+        <button class="chipb" aria-label="Base branch: main" title="Base branch">main<svg class="i" style="width:11px;height:11px"><use href="#i-chevd"/></svg></button>
+        <button class="sw" id="only" role="switch" aria-checked="true"></button>
+        <button class="ib" aria-label="Refresh" title="Refresh"><svg class="i"><use href="#i-refresh"/></svg></button>
+      </div>
+      <div class="body" role="list" aria-label="Commits of feat/pair-qr not in main">
+        <div role="listitem">
+          <button class="cm open" aria-expanded="true" title="a41c9e2 · Show when a pairing code expires"><span class="line"></span><span class="node"></span><span class="subj">Show when a pairing code expires</span><span class="when">12m</span><span class="meta"><span class="sha">a41c9e2</span><svg class="ag" style="width:13px;height:13px" aria-label="Claude Code"><use href="#a-claude"/></svg><span>fl</span><span>· 3 files</span></span><span class="tw">▾</span></button>
+          <div class="cfiles">
+            <p class="body-msg">Codes now read "expires in 4 min" and then "expired".</p>
+            <button class="crow on" style="--pl:34px" aria-current="true" title="crates/hydrod/src/auth.rs · open in the centre"><svg class="i"><use href="#f-rs"/></svg><span class="p">auth.rs<span class="dir">crates/hydrod/src</span></span><span class="gl mod" title="Modified">M</span><span class="pl plus">+18</span><span class="mi minus">−4</span></button>
+            <button class="crow" style="--pl:34px" title="ui/src/lib/pairing.ts"><svg class="i"><use href="#f-ts"/></svg><span class="p">pairing.ts<span class="dir">ui/src/lib</span></span><span class="gl mod" title="Modified">M</span><span class="pl plus">+6</span><span class="mi minus">−2</span></button>
+            <button class="crow" style="--pl:34px" title="ui/src/lib/PairPhone.svelte"><svg class="i"><use href="#f-svelte"/></svg><span class="p">PairPhone.svelte<span class="dir">ui/src/lib</span></span><span class="gl mod" title="Modified">M</span><span class="pl plus">+14</span><span class="mi minus">−3</span></button>
+          </div>
+        </div>
+        <div role="listitem"><button class="cm" aria-expanded="false"><span class="line"></span><span class="node"></span><span class="subj">Add the pairing endpoint tests</span><span class="when">1h</span><span class="meta"><span class="sha">7be03d1</span><svg class="ag" style="width:13px;height:13px" aria-label="Codex"><use href="#a-codex"/></svg><span>fl</span></span></button></div>
+        <div role="listitem"><button class="cm" aria-expanded="false"><span class="line"></span><span class="node"></span><span class="subj">Merge branch 'main' into feat/pair-qr<span class="merge">merge</span></span><span class="when">3h</span><span class="meta"><span class="sha">52c8f40</span><span>fl</span></span></button></div>
+        <div role="listitem"><button class="cm" aria-expanded="false"><span class="line"></span><span class="node"></span><span class="subj">Draw the QR in SVG, no canvas</span><span class="when">5h</span><span class="meta"><span class="sha">e19a7b6</span><svg class="ag" style="width:13px;height:13px" aria-label="gentle-shell"><use href="#a-pi"/></svg><span>fl</span></span></button></div>
+        <div role="listitem"><button class="cm" aria-expanded="false"><span class="line"></span><span class="node"></span><span class="subj">Pair a phone with a code</span><span class="when">1d</span><span class="meta"><span class="sha">0c3d2aa</span><span>fl</span></span></button></div>
+        <div role="listitem"><button class="cm" aria-expanded="false"><span class="node"></span><span class="subj">Split machines.ts out of api.ts</span><span class="when">2d</span><span class="meta"><span class="sha">9f61b05</span><svg class="ag" style="width:13px;height:13px" aria-label="Claude Code"><use href="#a-claude"/></svg><span>fl</span></span></button></div>
+      </div>
+      <footer class="pfoot">6 commits beyond main<span class="grow"></span>Enter opens · → expands</footer>
+    </aside>
+  </div>
+</section>
+<section class="cell" aria-labelledby="h-prs">
+  <div class="cap"><h2 id="h-prs">4 · PRs</h2><p>Pull requests of the repo; state is a colour plus a word. A click opens the PR as a centre tab.</p></div>
+  <div class="win2">
+    <div class="cfrag" aria-label="Centre, cut: the pull request tab the click opened">
+      <div class="bar" role="tablist" aria-label="Consoles and files (cut)">
+        <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#i-history"/></svg><span class="t">auth.rs</span><span class="sub">a41c9e2</span></button><button class="x" aria-label="Close auth.rs at a41c9e2" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+        <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="Pull request #42"><svg class="i" style="color:var(--done)"><use href="#i-pr"/></svg><span class="t">#42 Pair a phone</span></button><button class="x" aria-label="Close pull request 42" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      </div>
+      <span class="link" aria-hidden="true">click → PR tab</span>
+      <div class="cbody">
+        <div class="chead"><span class="state open" style="height:16px"><svg class="i"><use href="#i-pr"/></svg>open</span><b>Pair a phone with a QR code</b></div>
+        <div style="padding:6px 8px;font:11.5px/16px var(--mono);color:var(--on-surface-variant);border-bottom:var(--hair)">feat/pair-qr → main · fl · 2h</div>
+        <div style="padding:4px 0">
+          <div class="crow on" style="--pl:10px"><svg class="i"><use href="#i-comment"/></svg><span class="p">Conversation</span><span class="mono dim">4</span></div>
+          <div class="crow" style="--pl:10px"><svg class="i"><use href="#f-rs"/></svg><span class="p">auth.rs</span><span class="gl mod">M</span><span class="pl plus">+38</span></div>
+          <div class="crow" style="--pl:10px"><svg class="i"><use href="#f-rs"/></svg><span class="p">pairing.rs</span><span class="gl new">A</span><span class="pl plus">+64</span></div>
+          <div class="crow" style="--pl:10px"><svg class="i"><use href="#f-svelte"/></svg><span class="p">PairPhone.svelte</span><span class="gl mod">M</span><span class="pl plus">+41</span></div>
+        </div>
+      </div>
+    </div>
+    <aside class="panel" aria-label="Review · PRs">
+      <span class="handle" role="separator" aria-orientation="vertical" aria-label="Resize review panel" aria-valuenow="400" aria-valuemin="360" aria-valuemax="824" tabindex="0"></span>
+      <div class="ptabs" role="tablist" aria-label="Review">
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-files"/></svg>Files</button>
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-diff"/></svg>Changes<span class="c">7</span></button>
+        <button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-history"/></svg>History</button>
+        <button class="ptab" role="tab" aria-selected="true" title="PRs · click again to fold the panel"><svg class="i"><use href="#i-pr"/></svg>PRs<span class="c">2</span></button>
+        <button class="mini" aria-label="Fold the review panel to the rail" title="Fold to the rail (or click the open tab)"><svg class="i"><use href="#i-panel"/></svg></button>
+      </div>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="Pull request state"><button aria-pressed="false">Open</button><button aria-pressed="false">Closed</button><button aria-pressed="true">All</button></div>
+        <span class="grow"></span>
+        <span class="chipb" title="fl/hydro-app on GitHub"><svg class="i" style="width:12px;height:12px"><use href="#i-pr"/></svg>fl/hydro-app</span>
+        <button class="ib" aria-label="Refresh" title="Refresh"><svg class="i"><use href="#i-refresh"/></svg></button>
+      </div>
+      <div class="body" role="list" aria-label="Pull requests of fl/hydro-app" style="border-top:var(--hair)">
+        <div role="listitem"><button class="pr"><span class="state draft"><svg class="i"><use href="#i-pr"/></svg>draft</span><span class="ti">Remember the panel width per project<span class="num">#44</span></span><span class="me">fl · <span class="mono">feat/panel-width → main</span> · 5h</span><svg class="i"><use href="#i-chev"/></svg></button></div>
+        <div role="listitem"><button class="pr on" aria-current="true" title="Open in the centre"><span class="state open"><svg class="i"><use href="#i-pr"/></svg>open</span><span class="ti">Pair a phone with a QR code<span class="num">#42</span></span><span class="me">fl · <span class="mono">feat/pair-qr → main</span> · 2h</span><svg class="i"><use href="#i-chev"/></svg></button></div>
+        <div role="listitem"><button class="pr"><span class="state merged"><svg class="i"><use href="#i-merge"/></svg>merged</span><span class="ti">Show changed lines in the editor gutter<span class="num">#39</span></span><span class="me">fl · <span class="mono">feat/gutter → main</span> · 3d</span><svg class="i"><use href="#i-chev"/></svg></button></div>
+        <div role="listitem"><button class="pr"><span class="state merged"><svg class="i"><use href="#i-merge"/></svg>merged</span><span class="ti">Quit from the tray closes every console<span class="num">#37</span></span><span class="me">fl · <span class="mono">fix/tray-quit → main</span> · 5d</span><svg class="i"><use href="#i-chev"/></svg></button></div>
+        <div role="listitem"><button class="pr"><span class="state closed"><svg class="i"><use href="#i-close"/></svg>closed</span><span class="ti">Retry the push token after a 401<span class="num">#35</span></span><span class="me">fl · <span class="mono">fix/push-401 → main</span> · 1w</span><svg class="i"><use href="#i-chev"/></svg></button></div>
+      </div>
+      <footer class="pfoot">5 pull requests · 2 open (1 draft)<span class="grow"></span>Updated 1 min ago</footer>
+    </aside>
+  </div>
+</section>
+</main>
+
+<section class="strip" aria-label="Collapsed panel, resizer and states">
+  <div>
+    <h2>5 · Folded to the rail</h2>
+    <div class="rwin">
+      <div class="cfrag" aria-label="Centre, cut: the console takes the space">
+        <div class="bar" role="tablist" aria-label="Consoles and files (cut)">
+          <div class="tab on"><button class="pick" role="tab" aria-selected="true"><svg class="ag" style="width:14px;height:14px"><use href="#a-claude"/></svg><span class="t">Claude Code</span></button><button class="x" aria-label="Close api-work" title="Close console"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+        </div>
+        <div class="cbody" style="font:12px/19px var(--mono);padding:6px 10px;color:var(--on-surface-variant);white-space:pre" aria-hidden="true">● Editing crates/hydrod/src/auth.rs
+  └ +18 −4
+● Running cargo test pairing
+  └ 6 passed</div>
+      </div>
+      <nav class="rail" aria-label="Review (folded)">
+        <button aria-label="Files" title="Files"><svg><use href="#i-files"/></svg></button>
+        <button class="focus" aria-label="Changes, 7 files" title="Changes · 7"><svg><use href="#i-diff"/></svg><span class="cnt" aria-hidden="true">7</span><span class="tipr" aria-hidden="true">Changes · 7 · opens the panel</span></button>
+        <button aria-label="History" title="History"><svg><use href="#i-history"/></svg></button>
+        <button aria-label="Pull requests, 2 open" title="PRs · 2"><svg><use href="#i-pr"/></svg><span class="cnt" aria-hidden="true">2</span></button>
+      </nav>
+    </div>
+    <p class="d">46 px rail (<span class="mono">RAIL</span>), 18 px icons, as today. Any icon expands the panel on that mode; the width it had comes back. Counts are plain numbers in a neutral pill, not alerts.</p>
+  </div>
+  <div>
+    <h2>6 · Width resizer</h2>
+    <div class="swin">
+      <div class="cfrag" aria-label="Centre, cut">
+        <div class="bar"><div class="tab on"><button class="pick" role="tab" aria-selected="true"><svg class="i"><use href="#f-rs"/></svg><span class="t">auth.rs</span></button></div></div>
+        <div class="cbody"></div>
+      </div>
+      <div class="hdl act" role="separator" aria-orientation="vertical" aria-label="Resize review panel" aria-valuenow="400" aria-valuemin="360" aria-valuemax="824" tabindex="0"><span class="read">400 px · 360–824</span></div>
+      <div class="panel" style="border-left:0" aria-label="Review (cut)">
+        <div class="ptabs" role="tablist" aria-label="Review"><button class="ptab" role="tab" aria-selected="true"><svg class="i"><use href="#i-files"/></svg>Files</button><button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-diff"/></svg>Changes<span class="c">7</span></button><button class="ptab" role="tab" aria-selected="false"><svg class="i"><use href="#i-history"/></svg>History</button></div>
+        <div class="exhead"><span class="lb">Explorer</span><span class="pn">hydro-app</span></div>
+        <div class="tr" style="--d:0"><span class="tw">▾</span><svg class="i"><use href="#f-folder"/></svg><span class="nm nm-mod">crates</span></div>
+        <div class="tr" style="--d:0"><span class="tw">▸</span><svg class="i"><use href="#f-folder"/></svg><span class="nm nm-new">docs</span></div>
+      </div>
+    </div>
+    <p class="d">Hover or focus shows a 3 px primary bar and the live width. Drag, or <kbd>←</kbd><kbd>→</kbd> 16 px, <kbd>Shift</kbd> 64 px, <kbd>Home</kbd>/<kbd>End</kbd> to the bounds (<span class="mono">keyResize</span>). The max keeps the centre ≥ 320 px; one saved width (<span class="mono">hydro.panelWidth</span>) serves every mode.</p>
+  </div>
+  <div>
+    <h2>7 · States, same anatomy</h2>
+    <div class="states">
+      <div class="st-card"><div class="sec">Changes<span class="n">0</span></div><p class="empty" style="margin:0"><b>No changes in the working tree.</b> Edits by agents show up here within 5 s.</p></div>
+      <div class="st-card"><div class="sec">Changes</div><p class="empty" style="margin:0"><b>exports is not a git folder.</b> Files still works; Changes, History and PRs need git.</p></div>
+      <div class="st-card"><div class="sec">PRs</div><div class="alert" role="alert">Cannot list pull requests: GitHub did not answer.<br><button class="sbtn">Retry</button></div></div>
+      <div class="st-card"><div class="sec">Files</div><p class="empty" style="margin:0" role="status"><b>Loading ui/src/lib…</b> The folders already loaded stay usable.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="notes" aria-label="Notes for this artboard">
+  <div>
+    <h2>Restyle only vs new</h2>
+    <ul>
+      <li><span class="tag kept">restyle</span>Mode tabs with counts, click the open tab to fold, 46 px rail, resizer and saved width; Changes sources <i>Working tree · Staged · Compare</i> and the 5 s refresh; History's <i>Only this branch vs main</i> switch, agent icons and <i>merge</i> tag; PRs' <i>Open · Closed · All</i> filter and state chip; the tree's git colours, letters and folder dots, <i>Show ignored files</i> (the daemon preference, also in Settings), collapse all, new file/folder, upload. Same data, 22 px rows, 1 px lines, mono counts.</li>
+      <li><span class="tag new">new</span><b>A click opens a centre tab</b> (06's strip) instead of splitting the panel: file → preview tab, changed file → diff tab, commit file → commit diff tab, PR → PR tab. The panel stays a list; the diff gets the centre's width.</li>
+      <li><span class="tag new">new</span>Inline rename and new-file fields (today a small sheet), the inline delete confirm, deleted files as struck-through <b>D</b> rows, an <i>ignored</i> word on ignored rows, the branch summary, “Open the file” on a hovered change, a commit expanding in place with its message and files, the read-only note.</li>
+    </ul>
+  </div>
+  <div>
+    <h2>Cost per part</h2>
+    <ul>
+      <li><span class="tag cheap">cheap</span>CSS only: rows, segmented, tabs, rail, resizer bar, state chips (two named tokens: <span class="mono">--merged</span>/<span class="mono">--merged-bg</span> and <span class="mono">--closed-bg</span>, values Pulls.svelte and <span class="mono">.alert</span> already use). Small UI logic with data the panel already has: D rows from the polled git status, branch summary from <span class="mono">GitStatus.branch/head</span> + diff totals, inline rename/delete reusing <span class="mono">validName</span>, <span class="mono">fsOp</span>, <span class="mono">deleteMessage</span>.</li>
+      <li><span class="tag lazy">lazy chunk</span>Diff, commit and PR tabs reuse the lazy DiffView/PrView in the centre; History's inline expansion stays in the lazy History chunk. Nothing new on first load except the tab kinds already counted in 06 (≈ +0.3 KiB, to be measured).</li>
+      <li><span class="tag daemon">needs daemon</span>None for this panel: every row uses endpoints Hydro has (tree, git status/diff/branches/log, PRs, fs ops, preferences). The “HEAD subject” line needs the latest commit, which the log endpoint already returns.</li>
+    </ul>
+  </div>
+  <div>
+    <h2>Access and honesty</h2>
+    <ul>
+      <li>Git state is a letter plus a colour (M A D U), PR state a word plus a colour; nothing is colour-only. Struck-through names also carry <b>D</b>.</li>
+      <li>Hover actions are also on the keyboard: F2 rename, Del delete, Shift+F10 menu; the delete confirm takes focus on <b>Cancel</b> (ringed), Esc cancels, Enter on <b>Delete</b> deletes.</li>
+      <li>Text on panel surfaces uses <span class="mono">--outline</span> (≥ 5.4:1) or brighter; <span class="mono">--merged</span> on its tint ≈ 6:1; the Delete button (Ask.svelte's <span class="mono">--on-error</span> fallback on <span class="mono">--error</span>) ≈ 7:1.</li>
+      <li>No stage, commit, discard or push button anywhere: Hydro reads git. Data is invented and matches 06 (hydro-app, feat/pair-qr, 7 changes, PRs #42 and #39).</li>
+    </ul>
+  </div>
+</section>
+</body>
+</html>

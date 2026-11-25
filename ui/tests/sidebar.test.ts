@@ -1,0 +1,172 @@
+// The desktop sidebar and the console status line (phase 18 T4, artboard 06): avatar chips, Windows/WSL groups,
+// branch labels, waiting badges and the short elapsed time of an agent's activity.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { branchLabel, changedLabel, consoleChip, elapsedShort, groupSpaces, projectAvatar, projectRow, questionBar, spaceBadge, statusText } from "../src/lib/sidebar.ts";
+import { wslDistro } from "../src/lib/wsl.ts";
+import { machineStatus } from "../src/lib/machines.ts";
+import type { AgentState, Console, Space } from "../src/lib/api.ts";
+
+const con = (id: string, state?: AgentState): Console => ({
+  id,
+  space_id: "s",
+  title: id,
+  exited: false,
+  pid: 1,
+  agent: state ? { kind: "pi", label: "Pi", pid: 2, state } : null,
+});
+const space = (id: string, cwd = `C:\\dev\\${id}`, extra: Partial<Space> = {}): Space => ({ id, name: id, cwd, consoles: [], ...extra });
+
+test("the avatar chip takes the first letters of the first two words, lowercase, as artboard 06 draws it", () => {
+  assert.equal(projectAvatar("hydro-app"), "ha");
+  assert.equal(projectAvatar("notes-api"), "na");
+  assert.equal(projectAvatar("billing_flow v2"), "bf");
+  assert.equal(projectAvatar("Perseo Docs"), "pd");
+  assert.equal(projectAvatar("a.b.c"), "ab");
+});
+
+test("a one-word name gives its first two letters; a short or empty one what it has", () => {
+  assert.equal(projectAvatar("exports"), "ex");
+  assert.equal(projectAvatar("Hydro"), "hy");
+  assert.equal(projectAvatar("x"), "x");
+  assert.equal(projectAvatar("--x--"), "x");
+  assert.equal(projectAvatar(""), "?");
+  assert.equal(projectAvatar("--"), "?");
+  assert.equal(projectAvatar("ñandú-éxito"), "ñé");
+  assert.equal(projectAvatar("😀😀"), "😀😀");
+});
+
+test("Windows spaces form 'This computer', then one group per WSL distro in first-seen order, each with its count", () => {
+  const groups = groupSpaces([
+    space("a"),
+    space("u1", "\\\\wsl.localhost\\Ubuntu-24.04\\home\\fl\\u1", { wsl: { distro: "Ubuntu-24.04", path: "/home/fl/u1" } }),
+    space("b"),
+    space("d1", "\\\\wsl$\\Debian\\srv\\d1"),
+    space("u2", "//wsl.localhost/Ubuntu-24.04/home/fl/u2"),
+  ], wslDistro);
+  assert.deepEqual(
+    groups.map((g) => [g.distro, g.label, g.spaces.map((s) => s.id)]),
+    [
+      [null, "This computer", ["a", "b"]],
+      ["Ubuntu-24.04", "Ubuntu-24.04", ["u1", "u2"]],
+      ["Debian", "Debian", ["d1"]],
+    ],
+  );
+});
+
+test("an empty group is never listed: only WSL spaces give no 'This computer', no spaces give no group", () => {
+  assert.deepEqual(groupSpaces([space("u", "\\\\wsl.localhost\\Ubuntu\\x")], wslDistro).map((g) => g.label), ["Ubuntu"]);
+  assert.deepEqual(groupSpaces([], wslDistro), []);
+  assert.deepEqual(groupSpaces([space("a")], wslDistro).map((g) => [g.label, g.spaces.length]), [["This computer", 1]]);
+});
+
+test("the daemon's Space.wsl wins over the path when both exist", () => {
+  const [g] = groupSpaces([space("u", "\\\\wsl.localhost\\ubuntu\\x", { wsl: { distro: "Ubuntu", path: "/x" } })], wslDistro);
+  assert.equal(g.distro, "Ubuntu");
+});
+
+test("the branch at the right of a project row: the name, a dash without one, nothing while unknown", () => {
+  assert.deepEqual(branchLabel("feat/pair-qr"), { text: "feat/pair-qr", title: "Branch feat/pair-qr" });
+  assert.deepEqual(branchLabel(null), { text: "—", title: "No branch: not a git folder, or a detached HEAD" });
+  assert.deepEqual(branchLabel(undefined), { text: "", title: "" });
+});
+
+test("a project's badge counts the agents waiting for you; else a working dot; starting and idle show nothing", () => {
+  const s = (...states: AgentState[]) => space("p", undefined, { consoles: states.map((st, i) => con(`c${i}`, st)) });
+  assert.deepEqual(spaceBadge(s("working", "waiting", "waiting"), machineStatus), { tone: "waiting", count: 2, text: "2 need you" });
+  assert.deepEqual(spaceBadge(s("waiting"), machineStatus), { tone: "waiting", count: 1, text: "1 needs you" });
+  assert.deepEqual(spaceBadge(s("working", "idle", "working"), machineStatus), { tone: "working", count: 2, text: "2 working" });
+  assert.equal(spaceBadge(s("starting", "idle"), machineStatus), null);
+  assert.equal(spaceBadge(space("empty"), machineStatus), null);
+});
+
+test("the short elapsed time of an activity: seconds, minutes, hours, days; nothing without a valid time", () => {
+  const now = Date.parse("2026-11-25T12:00:00Z");
+  assert.equal(elapsedShort("2026-11-25T11:59:45Z", now), "15s");
+  assert.equal(elapsedShort("2026-11-25T11:58:00Z", now), "2m");
+  assert.equal(elapsedShort("2026-11-25T11:00:01Z", now), "59m");
+  assert.equal(elapsedShort("2026-11-25T11:00:00Z", now), "1h");
+  assert.equal(elapsedShort("2026-11-24T12:00:00Z", now), "1d");
+  assert.equal(elapsedShort("2026-11-25T12:00:30Z", now), "0s");
+  assert.equal(elapsedShort("not a date", now), "");
+  assert.equal(elapsedShort(undefined, now), "");
+});
+
+test("the status line's changed count: ±n with its tooltip, nothing when clean or unknown", () => {
+  assert.deepEqual(changedLabel(7), { text: "±7", title: "7 changed files" });
+  assert.deepEqual(changedLabel(1), { text: "±1", title: "1 changed file" });
+  assert.equal(changedLabel(0), null);
+  assert.equal(changedLabel(undefined), null);
+});
+
+// The phone (phase 18 T6, artboard design/hydro-compact/03): project rows, console chips, the status line above the
+// key bar and the question bar above the terminal.
+const agent = (state: AgentState, text?: string, since = "2026-11-25T11:58:00Z") => ({
+  kind: "claude",
+  label: "Claude Code",
+  pid: 2,
+  state,
+  activity: text ? { text, since } : null,
+});
+const NOW = Date.parse("2026-11-25T12:00:00Z");
+const words = (s: AgentState) => ({ working: "Working", waiting: "Needs you", starting: "Starting", idle: "Idle" })[s];
+
+test("a phone project row: a waiting lead shows its question, a working one its activity and how long ago", () => {
+  const s = space("notes-api", undefined, { consoles: [con("a"), con("b")] });
+  assert.deepEqual(projectRow(s, agent("waiting", "Run 3 pending migrations?"), "main", NOW), {
+    tone: "waiting",
+    text: "Run 3 pending migrations?",
+    branch: "main",
+    consoles: "2 consoles",
+  });
+  assert.deepEqual(projectRow(s, agent("working", "Editing ui/src/lib/pairing.ts"), "main", NOW), {
+    tone: "working",
+    text: "Editing ui/src/lib/pairing.ts · 2m",
+    branch: "main",
+    consoles: "2 consoles",
+  });
+});
+
+test("a waiting lead without a question says it needs a decision; a working one without activity shows the branch line", () => {
+  const s = space("p", undefined, { consoles: [con("a")] });
+  assert.equal(projectRow(s, agent("waiting"), "dev", NOW).text, "Claude Code needs a decision");
+  assert.deepEqual(projectRow(s, agent("working"), "dev", NOW), { tone: "working", text: "", branch: "dev", consoles: "1 console" });
+});
+
+test("idle, starting or no lead: no chip, the branch and the console count; no branch outside git or while unknown", () => {
+  const s = space("p");
+  assert.deepEqual(projectRow(s, agent("idle", "Updated README"), "docs/v2", NOW), { tone: null, text: "", branch: "docs/v2", consoles: "no consoles" });
+  assert.deepEqual(projectRow(s, agent("starting"), null, NOW), { tone: null, text: "", branch: "", consoles: "no consoles" });
+  assert.deepEqual(projectRow(s, null, undefined, NOW), { tone: null, text: "", branch: "", consoles: "no consoles" });
+});
+
+test("a console chip: its title, the agent's icon and state dot, the WSL distro, and a name that says the state in words", () => {
+  const c = { ...con("api-work"), agent: agent("working") };
+  assert.deepEqual(consoleChip(c, words), { label: "api-work", kind: "claude", dot: "working", wsl: null, name: "api-work, Claude Code: Working" });
+  assert.deepEqual(consoleChip({ ...con("bash"), wsl: "Ubuntu-24.04" }, words), {
+    label: "bash",
+    kind: null,
+    dot: null,
+    wsl: "Ubuntu-24.04",
+    name: "bash, WSL Ubuntu-24.04",
+  });
+  assert.deepEqual(consoleChip({ ...con("pwsh"), exited: true }, words), { label: "pwsh", kind: null, dot: null, wsl: null, name: "pwsh, exited" });
+  assert.equal(consoleChip({ ...con("m"), agent: agent("waiting"), wsl: "Debian" }, words).name, "m, Claude Code: Needs you, WSL Debian");
+});
+
+test("the phone status line's right side: the agent's activity and how long ago, else its name, else the console", () => {
+  const c = con("api-work");
+  assert.deepEqual(statusText(agent("working", "Editing pairing.ts"), c, NOW), { text: "Editing pairing.ts · 2m", title: "Editing pairing.ts" });
+  assert.deepEqual(statusText(agent("working", "Bash: npm test", "bad"), c, NOW), { text: "Bash: npm test", title: "Bash: npm test" });
+  assert.deepEqual(statusText(agent("idle"), c, NOW), { text: "Claude Code", title: "Claude Code" });
+  assert.deepEqual(statusText(null, c, NOW), { text: "api-work", title: "api-work" });
+  assert.deepEqual(statusText(null, { ...c, exited: true }, NOW), { text: "api-work · exited", title: "api-work · exited" });
+});
+
+test("the question bar shows only while the agent waits: its question (or that it needs a decision) and since when", () => {
+  assert.deepEqual(questionBar(agent("waiting", "Run 3 pending migrations?", "2026-11-25T11:59:00Z"), NOW), { text: "Run 3 pending migrations?", ago: "1m" });
+  assert.deepEqual(questionBar(agent("waiting"), NOW), { text: "Claude Code needs a decision", ago: "" });
+  assert.equal(questionBar(agent("working", "Editing"), NOW), null);
+  assert.equal(questionBar(agent("idle"), NOW), null);
+  assert.equal(questionBar(null, NOW), null);
+});

@@ -4,8 +4,8 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 
 - Budget overflow forced late moves to lazy chunks: `fileIcons.ts` (phase 11 L6), `probe.ts` (phase 12 L9), 7 symbols
   to `sprite-lazy.svg` (phase 13 L32). Design lazy from the start. With 2 bytes left after phase 16 slice A the WSL
-  badge became CSS on the path and the WSL console choice rides the `dialog.ts` chunk (phase 16 L8); after slice C
-  120.401 KiB of 121.00 KiB is used (phase 16 L26), so there is still no room for first-load code.
+  badge became CSS on the path and the WSL console choice rides the `dialog.ts` chunk (phase 16 L8); 118.68 KiB of
+  121.00 KiB is used after phase 18 T4e, so first-load code still goes lazy.
 - Browser `confirm()` looked broken — all confirmations moved to `ask()` (phase 10 L12-L13).
 - Settings and Open project were full pages; users want a large modal / sheet (phase 10 L10, phase 9 S3).
 - Narrow desktop modes squeezed at 761–999 px and the Changes list overflowed the page (phase 8 L12): test that range.
@@ -18,3 +18,16 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   effects on derived strings.
 - Markdown renderer had quadratic-time DoS on crafted lines (phase 13 L14): no backtracking regexes.
 - Tray icon was a blurry downscale (phase 13 L32): small sizes use the hand-tuned 16/24 masters.
+- A component class named like a global one inherits its rules: the console status line's state text used `.st`,
+  app.css's 12 px git-status letter, and "Working" rendered as "Wor" (phase 18 T4a). Check `app.css` first.
+- Flex items shrink in proportion to their basis: a long agent activity shrank the branch and the project name to
+  "ma…" too. Pin what must stay (`flex: none`, names capped in `ch`) and let only the long segment shrink (phase 18
+  T4a, `ConsoleStatus.svelte`).
+- Touch targets were moved from a container query to `(max-width: 760px), (pointer: coarse)`: the desktop review
+  panel's default 540 px matched a container query, so the desktop got phone-sized rows and buttons (phase 18 T4c).
+  Container queries decide layout, the media query decides touch size — `Files.svelte` uses both, on purpose.
+- `color-mix()` needs Chromium 111+ (Edge 111, Chrome 111, Android WebView 111). It is used for the Needs-you border,
+  a file open in a tab, changed file names and the quick-open selection ring; check the **Android WebView** version on
+  the beta before relying on it there (phase 18 L11; not verified on a real phone).
+- A grid/flex column without `min-width: 0`/`minmax(0, 1fr)` grows past its panel when a file name is long, and the
+  phone page scrolls sideways (phase 18 L14: the Files tree in the review panel).

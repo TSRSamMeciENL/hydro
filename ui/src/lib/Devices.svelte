@@ -393,9 +393,9 @@
   .dstate.revoked { color: var(--error); }
   .dot.off { background: var(--outline); }
   .btn.danger:hover { color: var(--error); }
-  .note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r-md); background: rgba(158, 202, 255, 0.08); font-size: 12.5px; line-height: 18px; color: var(--on-surface-variant); }
+  .note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r-md); background: color-mix(in srgb, var(--primary) 8%, transparent); font-size: 12.5px; line-height: 18px; color: var(--on-surface-variant); }
   .note :global(svg) { color: var(--primary); margin-top: 1px; }
-  .err { background: #3a1d26; color: var(--error); padding: 8px 12px; border-radius: var(--r-sm); font-size: 13px; }
+  .err { background: var(--closed-bg); color: var(--error); padding: 8px 12px; border-radius: var(--r-sm); font-size: 13px; }
   .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: rgba(0, 0, 0, 0.55); }
   .scrim:hover, .scrim:active { box-shadow: none; }
   .dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 41; width: min(600px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border-radius: var(--r-xl); background: var(--surface-high); padding: 24px; display: grid; grid-template-columns: 220px 1fr; gap: 16px 24px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }

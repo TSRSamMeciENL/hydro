@@ -33,8 +33,9 @@ Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a h
    notify `approval-requested`, Pi `ui_prompt_start`. The terminal guess never sets it for pi/claude/codex
    (`lib.rs:226`). Map `SessionStart`/`session_start` and idle reminders to `Signal::Remind`. Remind never
    overrides an open question (`hooks.rs:105,114,148`).
-7. Notify once per task. Repeating a state does not notify. When the agent settles while subagents still run,
-   hold "finished" until no subagent has run for `SETTLE` 3 s (`lib.rs:46,362,491`). Never notify from terminal
+7. Notify once per task. Repeating a state does not notify. When the agent settles while subagents or Pi
+   background jobs still run, hold "finished" until neither has run for `SETTLE` 3 s (`lib.rs:46,362,491`). A job is
+   only a count (`event: "jobs"`); never a command. Never notify from terminal
    guesses.
 8. Keep hook order. `agent_hook` decides the status code synchronously, queues the hook on the console's worker,
    and answers 204 within `HOOK_REPLY` 1.5 s (`api.rs:553-586`, `lib.rs:265,938`). Never apply a hook inline or

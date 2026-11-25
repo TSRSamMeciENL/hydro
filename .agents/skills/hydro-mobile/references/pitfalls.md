@@ -16,5 +16,17 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - WebGL painted blank on DPR ≥ 2 phones (phase1 L5).
 - xterm 6 misreads synthetic wheels (Chromium fills `wheelDeltaY` with the wrong sign and scale): touch swipes never
   scrolled shell history; use `term.scrollLines` (phase14).
-- First-load JS budget 121.00 KiB: keep phone views lazy (phase13 L35, raised in phase 16 L26); 120.401 used after
-  slice C, about 0.6 KiB left (phase16 L26).
+- First-load JS budget 121.00 KiB: keep phone views lazy (phase13 L35, raised in phase 16 L26); 118.68 used after
+  phase 18 T4e, about 2.3 KiB left.
+- A linked machine's project showed that machine's agents under *this* machine's name in the Agents tab (phase 18 T6):
+  agents are grouped by the machine whose session opened them (`agentSections` + `machineAgents`).
+- The phone overflowed sideways when the Files tree or the editor sat in a column without `min-width: 0`/
+  `minmax(0, 1fr)` (phase 18 T5b, L14).
+- `Ctrl+P` can never reach a key handler inside a console: xterm turns it into byte `0x10` and cancels the event
+  (phase 18 L16). That is why quick open is desktop-only and `Ctrl+Shift+P` exists.
+- Colours while editing are hidden on touch while the field has focus: Gboard composes each word, and colouring during
+  composition showed stale text (phase 18 L17).
+- Seen, not fixed (phase 18 L15): reloading inside a linked machine's project lands on its Projects screen, and an
+  offline machine's Projects screen says "No projects yet" under the error instead of only the error.
+- Not verified on a real phone: a long press (tests dispatch `contextmenu`), the IME/`visualViewport`/safe areas,
+  Android WebView and its Chromium version (phase 18 L15, L17, L18).

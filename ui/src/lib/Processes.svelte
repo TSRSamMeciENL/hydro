@@ -180,7 +180,7 @@
   .orphans { margin: 0 16px 12px; border-radius: var(--r-md); background: var(--waiting-container); color: var(--on-waiting-container); padding: 10px 12px 10px 16px; display: flex; flex-direction: column; gap: 6px; }
   .otitle { display: flex; align-items: center; gap: 10px; }
   .otitle span { flex: 1; }
-  .kill-all { background: var(--waiting); color: #2a1800; }
+  .kill-all { background: var(--waiting); color: var(--on-waiting); }
   .orphans .btn.text { color: var(--waiting); }
   .orow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .orow .muted { flex: 1; color: var(--on-waiting-container); }

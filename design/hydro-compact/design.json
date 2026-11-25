@@ -1,0 +1,62 @@
+{
+  "title": "Hydro — compact (herdr-style)",
+  "brief": "Rediseño de toda la app en un lenguaje compacto inspirado en una versión personalizada de herdr: controles pequeños, filas de 26 px, líneas de 1 px en vez de bloques tonales, etiquetas y contadores en monoespaciada, estado siempre con color + texto. Misma paleta y tokens de ui/src/app.css; solo cambian densidad, separación y tipografía de la interfaz. Desktop (traducción fiel con barra lateral por máquina/grupo WSL, pestañas, consola enmarcada con línea de estado y columna de tarjetas; y una alternativa con riel de avatares y dock inferior) y teléfono con mejor distribución (navegación del proyecto Consoles · Agents · Review · Files · History, máquina › proyecto en cada cabecera, agentes agrupados por máquina y proyecto, archivos con acciones y editor, Alerts y Settings con 'Ignored files'), más una variante con selector de agentes arriba. Las tarjetas y la línea de estado muestran solo datos que Hydro tiene (estado y actividad del agente, hooks, git, PRs, historial, archivos abiertos); modelo, contexto, costo, todos y subagentes no existen en Hydro y no se muestran.",
+  "artboards": [
+    {
+      "file": "01-desktop-faithful.html",
+      "title": "Desktop · traducción fiel (barra lateral + tarjetas)",
+      "tradeoff": "La más cercana a la referencia: todo a la vista (proyectos por grupo Windows/WSL con rama, agentes, estado en una línea, tarjetas de cambios/PRs/historial/archivos) y la consola queda en ~880 px; a cambio, la columna de tarjetas resume y para ver un diff hay que abrir la vista completa en esa columna, y bajo ~1200 px las tarjetas deben ocultarse (761–999 px sigue usando el selector de modos actual)",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-desktop-rail.html",
+      "title": "Desktop · riel de avatares + dock inferior",
+      "tradeoff": "La consola gana todo el ancho (~1380 px) y el diff se lee a lo ancho en el dock; las pestañas llevan el estado y un aviso 'needs you' vive en la barra de título. A cambio, los nombres de proyecto solo se ven al pasar el puntero, enfocar o fijar el riel, y el dock abierto le quita ~300 px de alto a la terminal; el selector de máquina en desktop es una función nueva (hoy solo existe en el teléfono)",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-mobile.html",
+      "title": "Mobile · 9 pantallas (máquinas, proyectos, consola, needs you con teclado, agents, archivos, editor, alerts, settings)",
+      "tradeoff": "Barras más bajas (48 arriba, 56 abajo, filas de 52) y la terminal gana ~3 líneas, manteniendo objetivos de 40–44 px en todo lo primario; el árbol de archivos usa filas densas de 36 px (fila completa como objetivo, ⋮ de 40×36), y la navegación del proyecto de 5 destinos deja etiquetas cortas",
+      "width": 3800,
+      "height": 1030
+    },
+    {
+      "file": "04-mobile-alt.html",
+      "title": "Mobile · variante con selector de agentes arriba (4 pantallas)",
+      "tradeoff": "Sin barra inferior dentro del proyecto: +56 px de terminal y saltar entre agentes de distintos proyectos es un toque; a cambio, Review/Files/History quedan un toque más lejos (hoja desde la última tecla) y los agentes del selector son iconos sin nombre salvo el activo",
+      "width": 1710,
+      "height": 1030
+    },
+    {
+      "file": "05-system.html",
+      "title": "Sistema · roles de color, contraste, tipografía, densidad, componentes, estados, íconos y peso",
+      "tradeoff": "Compacto como tokens de densidad + líneas de 1 px sobre la paleta existente: el cambio visual sale casi gratis en CSS, pero la barra lateral agrupada, la línea de estado y las tarjetas son markup nuevo que solo cabe en el presupuesto de 121 KiB si el drawer y el inicio del teléfono pasan a chunks diferidos (a medir)",
+      "width": 1440,
+      "height": 4100
+    },
+    {
+      "file": "06-desktop-workspace-vscode.html",
+      "title": "Desktop · espacio de trabajo estilo VS Code",
+      "tradeoff": "Pestañas de consola y de archivo en una franja, editor con gutter, búsqueda y barra de estado, y el panel derecho como el de hoy; el editor sigue siendo un textarea, así que no hay minimapa ni IntelliSense",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "07-desktop-right-panel-modes.html",
+      "title": "Desktop · panel derecho en cada modo",
+      "tradeoff": "Mantiene la anatomía actual (Files, Changes, History, PRs) y solo la restila; el clic abre pestañas en el centro y renombrar/borrar pasan a ser en línea, lo que choca con la regla de usar ask()",
+      "width": 1440,
+      "height": 2116
+    },
+    {
+      "file": "08-editor-states.html",
+      "title": "Editor · estados al estilo VS Code",
+      "tradeoff": "18 estados a tamaño real (sin guardar, conflicto, borrador, binario, grande, diff, Markdown, apertura rápida, ancho estrecho); apertura rápida y lectura parcial de archivos grandes necesitan trabajo del daemon",
+      "width": 1440,
+      "height": 5600
+    }
+  ]
+}

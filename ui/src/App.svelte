@@ -2,21 +2,17 @@
   import { onMount, tick, untrack } from "svelte";
   import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
-  import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, RAIL_ICON, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
-  import { closeCenterTab, focusOnPick, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
-  import { byProject } from "./lib/agents";
-  import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, projectLine, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
+  import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
+  import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
+  import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     CURRENT,
     currentMachine,
     homeSubtitle,
     loadPaired,
     machineAgents,
-    machineDetail,
-    machineIcon,
     machineList,
     machineState,
-    machineStatus,
     pairedMachine,
     savePaired,
     type AgentRef,
@@ -29,7 +25,7 @@
   import Sprite from "./lib/Sprite.svelte";
   import Icon from "./lib/Icon.svelte";
   import AgentIcon from "./lib/AgentIcon.svelte";
-  import { agentLook, waitingText } from "./lib/agentState";
+  import { agentLook } from "./lib/agentState";
   // Review modes load on first use, so opening a console only downloads the terminal.
   const loadFiles = () => import("./lib/Files.svelte");
   const loadChanges = () => import("./lib/Changes.svelte");
@@ -60,6 +56,16 @@
   const loadToasts = () => import("./lib/Toasts.svelte");
   const loadFileTab = () => import("./lib/FileTab.svelte");
   const loadTitleBar = () => import("./lib/TitleBar.svelte");
+  const loadDrawer = () => import("./lib/Drawer.svelte");
+  const loadStatus = () => import("./lib/ConsoleStatus.svelte");
+  const loadTabs = () => import("./lib/TabStrip.svelte");
+  const loadCrumbs = () => import("./lib/Breadcrumbs.svelte");
+  const loadMachines = () => import("./lib/PhoneMachines.svelte");
+  const loadProjects = () => import("./lib/PhoneProjects.svelte");
+  const loadProject = () => import("./lib/PhoneProject.svelte");
+  const loadReview = () => import("./lib/ReviewPanel.svelte");
+  const loadBanner = () => import("./lib/WaitingBanner.svelte");
+  const loadQuick = () => import("./lib/QuickOpen.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
@@ -80,6 +86,8 @@
   let spaces = $state<Space[]>([]);
   let activeSpaceId = $state<string | null>(null);
   let activeConsoleId = $state<string | null>(null);
+  /** The console each space was left on this session, so switching back to it restores that one, not the last. */
+  let consoleMemory = $state<ConsoleMemory>({});
   let error = $state<string | null>(null);
   let drawerOpen = $state(false);
   let creating = $state(false);
@@ -90,6 +98,17 @@
   let page = $state<"console" | "processes">("console");
   /** Desktop: Settings is a large modal over whatever is on screen. */
   let settingsOpen = $state(false);
+  /** Desktop: quick open (Ctrl+P) over the centre; its key rules load with the lazy quickOpen module. */
+  let quick = $state(false);
+  let qo: typeof import("./lib/quickOpen") | null = null;
+  $effect(() => {
+    if (!phone && !qo) import("./lib/quickOpen").then((m) => (qo = m), () => {});
+  });
+  function quickKey(e: KeyboardEvent) {
+    if (!qo?.opensQuickOpen(e, qo.focusKind(document.activeElement)) || phone || !activeSpace || !onConsole || settingsOpen || creating) return;
+    e.preventDefault();
+    quick = true;
+  }
 
   /** Consoles whose "needs a decision" banner was closed; it comes back once the agent works again. */
   let dismissed = $state(new Set<string>());
@@ -114,8 +133,8 @@
   let panel = $state<View>(loadPanelTab(localStorage));
   /** Desktop: the files open as center tabs in each space, saved so a reload keeps them. */
   let center = $state<CenterState>(loadCenter(localStorage));
-  /** File-type icons for those tabs, loaded with the first one; the plain file icon until then. */
-  let fileIcon = $state<(path: string) => string>(() => "f-file");
+  /** Files whose editor holds unsaved text, keyed `<space id>\n<path>`: their tab shows a dot and stays kept. */
+  let dirty = $state<Record<string, true>>({});
   /** The review panel folded to its tabs, so the console takes the space; saved like its width. */
   let collapsed = $state(loadCollapsed(localStorage));
 
@@ -167,13 +186,6 @@
     ["alerts", "Alerts", "i-bell"],
     ["settings", "Settings", "i-tune"],
   ];
-  const projectTabs: [ProjectTab, string, string][] = [
-    ["consoles", "Consoles", "i-terminal"],
-    ["agents", "Agents", "i-agent"],
-    ["review", "Review", "i-diff"],
-    ["files", "Files", "i-files"],
-    ["history", "History", "i-history"],
-  ];
 
   $effect(() => saveNav(localStorage, nav));
 
@@ -203,10 +215,11 @@
     openConsole(a.space.id, a.console.id);
   }
 
-  // Branch names for the project rows, fetched when the projects screen shows or the list of spaces changes.
+  // Branch names for the project rows (the drawer, the phone's projects screen), fetched when they show or the list of
+  // spaces changes.
   let spaceKey = $derived(spaces.map((s) => s.id).join("\n"));
   $effect(() => {
-    if (!phone || nav.screen !== "projects" || !spaceKey) return;
+    if ((phone && nav.screen !== "projects") || !spaceKey) return;
     const ids = spaceKey.split("\n");
     untrack(() => loadBranches(ids));
   });
@@ -239,6 +252,7 @@
       branches = {};
       activeSpaceId = null;
       activeConsoleId = null;
+      consoleMemory = {};
       error = null;
       reachable = true;
       if (s) refresh();
@@ -378,10 +392,34 @@
     saveCenter(localStorage, center);
   }
 
-  /** A file picked in the explorer (desktop): a center tab next to the consoles. */
-  function openFile(path: string) {
-    setCenter(activeSpaceId, openCenterFile(strip, path));
+  /** A file picked in the explorer (desktop): a center tab next to the consoles; a single click there previews it. */
+  function openFile(path: string, how?: "preview") {
+    setCenter(activeSpaceId, openCenterFile(strip, path, how === "preview"));
     mode = "terminal";
+  }
+
+  function setDirty(path: string, on: boolean) {
+    const k = `${activeSpaceId}\n${path}`;
+    if (on === !!dirty[k]) return;
+    const { [k]: _, ...rest } = dirty;
+    dirty = on ? { ...rest, [k]: true } : rest;
+    if (on) setCenter(activeSpaceId, pinCenterFile(strip, path));
+  }
+
+  /** A rename in Files: the unsaved mark of the file (or of every file under the folder) follows it. */
+  function moveDirtyKeys(from: string, to: string) {
+    if (!activeSpaceId) return;
+    const next = moveDirty(dirty, activeSpaceId, from, to);
+    if (next !== dirty) dirty = next;
+  }
+
+  /** A confirmed delete in Files: its center tabs close without a second question; the tab on screen hands over. */
+  function removeTabs(paths: string[]) {
+    if (!activeSpaceId || !paths.length) return;
+    const next = closeCenterFiles(strip, activeSpace?.consoles.map((c) => c.id) ?? [], activeConsoleId, paths);
+    activeConsoleId = next.console;
+    setCenter(activeSpaceId, next.files);
+    if (!next.files.file) focusConsole();
   }
 
   function closeTab(tab: { file: string } | { console: string }) {
@@ -405,12 +443,8 @@
   let strip = $derived((!phone && activeSpaceId && center[activeSpaceId]) || NO_FILES);
   /** The file tab on screen in place of the console. */
   let fileOn = $derived(consoleShown ? strip.file : null);
-  $effect(() => {
-    if (strip.files.length) import("./lib/fileIcons").then((m) => (fileIcon = m.fileIcon));
-  });
   let banner = $derived(consoleShown ? waitingBanner(activeSpace, fileOn ? null : activeConsoleId, dismissed) : null);
   let activeAgent = $derived(activeSpace?.consoles.find((c) => c.id === activeConsoleId)?.agent ?? null);
-  const agentsOf = (s: Space) => s.consoles.filter((c) => c.agent);
   /** Hook health texts, loaded once the daemon reports it (older daemons do not). */
   let hooks = $state<typeof import("./lib/hooks") | null>(null);
   $effect(() => {
@@ -419,7 +453,6 @@
   /** "Claude Code: waiting for you", what its hooks said it does and how long ago, and whether its hooks report. */
   const agentTip = (a: AgentInfo, now: number, id: string) =>
     [`${a.label}: ${agentLook(a.state).words}${a.source === "hook" ? " (reported by the agent)" : ""}`, activityLine(a.activity, now), hooks?.tip(a, id, now)].filter(Boolean).join("\n");
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   /** Every agent in every space, the ones waiting for you first. */
   let allAgents = $derived(machineAgents(spaces));
   let waitingCount = $derived(spaces.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0));
@@ -474,7 +507,7 @@
     }
     if (!spaces.some((s) => s.id === activeSpaceId)) activeSpaceId = spaces[0]?.id ?? null;
     const consoles = activeSpace?.consoles ?? [];
-    if (!consoles.some((c) => c.id === activeConsoleId)) activeConsoleId = consoles.at(-1)?.id ?? null;
+    if (!consoles.some((c) => c.id === activeConsoleId)) activeConsoleId = activeSpaceId ? recallConsole(consoleMemory, activeSpaceId, consoles.map((c) => c.id)) : null;
     const place = reconcile(nav, machines.map((m) => m.id), list.map((s) => s.id));
     if (place !== nav) nav = place;
     if (phone && nav.screen === "project" && nav.space !== activeSpaceId) selectSpace(nav.space);
@@ -555,8 +588,11 @@
   function selectSpace(id: string) {
     page = "console";
     creating = false;
+    const leaving = activeSpaceId;
+    const leavingConsole = activeConsoleId;
+    if (leaving && leaving !== id && leavingConsole) consoleMemory = rememberConsole(consoleMemory, leaving, leavingConsole);
     activeSpaceId = id;
-    activeConsoleId = spaces.find((s) => s.id === id)?.consoles.at(-1)?.id ?? null;
+    activeConsoleId = recallConsole(consoleMemory, id, spaces.find((s) => s.id === id)?.consoles.map((c) => c.id) ?? []);
     drawerOpen = false;
     focusConsole();
   }
@@ -606,15 +642,6 @@
     closeTab({ console: id });
     await call("DELETE", `/consoles/${id}`);
     await refresh();
-  }
-
-  let copied = $state(false);
-  /** A click on the project path beside the console tabs copies it. */
-  function copyPath(path: string) {
-    navigator.clipboard?.writeText(path).then(() => {
-      copied = true;
-      setTimeout(() => (copied = false), 1500);
-    }, () => {});
   }
 
   function dismissBanner(id: string) {
@@ -686,6 +713,9 @@
     openFromHash();
     // Sprite symbols only lazy views use (public/sprite-lazy.svg), kept out of the first load like fileIcons.ts.
     fetch("sprite-lazy.svg").then((r) => (r.ok ? r.text() : "")).then((svg) => svg && document.body.insertAdjacentHTML("beforeend", svg), () => {});
+    // The phone's screens and the waiting banner are lazy chunks: fetched now, so the first tap into a machine or a
+    // project, or the first agent that needs you, never waits for them.
+    for (const load of phone ? [loadMachines, loadProjects, loadProject, loadBanner] : [loadBanner]) load().catch(() => {});
     // The shell follows what the phone keyboard leaves visible.
     if (touch || app) import("./lib/keyboard").then((k) => k.followViewport(window, document.documentElement));
     if (app)
@@ -705,8 +735,12 @@
 </script>
 
 <Sprite />
+<svelte:window onkeydown={quickKey} />
+{#snippet chunkFail(e: unknown)}
+  <div class="alert chunk-fail" role="alert">{errorMessage(e)} <button class="btn tonal sm" onclick={() => location.reload()}>Reload</button></div>
+{/snippet}
 {#if chrome}
-  {#await loadTitleBar() then bar}
+{#await loadTitleBar() then bar}
     <bar.default {error}>{#if token && !phone && activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}</bar.default>
   {/await}
 {/if}
@@ -719,80 +753,44 @@
         <view.default url={linking.url} {app} onlinked={linked} oncancel={() => (linking = null)} />
       {/await}
     {:else if nav.screen === "project" && activeSpace}
-      {@const tab = nav.tab}
-      {@const here = activeSpace}
-      {@const agent = tab === "consoles" ? activeAgent : null}
-      <header class="ptop">
-        <button class="icon-btn" aria-label="Back to projects" onclick={goBack}><Icon name="i-back" /></button>
-        {#if agent}<AgentIcon kind={agent.kind} label={agent.label} state={agent.state} size={24} />{/if}
-        <span class="t" class:gap={!!agent}>
-          <b>{agent ? agent.label : tab === "consoles" ? here.name : projectTabs.find(([t]) => t === tab)?.[1]}</b>
-          <span>{projectLine(navMachine?.name, here.name)}{agent?.activity ? ` · ${activityLine(agent.activity, now)}` : ""}</span>
-        </span>
-        {#if agent?.state === "waiting"}
-          <button class="chip status waiting" onclick={() => terminal?.focus()}><span class="dot waiting"></span>Needs you</button>
-        {:else if agent}
-          <span class="chip status {agent.state}"><span class="dot {agent.state}"></span>{agentLook(agent.state).label}</span>
-        {/if}
-        {#if tab === "review"}
-          <div class="segmented">
-            <button class:on={review === "changes"} onclick={() => (review = "changes")}>Changes</button>
-            <button class:on={review === "prs"} onclick={() => (review = "prs")}>PRs</button>
-          </div>
-        {/if}
-        <button class="icon-btn" aria-label="Project menu" onclick={() => (menu = "project")}><Icon name="i-more" /></button>
-      </header>
-      {#if error}<div class="error">{error}</div>{/if}
-      <div class="pbody">
-        {#if tab === "consoles"}
-          {#if here.consoles.length}{@render consoleTabs(here)}{/if}
-          {#if banner && !banner.active}{@render bannerBar(banner)}{/if}
-          <div class="viewport" onfocusin={(e) => (typing = touch && e.target instanceof HTMLTextAreaElement)} onfocusout={() => (typing = false)}>
-            {#if activeConsoleId}
-              {@render terminalView()}
-            {:else}
-              <div class="placeholder"><button class="btn tonal" onclick={newConsole}><Icon name="i-add" size={18} />Open a console in {here.name}</button></div>
-            {/if}
-          </div>
-          {#if activeConsoleId}{@render keyBar()}{/if}
-        {:else if tab === "agents"}
-          <div class="viewport">
-            {#await loadAgents() then view}
-              <view.default {machines} {spaces} {probes} {now} onopen={reveal} />
-            {/await}
-          </div>
-        {:else}
-          {#key `${tab}:${review}`}
-            {#await loaders[tab === "review" ? review : tab]()}
-              <div class="placeholder">Loading…</div>
-            {:then view}
-              <div class="viewport"><view.default token={session!} space={here} compact={true} /></div>
-            {:catch e}
-              <div class="alert">{errorMessage(e)}</div>
-            {/await}
-          {/key}
-        {/if}
-      </div>
-      {#if !typing}
-        <nav class="pnav" aria-label="Project">
-          {#each projectTabs as [t, label, icon]}
-            {@const waits = t === "consoles" ? here.consoles.filter((c) => c.agent?.state === "waiting").length : 0}
-            <button class:on={tab === t} aria-current={tab === t ? "page" : undefined} onclick={() => go(withTab(nav, t))}>
-              <span class="pill"><Icon name={icon} />{#if waits}<span class="app-badge waiting">{waits}</span>{/if}</span>{label}
-            </button>
-          {/each}
-        </nav>
-      {/if}
-      {#if menu === "project"}
-        <Sheet title={here.name} onclose={() => (menu = null)}>
-          <p class="sheet-sub">{here.cwd}</p>
-          <button class="opt" onclick={() => { go(withTab(nav, "consoles")); newConsole(); }}><Icon name="i-add" /><span class="tx"><b>New console</b><span>A shell in this project</span></span></button>
-          <button class="opt danger" onclick={() => deleteSpace(here)}><Icon name="i-close" /><span class="tx"><b>Delete project</b><span>Closes its {plural(here.consoles.length, "console")}</span></span></button>
-        </Sheet>
-      {/if}
+      {#await loadProject() then view}
+        <view.default
+          tab={nav.tab}
+          here={activeSpace}
+          agent={nav.tab === "consoles" ? activeAgent : null}
+          machineName={navMachine?.name}
+          {now}
+          {error}
+          {banner}
+          {activeConsoleId}
+          {review}
+          {menu}
+          {typing}
+          {touch}
+          session={session!}
+          {machines}
+          {spaces}
+          {probes}
+          {loaders}
+          {consoleTabs}
+          {bannerBar}
+          {terminalView}
+          {keyBar}
+          onback={goBack}
+          onfocus={() => terminal?.focus()}
+          onreview={(r: "changes" | "prs") => (review = r)}
+          onmenu={(m: "project" | null) => (menu = m)}
+          ontyping={(on: boolean) => (typing = on)}
+          ontab={(t: ProjectTab) => go(withTab(nav, t))}
+          onnewconsole={newConsole}
+          ondelete={deleteSpace}
+          onkill={closeConsole}
+          onreveal={reveal}
+          machineId={navMachine?.id}
+        />
+      {:catch e}{@render chunkFail(e)}{/await}
     {:else if nav.screen === "projects" && navMachine}
       {@const m = navMachine}
-      {@const waitingAgent = allAgents.find((a) => a.agent.state === "waiting")}
       {@const look = machineState(!m.current && probes[m.id]?.state === "revoked" ? "revoked" : reachable ? "online" : "offline")}
       <header class="ptop">
         <button class="icon-btn" aria-label="Back to machines" onclick={goBack}><Icon name="i-back" /></button>
@@ -801,29 +799,9 @@
       </header>
       {#if error}<div class="error">{error}</div>{/if}
       <div class="pbody">
-        <div class="pscroll">
-          {#if waitingAgent}
-            <div class="mini">
-              <AgentIcon kind={waitingAgent.agent.kind} label={waitingAgent.agent.label} size={24} />
-              <span class="tx"><b>{waitingText(waitingAgent.agent)}</b><span>{waitingAgent.space.name} · {waitingAgent.console.title}</span></span>
-              <button class="btn filled sm reply" onclick={() => openAgent(waitingAgent)}>Reply</button>
-            </div>
-          {/if}
-          <div class="ph label-s">PROJECTS · {spaces.length}</div>
-          {#each spaces as s (s.id)}
-            {@const lead = leadAgent(s)}
-            {@const branch = branches[s.id] ?? null}
-            <button class="proj" onclick={() => go(project(m.id, s.id))} title={s.cwd}>
-              <Icon name={branch ? "f-git" : "f-folder"} size={24} />
-              <span class="tx"><b>{s.name}</b><span>{lead?.activity?.text || projectDetail(branch, s.consoles.length)}</span></span>
-              {#if lead}<AgentIcon kind={lead.kind} label={lead.label} state={lead.state} />{/if}
-              <Icon name="i-chev" size={18} />
-            </button>
-          {:else}
-            <p class="hint">No projects yet. Open a project folder to start.</p>
-          {/each}
-        </div>
-        <button class="fab" onclick={() => (creating = true)}><Icon name="i-add" />Project</button>
+        {#await loadProjects() then view}
+          <view.default {spaces} {branches} agents={allAgents} {now} onpick={(id: string) => go(project(m.id, id))} onreply={openAgent} oncreate={() => (creating = true)} />
+        {:catch e}{@render chunkFail(e)}{/await}
       </div>
       {@render homeNav("machines")}
       {#if menu === "machine"}
@@ -847,37 +825,15 @@
       {@const section = nav.screen === "home" ? nav.section : "machines"}
       <header class="ptop">
         <span class="logo"><Icon name="i-hydro" size={18} /></span>
-        <span class="t gap"><b>Hydro</b><span>{homeSubtitle(machines.length, everyWaiting)}</span></span>
+        <span class="t gap"><b>{section === "machines" ? "Hydro" : sections.find((x) => x[0] === section)?.[1]}</b><span>{homeSubtitle(machines.length, everyWaiting)}</span></span>
+        {#if section === "machines"}<button class="icon-btn" aria-label="Link a machine" title="Link a machine" onclick={() => (linking = { url: "" })}><Icon name="i-add" /></button>{/if}
       </header>
       {#if error && section !== "settings"}<div class="error">{error}</div>{/if}
       <div class="pbody">
         {#if section === "machines"}
-          <div class="pscroll">
-            <div class="ph label-s">MACHINES</div>
-            {#each machines as m (m.id)}
-              {@const probe = m.current ? null : probes[m.id]}
-              {@const st = m.current ? (reachable ? "online" : "offline") : (probe?.state ?? "checking")}
-              {@const look = machineState(st)}
-              {@const mine = m.current ? spaces : (probe?.spaces ?? [])}
-              {@const status = st === "online" ? machineStatus(mine) : null}
-              {@const crew = machineAgents(mine)}
-              <button class="mach" class:off={st !== "online"} onclick={() => go(machineProjects(m.id))}>
-                <span class="hd">
-                  <span class="os"><Icon name={machineIcon(m)} /></span>
-                  <span class="tx"><b>{m.name}</b><span>{machineDetail(m)}</span></span>
-                  <span class="state" class:online={st === "online"} class:bad={st === "revoked"}><span class="dot {look.dot}"></span>{look.text}</span>
-                </span>
-                {#if status}
-                  <span class="ft">
-                    <span class="stack">{#each crew.slice(0, 6) as a (a.console.id)}<AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} />{/each}</span>
-                    <span class="grow act">{crew[0]?.agent.activity?.text ?? ""}</span>
-                    <span class="chip status {status.tone}"><span class="dot {status.tone}"></span>{status.text}</span>
-                  </span>
-                {/if}
-              </button>
-            {/each}
-            <button class="btn tonal linkbtn" onclick={() => (linking = { url: "" })}><Icon name="i-add" size={18} />{machines.length ? "Link a machine" : "Link your first machine"}</button>
-          </div>
+          {#await loadMachines() then view}
+            <view.default {machines} {probes} {spaces} {reachable} {now} onpick={(id: string) => go(machineProjects(id))} onlink={() => (linking = { url: "" })} onopen={reveal} onmore={() => go(home("agents"))} />
+          {:catch e}{@render chunkFail(e)}{/await}
         {:else if section === "agents"}
           <div class="viewport">
             {#await loadAgents() then view}
@@ -900,65 +856,29 @@
   </div>
 {:else}
   <div class="shell" class:wide class:drawer-open={drawerOpen} class:dragging={dragging !== null}>
-    <nav class="drawer" aria-label="Spaces and agents" style:width={wide ? `${leftWidth}px` : null}>
-      <div class="brand">
-        <span class="logo"><Icon name="i-hydro" size={18} /></span>
-        <span class="title-m">Hydro</span>
-        <span class="conn" title={error ? `Error: ${error}` : "Connected"}><span class="dot {error ? 'error' : 'done'}"></span>{location.hostname}</span>
-      </div>
-      <button class="btn tonal new" onclick={() => { creating = true; drawerOpen = false; }}>
-        <Icon name="i-add" size={18} />Open project
-      </button>
-      <div class="section label-s on-variant">SPACES</div>
-      <ul class="spaces">
-        {#each spaces as space (space.id)}
-          <li>
-            <button class="nav-item" class:active={space.id === activeSpaceId && page === "console"} onclick={() => selectSpace(space.id)} title={space.cwd}>
-              <Icon name="f-git" size={24} />
-              <span class="text"><b>{space.name}</b><span>{plural(space.consoles.length, "console")}</span></span>
-              <span class="stack">
-                {#each agentsOf(space) as c (c.id)}<AgentIcon kind={c.agent!.kind} label={c.agent!.label} state={c.agent!.state} />{/each}
-              </span>
-            </button>
-            <button class="icon-btn sm del" title="Delete space" aria-label="Delete space {space.name}" onclick={() => deleteSpace(space)}><Icon name="i-close" size={16} /></button>
-          </li>
-        {:else}
-          <li class="empty">No spaces yet. Open a project folder to start.</li>
-        {/each}
-      </ul>
-      <div class="divider"></div>
-      <div class="section label-s on-variant">AGENTS{allAgents.length ? ` · ${allAgents.length}` : ""}</div>
-      <div class="agents">
-        {#each byProject(allAgents) as p (p.space.id)}
-          <div class="pj label-s">{p.space.name}</div>
-          {#each p.agents as a (a.console.id)}
-          <button
-            class="nav-item compact"
-            class:active={a.console.id === activeConsoleId && onConsole}
-            onclick={() => { openConsole(a.space.id, a.console.id); drawerOpen = false; }}
-            title="{agentTip(a.agent, now, a.console.id)}
-{a.space.name} / {a.console.title}"
-          >
-            <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
-            <span class="text" class:nohooks={hooks?.silent(a.agent, a.console.id, now)}><b>{a.agent.label}</b><span>{a.agent.activity?.text ?? a.console.title}</span></span>
-            <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
-          </button>
-          {/each}
-        {:else}
-          <p class="hint">Agents you start in a Hydro console (gentle-shell, claude, codex…) show up here.</p>
-        {/each}
-      </div>
-      <div class="bottom">
-        <div class="divider"></div>
-        <button class="nav-item compact" class:active={page === "processes"} onclick={() => openPage("processes")}>
-          <Icon name="i-cpu" />
-          <span class="text"><b>Processes</b><span>{plural(spaces.reduce((n, s) => n + s.consoles.length, 0), "console")}</span></span>
-        </button>
-        <button class="nav-item compact" class:active={settingsOpen} onclick={openSettings}>
-          <Icon name="i-tune" />
-          <span class="text"><b>Settings</b><span>{owner ? "Panels, connection, devices" : "Panels, connection"}</span></span>
-        </button>
-      </div>
+    <nav class="drawer" aria-label="Projects and agents" style:width={wide ? `${leftWidth}px` : null}>
+      {#await loadDrawer() then view}
+        <view.default
+          {spaces}
+          {branches}
+          agents={allAgents}
+          {activeSpaceId}
+          {activeConsoleId}
+          {page}
+          {settingsOpen}
+          {owner}
+          {error}
+          {now}
+          {hooks}
+          tip={agentTip}
+          oncreate={() => { creating = true; drawerOpen = false; }}
+          onselect={selectSpace}
+          ondelete={deleteSpace}
+          onopen={(s: string, c: string) => { openConsole(s, c); drawerOpen = false; }}
+          onprocesses={() => openPage("processes")}
+          onsettings={openSettings}
+        />
+      {:catch e}{@render chunkFail(e)}{/await}
     </nav>
     {#if wide}
       {@render handle("left", "Resize spaces panel")}
@@ -980,7 +900,7 @@
       {#if activeSpace && consoleShown && !chrome}{@render consoleTabs(activeSpace)}{/if}
       {#if error}<div class="error">{error}</div>{/if}
       {#if banner}{@render bannerBar(banner)}{/if}
-      <div class="viewport" class:card={wide && onConsole && !!(activeConsoleId || fileOn)}>
+      <div class="viewport" class:card={wide && onConsole && !!(activeConsoleId || fileOn)} id="center-panel" role="tabpanel" aria-labelledby={fileOn ? `tab-f${strip.files.indexOf(fileOn)}` : `tab-c${activeConsoleId}`}>
         {#if page === "processes"}
           {#await loadProcesses() then view}
             <view.default token={token!} onopen={openConsole} onchange={refresh} {spaces} live={!!token && !!live[token]} />
@@ -994,19 +914,37 @@
             <div class="alert">{errorMessage(e)}</div>
           {/await}
         {:else if activeConsoleId}
+          <!-- The status line keeps its height while it loads, so the terminal never resizes for it. -->
+          <div class="cstatus">
+            {#await loadStatus() then view}
+              <view.default token={token!} space={activeSpace} consoleId={activeConsoleId} machine={machines[0]?.name} {now} {hooks} />
+            {:catch e}{@render chunkFail(e)}{/await}
+          </div>
           <!-- Kept running under a file tab; inert so typing never reaches the hidden console. -->
-          <div class="layer" inert={!!fileOn}>{@render terminalView()}</div>
+          <div class="layer con" inert={!!fileOn}>{@render terminalView()}</div>
         {:else if activeSpace}
           <div class="placeholder"><button class="btn tonal" onclick={newConsole}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
         {:else}
           <div class="placeholder"><button class="btn tonal" onclick={() => (creating = true)}><Icon name="i-add" size={18} />Open a project folder</button></div>
         {/if}
         {#if fileOn && activeSpace}
-          <div class="layer">
-            {#await loadFileTab() then view}
-              <view.default token={token!} spaceId={activeSpace.id} path={fileOn} onopen={openFile} onback={() => pickConsole(activeConsoleId)} />
-            {/await}
+          <div class="layer fileon">
+            <div class="crumbs">
+              {#await loadCrumbs() then view}
+                <view.default machine={machines[0]?.name} space={activeSpace} path={fileOn} onconsole={() => pickConsole(activeConsoleId)} onreveal={() => openView("files")} />
+              {:catch e}{@render chunkFail(e)}{/await}
+            </div>
+            <div class="fbody">
+              {#await loadFileTab() then view}
+                <view.default token={token!} spaceId={activeSpace.id} path={fileOn} onopen={openFile} onback={() => pickConsole(activeConsoleId)} ondirty={setDirty} />
+              {/await}
+            </div>
           </div>
+        {/if}
+        {#if quick && activeSpace}
+          {#await loadQuick() then view}
+            <view.default token={token!} space={activeSpace} {strip} onopen={openFile} onclose={() => (quick = false)} />
+          {:catch e}{@render chunkFail(e)}{/await}
         {/if}
       </div>
       {#if activeConsoleId && consoleShown && !fileOn}{@render keyBar()}{/if}
@@ -1015,39 +953,9 @@
     {#if wide}
       {#if !collapsed}{@render handle("right", "Resize review panel")}{/if}
       <aside class="panel" class:collapsed aria-label="Review" style:width="{collapsed ? RAIL : rightWidth}px">
-        <div class="ptabs" role="tablist" aria-label="Review" aria-orientation={collapsed ? "vertical" : "horizontal"}>
-          {#each views as [v, label, icon]}
-            {@const open = panel === v && !collapsed}
-            <button
-              class="ptab"
-              class:on={open}
-              role="tab"
-              aria-selected={panel === v}
-              aria-expanded={panel === v ? !collapsed : undefined}
-              title={open ? `Collapse panel (${label})` : collapsed ? `Show ${label}` : label}
-              onclick={() => pickTab(v)}
-            >
-              <span class="pill"><Icon name={icon} size={collapsed ? RAIL_ICON : 20} /></span>{label}
-            </button>
-          {/each}
-        </div>
-        {#if !collapsed}
-          <div class="panel-body">
-            {#if activeSpace}
-              {#key panel}
-                {#await loaders[panel]()}
-                  <div class="placeholder">Loading…</div>
-                {:then view}
-                  <view.default token={token!} space={activeSpace} compact={rightWidth < 760} onopen={openFile} opened={strip} />
-                {:catch e}
-                  <div class="alert">{errorMessage(e)}</div>
-                {/await}
-              {/key}
-            {:else}
-              <div class="placeholder">Open a project to review its files and changes here.</div>
-            {/if}
-          </div>
-        {/if}
+        {#await loadReview() then view}
+          <view.default {views} {panel} {collapsed} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} />
+        {:catch e}{@render chunkFail(e)}{/await}
       </aside>
     {/if}
     {#if creating}{@render openProject(location.hostname)}{/if}
@@ -1072,50 +980,16 @@
 {/snippet}
 
 {#snippet consoleTabs(space: Space)}
-  <div class="tabs" role="tablist" aria-label="Consoles">
-    {#each space.consoles as c (c.id)}
-      <div class="tab" class:active={c.id === activeConsoleId && !strip.file} class:exited={c.exited} class:wsl={c.wsl}>
-        <button
-          role="tab"
-          aria-selected={c.id === activeConsoleId && !strip.file}
-          onclick={() => pickConsole(c.id)}
-          title={c.agent ? agentTip(c.agent, now, c.id) : c.title}
-        >
-          {#if c.agent}
-            <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{c.agent.label}<span class="sub label-m">{c.title}</span>
-          {:else}
-            <Icon name="i-terminal" size={18} />{c.title}
-          {/if}
-        </button>
-        <button class="x" title="Close console" aria-label="Close {c.title}" onclick={() => closeConsole(c.id)}><Icon name="i-close" size={16} /></button>
-      </div>
-    {/each}
-    {#each strip.files as path (path)}
-      {@const name = path.slice(path.lastIndexOf("/") + 1)}
-      <div class="tab" class:active={path === strip.file}>
-        <button role="tab" aria-selected={path === strip.file} title={path} onclick={() => setCenter(activeSpaceId, openCenterFile(strip, path))}><Icon name={fileIcon(path)} size={18} />{name}</button>
-        <button class="x" title="Close file" aria-label="Close {name}" onclick={() => closeTab({ file: path })}><Icon name="i-close" size={16} /></button>
-      </div>
-    {/each}
-    <button class="icon-btn" title="New console" aria-label="New console" onclick={newConsole}><Icon name="i-add" /></button>
-    {#if !phone}
-      <button class="where" title="Copy {space.cwd}" onclick={() => copyPath(space.cwd)}><b>{space.name}</b><span>{copied ? "Copied" : space.cwd}</span></button>
-    {/if}
-  </div>
+  <!-- The strip keeps its height while it loads, so the console below never moves. -->
+  {#await loadTabs()}<div class="strip-wait"></div>{:then view}
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={newConsole} ondirty={setDirty} onreveal={() => openView("files")} goto={quick} ongoto={() => (quick = !quick)} />
+  {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
 {#snippet bannerBar(b: Banner)}
-  <div class="banner" role="status">
-    <AgentIcon kind={b.agent.kind} label={b.agent.label} size={24} />
-    <span class="msg" title={agentTip(b.agent, now, b.console.id)}><b>{waitingText(b.agent)}</b> · {b.active ? "it is waiting for your reply" : b.console.title}</span>
-    {#if b.active}
-      {#if wide}<button class="btn text sm" onclick={() => openView("changes")}>Show diff</button>{/if}
-      <button class="btn filled sm reply" onclick={() => terminal?.focus()}>Reply</button>
-    {:else}
-      <button class="btn filled sm reply" onclick={() => pickConsole(b.console.id)}>Open</button>
-    {/if}
-    <button class="icon-btn sm" title="Dismiss" aria-label="Dismiss" onclick={() => dismissBanner(b.console.id)}><Icon name="i-close" size={16} /></button>
-  </div>
+  {#await loadBanner() then view}
+    <view.default {b} {wide} {now} tip={agentTip} ondiff={() => openView("changes")} onreply={() => terminal?.focus()} onpick={pickConsole} ondismiss={dismissBanner} />
+  {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
 {#snippet terminalView()}
@@ -1127,7 +1001,7 @@
 {#snippet keyBar()}
   <div class="keys">
     <!-- pointerdown default would move focus off the keyboard field and close the keyboard. -->
-    {#if touch}<button class="kbd" onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Keyboard" aria-label="Keyboard"><Icon name="i-keyboard" size={18} /></button>{/if}
+    {#if touch}<button class="kbd" class:on={typing} aria-pressed={typing} onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Keyboard" aria-label="Keyboard"><Icon name="i-keyboard" size={18} /></button>{/if}
     {#each keys as [label, seq]}
       <button onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.sendKey(seq)}>{label}</button>
     {/each}
@@ -1177,155 +1051,82 @@
 <style>
   .shell { display: flex; height: calc(100dvh - var(--bar, 0px)); background: var(--surface); }
   .shell.dragging { cursor: col-resize; user-select: none; }
-  .logo { width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(135deg, var(--primary-container), #003258); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  .logo { width: 28px; height: 28px; border-radius: 7px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
 
-  /* Navigation drawer */
-  .drawer { width: 260px; flex-shrink: 0; background: var(--surface-low); display: flex; flex-direction: column; gap: 4px; padding: 12px; min-height: 0; overflow: hidden; }
-  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 8px; }
-  /* The desktop app's title bar carries the brand. */
-  :global(.chrome) .brand { display: none; }
-  .conn { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--on-surface-variant); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .new { margin: 4px 0 8px; flex: none; }
-  .section { padding: 10px 16px 6px; }
-  .spaces { list-style: none; margin: 0; padding: 0; overflow: auto; min-height: 56px; flex-shrink: 1; }
-  .spaces li { position: relative; }
-  .spaces li.empty { color: var(--on-surface-variant); padding: 8px 16px; font-size: 13px; }
-  .spaces .del { position: absolute; right: 4px; top: 50%; translate: 0 -50%; opacity: 0; }
-  .spaces li:hover .del, .spaces .del:focus-visible { opacity: 1; }
-  .spaces li:hover .stack { visibility: hidden; }
-  .stack { display: flex; gap: 6px; }
-  .divider { height: 1px; background: var(--outline-variant); margin: 8px 12px; flex: none; }
-  .agents { overflow: auto; min-height: 0; flex-shrink: 1; }
-  .agents .pj { margin: 8px 12px 2px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Not reporting through hooks: a muted dot after the name; the row's tooltip says why. */
-  .nohooks b::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--outline); }
-  .hint { margin: 0 16px 6px; font-size: 12px; color: var(--on-surface-variant); line-height: 1.4; }
-  .bottom { margin-top: auto; flex: none; }
+  /* Navigation drawer: a flat sidebar, its rows and labels draw the structure (Drawer.svelte); the resize handle's
+     hairline is its edge on wide windows. */
+  .drawer { width: 260px; flex-shrink: 0; background: var(--surface-low); border-right: var(--hair); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .shell.wide .drawer { border-right: 0; }
   .scrim { display: none; }
 
-  /* Resize handles */
+  /* Resize handles: a hairline against their panel; the grip shows on hover, focus and drag. */
   .handle { position: relative; width: 6px; flex-shrink: 0; cursor: col-resize; display: grid; place-items: center; touch-action: none; }
-  .handle::before { content: ""; width: 2px; height: 100%; background: var(--outline-variant); }
-  .handle::after { content: ""; position: absolute; top: 50%; width: 4px; height: 32px; margin-top: -16px; border-radius: 2px; background: var(--outline); }
-  .handle:hover::before, .handle:hover::after, .handle.hot::before, .handle.hot::after, .handle:focus-visible::before, .handle:focus-visible::after { background: var(--primary); }
+  .drawer + .handle { justify-items: start; }
+  .handle:has(+ .panel) { justify-items: end; }
+  .handle::before { content: ""; width: 1px; height: 100%; background: var(--outline-variant); }
+  .handle::after { content: ""; position: absolute; top: 50%; left: 1px; width: 4px; height: 32px; margin-top: -16px; border-radius: 2px; background: var(--primary); opacity: 0; }
+  .handle:hover::before, .handle.hot::before, .handle:focus-visible::before { width: 2px; background: var(--primary); }
+  .handle:hover::after, .handle.hot::after, .handle:focus-visible::after { opacity: 1; }
   .handle:focus-visible { outline: none; }
-  .tip { position: absolute; top: 50%; left: 12px; margin-top: -18px; white-space: nowrap; padding: 6px 10px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface); font-size: 12px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); z-index: 5; pointer-events: none; }
+  .tip { position: absolute; top: 50%; left: 12px; margin-top: -14px; white-space: nowrap; padding: 4px 8px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface); font: 11.5px/18px var(--mono); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); z-index: 5; pointer-events: none; }
   .tip.right { left: auto; right: 12px; }
 
   /* Center */
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
-  .appbar { display: flex; align-items: center; justify-content: flex-end; min-height: 48px; padding: 0 8px; min-width: 0; }
-  .grow { flex: 1; }
+  .appbar { display: flex; align-items: center; justify-content: flex-end; min-height: 36px; padding: 0 6px; min-width: 0; background: var(--surface-low); border-bottom: var(--hair); }
   .modes { flex-shrink: 0; }
   .modes button { padding: 0 10px; white-space: nowrap; }
-  .tabs { display: flex; align-items: flex-end; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--outline-variant); overflow-x: auto; flex: none; }
-  .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; }
-  .tab > button[role="tab"] { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 4px 0 14px; background: transparent; color: var(--on-surface-variant); font-weight: 500; border-radius: 0; }
-  .tab .sub { color: var(--on-surface-variant); }
-  .tab.active > button[role="tab"] { color: var(--primary); }
-  .tab.active::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); pointer-events: none; }
-  .tab.exited > button[role="tab"] { text-decoration: line-through; }
-  .tab .x { width: 24px; height: 24px; padding: 0; margin-right: 8px; display: grid; place-items: center; border-radius: 50%; background: transparent; color: var(--on-surface-variant); }
-  /* The project's name and path in small type at the end of the tab row (Herdr's "name C:\path" line). */
-  .where { margin-left: auto; align-self: center; display: flex; gap: 6px; min-width: 0; max-width: 45%; padding: 2px 6px; background: transparent; font-size: 11px; line-height: 16px; color: var(--outline); white-space: nowrap; }
-  .where b { font-weight: 600; color: var(--on-surface-variant); }
-  .where span { overflow: hidden; text-overflow: ellipsis; }
-  .where:hover span { color: var(--on-surface); }
-  /* Desktop app: the tab row is the title bar's middle; its empty space drags the window. */
-  :global(.titlebar) .tabs { flex: 1; min-width: 0; align-items: stretch; gap: 2px; padding: 0 4px; border-bottom: 0; scrollbar-width: none; }
-  :global(.titlebar) .tab > button[role="tab"] { height: 100%; gap: 6px; padding-left: 10px; font-size: 13px; }
-  :global(.titlebar) .tab .x { width: 20px; height: 20px; margin-right: 4px; }
-  :global(.titlebar) .tab.active::after { height: 2px; }
-  :global(.titlebar) .tabs > .icon-btn { width: 28px; height: 28px; align-self: center; }
-  div.error { background: #3a1d26; color: var(--error); padding: 6px 12px; margin: 8px 16px 0; border-radius: var(--r-sm); }
-  .banner { display: flex; align-items: center; gap: 12px; margin: 12px 16px 0; padding: 8px 8px 8px 16px; border-radius: var(--r-md); background: var(--waiting-container); color: var(--on-waiting-container); flex: none; }
-  .banner .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .banner .btn.text { color: var(--waiting); }
-  .banner .reply { background: var(--waiting); color: #2a1800; }
-  .banner .icon-btn { color: var(--on-waiting-container); }
+  /* The tab strip (lazy TabStrip.svelte) and the file tab's breadcrumbs keep their height while they load. */
+  .strip-wait { height: var(--strip); flex: none; background: var(--surface-low); border-bottom: var(--hair); }
+  :global(.titlebar) .strip-wait { flex: 1; height: 100%; background: transparent; border-bottom: 0; }
+  .phone .strip-wait { height: 44px; }
+  div.error { background: var(--closed-bg); color: var(--error); padding: 4px 10px; margin: 6px 6px 0; border-radius: var(--r-xs); font-size: 12px; }
   .viewport { position: relative; flex: 1; min-height: 0; container-type: inline-size; }
-  .viewport.card { margin: 12px 16px 12px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
+  /* The console's frame: a hairline box on the darkest surface. */
+  .viewport.card { margin: 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
   .layer { position: absolute; inset: 0; }
-  .linkbtn { width: 100%; margin-top: 4px; }
-  .mach .state.bad { color: var(--error); }
-  /* Key bar: 36 px Material chips over the keyboard (artboard 03). */
-  .keys { display: none; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--surface-container); overflow-x: auto; scrollbar-width: none; flex: none; }
-  .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 10px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--font); }
+  .fileon { display: flex; flex-direction: column; }
+  .crumbs { height: var(--status); flex: none; }
+  .fbody { position: relative; flex: 1; min-height: 0; }
+  .cstatus { position: absolute; inset: 0 0 auto; height: var(--status); }
+  .layer.con { top: var(--status); }
+  /* Key bar (artboard 03): 40×36 keys, 4 px gaps, essential keys first. */
+  .keys { display: none; align-items: center; gap: 4px; min-height: var(--p-keys); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-container); border-top: var(--hair); overflow-x: auto; scrollbar-width: none; flex: none; }
+  .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--mono); }
   .keys .kbd { background: var(--primary-container); color: var(--on-primary-container); }
+  .keys .kbd.on { background: var(--primary); color: var(--on-primary); }
   .keys button:disabled { opacity: 0.5; }
   .keys .attach-note { flex: none; align-self: center; font-size: 12px; color: var(--error); white-space: nowrap; }
 
-  /* Review panel */
-  .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); border-left: 1px solid var(--outline-variant); }
-  /* Collapsed: a rail of tabs; the border is the divider, so no handle and no gap. */
-  .panel.collapsed .ptabs { flex-direction: column; padding: 6px 2px; gap: 2px; }
-  .panel.collapsed .ptab { width: 100%; padding: 2px 0 6px; font-size: 10px; line-height: 12px; }
-  .panel.collapsed .ptab .pill { width: 32px; height: 24px; }
-  .ptabs { display: flex; align-items: center; gap: 2px; padding: 8px 8px 0; flex: none; }
-  .ptab { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 72px; padding: 4px 0 8px; border-radius: var(--r-md); background: transparent; color: var(--on-surface-variant); font-size: 12px; font-weight: 500; }
-  .ptab:hover { box-shadow: none; }
-  .ptab .pill { width: 56px; height: 30px; border-radius: 15px; display: grid; place-items: center; }
-  .ptab:hover .pill { background: var(--hover); }
-  .ptab.on { color: var(--on-surface); }
-  .ptab.on .pill { background: var(--secondary-container); color: var(--on-secondary-container); }
-  .panel-body { flex: 1; min-height: 0; position: relative; container-type: inline-size; }
+  /* Review panel: the handle's hairline is its edge, or its own when collapsed to the rail. */
+  .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); }
+  .panel.collapsed { border-left: var(--hair); }
 
   /* Windows narrower than the three columns: the drawer stays, review views replace the console. */
   @media (max-width: 999px) {
-    .drawer { width: 240px; padding: 8px; }
-    .nav-item { min-height: 48px; }
+    .drawer { width: 240px; }
   }
   @media (pointer: coarse) { .keys { display: flex; } }
 
-  /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboards 03, 07). */
+  /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03). */
   /* As tall as what the keyboard leaves visible (`--vh`, keyboard.ts); nothing in it scrolls the page. */
   .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); overflow: hidden; background: var(--surface); }
-  .ptop { display: flex; align-items: center; gap: 6px; min-height: 56px; padding: env(safe-area-inset-top) 4px 0 8px; flex: none; min-width: 0; }
-  .ptop > .logo { margin: 0 6px; }
-  .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .ptop .t.gap { margin-left: 6px; }
-  .ptop .t b { font-size: 16px; font-weight: 600; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ptop .t > span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ptop .chip { flex: none; }
-  .ptop .segmented button { padding: 0 10px; }
+  .ptop { display: flex; align-items: center; gap: 4px; min-height: calc(var(--p-top) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0; border-bottom: var(--hair); flex: none; min-width: 0; }
+  .ptop > .logo { margin: 0 4px 0 8px; }
+  .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; }
+  .ptop .t.gap { margin-left: 4px; }
+  .ptop .t b { font-size: 14px; font-weight: 600; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .t > span { font-size: 11.5px; line-height: 15px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot.off { background: var(--outline); }
   .pbody { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
   .pbody > .viewport { flex: 1; }
   .viewport.scroll { overflow: auto; }
-  .pscroll { flex: 1; overflow: auto; padding: 0 16px 96px; }
-  .ph { color: var(--on-surface-variant); margin: 14px 4px 8px; }
-  .phone .hint { margin: 8px 4px; }
-  .mach { width: 100%; display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; padding: 14px; border-radius: var(--r-lg); background: var(--surface-high); text-align: left; }
-  .mach.off { background: var(--surface-low); opacity: 0.72; }
-  .mach .hd, .mach .ft { display: flex; align-items: center; gap: 12px; width: 100%; }
-  .mach .act { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--on-surface-variant); }
-  .mach .ft { gap: 8px; }
-  .mach .os { width: 40px; height: 40px; border-radius: 12px; background: var(--surface-highest); display: grid; place-items: center; color: var(--on-surface); flex: none; }
-  .mach .tx, .proj .tx, .mini .tx, .opt .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .mach .tx b { font-weight: 600; }
-  .mach .tx span, .proj .tx span, .mini .tx span, .opt .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mach .state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--on-surface-variant); flex: none; }
-  .mach .state.online { color: var(--done); }
-  .proj { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 4px; border-radius: 0; border-bottom: 1px solid var(--outline-variant); background: transparent; text-align: left; }
-  .proj .tx b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mini { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: 4px 0 6px; border-radius: var(--r-md); background: linear-gradient(rgba(255, 185, 81, 0.1), rgba(255, 185, 81, 0.1)), var(--surface-high); border: 1px solid rgba(255, 185, 81, 0.35); }
-  .mini .tx { font-size: 13px; line-height: 18px; }
-  .mini .reply { background: var(--waiting); color: #2a1800; }
-  .fab { position: absolute; right: 16px; bottom: 16px; height: 56px; padding: 0 20px; border-radius: 16px; background: var(--primary-container); color: var(--on-primary-container); display: flex; align-items: center; gap: 10px; font-weight: 500; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35); }
-  .pnav { display: grid; grid-template-columns: repeat(5, 1fr); padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); background: var(--surface-container); flex: none; }
-  .pnav button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; background: transparent; border-radius: 0; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); }
+  .pnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: calc(var(--p-nav) + env(safe-area-inset-bottom)); padding: 0 0 env(safe-area-inset-bottom); background: var(--surface-low); border-top: var(--hair); flex: none; }
+  .pnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; background: transparent; border-radius: 0; font-size: 11px; line-height: 14px; font-weight: 500; color: var(--on-surface-variant); }
   .pnav button:hover, .pnav button:active { box-shadow: none; }
-  .pnav .pill { position: relative; width: 64px; height: 32px; border-radius: 16px; display: grid; place-items: center; }
-  .pnav .app-badge { top: -4px; right: 8px; }
+  .pnav .pill { position: relative; width: 48px; height: 26px; border-radius: 13px; display: grid; place-items: center; }
+  .pnav .app-badge { top: -4px; right: 2px; }
   .pnav .on { color: var(--on-surface); }
   .pnav .on .pill { background: var(--secondary-container); color: var(--on-secondary-container); }
-  .phone .tabs { padding: 0 4px; scrollbar-width: none; }
-  .phone .tab > button[role="tab"] { height: 40px; padding-left: 10px; }
-  .phone .tab .sub { display: none; }
-  .phone .banner { margin: 8px 8px 0; }
   .phone .keys { display: flex; }
-  .sheet-sub { margin: 0; padding: 0 20px 8px; font-size: 13px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
-  .opt { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 24px; border-radius: 0; background: transparent; text-align: left; }
-  .opt .tx b { font-weight: 500; }
-  .opt.danger:hover { color: var(--error); }
 </style>

@@ -64,6 +64,12 @@ pub enum Signal {
     /// A Pi prompt ended: it goes back to work only when it was waiting on that prompt (see [`Signal::Set`]), so a
     /// passive overlay closing never leaves it looking busy.
     PromptEnd,
+    /// How many background jobs the console's Pi runs (its `bash_background` / `monitor`): only that count is ever
+    /// reported, never a job's command, label, path or output. A count above zero keeps it working and holds a finished
+    /// turn back, the way its subagents do.
+    Jobs {
+        running: u32,
+    },
     Set {
         state: AgentState,
         text: Option<String>,
@@ -156,10 +162,10 @@ fn codex_notify(e: &Value) -> Signal {
 }
 
 /// Events the gentle-shell extension (`assets/pi-hooks.mjs`) forwards:
-/// `{ "event", "toolName"?, "args"?, "message"?, "kind"?, "tools"?, "last_message"?, "prompt"?, "mode"?, "child"? }`;
-/// `session_start` when its session starts (on load, `/new`, `/resume`); `kind` is Pi's prompt kind
+/// `{ "event", "toolName"?, "args"?, "message"?, "kind"?, "tools"?, "last_message"?, "prompt"?, "running"?, "mode"?,
+/// "child"? }`; `session_start` when its session starts (on load, `/new`, `/resume`); `kind` is Pi's prompt kind
 /// (`select`, `confirm`, `input`, `editor`, `custom`), absent from an older extension; `tools` names the tools
-/// running when a prompt opens.
+/// running when a prompt opens; `running` is how many background jobs the session's own registry holds.
 fn pi(e: &Value) -> Signal {
     let child = e.get("child").and_then(Value::as_bool).unwrap_or(false);
     let mode = str_of(e, "mode");
@@ -182,6 +188,11 @@ fn pi(e: &Value) -> Signal {
         "ui_prompt_start" if str_of(e, "kind") == Some("custom") && message().is_none() && !tool_asks(e) => Signal::Ignore,
         "ui_prompt_start" => set(AgentState::Waiting, message(), true),
         "ui_prompt_end" => Signal::PromptEnd,
+        // Only the count: a job's command, label, path or output is never reported, so none can be stored.
+        "jobs" => match e.get("running").and_then(Value::as_u64) {
+            Some(running) if running <= u32::MAX as u64 => Signal::Jobs { running: running as u32 },
+            _ => Signal::Ignore,
+        },
         "agent_settled" => {
             let last = str_of(e, "last_message").or_else(|| str_of(e, "message"));
             set(AgentState::Idle, text(last), true)
@@ -347,6 +358,26 @@ mod tests {
             signal("pi", &json!({ "event": "ui_prompt_start", "mode": "tui", "message": "Pick one" })),
             Some(set(AgentState::Waiting, Some("Pick one".into()), true))
         );
+    }
+
+    #[test]
+    fn a_pi_jobs_event_is_only_how_many_jobs_run() {
+        let jobs = |e: Value| signal("pi", &e);
+        let two = Some(Signal::Jobs { running: 2 });
+        assert_eq!(jobs(json!({ "event": "jobs", "mode": "tui", "running": 2 })), two);
+        assert_eq!(jobs(json!({ "event": "jobs", "mode": "tui", "running": 0 })), Some(Signal::Jobs { running: 0 }));
+        // A child session, another mode, and a count that is not a whole non-negative number say nothing.
+        for e in [
+            json!({ "event": "jobs", "mode": "tui", "running": 1, "child": true }),
+            json!({ "event": "jobs", "mode": "rpc", "running": 1 }),
+            json!({ "event": "jobs", "mode": "tui", "running": -1 }),
+            json!({ "event": "jobs", "mode": "tui", "running": 1.5 }),
+            json!({ "event": "jobs", "mode": "tui", "running": "1" }),
+            json!({ "event": "jobs", "mode": "tui", "running": null }),
+            json!({ "event": "jobs", "mode": "tui" }),
+        ] {
+            assert_eq!(jobs(e.clone()), Some(Signal::Ignore), "{e}");
+        }
     }
 
     #[test]

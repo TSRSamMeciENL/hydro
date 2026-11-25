@@ -6,11 +6,13 @@ import {
   deleteMessage,
   draftIsStale,
   draftKey,
+  dropDrafts,
   forEdit,
   forSave,
   isDirty,
   joinPath,
   loadDraft,
+  moveDrafts,
   parentPath,
   saveDraft,
   unsavedMessage,
@@ -59,6 +61,13 @@ test("LF-only and CRLF-only files round-trip unchanged, and a tie keeps LF", () 
   assert.equal(forSave("a\nb\n", forEdit("a\nb\n")), "a\nb\n");
   assert.equal(forSave("a\r\nb\r\n", forEdit("a\r\nb\r\n")), "a\r\nb\r\n");
   assert.equal(forSave("a\r\nb\n", "x\ny\n"), "x\ny\n", "one CRLF and one LF: no reason to rewrite to CRLF");
+});
+
+test("the majority newline decides the whole save, and a tie keeps LF (phase 17 rule)", () => {
+  // Two CRLF and two LF in the file: a tie, so the saved text stays LF even though it replaces every line.
+  assert.equal(forSave("a\r\nb\nc\r\nd\n", "a\nb\nc\nd\ne"), "a\nb\nc\nd\ne");
+  // One more CRLF than LF: every saved line comes back as CRLF, the added line too.
+  assert.equal(forSave("a\r\nb\r\nc\n", "a\nb\nc\nx"), "a\r\nb\r\nc\r\nx");
 });
 
 test("leaving with unsaved changes asks first, naming the file", () => {
@@ -191,4 +200,39 @@ test("a full storage keeps the previous draft of the file", () => {
   };
   saveDraft(s, "sp", "a.txt", 1, "newer");
   assert.deepEqual(loadDraft(s, "sp", "a.txt"), { text: "older", modified: 1 });
+});
+
+test("a rename moves the drafts of the file, or of everything in a renamed folder, to the new paths", () => {
+  const s = new FakeStorage();
+  saveDraft(s, "sp", "src/a.ts", 4, "A");
+  saveDraft(s, "sp", "src/lib/x.ts", 5, "X");
+  saveDraft(s, "sp", "srcs/b.ts", 6, "B");
+  saveDraft(s, "other", "src/a.ts", 7, "O");
+  s.setItem("hydro.draft:sp:src/old.ts", "old format");
+  s.setItem("hydro.panelTab", "files");
+  assert.equal(moveDrafts(s, "sp", "src", "core"), 2);
+  assert.deepEqual(loadDraft(s, "sp", "core/a.ts"), { text: "A", modified: 4 }, "the text and the mtime it was based on travel together");
+  assert.deepEqual(loadDraft(s, "sp", "core/lib/x.ts"), { text: "X", modified: 5 });
+  assert.equal(loadDraft(s, "sp", "src/a.ts"), null);
+  assert.equal(loadDraft(s, "sp", "src/lib/x.ts"), null);
+  assert.deepEqual(loadDraft(s, "sp", "srcs/b.ts"), { text: "B", modified: 6 }, "srcs is not inside src");
+  assert.deepEqual(loadDraft(s, "other", "src/a.ts"), { text: "O", modified: 7 }, "another space keeps its draft");
+  assert.equal(s.getItem("hydro.draft:sp:src/old.ts"), "old format");
+  assert.equal(s.getItem("hydro.panelTab"), "files");
+  assert.equal(moveDrafts(s, "sp", "core/a.ts", "core/b.ts"), 1);
+  assert.deepEqual(loadDraft(s, "sp", "core/b.ts"), { text: "A", modified: 4 });
+  assert.equal(moveDrafts(s, "sp", "nothing", "else"), 0);
+});
+
+test("a delete drops the drafts of the file or of everything in the folder, and nothing else", () => {
+  const s = new FakeStorage();
+  saveDraft(s, "sp", "a", 1, "file a");
+  saveDraft(s, "sp", "a/x.ts", 1, "X");
+  saveDraft(s, "sp", "ab.ts", 1, "AB");
+  saveDraft(s, "q", "a/x.ts", 1, "Q");
+  assert.equal(dropDrafts(s, "sp", "a"), 2);
+  assert.equal(loadDraft(s, "sp", "a"), null);
+  assert.equal(loadDraft(s, "sp", "a/x.ts"), null);
+  assert.deepEqual(loadDraft(s, "sp", "ab.ts"), { text: "AB", modified: 1 });
+  assert.deepEqual(loadDraft(s, "q", "a/x.ts"), { text: "Q", modified: 1 });
 });

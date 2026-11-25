@@ -19,21 +19,53 @@ function fakeProc(stats) {
 	};
 }
 
-/** A fake Pi: records handlers, then fires events at them. */
-function fakePi() {
+/** A fake Pi: records handlers, then fires events at them. `services` answer each request for the jobs service in
+ * turn (`undefined` leaves the request unanswered, as a Pi without the owner does). */
+function fakePi(services = []) {
 	const handlers = new Map();
+	const tasks = [];
+	const events = {
+		emit: (name, request) => {
+			tasks.push({ name, request });
+			const service = services.shift();
+			if (service) request.respond(service);
+		},
+	};
 	return {
 		on: (name, fn) => handlers.set(name, fn),
 		fire: (name, event, ctx) => handlers.get(name)?.(event, ctx),
 		handlers,
+		events,
+		tasks,
 	};
 }
 
-function loaded(env) {
+function loaded(env, services = []) {
 	const sent = [];
-	const pi = fakePi();
+	const pi = fakePi(services);
 	createHydroHooks({ env, send: (where, body) => sent.push({ where, body }) })(pi);
 	return { pi, sent };
+}
+
+/** gentle-pi's jobs service, as its owner declares it: only `read` and `observe` are ever used. */
+function fakeJobsService(statuses = []) {
+	const observed = [];
+	return {
+		schema: "gentle-pi.desktop-jobs-service/v1",
+		cancel: () => {
+			throw new Error("cancel must never be called");
+		},
+		output: () => {
+			throw new Error("output must never be called");
+		},
+		read: () => ({ jobs: statuses.map((status) => ({ id: "j1", label: "private-label", command: "private-command", output: "private-output", status })) }),
+		observe: (fn) => observed.push(fn),
+		/** A registry change to `next`, as the service tells its observers. */
+		change: (...next) => {
+			statuses.splice(0, statuses.length, ...next);
+			for (const fn of observed) fn();
+		},
+	};
 }
 
 test("reports only for the main TUI agent of a Hydro console", () => {
@@ -136,6 +168,71 @@ test("names the tools running when a custom prompt opens, so a tool's question i
 		{ event: "ui_prompt_start", kind: "custom", tools: ["subagent_run"], mode: "tui" },
 		{ event: "ui_prompt_start", kind: "custom", mode: "tui" },
 	]);
+});
+
+test("reports only how many background jobs run, never what they are", () => {
+	const service = fakeJobsService([]);
+	const { pi, sent } = loaded(HYDRO, [service]);
+	const tui = { mode: "tui" };
+	pi.fire("session_start", {}, tui);
+	assert.equal(sent.length, 1, "the session reports itself, and nothing runs yet");
+	// A registry change that leaves no job running is no change at all.
+	service.change();
+	assert.equal(sent.length, 1);
+	service.change("running");
+	assert.deepEqual(sent.at(-1).body, { event: "jobs", running: 1, mode: "tui" });
+	service.change("running", "done", "running");
+	assert.deepEqual(sent.at(-1).body, { event: "jobs", running: 2, mode: "tui" });
+	// Only the count goes out: never a job's command, label, path, id or output.
+	assert.equal(JSON.stringify(sent.map((s) => s.body)).includes("private-"), false);
+	service.change("done");
+	assert.deepEqual(sent.at(-1).body, { event: "jobs", running: 0, mode: "tui" });
+	// The turn still settles, and the job subscription is kept for the next job.
+	pi.fire("agent_settled", { aborted: false }, tui);
+	assert.equal(sent.at(-1).body.event, "agent_settled");
+	service.change("running");
+	assert.deepEqual(sent.at(-1).body, { event: "jobs", running: 1, mode: "tui" });
+});
+
+test("finds the jobs service late, and ignores one that is not it", () => {
+	const impostor = { schema: "someone-elses/v1", read: () => ({ jobs: [] }), observe: () => {} };
+	const incomplete = { schema: "gentle-pi.desktop-jobs-service/v1", read: () => ({ jobs: [] }) };
+	const service = fakeJobsService([]);
+	const { pi, sent } = loaded(HYDRO, [impostor, incomplete, service]);
+	const tui = { mode: "tui" };
+	pi.fire("session_start", {}, tui);
+	pi.fire("agent_start", {}, tui);
+	// The owner loads after this hook: asked again on every settle until it answers.
+	pi.fire("agent_settled", {}, tui);
+	pi.fire("agent_settled", {}, tui);
+	assert.equal(pi.tasks.length, 3);
+	service.change("running");
+	assert.deepEqual(sent.at(-1).body, { event: "jobs", running: 1, mode: "tui" });
+	assert.equal(sent.filter((s) => s.body.event === "jobs").length, 1);
+	// Found once: no more asking.
+	pi.fire("agent_settled", {}, tui);
+	assert.equal(pi.tasks.length, 3);
+});
+
+test("reports a job that is already running when the registry is found", () => {
+	const service = fakeJobsService(["running"]);
+	const { pi, sent } = loaded(HYDRO, [service]);
+	pi.fire("session_start", {}, { mode: "tui" });
+	assert.deepEqual(sent.at(-1).body, { event: "jobs", running: 1, mode: "tui" });
+	assert.equal(JSON.stringify(sent.map((s) => s.body)).includes("private-"), false);
+});
+
+test("a missing or failing jobs owner changes none of the other events", () => {
+	for (const events of [undefined, { emit: () => { throw new Error("no owner"); } }]) {
+		const sent = [];
+		const pi = { ...fakePi(), events };
+		createHydroHooks({ env: HYDRO, send: (where, body) => sent.push({ where, body }) })(pi);
+		const tui = { mode: "tui" };
+		assert.doesNotThrow(() => pi.fire("session_start", {}, tui));
+		assert.doesNotThrow(() => pi.fire("agent_start", {}, tui));
+		assert.doesNotThrow(() => pi.fire("agent_settled", { aborted: false }, tui));
+		assert.deepEqual(sent.map((s) => s.body.event), ["session_start", "agent_start", "agent_settled"]);
+	}
 });
 
 test("reports the main TUI session as soon as it starts", () => {

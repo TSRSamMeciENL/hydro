@@ -33,9 +33,11 @@
 </header>
 
 <style>
-  .titlebar { position: fixed; top: 0; left: 0; right: 0; z-index: 40; display: flex; align-items: stretch; height: var(--bar); background: var(--surface-low); border-bottom: 1px solid var(--outline-variant); user-select: none; }
-  .brand { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 10px; font-size: 13px; font-weight: 600; flex: none; }
-  .logo { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, var(--primary-container), #003258); color: var(--on-primary-container); display: grid; place-items: center; }
+  /* One 32 px strip (--bar = --strip): brand, the console and file tabs, the window buttons (artboard 06). */
+  .titlebar { position: fixed; top: 0; left: 0; right: 0; z-index: 40; display: flex; align-items: stretch; height: var(--bar); background: var(--surface-low); border-bottom: var(--hair); user-select: none; }
+  .brand { display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 13px; font-weight: 600; flex: none; }
+  .logo { width: 20px; height: 20px; border-radius: 5px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; }
+  .logo svg { width: 14px; height: 14px; }
   .dot { width: 6px; height: 6px; }
   .mid { flex: 1; min-width: 0; display: flex; }
   .ctl { display: flex; flex: none; }

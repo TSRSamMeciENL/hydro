@@ -1,0 +1,119 @@
+# Desktop layout: sidebar, status line, tab strip, breadcrumbs, quick open and the editor
+
+Artboards `design/hydro-compact/06-desktop-workspace-vscode.html` (chosen, phase 18 S2), `01-desktop-faithful.html`
+(same sidebar, shows the console status line) and `08-editor.html`. Phase 18 T4-T7. Only data Hydro has: no model,
+context, cost or subagent counts, and no machine switcher (S6).
+
+## Sidebar (`ui/src/lib/Drawer.svelte`, lazy; the `<nav class="drawer">` frame and its width stay in `App.svelte`)
+
+- Brand row (hidden in the desktop app, whose title bar carries it), then one scroll area, then the foot (Processes,
+  Settings).
+- `PROJECTS` label with a 20 px `+` (Open project; the old full-width button is gone).
+- Groups from `groupSpaces(spaces, wslDistro)` (`sidebar.ts`): Windows spaces under "This computer", then one group per
+  WSL distro in first-seen order (`Space.wsl.distro`, else the distro read from the cwd for older daemons); empty groups
+  are left out. Each heading shows its project count; WSL headings carry the WSL chip, so the rows hide app.css's
+  cwd-keyed WSL badge.
+- Project row (`--row` 26 px): `projectAvatar` chip (2 letters, lowercase; the open project's chip on
+  `--primary-container`), name (regular weight), `spaceBadge` (amber dot + count of agents waiting, else a working dot,
+  words from `machineStatus`), branch dimmed at the right (`branchLabel`: "—" for no repository or a detached HEAD,
+  max 92 px). Title = cwd + console count. The delete ✕ shows on hover/focus over the branch.
+- Branches come from `App.svelte` `branches` (`GET /spaces/{id}/git/status` per space), fetched on desktop and on the
+  phone's projects screen whenever the list of spaces changes (not on a checkout made later).
+- `AGENTS · THIS COMPUTER` + count; agents grouped by project (`byProject`); each row: icon, name, state as dot + text,
+  then the activity text and `· <elapsedShort(activity.since)>` ("15s", "2m", "1h", "3d"; only when the agent reported
+  an activity), and a WSL chip for a WSL console.
+
+## Console status line (`ui/src/lib/ConsoleStatus.svelte`, lazy)
+
+- Lives in the console frame: App renders `<div class="cstatus">` (absolute, `--status` 24 px) before the console layer,
+  whose `top` is `--status`, so the terminal never resizes when the chunk arrives or a file tab opens (the file layer
+  covers both).
+- Segments split by hairlines: branch + `±n` changed files (`changedLabel`), the console's agent (icon, label, dot +
+  state text) or its title, activity `· elapsed`, a spacer, "✓ hooks reporting" / "hooks not reporting" (from the lazy
+  `hooks.ts`, only when known), `machine › project` (title = cwd).
+- It fetches `git/status` of the active space itself: on a space change, when the agent's state changes (not on every
+  reported tool call, which would run git once per call), and every 30 s while the page is visible.
+- Only the activity shrinks (`flex: 0 1000 auto`, min 40 px), then the breadcrumb; names are capped in `ch`. The frame is
+  a size container: ≤ 860 px drops the hooks segment and caps the branch at 16 ch, ≤ 560 px drops the breadcrumb.
+
+## Tab strip (`ui/src/lib/TabStrip.svelte`, lazy; logic in `tabs.ts` + `tabStrip.ts`)
+
+Artboard 06 and 08 states 15-17. App's `consoleTabs` snippet renders it in a slot that keeps its height while it loads
+(`.strip-wait`: `--strip`, 44 px on the phone, the title bar's middle in the desktop app), so nothing moves.
+
+- One strip: consoles, then files after a 6 px gap (`stripOrder`); each file tab has its `fileIcons.ts` icon, the name
+  ellipsized at 200 px, the full path in `title`. `+` New console at the right; the old project name+path button is gone.
+- Preview: a single click in Files opens `openCenterFile(c, path, true)`; the next one replaces that tab in place
+  (`CenterFiles.preview`, italic). A double click on the tab or the tree row, the menu's Keep open, or the editor's first
+  unsaved change (`FileTab` `ondirty` → App `setDirty` → `pinCenterFile`) keeps it. Opening an open file only focuses
+  it. `preview` is optional in `hydro.centerFiles`, so older saved tabs load as kept.
+- Unsaved: App's `dirty` (`<space id>\n<path>`) shows a dot that becomes the ✕ on hover/focus. Switching tabs never asks
+  (`FileTab` passes `guardSwitch={false}`: the dot and the `sessionStorage` draft keep the text). Closing one dirty tab (✕, middle
+  click, Delete/Ctrl+W, menu Close) asks once in the strip BEFORE closing (`closeQuestion`); Cancel keeps it open and active.
+- Menu (right click, Shift+F10, menu key): Close, Close others, Close to the right (file tabs only: closing a console
+  ends it), Copy path (`absolutePath`, the cwd's separator), Copy relative path, Reveal in Files, Keep open. Closing
+  several asks once for the unsaved ones (`discardQuestion`); on Discard the open editor is unmounted first, then the
+  drafts are cleared. `role=menu`, arrows, Home/End, Escape returns focus to the tab, a press outside closes it.
+- Keys: roving tabindex over the tabs (arrows wrap, Home/End); Enter shows a tab; Delete or Ctrl+W (desktop app only:
+  the browser keeps Ctrl+W) closes a file tab; middle click closes a file tab. The viewport is the `tabpanel`.
+- Overflow: the strip scrolls sideways (the wheel too), fades at the cut, keeps the open tab in view; then ⌄ (with the
+  tab count) lists every tab with a filter, the waiting agent ("Needs you") and unsaved dots (`listRows`).
+- Reveal: `askReveal(path, dir)` + App's `openView("files")`; `Files.svelte` subscribes with `onReveal` (a request made
+  before it mounted arrives once), opens the folders above, scrolls to the row, focuses it and outlines it for 1.5 s.
+- Renames and deletes (T4e): `Files.svelte` announces a move (`onMoved`) and App's `moveDirtyKeys`/`moveCenterFiles`
+  keep the same document (text, caret, base mtime) under the new path, move the draft and the unsaved mark, and keep the
+  preview/pinned flag, the active tab and the strip order; `pathsUnder` closes the tabs under a confirmed delete and
+  hands the screen to the next tab or the console, with no second question, after the draft was dropped *before* the
+  editor unmounted. Folder renames work the same and `a` never matches `ab`.
+
+## Breadcrumbs (`ui/src/lib/Breadcrumbs.svelte`, lazy)
+
+A 24 px (`--status`) row at the top of the file layer, only for a file tab: `machine › project › folders › file`
+(`crumbParts`; no machine part without a name). The project shows the space's console, a folder reveals itself in Files,
+the file copies its full path. The machine is plain text.
+
+## Quick open (`ui/src/lib/QuickOpen.svelte`, `quickOpen.ts`, lazy; desktop only, phase 18 T7)
+
+A box that drops from the top of the centre over the project's files, fed by `GET /spaces/{id}/files` (with `?all=1`
+while the machine shows ignored files). Rows rank by the fuzzy score in `quickOpen.ts` (consecutive characters,
+word/folder/camelCase starts, the file name over its folder, shorter path on ties, smart case), hits are highlighted,
+an empty query lists the open tabs first, 60 rows, a 30 s per-space cache keyed by space and `show_ignored`. Enter opens
+a preview tab, Alt/Ctrl+Enter (or click) keeps it, Escape closes and returns the focus; arrows/PageUp/PageDown/Home/End;
+`Ctrl+P` again steps down. The footer says `N files` (+ `list truncated at 20000`); a failed fetch shows the error with
+Retry.
+
+**Shortcut rules and their evidence** (worker report, phase 18 L16): xterm turns `Ctrl+P` into byte `0x10` and cancels
+the event, so a key handler never sees it while a console has the focus, and the phone's `.direct` field bubbles. So
+`opensQuickOpen` (`quickOpen.ts`) refuses `Ctrl+P` when `focusKind` says the focus is inside `.xterm` or `.direct`, and
+allows `Ctrl+Shift+P`, `Cmd+P` and the strip's "Go to file" box anywhere (`?client=desktop` included). The box is
+236×22 px at the right of the strip, a 28 px icon under 600 px of strip width, and carries `aria-keyshortcuts`.
+Two risks: `Ctrl+Shift+P` is InPrivate in Edge and Firefox (untested there; WebView2 has none), and "recent" has no
+timestamps (strip order only).
+
+## Editor (`ui/src/lib/FileEditor.svelte`; `editorTools.ts`, `highlight.ts`, `fileEdit.ts`)
+
+Always live: no Edit toggle on desktop or phone (phase 18 S9); the `<textarea>` is the editor (no CodeMirror/Monaco).
+
+- Gutter: an overlay of line numbers at the same row height (`--ed-lh`), git marks (`add`/`mod`/`del`), the current-line
+  band (`--cur-line`) and indent guides (`--guide`).
+- Keys: Ctrl/Cmd+S saves (Revert is a button), Ctrl+F finds (case, whole word, `n of m`, Enter/Shift+Enter/F3), Ctrl+G
+  goes to a line (`12` or `12:5`), Alt+Z toggles soft wrap, Tab indents through `execCommand` so undo works.
+- Status bar (`--status`): Ln/Col, indentation (tabs/spaces + width), UTF-8 or not, LF/CRLF, language, wrap, size, the
+  git letter and `+n −m`; unsaved / read-only / conflict on the left; Save and Revert on touch only.
+- Files over 2 MiB open through `file/view?head=1` as "Showing the first 2 MiB of N MB -- read only" with a Download;
+  binary and non-UTF-8 files keep their own states (artboard 08). Markdown has Code/Split/Preview.
+- Drafts stay (`sessionStorage`, keyed by space + path, based on the file's `modified`): a stale draft becomes a
+  conflict with Reload / Keep mine; switching a dirty file asks first only in the Files panel and the phone viewer (`guardSwitch` default true; phase 17 guarantees, phase 18 T5a/A1).
+- Colours while editing: a coloured layer behind the textarea, line by line, at the gutter's row positions; the
+  textarea's text is transparent so the caret, selection, IME and touch handles stay its own; every `input` redraws the
+  layer plain in the same task and colours return 150 ms later; a stale line is never coloured. Off above
+  `COLOUR_LIMIT` 400 KiB, on a line-layout drift, and on touch while the field has focus (Gboard composes each word).
+  The first colouring of a new language costs 50-300 ms while the file opens (V8 compiling Shiki's regexes in one
+  tokenize call): accepted by the parent (phase 18 L17), no long task while typing or scrolling.
+
+## Not done here (decisions and open items)
+
+The waiting banner still sits above the frame (01 draws it inside, under the status line). Diffs stay in the right
+panel (T4d, by decision) and a `D` row opens nothing. Not built: git letters on tabs, diff/PR tabs in the strip, the
+WSL group's "Open a project in <distro>" button (needs the Open project picker to start at a root), Compare, dashed
+unsaved-line bars, ruler ticks, Ctrl+H, the editor's "⋯" overflow and "Reveal in Files" (phase 18 L12-L13).

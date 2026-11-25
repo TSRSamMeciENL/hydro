@@ -35,19 +35,21 @@
 <style>
   .scrim { position: fixed; inset: 0; z-index: 30; padding: 0; border-radius: 0; background: rgba(0, 0, 0, 0.45); }
   .scrim:hover, .scrim:active { box-shadow: none; }
-  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-height: 80dvh; overflow: auto; background: var(--surface-low); border-radius: 28px 28px 0 0; padding: 8px 0 calc(16px + env(safe-area-inset-bottom)); outline: none; }
-  .grip { width: 32px; height: 4px; border-radius: 2px; background: var(--outline); margin: 6px auto 12px; }
-  .title { display: flex; align-items: center; gap: 8px; padding: 0 20px 6px; font-size: 16px; font-weight: 600; }
-  .title span { flex: 1; min-width: 0; }
+  /* Phones: a bottom sheet (--r-xl top, unchanged in the compact design) with a hairline edge. */
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-height: 80dvh; overflow: auto; background: var(--surface-low); border-top: var(--hair); border-radius: var(--r-xl) var(--r-xl) 0 0; padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); outline: none; }
+  .grip { width: 32px; height: 4px; border-radius: 2px; background: var(--outline); margin: 4px auto 10px; }
+  .title { display: flex; align-items: center; gap: 8px; padding: 0 20px 6px; font-size: 15px; line-height: 20px; font-weight: 600; }
+  .title span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .x { display: none; }
   .sheet.dialog { height: 85dvh; max-height: none; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
   .body { flex: 1; min-height: 0; container-type: inline-size; }
   .large .body { overflow: auto; }
+  /* Wider screens: a centered dialog, a hairline box with a 40 px title row over a hairline. */
   @media (min-width: 761px) {
-    .sheet.dialog { left: 50%; right: auto; bottom: auto; top: 50%; translate: -50% -50%; width: min(640px, calc(100vw - 48px)); height: min(640px, calc(100dvh - 96px)); border-radius: var(--r-xl); padding-top: 20px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+    .sheet.dialog { left: 50%; right: auto; bottom: auto; top: 50%; translate: -50% -50%; width: min(640px, calc(100vw - 48px)); height: min(640px, calc(100dvh - 96px)); border: var(--hair); border-radius: var(--r-sm); padding-top: 0; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
     .sheet.dialog.large { width: min(960px, 92vw); height: min(720px, 88dvh); }
     .dialog .grip { display: none; }
-    .dialog .title { padding: 0 16px 8px 24px; font-size: 22px; line-height: 28px; font-weight: 500; }
+    .dialog .title { flex: none; height: 40px; padding: 0 6px 0 16px; border-bottom: var(--hair); font-size: 14px; line-height: 20px; font-weight: 600; }
     .dialog .x { display: inline-grid; }
   }
 </style>

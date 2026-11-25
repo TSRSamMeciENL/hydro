@@ -118,7 +118,7 @@
     <div class="commits">
       {#each commits as c, i (c.sha)}
         {@const agent = commitAgent(c)}
-        <button class="commit" class:active={c.sha === selected} onclick={() => open(c)}>
+        <button class="commit" class:active={c.sha === selected} onclick={() => open(c)} title="{c.short} · {c.subject}">
           {#if i < commits.length - 1 || hasMore}<span class="line"></span>{/if}
           <span class="node"></span>
           <span class="subj">{c.subject}{#if c.parents.length > 1}<span class="merge">merge</span>{/if}</span>
@@ -149,8 +149,8 @@
             {@const mark = gitMark(f.kind)}
             {@const p = splitPath(f.path)}
             <button class="row" class:active={f.path === file} onclick={() => (file = f.path)} title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}>
-              <Icon name={fileIcon(f.path)} size={18} />
-              <span class="path">{#if compact}<span class="dir">{p.dir}</span>{/if}{p.name}</span>
+              <Icon name={fileIcon(f.path)} size={16} />
+              <span class="path">{p.name}{#if compact && p.dir}<span class="dir">{p.dir.slice(0, -1)}</span>{/if}</span>
               <span class="st {mark.tone}">{mark.letter}</span>
               <span class="plus">+{f.additions}</span><span class="minus">−{f.deletions}</span>
             </button>
@@ -180,44 +180,55 @@
 
 <style>
   .history { display: grid; grid-template-columns: minmax(240px, 300px) 1fr; height: 100%; min-height: 0; }
-  .list { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--outline-variant); }
-  .colhead { display: flex; align-items: center; gap: 8px; padding: 10px 14px; min-height: 52px; flex-wrap: wrap; }
-  .colhead .chip { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-  .colhead select { max-width: 130px; }
+  .list { display: flex; flex-direction: column; min-height: 0; border-right: var(--hair); }
+  /* Compact tools row (artboard 07): branch chip, then "Only this branch vs <base>" and its switch. */
+  .colhead { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; min-height: 32px; flex-wrap: wrap; flex: none; }
+  .colhead .chip { height: 20px; padding: 0 6px; font: 11px var(--mono); overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .colhead .chip :global(svg) { width: 14px; height: 14px; flex: none; }
+  .colhead select { max-width: 130px; min-height: 22px; padding: 0 4px; font: 11px var(--mono); }
   .grow { flex: 1; }
-  .only { white-space: nowrap; }
-  .commits { flex: 1; overflow: auto; padding-bottom: 8px; }
-  .commit { display: grid; grid-template-columns: 24px 1fr auto; gap: 2px 8px; width: 100%; padding: 9px 14px; position: relative; text-align: left; background: transparent; border-radius: 0; }
-  .commit .line { position: absolute; left: 25px; top: 13px; bottom: -13px; width: 2px; background: var(--outline-variant); }
-  .commit .node { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--outline); background: var(--surface-low); margin: 4px 0 0 5px; z-index: 1; }
-  .commit.active { background: rgba(158, 202, 255, 0.1); }
+  .only { white-space: nowrap; font-size: 11.5px; font-weight: 400; }
+  .commits { flex: 1; overflow: auto; padding: 2px 0 8px; }
+  /* A commit: graph node and line, subject + relative time, then sha, agent icon and author (two 16-18 px lines). */
+  .commit { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; grid-template-rows: 18px 16px; column-gap: 8px; width: 100%; padding: 3px 10px 3px 12px; position: relative; text-align: left; background: transparent; border-radius: 0; }
+  .commit .line { position: absolute; left: 18px; top: 14px; bottom: -14px; width: 1px; background: var(--outline-variant); }
+  .commit .node { grid-row: 1; align-self: center; width: 9px; height: 9px; margin-left: 2px; border-radius: 50%; border: 2px solid var(--outline); background: var(--surface-low); position: relative; z-index: 1; }
+  .commit.active { background: var(--row-on); }
+  .commit.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
   .commit.active .node { border-color: var(--primary); background: var(--primary); }
-  .subj { font-size: 13px; font-weight: 500; line-height: 18px; overflow-wrap: anywhere; }
-  .when { font-size: 12px; color: var(--on-surface-variant); }
-  .meta { grid-column: 2 / -1; font-size: 12px; color: var(--on-surface-variant); display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .subj { font-size: 12.5px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .when { font: 11px/18px var(--mono); color: var(--outline); }
+  .meta { grid-column: 2 / -1; font-size: 11.5px; line-height: 16px; color: var(--outline); display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .meta :global(svg) { width: 14px; height: 14px; flex: none; }
+  .commit:hover .when, .commit:hover .meta, .commit.active .when, .commit.active .meta { color: var(--on-surface-variant); }
   .author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sha { font: 12px var(--mono); color: var(--primary); }
-  .merge { font-size: 10px; font-weight: 500; color: var(--on-secondary-container); background: var(--secondary-container); border-radius: var(--r-full); padding: 0 6px; margin-left: 6px; }
-  .more { margin: 8px 14px; }
+  .sha { font: 11px var(--mono); color: var(--on-surface-variant); }
+  .merge { margin-left: 6px; padding: 0 4px; border-radius: 3px; background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/14px var(--mono); }
+  .more { display: block; margin: 6px auto 0; }
   .detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .dhead { display: flex; align-items: flex-start; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--outline-variant); }
-  .dhead h2 { margin: 0 0 4px; font-size: 15px; line-height: 21px; font-weight: 600; overflow-wrap: anywhere; }
+  .dhead { display: flex; align-items: flex-start; gap: 6px; padding: 6px 10px; border-bottom: var(--hair); flex: none; }
+  .dhead h2 { margin: 0 0 2px; font-size: 13px; line-height: 18px; font-weight: 600; overflow-wrap: anywhere; }
+  .dhead .label-m { font-size: 11.5px; font-weight: 400; }
   .head { display: flex; flex-direction: column; min-width: 0; }
-  .back { display: none; margin: -4px 0 0 -8px; }
-  .body { margin: 0; padding: 8px 16px; white-space: pre-wrap; font: 12px/18px var(--mono); color: var(--on-surface-variant); border-bottom: 1px solid var(--outline-variant); max-height: 30%; overflow: auto; flex: none; }
+  .back { display: none; margin: -2px 0 0 -4px; }
+  .body { margin: 0; padding: 6px 10px; white-space: pre-wrap; font: 11.5px/16px var(--mono); color: var(--on-surface-variant); border-bottom: var(--hair); max-height: 30%; overflow: auto; flex: none; }
   /* Wide: the commit's files as a two-column grid above the diff (artboard 02). */
   .split { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-  .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); align-content: start; padding: 6px; border-bottom: 1px solid var(--outline-variant); max-height: 35%; overflow: auto; flex: none; }
+  .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); align-content: start; padding: 4px 0; border-bottom: var(--hair); max-height: 35%; overflow: auto; flex: none; }
   .files .note, .files .empty { grid-column: 1 / -1; }
-  .row { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; background: transparent; border-radius: var(--r-sm); padding: 0 10px; font-size: 13px; text-align: left; min-width: 0; }
-  .row.active { background: rgba(158, 202, 255, 0.12); }
+  .row { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; height: var(--row); background: transparent; border-radius: 0; padding: 0 8px 0 14px; font-size: 12.5px; text-align: left; white-space: nowrap; min-width: 0; }
+  .row :global(svg) { width: 14px; height: 14px; flex: none; }
+  .row.active { background: var(--row-on); }
+  .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
   .row .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dir { color: var(--on-surface-variant); }
+  .row .plus, .row .minus { min-width: 30px; text-align: right; flex: none; }
+  .dir { margin-left: 6px; font-size: 11.5px; color: var(--outline); }
+  .row:hover .dir, .row.active .dir { color: var(--on-surface-variant); }
   .diff { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
-  .diffhead { display: flex; align-items: center; gap: 10px; padding: 10px 16px; min-width: 0; }
-  .diffhead .path { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .body-diff { flex: 1; min-height: 0; margin: 0 8px 8px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
-  .empty { color: var(--on-surface-variant); padding: 14px; font-size: 13px; }
+  .diffhead { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 10px; min-width: 0; flex: none; }
+  .diffhead .path { font: 500 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .body-diff { flex: 1; min-height: 0; margin: 0 6px 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
+  .empty { color: var(--on-surface-variant); padding: 10px 12px; font-size: 12px; }
   .center { display: grid; place-items: center; height: 100%; }
   /* Narrow (phone, or a narrow right panel): one level at a time — commits, a commit's files, a file's diff. */
   .compact { grid-template-columns: 1fr; }
@@ -227,7 +238,12 @@
   .compact.open .detail { display: flex; }
   .compact .back { display: inline-grid; }
   .compact .files { display: block; max-height: none; flex: 1; border-bottom: 0; }
-  .compact .row { height: 44px; }
+  @media (max-width: 760px), (pointer: coarse) {
+    .row { height: 44px; }
+    .commit { grid-template-rows: 20px 18px; padding-block: 6px; }
+    .colhead select { min-height: 36px; }
+    .icon-btn.sm { width: 40px; height: 40px; }
+  }
   .compact .diff { display: none; }
   .compact.file-open .files { display: none; }
   .compact.file-open .diff { display: flex; }

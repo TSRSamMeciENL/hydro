@@ -106,8 +106,8 @@
   {@const mark = gitMark(f.kind)}
   {@const p = splitPath(f.path)}
   <button class="row" class:active={f.path === selected} onclick={() => (selected = f.path)} title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}>
-    <Icon name={fileIcon(f.path)} size={18} />
-    <span class="path"><span class="dir">{p.dir}</span>{p.name}</span>
+    <Icon name={fileIcon(f.path)} size={16} />
+    <span class="path"><span class="nm {mark.tone}">{p.name}</span>{#if p.dir}<span class="dir">{p.dir.slice(0, -1)}</span>{/if}</span>
     <span class="st {mark.tone}">{mark.letter}</span>
     <span class="plus">+{f.additions}</span><span class="minus">−{f.deletions}</span>
   </button>
@@ -118,9 +118,7 @@
     <div class="toolbar">
       <div class="segmented" role="group" aria-label="Changes to show">
         {#each sources as [s, label]}
-          <button class:on={source === s} aria-pressed={source === s} onclick={() => (source = s)}>
-            {#if source === s}<Icon name="i-check" size={16} />{/if}{label}
-          </button>
+          <button class:on={source === s} aria-pressed={source === s} onclick={() => (source = s)}>{label}</button>
         {/each}
       </div>
       <span class="grow"></span>
@@ -142,12 +140,15 @@
     {#if error}
       <div class="alert">{error}</div>
     {:else if diff}
-      <div class="summary on-variant">
-        {diff.files.length} file{diff.files.length === 1 ? "" : "s"}
-        <span class="plus">+{totals.add}</span> <span class="minus">−{totals.del}</span>
-      </div>
+      <dl class="summary" aria-label="Branch summary">
+        {#if branches?.current}<dt>Branch</dt><dd title={branches.current}><b>{branches.current}</b></dd>{/if}
+        {#if source === "refs"}<dt>Compare</dt><dd title="{base} … {head}"><b>{base}</b> … <b>{head}</b></dd>{/if}
+        <dt>Changes</dt>
+        <dd><b>{diff.files.length} file{diff.files.length === 1 ? "" : "s"}</b> <span class="plus">+{totals.add}</span> <span class="minus">−{totals.del}</span></dd>
+      </dl>
       {#if diff.truncated}<div class="note">Diff too large: showing the first part only.</div>{/if}
-      <div class="files list-card">
+      <div class="sec label-s">{sources.find(([s]) => s === source)?.[1]}<span class="n">{diff.files.length}</span></div>
+      <div class="files">
         {#each diff.files as f (f.path)}
           {@render fileRow(f)}
         {:else}
@@ -181,29 +182,49 @@
 
 <style>
   .changes { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); height: 100%; min-height: 0; }
-  .list { display: flex; flex-direction: column; border-right: 1px solid var(--outline-variant); min-width: 0; min-height: 0; }
-  .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; }
-  .toolbar .segmented { min-width: 0; overflow-x: auto; }
-  .segmented button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .list { display: flex; flex-direction: column; border-right: var(--hair); min-width: 0; min-height: 0; }
+  /* Compact tools row (artboard 07): the sources as a segmented control, refresh at the right. */
+  .toolbar { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 6px 4px 10px; flex: none; }
+  .toolbar .segmented { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .segmented button { white-space: nowrap; }
   .grow { flex: 1; }
-  .refs { display: flex; align-items: center; gap: 6px; padding: 4px 12px; color: var(--on-surface-variant); }
+  .refs { display: flex; align-items: center; gap: 6px; padding: 0 8px 6px 10px; color: var(--on-surface-variant); }
   .refs select { flex: 1; }
-  .summary { padding: 4px 16px 8px; font-size: 12px; }
-  .files { overflow: auto; flex: 0 1 auto; margin: 0 8px 8px; padding: 4px 0; min-height: 0; }
-  .row { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; background: transparent; border-radius: 0; padding: 0 12px; font-size: 13px; text-align: left; }
-  .row.active { background: rgba(158, 202, 255, 0.12); }
+  .refs :global(svg) { width: 14px; height: 14px; flex: none; }
+  /* Branch summary: a hairline box of mono key/value lines. */
+  .summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin: 0 8px 6px; padding: 6px 8px; border: var(--hair); border-radius: var(--r-xs); font: 11.5px/16px var(--mono); color: var(--on-surface-variant); flex: none; }
+  .summary dt { color: var(--outline); }
+  .summary dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .summary b { color: var(--on-surface); font-weight: 500; }
+  .sec { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px 0 10px; text-transform: uppercase; color: var(--on-surface-variant); flex: none; }
+  .sec .n { font-weight: 500; letter-spacing: 0; color: var(--outline); }
+  .files { overflow: auto; flex: 0 1 auto; padding: 0 0 8px; min-height: 0; }
+  /* A changed file: icon, name then its folder, the status letter and right-aligned +/−. */
+  .row { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; height: var(--row); background: transparent; border-radius: 0; padding: 0 8px 0 14px; font-size: 12.5px; text-align: left; white-space: nowrap; }
+  .row :global(svg) { width: 14px; height: 14px; flex: none; }
+  .row.active { background: var(--row-on); }
+  .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
   .row .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dir { color: var(--on-surface-variant); }
-  .empty { color: var(--on-surface-variant); padding: 12px; }
+  .nm.mod { color: color-mix(in srgb, var(--waiting) 65%, var(--on-surface)); }
+  .nm.new { color: var(--add-fg); }
+  .nm.del { color: var(--del-fg); text-decoration: line-through; }
+  .nm.conflict { color: var(--del-fg); }
+  .dir { margin-left: 6px; font-size: 11.5px; color: var(--outline); }
+  .row:hover .dir, .row.active .dir { color: var(--on-surface-variant); }
+  .row .plus, .row .minus { min-width: 30px; text-align: right; flex: none; }
+  .empty { color: var(--on-surface-variant); padding: 10px 12px; font-size: 12px; }
   .view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .diffhead { display: flex; align-items: center; gap: 10px; padding: 10px 12px 8px 16px; min-width: 0; }
-  .diffhead .path { flex: 1; min-width: 0; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .back { display: none; margin-left: -8px; }
-  .body { flex: 1; min-height: 0; margin: 0 8px 8px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
+  .diffhead { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 6px 3px 10px; min-width: 0; flex: none; }
+  .diffhead .path { flex: 1; min-width: 0; font: 500 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .back { display: none; margin-left: -4px; }
+  .body { flex: 1; min-height: 0; margin: 0 6px 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
+  @media (max-width: 760px), (pointer: coarse) {
+    .row { height: 44px; }
+    .icon-btn.sm { width: 40px; height: 40px; }
+  }
   @container (max-width: 760px) {
     .changes { grid-template-columns: minmax(0, 1fr); }
     .list { border-right: 0; }
-    .row { height: 44px; }
     .view { display: none; }
     .viewing .list { display: none; }
     .viewing .view { display: flex; }

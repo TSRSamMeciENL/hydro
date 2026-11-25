@@ -15,7 +15,7 @@ npm run check -w ui        # svelte-check, must report 0 errors / 0 warnings
 Do not use `npm run ui:dev` for checks: Vite proxies `/api` to `127.0.0.1:7420`, the user's own hydrod
 (`ui/vite.config.ts`). Serve `ui/dist` from a throwaway hydrod instead (below).
 
-### First-load JS budget: 121.00 KiB gzip (phase 16 L26; 120.40 since phase 13 L35)
+### First-load JS budget: 121.00 KiB gzip (phase 16 L26; 118.68 used after phase 18 T4e)
 
 First-load JS = the JS files `ui/dist/index.html` references (entry `<script type="module">` + `<link
 rel="modulepreload">`), each gzipped at the default level (6), summed. After `npm run build -w ui`:
@@ -24,16 +24,30 @@ rel="modulepreload">`), each gzipped at the default level (6), summed. After `np
 node -e 'const fs=require("fs"),z=require("zlib"),p=require("path");const h=fs.readFileSync("ui/dist/index.html","utf8");let t=0;for(const m of h.matchAll(/(?:src|href)="\/?([^"]+\.js)"/g)){const n=z.gzipSync(fs.readFileSync(p.join("ui/dist",m[1]))).length;t+=n;console.log(m[1],n)}console.log("first-load KiB",(t/1024).toFixed(3))'
 ```
 
-It gave 120.372 KiB in phase 13 L35, 120.397 KiB after phase 16 slice A (phase 16 L8-L9) and 120.401 KiB after slice C
-(phase 16 L26): about 0.6 KiB of headroom, so any sizeable new first-load code needs a lazy move first. Over budget →
-move code to a lazy `import()` (pattern:
-`fileIcons.ts`, `probe.ts`, `transfer.ts`, `hooks.ts`, `sprite-lazy.svg`); raising the budget is the parent's call.
+It gave 120.372 KiB in phase 13 L35, 120.397 KiB after phase 16 slice A (phase 16 L8-L9), 120.401 KiB after slice C
+(phase 16 L26), 120.896 KiB after phase 17, and **118.679 KiB after phase 18 T4e** (L18; L7, L10, L13, L15-L17
+between 117.8 and 118.5). Phase 18 T1 freed 3.17 KiB by moving the desktop drawer body (`Drawer.svelte`), the review
+panel's tabs (`ReviewPanel.svelte`), the phone's Machines, Projects and Project screens (`PhoneMachines`,
+`PhoneProjects`, `PhoneProject.svelte`) and the waiting banner (`WaitingBanner.svelte`) into lazy chunks: 120.896 →
+117.833 KiB. About 2.3 KiB of headroom is left. Over budget → move code to a lazy `import()` (pattern: those
+components, `fileIcons.ts`, `probe.ts`, `transfer.ts`, `hooks.ts`, `sprite-lazy.svg`); raising the budget is the
+parent's call.
+
+A lazy piece of the first screen keeps its frame (width, background, header) in `App.svelte` so nothing jumps while
+it loads, and a piece that shows only after a tap or an event is fetched on mount (`App.svelte` `onMount`). A
+first-screen `{#await}` **must** end in `{:catch}`: an offline chunk or a stale `index.html` (hydrod serves it with
+`last-modified` and no `cache-control`, phase 18 L7 open item) otherwise left the drawer or a phone screen blank;
+`ui/tests/lazyChunks.test.ts` walks every such block in `App.svelte` and `PhoneProject.svelte` and fails without it
+(phase 18 L8, blocker B1; the catch renders `chunkFail(e)`, an alert with a Reload button). To see what the entry
+holds, build once with `npx vite build --sourcemap --outDir <temp dir>` (from `ui/`) and sum each source's share of
+`index-*.js` from its `.map`; the svelte runtime (`disclose-version-*.js`, ~16.8 KiB) and xterm (~80.7 KiB) are the
+other two first-load files.
 
 ## Daemon (Cargo workspace)
 
 ```sh
-cargo test --workspace                         # all daemon + proto tests
-cargo test -p hydrod --test hooks              # one integration file (tests/<name>.rs)
+cargo test --workspace --no-fail-fast       # all daemon + proto tests; keep going after a failure to see them all
+cargo test -p hydrod --test hooks          # one integration file (tests/<name>.rs)
 cargo test -p hydrod --test processes closing_a_console_kills_children_whose_parent_already_exited
 cargo clippy --workspace --all-targets
 node --test crates/hydrod/assets/pi-hooks.test.mjs   # Pi/gentle-shell extension; the directory form fails on Node 24
@@ -52,7 +66,8 @@ node --test crates/hydrod/assets/pi-hooks.test.mjs   # Pi/gentle-shell extension
 | `tests/processes.rs:166` `closing_a_console_kills_children_whose_parent_already_exited` | fails under load (15 s wait, `processes.rs:30-37`); failed 2/3 on the base too (phase 9 L10) | rerun alone; report as known, not as your regression |
 | `tests/hooks.rs:840` `the_hook_command_posts_stdin_to_the_consoles_daemon` | 300 KB stdin hook under full-suite load (phase 12 L7, L11) | harness race fixed in phase 12 L12; if it fails, rerun alone (~3 s) |
 
-Never claim a full-suite pass while another failure exists; name each failing test exactly.
+Never claim a full-suite pass while another failure exists; name each failing test exactly. Run the workspace with
+`--no-fail-fast` (phase 18 T8): cargo stops at the first failing binary by default, which hides the rest of the suite.
 
 ## Release hydrod
 
@@ -138,4 +153,6 @@ Use ego lite (ego-browser), never headless Edge (phase 9 L3). Open
 `http://127.0.0.1:<scratch port>/?token=<scratch token>` (the UI moves the token to localStorage and strips it from the
 URL, `ui/src/lib/api.ts:243-252`). Desktop layout ≥ 761 px, phone ≤ 760 px (phase 8 L10); phone checks at 390×844
 with touch. Add `&client=desktop` to emulate the desktop app (no in-app toasts, title bar needs Tauri IPC). An
-unfocused ego lite window paints about once a second; do not read that as a rendering bug (phase 9 L9).
+unfocused ego lite window paints about once a second; do not read that as a rendering bug (phase 9 L9). After
+`npm run build -w ui`, reload with the cache bypassed: hydrod serves `index.html` with `last-modified` and no
+`cache-control`, so a plain reload can show the previous build (phase 18 L7, open).
