@@ -210,6 +210,16 @@ pub struct Attachment {
     pub wsl_path: Option<String>,
 }
 
+/// Every file of a space for quick open (`GET /api/spaces/{id}/files`): relative paths with `/` separators, sorted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileList {
+    pub files: Vec<String>,
+    /// True when the walk stopped at the cap (or its time budget) and `files` is only part of the space; omitted
+    /// when the list is whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
 /// A file prepared for the code viewer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileView {
@@ -224,6 +234,10 @@ pub struct FileView {
     /// corrupt them. Absent (and therefore true) for every editable file and for older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editable: Option<bool>,
+    /// True when `content` holds only the first 2 MiB of a larger text file (`?head=1`); such a view always comes
+    /// with `editable: false`, since saving it would cut the file. Omitted for a whole file and by older daemons.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 /// The text an editor sends back (`PUT /api/spaces/{id}/file`): exactly what it shows, no normalization.
@@ -708,5 +722,22 @@ mod tests {
         let listing: DirListing = serde_json::from_str(listing).unwrap();
         assert_eq!(listing.named_roots, None);
         assert!(serde_json::to_value(&listing).unwrap().get("named_roots").is_none());
+    }
+
+    #[test]
+    fn file_views_and_lists_omit_truncated_unless_they_are_partial() {
+        let old = r#"{"path":"a.txt","size":1,"content":{"kind":"text","text":"a"}}"#;
+        let view: FileView = serde_json::from_str(old).unwrap();
+        assert!(!view.truncated);
+        assert!(serde_json::to_value(&view).unwrap().get("truncated").is_none());
+        let partial = FileView { truncated: true, editable: Some(false), ..view };
+        let json = serde_json::to_value(&partial).unwrap();
+        assert_eq!((json["truncated"].as_bool(), json["editable"].as_bool()), (Some(true), Some(false)));
+
+        let list: FileList = serde_json::from_str(r#"{"files":["a.txt"]}"#).unwrap();
+        assert!(!list.truncated);
+        assert_eq!(serde_json::to_value(&list).unwrap(), serde_json::json!({ "files": ["a.txt"] }));
+        let capped = FileList { truncated: true, ..list };
+        assert_eq!(serde_json::to_value(&capped).unwrap(), serde_json::json!({ "files": ["a.txt"], "truncated": true }));
     }
 }

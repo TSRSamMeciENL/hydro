@@ -182,6 +182,15 @@ async fn a_file_over_the_limit_is_never_replaced() {
     let res = write(&srv, &space, "big.txt", "abcd", None).await;
     assert_eq!(error(res).await, (StatusCode::PAYLOAD_TOO_LARGE, "file too large to edit".into()));
     assert_eq!(snapshot(&root), before);
+
+    // The first 2 MiB a `head=1` view shows, sent back with its `modified`, would cut the file: still refused.
+    let res = srv.get(&format!("/api/spaces/{}/file/view?path=big.txt&head=1", space.id)).send().await.unwrap();
+    let head: FileView = res.json().await.unwrap();
+    let FileContent::Text { text } = &head.content else { panic!("head=1 answers text: {:?}", head.content) };
+    assert_eq!((head.truncated, head.editable), (true, Some(false)));
+    let res = write(&srv, &space, "big.txt", text, head.modified).await;
+    assert_eq!(error(res).await, (StatusCode::PAYLOAD_TOO_LARGE, "file too large to edit".into()));
+    assert_eq!(snapshot(&root), before);
 }
 
 #[tokio::test]

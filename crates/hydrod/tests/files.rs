@@ -163,6 +163,84 @@ async fn view_returns_text_verbatim_and_flags_binary_and_large_files() {
     assert_eq!((v.size, v.content), (2 * 1024 * 1024 + 1, FileContent::TooLarge));
 }
 
+const LIMIT: usize = 2 * 1024 * 1024;
+
+/// The raw JSON of `GET …/file/view` with an extra query string.
+async fn view_json(srv: &common::TestServer, space: &Space, path: &str, extra: &str) -> serde_json::Value {
+    let res = srv
+        .get(&format!("/api/spaces/{}/file/view?path={path}{extra}", space.id))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "{path}{extra}");
+    res.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn without_head_a_large_file_answers_exactly_what_it_always_did() {
+    let (_d, srv, space, root) = project().await;
+    let modified = std::fs::metadata(root.join("big.txt")).unwrap().modified().unwrap();
+    let modified = modified.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let expected = serde_json::json!({
+        "path": "big.txt",
+        "size": LIMIT + 1,
+        "content": { "kind": "too_large" },
+        "modified": modified,
+    });
+    assert_eq!(view_json(&srv, &space, "big.txt", "").await, expected);
+    assert_eq!(view_json(&srv, &space, "big.txt", "&head=0").await, expected, "only head=1 asks for the first 2 MiB");
+}
+
+#[tokio::test]
+async fn head_reads_the_first_2_mib_of_a_large_text_file_as_read_only() {
+    let (_d, srv, space, root) = project().await;
+    // A 3-byte character straddles the 2 MiB boundary: the cut falls before it, never inside it.
+    let mut text = "b".repeat(LIMIT - 1);
+    text.push('€');
+    text.push_str(&"c".repeat(1000));
+    std::fs::write(root.join("huge.log.txt"), &text).unwrap();
+    let modified = std::fs::metadata(root.join("huge.log.txt")).unwrap().modified().unwrap();
+    let modified = modified.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+
+    let v = view_json(&srv, &space, "huge.log.txt", "&head=1").await;
+    let expected = serde_json::json!({
+        "path": "huge.log.txt",
+        "size": text.len(),
+        "content": { "kind": "text", "text": "b".repeat(LIMIT - 1) },
+        "modified": modified,
+        "editable": false,
+        "truncated": true,
+    });
+    assert_eq!(v, expected);
+
+    // Exactly 2 MiB of ASCII and more after it: the whole first 2 MiB comes back.
+    let v = view_json(&srv, &space, "big.txt", "&head=1").await;
+    assert_eq!(v["content"], serde_json::json!({ "kind": "text", "text": "a".repeat(LIMIT) }));
+    assert_eq!((v["size"].as_u64(), v["truncated"].as_bool(), v["editable"].as_bool()), (Some(LIMIT as u64 + 1), Some(true), Some(false)));
+}
+
+#[tokio::test]
+async fn head_changes_nothing_for_small_binary_or_non_utf8_files() {
+    let (_d, srv, space, root) = project().await;
+    // A small file is complete: head=1 answers exactly what the plain view does.
+    for path in ["src/main.rs", "logo.png"] {
+        assert_eq!(view_json(&srv, &space, path, "&head=1").await, view_json(&srv, &space, path, "").await, "{path}");
+    }
+    // A large binary (NUL in the sniffed prefix) and a large file that is not UTF-8 still offer no text.
+    let mut binary = vec![b'x'; LIMIT + 10];
+    binary[100] = 0;
+    std::fs::write(root.join("blob.bin"), &binary).unwrap();
+    let mut latin1 = vec![b'x'; LIMIT + 10];
+    latin1[1000] = 0xE9;
+    std::fs::write(root.join("latin1.txt"), &latin1).unwrap();
+    for path in ["blob.bin", "latin1.txt"] {
+        let v = view_json(&srv, &space, path, "&head=1").await;
+        assert_eq!(v, view_json(&srv, &space, path, "").await, "{path}");
+        assert_eq!(v["content"], serde_json::json!({ "kind": "too_large" }), "{path}");
+        assert!(v.get("truncated").is_none() && v.get("editable").is_none(), "{path}");
+    }
+}
+
 #[tokio::test]
 async fn download_streams_raw_bytes_as_an_attachment() {
     let (_d, srv, space, _) = project().await;

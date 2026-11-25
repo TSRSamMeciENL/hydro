@@ -74,6 +74,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces/{id}", delete(delete_space).patch(rename_space))
         .route("/spaces/{id}/consoles", post(create_console))
         .route("/spaces/{id}/tree", get(files::tree))
+        .route("/spaces/{id}/files", get(files::list))
         .route("/spaces/{id}/file", get(files::download).put(files::write).layer(DefaultBodyLimit::max(files::WRITE_BODY_LIMIT)))
         .route("/spaces/{id}/file/view", get(files::view))
         .route("/spaces/{id}/fs", post(files::fs_change))

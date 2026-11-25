@@ -32,7 +32,7 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
 ## Tasks
 
 - [ ] T1 (S11) Free first-load budget: move the desktop drawer/sidebar and the phone home into lazy chunks without visual change. UI only. Measure before/after.
-- [ ] T2 (S8, S10) Daemon: capped read of a file over 2 MiB (read-only marker) and a project file list for quick open, test-first through the HTTP API, Sandbox rules, ignore rules. Risk item 2 (reads) → independent verify.
+- [x] T2 (S8, S10) Daemon: capped read of a file over 2 MiB (read-only marker) and a project file list for quick open, test-first through the HTTP API, Sandbox rules, ignore rules. Risk item 2 (reads) → independent verify.
 - [ ] T3 (S1) Compact tokens and CSS restyle (density, 1 px lines, monospace chrome, state chips), no markup change.
 - [ ] T4 (S2, S3) Desktop shell per 06/07: sidebar groups, one tab strip with preview/pinned/dirty tabs and tab menu, breadcrumbs, right panel restyle.
 - [ ] T5 (S4, S7, S9) Editor: always editable, gutter, find, go to line, status bar, phone Save button, Markdown split, delete via ask(), large-file view (needs T2).
@@ -59,3 +59,10 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   `--p-nav` 56, `--p-row` 52, `--p-keys` 44); new lazy icons i-pin, i-dock, i-edit, i-trash, i-reload, i-download, i-copy,
   i-reveal, i-lock, i-warn, i-binary, i-goto. Not in scope: Monaco/CodeMirror, minimap, IntelliSense, stage/commit buttons,
   model/cost/subagent counts (Hydro has no such data), desktop machine switcher.
+- L5 (T2, worker mwvkzoe0-6-a0ub) `GET /api/spaces/{id}/file/view?head=1` returns the first 2 MiB (cut on a UTF-8 boundary) of a text
+  file over 2 MiB with `truncated: true`, real `size`, `modified`, `editable: false`; without `head=1` the response is pinned
+  unchanged; binary/non-UTF-8 big files stay `too_large`; PUT of the head text stays 413. `GET /api/spaces/{id}/files[?all=1]`
+  → `{"files":[…],"truncated"?}` (relative paths, same ignore rules as the tree, `.git` never, links never followed, cap
+  20000 files / 5 s; the route ignores the `show_ignored` preference like the tree: the client sends `?all=1`). RED seen
+  for both; `files` 19/19, `files_write` 23/23, `files_list` 6/6, `hydro-proto` 3/3. Not run: WSL/9P space, symlink to a
+  file, the 5 s limit. Independent verify (Risk item 2) pending.

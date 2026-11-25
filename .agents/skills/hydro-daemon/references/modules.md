@@ -363,6 +363,14 @@ you rely on one.
   `modified` is what the editor sends back with a save. The UI's unsaved-changes guard (`fileEdit.ts`
   `unsavedMessage`, `Viewer.svelte`) asks before switching files and before the page unloads; `forSave` restores the
   line ending most of the original file's lines used.
+- Phase 18 T2: `file/view?head=1` (`read_head`) reads at most `VIEW_LIMIT` bytes of a file over the limit (`take`),
+  so a 9P/WSL space never loads more; NUL in the sniff or an invalid byte keeps `too_large`, input that only ends
+  early (the cut split a character) is cut at `valid_up_to`. The view is `truncated: true`, `editable: false`.
+- `GET …/files` (`list`, `list_files`): one `ignore::WalkBuilder` over the root with the tree's filters
+  (`standard_filters(!all)`, `hidden(false)`, `require_git(false)`), `follow_links(false)`, `.git` pruned by
+  `filter_entry`, names sorted per directory; files only, file links kept when their canonical target is a file
+  inside the root. `LIST_LIMIT` 20 000 files and `LIST_BUDGET` 5 s stop the walk with `truncated`; then sorted by
+  lowercase path (exact path breaks ties).
 
 ## attachments.rs
 
