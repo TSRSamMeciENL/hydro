@@ -1,14 +1,17 @@
 <script lang="ts">
-  // A project on the phone (artboards 03, 07): its top bar, the Consoles/Agents/Review/Files/History tabs and the
-  // project menu. Loaded when the phone shell mounts; the console tabs, the banner, the terminal and the key bar are
-  // App.svelte's snippets, so the terminal and its state stay in the shell.
+  // A project on the phone (artboard design/hydro-compact/03 screens 3-7): its top bar (the agent and machine ›
+  // project), the console chips, the question bar while the agent waits, the status line over the key bar, the
+  // Consoles/Agents/Review/Files/History tabs and the project menu (closing a console lives there, or a long press on
+  // its chip: the chips have no ✕ in the thumb zone). Loaded when the phone shell mounts; the console tabs, the
+  // banner, the terminal and the key bar are App.svelte's snippets, so the terminal and its state stay in the shell.
   import type { Component, Snippet } from "svelte";
   import { errorMessage, type AgentInfo, type Space } from "./api";
   import type { Banner } from "./tabs";
-  import type { Machine, MachineState } from "./machines";
+  import { machineAgents, type Machine, type MachineState } from "./machines";
   import { projectLine, type ProjectTab } from "./mobile";
-  import { activityLine } from "./events";
   import { agentLook } from "./agentState";
+  import { waitingAcross } from "./agents";
+  import { questionBar } from "./sidebar";
   import Sheet from "./Sheet.svelte";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
@@ -44,7 +47,9 @@
     ontab,
     onnewconsole,
     ondelete,
+    onkill,
     onreveal,
+    machineId,
   }: {
     tab: ProjectTab;
     here: Space;
@@ -75,10 +80,38 @@
     ontab: (t: ProjectTab) => void;
     onnewconsole: () => void;
     ondelete: (space: Space) => void;
+    /** Ends a console. */
+    onkill: (id: string) => void;
     onreveal: (machine: string, id: string) => void;
+    /** The machine on screen: on a linked one `spaces` are its spaces, not this machine's. */
+    machineId: string | undefined;
   } = $props();
 
   const loadAgents = () => import("./AgentsList.svelte");
+  const loadStatus = () => import("./ConsoleStatus.svelte");
+  /** For the Agents tab and its badge: on a linked machine its own spaces are `spaces` (fresher than its probe), and
+   * this machine's are not loaded (null). */
+  let remote = $derived(machines.some((m) => m.id === machineId && !m.current));
+  let mine = $derived(remote ? null : spaces);
+  let known = $derived(remote && machineId ? { ...probes, [machineId]: { state: "online" as const, spaces } } : probes);
+  let waitingAll = $derived(waitingAcross(machines, mine, known, machineAgents).length);
+  let question = $derived(tab === "consoles" ? questionBar(agent, now) : null);
+  /** The console the menu closes: the one long-pressed, else the one on screen. */
+  let menuConsole = $state<string | null>(null);
+  let target = $derived(here.consoles.find((c) => c.id === (menuConsole ?? activeConsoleId)) ?? null);
+
+  function openMenu(consoleId: string | null) {
+    menuConsole = consoleId;
+    onmenu("project");
+  }
+
+  /** A long press (contextmenu) on a console chip opens the project menu for that console. */
+  function chipMenu(e: MouseEvent) {
+    const key = (e.target as Element).closest?.("[data-key]")?.getAttribute("data-key");
+    if (!key?.startsWith("c:")) return;
+    e.preventDefault();
+    openMenu(key.slice(2));
+  }
   const projectTabs: [ProjectTab, string, string][] = [
     ["consoles", "Consoles", "i-terminal"],
     ["agents", "Agents", "i-agent"],
@@ -94,7 +127,7 @@
   {#if agent}<AgentIcon kind={agent.kind} label={agent.label} state={agent.state} size={24} />{/if}
   <span class="t" class:gap={!!agent}>
     <b>{agent ? agent.label : tab === "consoles" ? here.name : projectTabs.find(([t]) => t === tab)?.[1]}</b>
-    <span>{projectLine(machineName, here.name)}{agent?.activity ? ` · ${activityLine(agent.activity, now)}` : ""}</span>
+    <span>{projectLine(machineName, here.name)}</span>
   </span>
   {#if agent?.state === "waiting"}
     <button class="chip status waiting" onclick={onfocus}><span class="dot waiting"></span>Needs you</button>
@@ -107,12 +140,16 @@
       <button class:on={review === "prs"} onclick={() => onreview("prs")}>PRs</button>
     </div>
   {/if}
-  <button class="icon-btn" aria-label="Project menu" onclick={() => onmenu("project")}><Icon name="i-more" /></button>
+  <button class="icon-btn" aria-label="Project menu" title="Project menu" onclick={() => openMenu(null)}><Icon name="i-more" /></button>
 </header>
 {#if error}<div class="error">{error}</div>{/if}
 <div class="pbody">
   {#if tab === "consoles"}
-    {#if here.consoles.length}{@render consoleTabs(here)}{/if}
+    {#if here.consoles.length}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="chips" oncontextmenu={chipMenu}>{@render consoleTabs(here)}</div>
+    {/if}
+    {#if question}<div class="ask" role="status"><b>{question.text}</b>{#if question.ago}<span>{question.ago}</span>{/if}</div>{/if}
     {#if banner && !banner.active}{@render bannerBar(banner)}{/if}
     <div class="viewport" onfocusin={(e) => ontyping(touch && e.target instanceof HTMLTextAreaElement)} onfocusout={() => ontyping(false)}>
       {#if activeConsoleId}
@@ -121,11 +158,19 @@
         <div class="placeholder"><button class="btn tonal" onclick={onnewconsole}><Icon name="i-add" size={18} />Open a console in {here.name}</button></div>
       {/if}
     </div>
-    {#if activeConsoleId}{@render keyBar()}{/if}
+    {#if activeConsoleId}
+      <!-- The status line keeps its height while it loads; it steps aside with the nav while the keyboard is up. -->
+      {#if !typing}
+        <div class="pstatus">
+          {#await loadStatus() then view}<view.default token={session} space={here} consoleId={activeConsoleId} machine={machineName} {now} hooks={null} phone />{:catch e}<div class="sfail" role="alert">{errorMessage(e)}</div>{/await}
+        </div>
+      {/if}
+      {@render keyBar()}
+    {/if}
   {:else if tab === "agents"}
     <div class="viewport">
       {#await loadAgents() then view}
-        <view.default {machines} {spaces} {probes} {now} onopen={onreveal} />
+        <view.default {machines} spaces={mine} probes={known} {now} onopen={onreveal} />
       {/await}
     </div>
   {:else}
@@ -143,7 +188,7 @@
 {#if !typing}
   <nav class="pnav" aria-label="Project">
     {#each projectTabs as [t, label, icon]}
-      {@const waits = t === "consoles" ? here.consoles.filter((c) => c.agent?.state === "waiting").length : 0}
+      {@const waits = t === "agents" ? waitingAll : 0}
       <button class:on={tab === t} aria-current={tab === t ? "page" : undefined} onclick={() => ontab(t)}>
         <span class="pill"><Icon name={icon} />{#if waits}<span class="app-badge waiting">{waits}</span>{/if}</span>{label}
       </button>
@@ -154,6 +199,10 @@
   <Sheet title={here.name} onclose={() => onmenu(null)}>
     <p class="sheet-sub">{here.cwd}</p>
     <button class="opt" onclick={() => { ontab("consoles"); onnewconsole(); }}><Icon name="i-add" /><span class="tx"><b>New console</b><span>A shell in this project</span></span></button>
+    {#if target}
+      {@const c = target}
+      <button class="opt" onclick={() => { onmenu(null); onkill(c.id); }}><Icon name="i-terminal" /><span class="tx"><b>Close console {c.title}</b><span>{c.agent ? `Ends ${c.agent.label} and its processes` : "Ends its processes"}</span></span></button>
+    {/if}
     <button class="opt danger" onclick={() => ondelete(here)}><Icon name="i-close" /><span class="tx"><b>Delete project</b><span>Closes its {plural(here.consoles.length, "console")}</span></span></button>
   </Sheet>
 {/if}
@@ -171,6 +220,13 @@
   .ptop .segmented button { padding: 0 10px; }
   .pbody { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
   .pbody > .viewport { flex: 1; }
+  .chips { flex: none; }
+  /* The agent's question pinned over the terminal (screen 4): amber container, 12.5 px, 10.2:1. */
+  .ask { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 12px; background: var(--waiting-container); color: var(--on-waiting-container); font-size: 12.5px; line-height: 17px; flex: none; }
+  .ask b { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .ask span { flex: none; font: 11px/14px var(--mono); }
+  .pstatus { height: 26px; flex: none; }
+  .sfail { height: 100%; padding: 0 10px; border-top: var(--hair); color: var(--error); font: 11px/25px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: calc(var(--p-nav) + env(safe-area-inset-bottom)); padding: 0 0 env(safe-area-inset-bottom); background: var(--surface-low); border-top: var(--hair); flex: none; }
   .pnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; background: transparent; border-radius: 0; font-size: 11px; line-height: 14px; font-weight: 500; color: var(--on-surface-variant); }
   .pnav button:hover, .pnav button:active { box-shadow: none; }

@@ -164,3 +164,18 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   treat a moved path as the same document and skip the unmount draft write after a confirmed delete (task T4e). Clicking
   a D row does nothing (no diff target yet). Not verified: Android WebView/keyboard, real long-press, Tauri, clipboard
   over plain http, WSL spaces.
+- L15 (T6, worker mww4tvqq-f-jc76) Phone per artboard 03: Projects grouped like the desktop sidebar (This computer + one WSL group per
+  distro, counts, 2-letter avatars, question/activity/branch line, state chips, waiting rows tinted); lazy `NeedsYouCard`
+  on the Machines home (all machines, "N more need you · Agents"); console chips with state dot and NO ✕ (accessible
+  name says the state; closing a console moved to the project menu and a long press); question bar above the terminal
+  while an agent waits and a 26 px phone status line over the key bar (hidden while typing); Agents tab by machine with
+  offline/revoked/unchecked machines reading "agents unknown", WSL badge; Alerts and Settings per 03 (Ignored files
+  "saved on <machine>"); header title per section + Link a machine; ⌨ key shows pressed. Fixed: a linked machine's project
+  Agents tab used to list that machine's agents under this machine's name. RED 10/23 then 23/23. Combined tree ui 385/385,
+  check 0/0, first-load 118.203 KiB isolated (+0.17). Browser checks with two scratch daemons linked through the real
+  pairing flow at 360/390/412 px: no overflow. Not built: dense Files tree on the phone (`Files.svelte`, T5b's file: rows 36 px
+  + ⋮ 40×36 — still to do), Machines-home grouping by Windows/WSL (WSL belongs to a project, not a machine). Not
+  verified: Android app, a real long-press (dispatched `contextmenu`), IME/visualViewport/safe areas, the status
+  slot `{:catch}`, "N more" link, a real WSL distro. Seen, not fixed: reloading inside a linked machine's project lands on its
+  Projects screen; an offline machine's Projects shows "No projects yet" under the error. The worker's scratch dir was not
+  found when the parent went to remove it (its junctions to the repo `node_modules` are gone with it; `node_modules` intact).

@@ -26,11 +26,22 @@ function awaitBlocks(text: string): Map<string, string[]> {
   return out;
 }
 
+/** First-screen lazy blocks inside the lazy phone screens (phase 18 T6): the project's status line over the key bar. */
+const NESTED: [string, string[]][] = [["PhoneProject.svelte", ["loadStatus"]]];
+
 test("every first-screen lazy block shows an error when its chunk fails to load", () => {
-  const blocks = awaitBlocks(src);
-  for (const name of FIRST_SCREEN) {
-    const found = blocks.get(name);
-    assert.ok(found?.length, `${name} has no await block`);
-    for (const body of found) assert.match(body, /\{:catch/, `${name} needs a {:catch}: a failed chunk would leave a blank screen`);
-  }
+  check(src, FIRST_SCREEN);
 });
+
+test("the phone screens' own first-screen lazy blocks show an error too", () => {
+  for (const [file, names] of NESTED) check(readFileSync(new URL(`../src/lib/${file}`, import.meta.url), "utf8"), names, file);
+});
+
+function check(text: string, names: string[], file = "App.svelte") {
+  const blocks = awaitBlocks(text);
+  for (const name of names) {
+    const found = blocks.get(name);
+    assert.ok(found?.length, `${file}: ${name} has no await block`);
+    for (const body of found) assert.match(body, /\{:catch/, `${file}: ${name} needs a {:catch}: a failed chunk would leave a blank screen`);
+  }
+}

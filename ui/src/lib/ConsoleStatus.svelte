@@ -2,9 +2,11 @@
   // The console's one-line status above the terminal (artboard design/hydro-compact/01 and 06): branch and changed
   // files, the console's agent (state as dot + text), what it reported and how long ago, whether its hooks report,
   // and machine › project. Only what Hydro knows: no model, context, cost or subagent counts. Lazy, like the drawer.
+  // On the phone (`phone`, artboard 03 screen 3) one line over the key bar: branch ±changed, then the activity; the
+  // agent and its state are in the top bar.
   import { api, type GitStatus, type Space } from "./api";
   import { agentLook } from "./agentState";
-  import { branchLabel, changedLabel, elapsedShort } from "./sidebar";
+  import { branchLabel, changedLabel, elapsedShort, statusText } from "./sidebar";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
@@ -15,6 +17,7 @@
     machine,
     now,
     hooks,
+    phone = false,
   }: {
     token: string;
     space: Space | null;
@@ -22,6 +25,7 @@
     machine: string | undefined;
     now: number;
     hooks: typeof import("./hooks") | null;
+    phone?: boolean;
   } = $props();
 
   let con = $derived(space?.consoles.find((c) => c.id === consoleId) ?? null);
@@ -58,7 +62,17 @@
   let ago = $derived(agent?.activity ? elapsedShort(agent.activity.since, now) : "");
 </script>
 
-{#if space && con}
+{#if space && con && phone}
+  {@const st = statusText(agent, con, now)}
+  <div class="cs phone" role="group" aria-label="Console status">
+    {#if br.text}
+      <span class="pbr" title={br.title}><Icon name="i-branch" size={16} /><span class="t">{br.text}</span></span>
+      {#if changed}<span class="chg" title={changed.title}>{changed.text}</span>{/if}
+    {/if}
+    <span class="grow"></span>
+    <span class="pact" title={st.title}>{st.text}</span>
+  </div>
+{:else if space && con}
   <div class="cs" role="group" aria-label="Console status">
     {#if br.text}
       <span class="seg" title={br.title}><Icon name="i-branch" size={16} /><span class="t br">{br.text}</span>{#if changed}<span class="chg" title={changed.title}>{changed.text}</span>{/if}</span>
@@ -105,6 +119,12 @@
   .hk { flex: none; }
   .where b { font-weight: 600; color: var(--on-surface); }
   .wsl { flex: none; padding: 0 4px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/14px var(--font); letter-spacing: 0.04em; }
+  /* Phone: 26 px over the key bar, on the terminal's surface; the branch and the activity share the line. */
+  .cs.phone { height: 26px; gap: 8px; border-bottom: 0; border-top: var(--hair); background: var(--surface-lowest); font-size: 11px; }
+  .pbr { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 55%; overflow: hidden; color: var(--on-surface); }
+  .pbr > :global(svg) { width: 12px; height: 12px; flex: none; color: var(--outline); }
+  .pbr .t { max-width: none; }
+  .pact { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--outline); }
   /* The console frame is a size container (App.svelte .viewport): narrow frames drop the hooks, then the place. */
   @container (max-width: 860px) {
     .hk { display: none; }

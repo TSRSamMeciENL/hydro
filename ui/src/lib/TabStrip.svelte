@@ -1,13 +1,16 @@
 <script lang="ts">
   // The centre's one tab strip (artboard 06; 08 states 15-17): consoles, then files (preview tabs italic, unsaved ones
   // with a dot that turns into the ✕), a menu per file tab, a list of every tab when they overflow, and New console.
-  // Lazy: App keeps a slot of the same height while it loads. Phones get the console chips only.
+  // Lazy: App keeps a slot of the same height while it loads. Phones get the console chips only (artboard 03 screen 3):
+  // icon, title and state dot, no ✕ in the thumb zone (the project menu and a long press close a console).
   import { tick } from "svelte";
   import type { AgentInfo, Space } from "./api";
   import { ask } from "./dialog";
   import { clearDraft, unsavedMessage } from "./fileEdit";
   import { fileIcon } from "./fileIcons";
   import { openCenterFile, pinCenterFile, type CenterFiles } from "./tabs";
+  import { agentLook } from "./agentState";
+  import { consoleChip } from "./sidebar";
   import { absolutePath, askReveal, closeFiles, discardQuestion, fileTabTitle, filterRows, listRows, rovingIndex, stripOrder, type StripTab } from "./tabStrip";
   import AgentIcon from "./AgentIcon.svelte";
   import Icon from "./Icon.svelte";
@@ -255,14 +258,18 @@
             onclick={() => onpick(c.id)}
             onfocus={() => (focusKey = keyOf(t))}
             title={c.agent ? tip(c.agent, now, c.id) : c.title}
+            aria-label={phone ? consoleChip(c, (st) => agentLook(st).label).name : undefined}
           >
-            {#if c.agent}
+            {#if phone}
+              {@const chip = consoleChip(c, (st) => agentLook(st).label)}
+              {#if chip.kind}<AgentIcon kind={chip.kind} label={c.agent?.label ?? ""} size={16} />{:else}<Icon name="i-terminal" size={16} />{/if}<span class="t">{chip.label}</span>{#if chip.dot}<span class="dot {chip.dot}"></span>{/if}
+            {:else if c.agent}
               <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} /><span class="t">{c.agent.label}</span><span class="sub label-m">{c.title}</span>
             {:else}
               <Icon name="i-terminal" size={18} /><span class="t">{c.title}</span>
             {/if}
           </button>
-          <button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Close console" aria-label="Close {c.title}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>
+          {#if !phone}<button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Close console" aria-label="Close {c.title}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>{/if}
         </div>
       {/each}
       {#each strip.files as path, i (path)}
@@ -423,9 +430,10 @@
   .phone .tab { height: 30px; margin: 0 4px; border: var(--hair); border-radius: var(--r-sm); }
   .phone .tab.active { background: var(--surface-highest); border-color: var(--outline); }
   .phone .tab.active::after { display: none; }
-  .phone .tab > button[role="tab"] { position: relative; padding-left: 10px; font-size: 12.5px; }
+  .phone .tab > button[role="tab"] { position: relative; gap: 6px; padding: 0 10px; font-size: 12.5px; }
+  .phone .tab > button[role="tab"] > :global(svg), .phone .tab :global(.agent-ring svg) { width: 16px; height: 16px; }
+  .phone .t { max-width: 160px; }
   .phone .tab > button[role="tab"]::before { content: ""; position: absolute; inset: -7px 0; }
   .phone .tab .sub { display: none; }
-  .phone .tab .x { margin-right: 4px; }
   .phone > .icon-btn { width: 40px; height: 40px; align-self: center; border-radius: var(--r-full); }
 </style>

@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { MachineInfo } from "./machines";
-  import { getPreferences, onPreferences, setPreferences, type Space } from "./api";
+  import { api, getPreferences, onPreferences, setPreferences, type Space } from "./api";
   import { hookHealth, hookTip, hookWords } from "./hooks";
+  import AgentIcon from "./AgentIcon.svelte";
 
-  /** General (panels, connection) and, for the owner on desktop, Devices; a large modal on desktop, a page on phones. */
+  /** General (panels, connection) and, for the owner on desktop, Devices; a large modal on desktop, a page on phones
+   * (artboard design/hydro-compact/03 screen 9: this phone, then the machine the preference is saved on). */
   let {
     token,
     owner,
@@ -38,6 +40,18 @@
   /** This machine's `show_ignored` preference: the Files tree follows it, here and in an open panel. */
   let showIgnored = $state(false);
   let prefError = $state<string | null>(null);
+  /** Phone: the name of the machine `token` belongs to (a linked one, maybe), since that machine stores the choice. */
+  let savedOn = $state<string | null>(null);
+
+  $effect(() => {
+    const t = token;
+    if (!phone || !t) return;
+    let live = true;
+    api<MachineInfo>(t, "GET", "/machine").then((m) => live && (savedOn = m.name), () => {});
+    return () => {
+      live = false;
+    };
+  });
 
   $effect(() => {
     const t = token;
@@ -66,7 +80,6 @@
 </script>
 
 <div class="settings" class:full={devices} class:phone>
-  {#if phone}<h2 class="title-l">Settings</h2>{/if}
   <!-- Devices is the owner's page; a device key never sees it (it would only get 403 "owner only"). -->
   {#if owner && !phone}
     <nav class="subtabs" aria-label="Settings sections">
@@ -85,6 +98,7 @@
         <button class="btn outlined sm" onclick={onreset}>Reset sizes</button>
       </div>
     {/if}
+    {#if phone}<div class="lbl">{app ? "This phone" : "This browser"}</div>{/if}
     {#if app}
       <div class="setting">
         <span class="text">
@@ -98,13 +112,30 @@
         <button class="btn outlined sm" onclick={ondisconnect}>Disconnect</button>
       </div>
     {/if}
+    {#if phone}<div class="lbl">{savedOn ?? "This machine"}</div>{/if}
     <div class="setting">
       <span class="text">
         <b>Ignored files</b>
-        <span>{showIgnored ? "Shown in the Files tree" : "Hidden, as .gitignore says"}{prefError ? ` — ${prefError}` : ""}</span>
+        <span>{showIgnored ? "Shown in the Files tree" : "Hidden, as .gitignore says"}{phone && savedOn ? ` · saved on ${savedOn}` : ""}{prefError ? ` — ${prefError}` : ""}</span>
       </span>
       <button class="switch" role="switch" aria-checked={showIgnored} aria-label="Show ignored files" disabled={!token} onclick={toggleIgnored}></button>
     </div>
+    {#if phone}
+      <!-- The hooks are the serving machine's agents (its live spaces), which may not be the one above. -->
+      {#if machine && savedOn && machine.name !== savedOn}<div class="lbl">{machine.name}</div>{/if}
+      <div class="setting top"><span class="text"><b>Agent hooks</b><span>If an agent stays "not reporting", restart it so it loads Hydro's hooks.</span></span></div>
+      {#each agents as a (a.console.id)}
+        {@const h = hookHealth(a.agent, a.console.id, Date.now())}
+        <div class="hook" title={hookTip(h)}>
+          <AgentIcon kind={a.agent.kind} label={a.agent.label} size={18} />
+          <span class="grow">{a.agent.label} · {a.space.name} / {a.console.title}</span>
+          <span class="hw" class:silent={h === "silent"}>{hookWords(h)}</span>
+        </div>
+      {:else}
+        <div class="hook"><span class="grow">No agents running.</span></div>
+      {/each}
+      <p class="note">Linking, forgetting and Processes stay in each machine's ⋮ menu.</p>
+    {:else}
     <div class="setting hooks">
       <span class="text">
         <b>Agent hooks</b>
@@ -117,13 +148,13 @@
         {/each}
       </span>
     </div>
+    {/if}
   {/if}
 </div>
 
 <style>
   .settings { padding: 0 16px 16px; display: flex; flex-direction: column; height: 100%; overflow: auto; box-sizing: border-box; }
   .settings.phone { max-width: 640px; padding: 0 0 16px; height: auto; overflow: visible; }
-  .settings h2 { margin: 0; padding: 12px 16px 4px; font-size: 16px; line-height: 22px; font-weight: 600; }
   /* Sections as a 30 px tab strip over a hairline, the open one with a 2 px accent (as the review panel's). */
   .subtabs { display: flex; height: 30px; border-bottom: var(--hair); margin-bottom: 4px; flex: none; }
   .subtabs button { height: 100%; padding: 0 12px; background: transparent; border-radius: 0; color: var(--on-surface-variant); font-size: 12.5px; position: relative; }
@@ -138,6 +169,14 @@
   .settings.phone .setting .text b { font-size: 14px; line-height: 19px; }
   .setting .text span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
   .setting.hooks .text { gap: 4px; }
+  /* Phone: label-caps section titles, agent hook rows with their word at the right (ok in green, silent in amber). */
+  .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
+  .settings.phone .setting.top { align-items: flex-start; border-bottom: 0; }
+  .hook { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 16px; font-size: 12.5px; }
+  .hook .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hw { flex: none; font: 11px/14px var(--mono); color: var(--done); }
+  .hw.silent { color: var(--waiting); }
+  .note { margin: 16px 16px 0; padding: 0; font-size: 11.5px; line-height: 16px; color: var(--outline); }
   .setting .agent b { color: var(--on-surface); }
   .setting .agent.silent, .setting .off { color: var(--waiting); }
 </style>

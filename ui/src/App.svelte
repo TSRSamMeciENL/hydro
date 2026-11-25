@@ -749,7 +749,9 @@
           ontab={(t: ProjectTab) => go(withTab(nav, t))}
           onnewconsole={newConsole}
           ondelete={deleteSpace}
+          onkill={closeConsole}
           onreveal={reveal}
+          machineId={navMachine?.id}
         />
       {:catch e}{@render chunkFail(e)}{/await}
     {:else if nav.screen === "projects" && navMachine}
@@ -763,7 +765,7 @@
       {#if error}<div class="error">{error}</div>{/if}
       <div class="pbody">
         {#await loadProjects() then view}
-          <view.default {spaces} {branches} agents={allAgents} onpick={(id: string) => go(project(m.id, id))} onreply={openAgent} oncreate={() => (creating = true)} />
+          <view.default {spaces} {branches} agents={allAgents} {now} onpick={(id: string) => go(project(m.id, id))} onreply={openAgent} oncreate={() => (creating = true)} />
         {:catch e}{@render chunkFail(e)}{/await}
       </div>
       {@render homeNav("machines")}
@@ -788,13 +790,14 @@
       {@const section = nav.screen === "home" ? nav.section : "machines"}
       <header class="ptop">
         <span class="logo"><Icon name="i-hydro" size={18} /></span>
-        <span class="t gap"><b>Hydro</b><span>{homeSubtitle(machines.length, everyWaiting)}</span></span>
+        <span class="t gap"><b>{section === "machines" ? "Hydro" : sections.find((x) => x[0] === section)?.[1]}</b><span>{homeSubtitle(machines.length, everyWaiting)}</span></span>
+        {#if section === "machines"}<button class="icon-btn" aria-label="Link a machine" title="Link a machine" onclick={() => (linking = { url: "" })}><Icon name="i-add" /></button>{/if}
       </header>
       {#if error && section !== "settings"}<div class="error">{error}</div>{/if}
       <div class="pbody">
         {#if section === "machines"}
           {#await loadMachines() then view}
-            <view.default {machines} {probes} {spaces} {reachable} onpick={(id: string) => go(machineProjects(id))} onlink={() => (linking = { url: "" })} />
+            <view.default {machines} {probes} {spaces} {reachable} {now} onpick={(id: string) => go(machineProjects(id))} onlink={() => (linking = { url: "" })} onopen={reveal} onmore={() => go(home("agents"))} />
           {:catch e}{@render chunkFail(e)}{/await}
         {:else if section === "agents"}
           <div class="viewport">
@@ -958,7 +961,7 @@
 {#snippet keyBar()}
   <div class="keys">
     <!-- pointerdown default would move focus off the keyboard field and close the keyboard. -->
-    {#if touch}<button class="kbd" onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Keyboard" aria-label="Keyboard"><Icon name="i-keyboard" size={18} /></button>{/if}
+    {#if touch}<button class="kbd" class:on={typing} aria-pressed={typing} onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Keyboard" aria-label="Keyboard"><Icon name="i-keyboard" size={18} /></button>{/if}
     {#each keys as [label, seq]}
       <button onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.sendKey(seq)}>{label}</button>
     {/each}
@@ -1051,6 +1054,7 @@
   .keys { display: none; align-items: center; gap: 4px; min-height: var(--p-keys); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-container); border-top: var(--hair); overflow-x: auto; scrollbar-width: none; flex: none; }
   .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--mono); }
   .keys .kbd { background: var(--primary-container); color: var(--on-primary-container); }
+  .keys .kbd.on { background: var(--primary); color: var(--on-primary); }
   .keys button:disabled { opacity: 0.5; }
   .keys .attach-note { flex: none; align-self: center; font-size: 12px; color: var(--error); white-space: nowrap; }
 

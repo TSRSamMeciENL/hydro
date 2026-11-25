@@ -1,6 +1,7 @@
-// The desktop sidebar and the console status line (phase 18 T4, artboard design/hydro-compact/06): pure helpers, so
-// the drawer's chunk only wires them up. No value imports: the node tests import this file directly (ui-code.md).
-import type { Space } from "./api";
+// The desktop sidebar and the console status line (phase 18 T4, artboard design/hydro-compact/06) and the phone's
+// lists and console lines (T6, artboard 03): pure helpers, so the lazy chunks only wire them up. No value imports:
+// the node tests import this file directly (ui-code.md).
+import type { AgentActivity, AgentInfo, AgentState, Console, Space } from "./api";
 
 /** A heading of the projects list: Windows ("This computer") or one WSL distro, with its spaces. */
 export interface SpaceGroup {
@@ -67,4 +68,51 @@ export function elapsedShort(since: string | undefined, now: number): string {
 /** The status line's "±7" next to the branch, with its tooltip; nothing when the tree is clean or not known. */
 export function changedLabel(n: number | undefined): { text: string; title: string } | null {
   return n ? { text: `±${n}`, title: `${n} changed file${n === 1 ? "" : "s"}` } : null;
+}
+
+// The phone (phase 18 T6, artboard design/hydro-compact/03): what its rows, console chips and the lines around the
+// terminal say. Only what the daemon reports: an agent's state and `activity`, the space's consoles and branch.
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** "Editing pairing.ts · 2m", or the text alone without a valid time. */
+const activityAgo = (a: AgentActivity, now: number) => [a.text, elapsedShort(a.since, now)].filter(Boolean).join(" · ");
+const needsDecision = (a: AgentInfo) => a.activity?.text || `${a.label} needs a decision`;
+
+/** A phone project row (screen 2): a waiting lead agent's question, a working one's activity, else the branch and how
+ * many consoles; `tone` is the chip at its right (only waiting and working get one). `lead` is mobile.ts `leadAgent`. */
+export function projectRow(
+  space: Space,
+  lead: AgentInfo | null,
+  branch: string | null | undefined,
+  now: number,
+): { tone: "waiting" | "working" | null; text: string; branch: string; consoles: string } {
+  const tone = lead?.state === "waiting" || lead?.state === "working" ? lead.state : null;
+  const text = tone === "waiting" ? needsDecision(lead!) : tone === "working" && lead!.activity ? activityAgo(lead!.activity, now) : "";
+  return { tone, text, branch: branch ?? "", consoles: space.consoles.length ? plural(space.consoles.length, "console") : "no consoles" };
+}
+
+/** A phone console chip (screen 3): the console's title, its agent's icon and state dot, the WSL distro; `name` says
+ * the state in words (`look` is agentState.ts `agentLook(s).label`), since the dot is colour and shape only. */
+export function consoleChip(
+  c: Console,
+  look: (s: AgentState) => string,
+): { label: string; kind: string | null; dot: AgentState | null; wsl: string | null; name: string } {
+  const a = c.agent;
+  const name = [c.title, a ? `${a.label}: ${look(a.state)}` : c.exited ? "exited" : "", c.wsl ? `WSL ${c.wsl}` : ""].filter(Boolean).join(", ");
+  return { label: c.title, kind: a?.kind ?? null, dot: a?.state ?? null, wsl: c.wsl ?? null, name };
+}
+
+/** The right side of the phone's status line above the key bar: the agent's activity and how long ago, else its name
+ * (its state is in the top bar), else the console's title. */
+export function statusText(agent: AgentInfo | null, c: Console, now: number): { text: string; title: string } {
+  if (agent?.activity) return { text: activityAgo(agent.activity, now), title: agent.activity.text };
+  const text = agent ? agent.label : c.exited ? `${c.title} · exited` : c.title;
+  return { text, title: text };
+}
+
+/** The bar pinned above the terminal while the console's agent waits (screen 4): its question, else that it needs a
+ * decision, and since when; nothing in any other state. */
+export function questionBar(agent: AgentInfo | null, now: number): { text: string; ago: string } | null {
+  if (agent?.state !== "waiting") return null;
+  return { text: needsDecision(agent), ago: agent.activity ? elapsedShort(agent.activity.since, now) : "" };
 }

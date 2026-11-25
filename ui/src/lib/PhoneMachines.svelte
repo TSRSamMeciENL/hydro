@@ -1,8 +1,11 @@
 <script lang="ts">
-  // The phone's Machines screen (artboard 03): a card per machine with its state and agents, then "Link a machine".
+  // The phone's Machines screen (artboard design/hydro-compact/03 screen 1): who needs you on any machine first, then a
+  // row per machine with its state and agents, then "Link a machine".
   // Loaded right after the phone shell paints; its top bar and bottom navigation stay in App.svelte.
   import type { Space } from "./api";
-  import { machineAgents, machineDetail, machineIcon, machineState, machineStatus, type Machine, type MachineState } from "./machines";
+  import { machineAgents, machineDetail, machineIcon, machineState, machineStatus, type AgentRef, type Machine, type MachineState } from "./machines";
+  import { waitingAcross } from "./agents";
+  import NeedsYouCard from "./NeedsYouCard.svelte";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
@@ -11,8 +14,11 @@
     probes,
     spaces,
     reachable,
+    now,
     onpick,
     onlink,
+    onopen,
+    onmore,
   }: {
     machines: Machine[];
     probes: Record<string, { state: MachineState; spaces: Space[] | null }>;
@@ -20,11 +26,18 @@
     reachable: boolean;
     onpick: (id: string) => void;
     onlink: () => void;
+    now: number;
+    /** Opens a console on its machine (App's `reveal`). */
+    onopen: (machine: string, consoleId: string) => void;
+    onmore: () => void;
   } = $props();
+
+  let waiting = $derived(waitingAcross(machines, spaces, probes, machineAgents));
 </script>
 
 <div class="pscroll">
-  <div class="ph label-s">MACHINES</div>
+  <NeedsYouCard items={waiting} {now} {onmore} onopen={(w: { machine: Machine | null; ref: AgentRef }) => onopen(w.machine!.id, w.ref.console.id)} />
+  <div class="ph label-s"><span>MACHINES</span><span class="n">{machines.length}</span></div>
   {#each machines as m (m.id)}
     {@const probe = m.current ? null : probes[m.id]}
     {@const st = m.current ? (reachable ? "online" : "offline") : (probe?.state ?? "checking")}
@@ -53,7 +66,8 @@
 <style>
   .pscroll { flex: 1; overflow: auto; padding: 0 0 96px; }
   /* Section label: monospace caps, --outline (5.84:1 on --surface). */
-  .ph { display: flex; align-items: center; height: 32px; margin: 0; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); }
+  .ph { display: flex; align-items: center; justify-content: space-between; height: 32px; margin: 0; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); }
+  .ph .n { font-weight: 500; letter-spacing: 0; }
   .stack { display: flex; gap: 4px; }
   .stack :global(svg) { width: 18px; height: 18px; }
   .grow { flex: 1; }
