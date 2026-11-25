@@ -31,6 +31,24 @@ test("the compact design's tokens are defined once in :root with the approved va
   for (const name of Object.keys(want)) assert.equal(root.split(`${name}:`).length, 2, `${name} is defined once`);
 });
 
+test("the editor's tokens are defined once in :root with the values proposed in design/hydro-compact 08", () => {
+  const want: Record<string, string> = {
+    "--ed-font": "13px",
+    "--ed-lh": "20px",
+    "--crumb": "26px",
+    "--ln-fg": "var(--outline)",
+    "--ln-fg-on": "var(--on-surface)",
+    "--cur-line": "rgba(225, 226, 232, 0.045)",
+    "--guide": "rgba(225, 226, 232, 0.09)",
+    "--sel": "rgba(158, 202, 255, 0.24)",
+    "--hit": "rgba(255, 185, 81, 0.18)",
+    "--hit-on": "rgba(255, 185, 81, 0.32)",
+    "--pop-shadow": "0 4px 12px rgba(0, 0, 0, 0.4)",
+  };
+  for (const [name, value] of Object.entries(want)) assert.equal(tokens.get(name), value, name);
+  for (const name of Object.keys(want)) assert.equal(root.split(`${name}:`).length, 2, `${name} is defined once`);
+});
+
 test("the palette and the names untouched views still use stay defined", () => {
   const palette: Record<string, string> = {
     "--primary": "#9ecaff",
@@ -58,7 +76,7 @@ test("app.css writes no raw hex colour outside :root", () => {
 
 // The review panel's views and the dialogs restyled in phase 18 T4 read colours by token name. What stays raw:
 // black scrims and shadows (no token, reference §1) and the QR code's white quiet zone, which a scanner needs.
-const cleaned = ["Files", "Changes", "History", "Pulls", "PrView", "DiffView", "Viewer", "Devices", "LinkMachine", "NewSpace", "Processes", "MarkdownView"];
+const cleaned = ["Files", "Changes", "History", "Pulls", "PrView", "DiffView", "Viewer", "FileEditor", "Devices", "LinkMachine", "NewSpace", "Processes", "MarkdownView"];
 
 test("the review views and dialogs write no raw colour in their styles, only tokens", () => {
   for (const name of cleaned) {

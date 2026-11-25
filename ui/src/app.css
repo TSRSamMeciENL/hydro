@@ -60,6 +60,19 @@
   --p-keys: 44px;
   /* Every structural edge; decorative only (1.83:1), so a control's own border uses --outline. */
   --hair: 1px solid var(--outline-variant);
+  /* The file editor (design/hydro-compact 08): one row height for the textarea and its gutter, the breadcrumb row,
+     line numbers (6.1:1 on --surface-lowest), the caret's line, indent guides, selection, find hits and popovers. */
+  --ed-font: 13px;
+  --ed-lh: 20px;
+  --crumb: 26px;
+  --ln-fg: var(--outline);
+  --ln-fg-on: var(--on-surface);
+  --cur-line: rgba(225, 226, 232, 0.045);
+  --guide: rgba(225, 226, 232, 0.09);
+  --sel: rgba(158, 202, 255, 0.24);
+  --hit: rgba(255, 185, 81, 0.18);
+  --hit-on: rgba(255, 185, 81, 0.32);
+  --pop-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
   /* The names the review views use until they are restyled with the roles above. */
   --bg: var(--surface);
   --panel: var(--surface-low);
