@@ -108,3 +108,21 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   tree, Save button; raw colours remain in Devices, FileEditor, Files, LinkMachine, NewSpace, Processes, Pulls, Viewer.
   Not verified: Android safe areas, the real Tauri title bar (now 32 px, was 36), toasts, touch typing, high-DPI.
   Stale: `hydro-design/SKILL.md` still says base 14/20 px (T8).
+- L10 (T4a, worker mwvnqnks-a-y7ax) Desktop sidebar and console status line per 06/01: pure helpers `sidebar.ts` (`projectAvatar`, `groupSpaces`
+  Windows/WSL-distro groups, `branchLabel`, `spaceBadge`, `elapsedShort`, `changedLabel`; RED 0/9 then 9/9), `Drawer.svelte`
+  (PROJECTS +, avatar chip, branch at the right, waiting badge, agents with elapsed time and WSL chip, no machine switcher)
+  and lazy `ConsoleStatus.svelte` (branch ±changed, agent state, activity, hooks reporting, machine › project; 24 px
+  slot so the terminal never resizes). First-load 117.927 → 118.103 KiB. Browser-checked on a scratch daemon at
+  1440/900 px with 7 projects, fake WSL distros, waiting agent. Differences: WSL group heading shows a count (not 06's
+  "+ Open a project in <distro>"), the waiting banner stays above the console frame, elapsed time = since the last
+  activity report (Hydro has no "working since"), the old project name+path button at the end of the tab strip stays
+  (T4b). Not verified: a real WSL distro, the Tauri title bar, "hooks not reporting" look, detached HEAD, chunk-failure alert in the slot.
+- L11 (T4c, worker mwvnqpmf-b-nxo6) Right panel internals restyled to 07 with today's anatomy and behaviour: 34 raw colours replaced with tokens
+  in 11 components (`tokens.test.ts` extended: no raw hex/rgba in those `<style>` blocks, only black scrims and the QR `#fff`);
+  26 px tree rows with git letters, ignored tag, Files foot; Changes branch summary and flat rows; History commit rows;
+  PR state chips (colour + word); touch heights moved from the container query to `(max-width:760px),(pointer:coarse)`
+  (the desktop panel's default 540 px matched the container query). RED seen. ui 307/307, check 0/0. First-load unchanged
+  by this part (lazy). Not done (needs other files or logic): D rows for deleted files (explorer merge + diff target), tree
+  inline rename/delete (T5, standard `ask()`), 07's new icons (sprite), rail counts (ReviewPanel), word-level diff,
+  centre-tab diffs, HEAD subject line, "Updated every 5 s". `color-mix` needs Chromium 111+ (Android WebView: check on the beta).
+  The worker left a stray file in `C:\Users\Public` (removed by the parent) and ran one `rm`/`git stash` inside its scratch repo.
