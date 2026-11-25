@@ -89,6 +89,11 @@ struct Found {
     subagents: usize,
     /// RFC 3339 UTC: when that count last changed.
     subagents_since: String,
+    /// Background jobs it runs in Pi's own registry, as its last `jobs` hook counted them: only the count, never what
+    /// they run.
+    jobs: u32,
+    /// RFC 3339 UTC: when that count last changed.
+    jobs_since: String,
     /// Found in a distro's process list (or established by a hook from inside one): its `pid` and `chain` are Linux
     /// pids, which mean nothing in Windows' process table.
     linux: bool,
@@ -199,6 +204,8 @@ struct Accepted {
     pid: u32,
     /// How many subagents that agent runs, as the last tick counted them.
     subagents: usize,
+    /// How many background jobs it reported running, as its last accepted hook said.
+    jobs: u32,
     /// That count as it is now, for a hook that settled.
     counted: Option<usize>,
     /// The count could not be known when the hook settled (no distro's process list has been read yet, or the last
@@ -278,7 +285,7 @@ impl Daemon {
 
     /// The console's agent and its state: what its hooks reported since this agent process was found, else the guess
     /// from the console's output and input, which never makes an agent with hooks wait for the user: only its hooks
-    /// say so. While its subagents run it works, unless it waits for the user.
+    /// say so. While its subagents or background jobs run it works, unless it waits for the user.
     fn agent_of(&self, console: &Console) -> Option<AgentInfo> {
         if console.exited() {
             return None;
@@ -300,6 +307,12 @@ impl Daemon {
             let plural = if found.subagents == 1 { "" } else { "s" };
             let text = format!("{} subagent{plural} running", found.subagents);
             activity = Some(AgentActivity { text, since: found.subagents_since });
+        } else if found.jobs > 0 && state != AgentState::Waiting {
+            // Pi's own registry (`bash_background`, `monitor`) is background work of this agent, not a subagent.
+            state = AgentState::Working;
+            let plural = if found.jobs == 1 { "" } else { "s" };
+            let text = format!("{} background job{plural} running", found.jobs);
+            activity = Some(AgentActivity { text, since: found.jobs_since });
         }
         Some(AgentInfo { kind: found.kind.id.into(), label: found.kind.label.into(), pid: found.pid, state, activity, source, hooks })
     }
@@ -357,8 +370,8 @@ impl Daemon {
     /// from a process whose nearest agent is not one of the main agent's own (a subagent or a model bridge inheriting
     /// the console's environment), are dropped, with one log line saying why. An accepted hook marks the main agent's
     /// hooks as reporting. The change is streamed; becoming waiting or finishing also notifies, once: a repeat of the
-    /// same state does not, and a main agent that settles while its subagents run notifies when they have all ended
-    /// (see [`Daemon::tick`]).
+    /// same state does not, and a main agent that settles while its subagents or background jobs run notifies when they
+    /// have all ended (see [`Daemon::tick`]).
     async fn apply_hook(
         &self,
         console: &Console,
@@ -381,7 +394,7 @@ impl Daemon {
             Err(Some(why)) => return dropped(&why),
             Err(None) => return,
         };
-        let (pid, counted, unknown) = (accepted.pid, accepted.counted, accepted.unknown);
+        let (pid, counted, unknown, jobs) = (accepted.pid, accepted.counted, accepted.unknown, accepted.jobs);
         self.inner.hooked.lock().unwrap().insert(console.id, pid);
         if signal == hooks::Signal::Ignore {
             self.publish_agent(console);
@@ -389,6 +402,10 @@ impl Daemon {
         }
         if let Some(count) = counted {
             self.set_subagents(console.id, pid, count);
+        }
+        // Only the count is kept: no job's command, label, path or output can be stored from it.
+        if let hooks::Signal::Jobs { running } = signal {
+            self.set_jobs(console.id, pid, running);
         }
         let subagents = counted.unwrap_or(accepted.subagents);
         let since = rfc3339(self.inner.clock.wall());
@@ -419,12 +436,14 @@ impl Daemon {
                     }
                     None
                 }
+                // Only the count is kept: no job's command, label, path or output can be stored from it.
+                hooks::Signal::Jobs { .. } => None,
                 hooks::Signal::Set { state, text, notify } => {
                     let changed = previous.as_ref().map(|r| r.state) != Some(state);
                     let (notice, finish) = match previous {
                         // Settled again while its subagents run: still held back.
                         Some(r) if !changed => (None, r.finish),
-                        _ if notify && state == AgentState::Idle && (subagents > 0 || unknown) => (None, Some(hooks::Finish { clear_since: None })),
+                        _ if notify && state == AgentState::Idle && (subagents > 0 || jobs > 0 || unknown) => (None, Some(hooks::Finish { clear_since: None })),
                         _ => (notify.then(|| (state, text.clone())), None),
                     };
                     reported.insert(console.id, report(state, text, finish));
@@ -496,7 +515,7 @@ impl Daemon {
             Ok(Err(Some(p))) => return dropped(format!("sent by agent pid {p}, not the console's main agent (pid {})", main.pid)),
             Err(_) => return Err(None),
         };
-        Ok(Accepted { pid, subagents: main.subagents, counted, unknown: false })
+        Ok(Accepted { pid, subagents: main.subagents, counted, unknown: false, jobs: main.jobs })
     }
 
     /// Judges a hook from inside a distro by its Linux ancestors alone, and lets them establish the console's agent
@@ -556,6 +575,8 @@ impl Daemon {
                     since: self.inner.clock.now(),
                     subagents: 0,
                     subagents_since: rfc3339(self.inner.clock.wall()),
+                    jobs: 0,
+                    jobs_since: rfc3339(self.inner.clock.wall()),
                     linux: true,
                 };
                 self.inner.agents.lock().unwrap().insert(console.id, agent.clone());
@@ -583,7 +604,7 @@ impl Daemon {
             agents::subagents_in(&refs, main.pid, agents::Origin::Distro)
         });
         let unknown = settles && counted.is_none();
-        Ok(Accepted { pid: main.pid, subagents: main.subagents, counted: settles.then_some(counted).flatten(), unknown })
+        Ok(Accepted { pid: main.pid, subagents: main.subagents, counted: settles.then_some(counted).flatten(), unknown, jobs: main.jobs })
     }
 
     /// Records the subagents counted for the console's main agent `pid`.
@@ -592,6 +613,15 @@ impl Daemon {
         if let Some(found) = agents.get_mut(&console).filter(|f| f.pid == pid && f.subagents != count) {
             found.subagents = count;
             found.subagents_since = rfc3339(self.inner.clock.wall());
+        }
+    }
+
+    /// Records how many background jobs the console's main agent `pid` runs, as its `jobs` hook counted them.
+    fn set_jobs(&self, console: Uuid, pid: u32, running: u32) {
+        let mut agents = self.inner.agents.lock().unwrap();
+        if let Some(found) = agents.get_mut(&console).filter(|f| f.pid == pid && f.jobs != running) {
+            found.jobs = running;
+            found.jobs_since = rfc3339(self.inner.clock.wall());
         }
     }
 
@@ -647,8 +677,8 @@ impl Daemon {
     }
 
     /// One monitor pass: refresh process trees, agents and their subagents, and orphans; notifies the main agents
-    /// that settled while subagents ran once those have ended and [`SETTLE`] passed. Returns what must be remembered.
-    /// Blocking.
+    /// that settled while subagents or background jobs ran once those have ended and [`SETTLE`] passed. Returns what
+    /// must be remembered. Blocking.
     fn tick(&self) -> Vec<procs::Tracked> {
         let table = self.inner.monitor.refresh();
         let names: HashMap<Uuid, String> = {
@@ -711,6 +741,8 @@ impl Daemon {
                         since: self.inner.clock.now(),
                         subagents,
                         subagents_since: rfc3339(self.inner.clock.wall()),
+                        jobs: 0,
+                        jobs_since: rfc3339(self.inner.clock.wall()),
                         linux: from_linux,
                     },
                 };
@@ -739,7 +771,7 @@ impl Daemon {
             for (id, agent) in &found {
                 let Some(r) = reported.get_mut(id).filter(|r| r.of(agent.kind.id, agent.pid)) else { continue };
                 let Some(finish) = r.finish.as_mut() else { continue };
-                if agent.subagents > 0 {
+                if agent.subagents > 0 || agent.jobs > 0 {
                     finish.clear_since = None;
                     continue;
                 }

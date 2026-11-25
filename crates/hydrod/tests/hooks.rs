@@ -435,6 +435,41 @@ async fn pi_events_report_state_and_child_or_non_tui_sessions_are_ignored() {
     assert_eq!(seen(&srv, &h).await, (Idle, some("Plan applied."), Hook));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn background_jobs_keep_pi_working_and_hold_its_finished_notification() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("hoteles", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let pi = |e: Value| hook(&srv, &h, "pi", e);
+    let jobs = |n: u32| pi(json!({ "event": "jobs", "mode": "tui", "running": n }));
+    pi(json!({ "event": "session_start", "mode": "tui" })).await;
+    pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "index everything" })).await;
+    // A `bash_background` job the turn started runs on after it: the count is all its hook reports.
+    jobs(2).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("2 background jobs running"), Hook));
+    jobs(1).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 background job running"), Hook));
+    // The turn settles while the job runs: not idle, and its "finished" is held back.
+    pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "Indexing runs in the background." })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 background job running"), Hook));
+    // A child session's or another mode's count changes nothing.
+    for e in [
+        json!({ "event": "jobs", "mode": "tui", "running": 5, "child": true }),
+        json!({ "event": "jobs", "mode": "rpc", "running": 5 }),
+    ] {
+        assert_eq!(pi(e).await, 204);
+    }
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 background job running"), Hook));
+    // The last job ends: idle again, and the held notification fires once the settle hold passes.
+    jobs(0).await;
+    assert_eq!(seen(&srv, &h).await, (Idle, some("Indexing runs in the background."), Hook));
+    srv.daemon.advance_clock(SETTLE);
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "Indexing runs in the background.".to_string())]);
+}
+
 #[tokio::test]
 async fn long_texts_are_cut_and_oversized_bodies_refused() {
     let (_d, srv, h) = setup("claude").await;
