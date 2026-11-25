@@ -41,10 +41,19 @@
 </div>
 
 <style>
-  .banner { display: flex; align-items: center; gap: 12px; margin: 12px 16px 0; padding: 8px 8px 8px 16px; border-radius: var(--r-md); background: var(--waiting-container); color: var(--on-waiting-container); flex: none; }
+  /* A 30 px amber row over the console (artboard 01); on the phone a full-width bar with touch-sized buttons. */
+  .banner { display: flex; align-items: center; gap: 8px; min-height: 30px; margin: 6px 6px 0; padding: 3px 4px 3px 10px; border-radius: var(--r-xs); background: var(--waiting-container); color: var(--on-waiting-container); font-size: 12px; line-height: 17px; flex: none; }
+  .banner > :global(.agent-ring svg) { width: 16px; height: 16px; }
   .banner .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .banner .msg b { font-weight: 600; }
   .banner .btn.text { color: var(--waiting); }
-  .banner .reply { background: var(--waiting); color: #2a1800; }
-  .banner .icon-btn { color: var(--on-waiting-container); }
-  :global(.phone) .banner { margin: 8px 8px 0; }
+  .banner .btn.sm { height: 22px; border-radius: var(--r-xs); }
+  .banner .reply { background: var(--waiting); color: var(--on-waiting); font-weight: 600; }
+  .banner .icon-btn { width: 22px; height: 22px; color: var(--on-waiting-container); }
+  .banner .icon-btn :global(svg) { width: 14px; height: 14px; }
+  :global(.phone) .banner { margin: 0; min-height: 52px; padding: 6px 4px 6px 12px; border-radius: 0; font-size: 12.5px; }
+  :global(.phone) .banner > :global(.agent-ring svg) { width: 24px; height: 24px; }
+  :global(.phone) .banner .btn.sm { height: 40px; padding: 0 16px; border-radius: var(--r-full); }
+  :global(.phone) .banner .icon-btn { width: 40px; height: 40px; border-radius: var(--r-full); }
+  :global(.phone) .banner .icon-btn :global(svg) { width: 18px; height: 18px; }
 </style>

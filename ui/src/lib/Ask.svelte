@@ -42,9 +42,10 @@
 <style>
   .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: rgba(0, 0, 0, 0.5); }
   .scrim:hover, .scrim:active { box-shadow: none; }
-  .ask { position: fixed; left: 50%; top: 50%; translate: -50% -50%; z-index: 41; width: min(420px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); overflow: auto; padding: 24px; border-radius: var(--r-xl); background: var(--surface-high); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); outline: none; }
-  h2 { margin: 0 0 12px; font-size: 22px; line-height: 28px; font-weight: 500; overflow-wrap: anywhere; }
-  p { margin: 0; font-size: 14px; line-height: 20px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
-  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
-  .btn.danger { background: var(--error); color: var(--on-error, #690005); }
+  /* A compact basic dialog: a hairline box, a 16 px title, the actions at its right. */
+  .ask { position: fixed; left: 50%; top: 50%; translate: -50% -50%; z-index: 41; width: min(400px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); overflow: auto; padding: 16px 16px 12px 20px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-high); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); outline: none; }
+  h2 { margin: 0 0 8px; font-size: 16px; line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+  p { margin: 0; font-size: 13px; line-height: 19px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .btn.danger { background: var(--error); color: var(--on-error); }
 </style>

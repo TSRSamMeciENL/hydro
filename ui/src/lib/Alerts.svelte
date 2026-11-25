@@ -54,10 +54,15 @@
 </div>
 
 <style>
-  .alerts { height: 100%; overflow: auto; padding: 0 16px 24px; box-sizing: border-box; }
-  .ph { display: flex; align-items: center; justify-content: space-between; min-height: 36px; color: var(--on-surface-variant); margin: 8px 4px; }
-  .nav-item { padding: 8px 12px 8px 16px; border-radius: var(--r-md); }
-  .text span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .text span:last-child { font-size: 11px; color: var(--outline); }
+  .alerts { height: 100%; overflow: auto; padding: 0 0 24px; box-sizing: border-box; }
+  /* Section label: monospace caps, --outline (5.84:1 on --surface), Clear at its right. */
+  .ph { display: flex; align-items: center; justify-content: space-between; min-height: 40px; margin: 0; padding: 0 4px 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); }
+  .ph .btn { font-family: var(--font); letter-spacing: 0; }
+  /* A full-width row over a 1 px divider (artboard 03). */
+  .nav-item { min-height: var(--p-row); gap: 12px; padding: 8px 12px 8px 16px; border-radius: 0; border-bottom: 1px solid var(--surface-container); }
+  .nav-item > :global(svg:last-child) { width: 16px; height: 16px; color: var(--outline); }
+  .text b { font-size: 14px; line-height: 19px; }
+  .text span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .text span:last-child { font: 11px/16px var(--mono); color: var(--outline); }
   .hint { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 48px 24px; text-align: center; font-size: 13px; line-height: 19px; color: var(--on-surface-variant); }
 </style>

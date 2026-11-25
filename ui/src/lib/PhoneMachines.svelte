@@ -51,22 +51,25 @@
 </div>
 
 <style>
-  .pscroll { flex: 1; overflow: auto; padding: 0 16px 96px; }
-  .ph { color: var(--on-surface-variant); margin: 14px 4px 8px; }
-  .stack { display: flex; gap: 6px; }
+  .pscroll { flex: 1; overflow: auto; padding: 0 0 96px; }
+  /* Section label: monospace caps, --outline (5.84:1 on --surface). */
+  .ph { display: flex; align-items: center; height: 32px; margin: 0; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); }
+  .stack { display: flex; gap: 4px; }
+  .stack :global(svg) { width: 18px; height: 18px; }
   .grow { flex: 1; }
   .dot.off { background: var(--outline); }
-  .linkbtn { width: 100%; margin-top: 4px; }
-  .mach { width: 100%; display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; padding: 14px; border-radius: var(--r-lg); background: var(--surface-high); text-align: left; }
-  .mach.off { background: var(--surface-low); opacity: 0.72; }
+  .linkbtn { width: calc(100% - 32px); margin: 16px 16px 0; }
+  /* A machine row (artboard 03): no card, a 1 px divider; offline shows in its colour and words, not by fading. */
+  .mach { width: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 10px 16px; border-radius: 0; border-bottom: 1px solid var(--surface-container); background: transparent; text-align: left; }
+  .mach.off .tx b { color: var(--on-surface-variant); }
   .mach .hd, .mach .ft { display: flex; align-items: center; gap: 12px; width: 100%; }
-  .mach .act { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--on-surface-variant); }
-  .mach .ft { gap: 8px; }
-  .mach .os { width: 40px; height: 40px; border-radius: 12px; background: var(--surface-highest); display: grid; place-items: center; color: var(--on-surface); flex: none; }
+  .mach .act { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--outline); }
+  .mach .ft { gap: 8px; width: auto; margin-left: 44px; }
+  .mach .os { width: 32px; height: 32px; border-radius: var(--r-sm); background: var(--surface-high); display: grid; place-items: center; color: var(--on-surface-variant); flex: none; }
   .mach .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .mach .tx b { font-weight: 600; }
-  .mach .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mach .state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--on-surface-variant); flex: none; }
+  .mach .tx b { font-size: 14px; line-height: 19px; font-weight: 600; }
+  .mach .tx span { font: 11.5px/16px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mach .state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--on-surface-variant); flex: none; }
   .mach .state.online { color: var(--done); }
   .mach .state.bad { color: var(--error); }
 </style>

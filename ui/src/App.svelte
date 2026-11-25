@@ -1017,87 +1017,108 @@
 <style>
   .shell { display: flex; height: calc(100dvh - var(--bar, 0px)); background: var(--surface); }
   .shell.dragging { cursor: col-resize; user-select: none; }
-  .logo { width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(135deg, var(--primary-container), #003258); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  .logo { width: 28px; height: 28px; border-radius: 7px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
 
-  /* Navigation drawer */
-  .drawer { width: 260px; flex-shrink: 0; background: var(--surface-low); display: flex; flex-direction: column; gap: 4px; padding: 12px; min-height: 0; overflow: hidden; }
+  /* Navigation drawer: a flat sidebar, its rows and labels draw the structure (Drawer.svelte); the resize handle's
+     hairline is its edge on wide windows. */
+  .drawer { width: 260px; flex-shrink: 0; background: var(--surface-low); border-right: var(--hair); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .shell.wide .drawer { border-right: 0; }
   .scrim { display: none; }
 
-  /* Resize handles */
+  /* Resize handles: a hairline against their panel; the grip shows on hover, focus and drag. */
   .handle { position: relative; width: 6px; flex-shrink: 0; cursor: col-resize; display: grid; place-items: center; touch-action: none; }
-  .handle::before { content: ""; width: 2px; height: 100%; background: var(--outline-variant); }
-  .handle::after { content: ""; position: absolute; top: 50%; width: 4px; height: 32px; margin-top: -16px; border-radius: 2px; background: var(--outline); }
-  .handle:hover::before, .handle:hover::after, .handle.hot::before, .handle.hot::after, .handle:focus-visible::before, .handle:focus-visible::after { background: var(--primary); }
+  .drawer + .handle { justify-items: start; }
+  .handle:has(+ .panel) { justify-items: end; }
+  .handle::before { content: ""; width: 1px; height: 100%; background: var(--outline-variant); }
+  .handle::after { content: ""; position: absolute; top: 50%; left: 1px; width: 4px; height: 32px; margin-top: -16px; border-radius: 2px; background: var(--primary); opacity: 0; }
+  .handle:hover::before, .handle.hot::before, .handle:focus-visible::before { width: 2px; background: var(--primary); }
+  .handle:hover::after, .handle.hot::after, .handle:focus-visible::after { opacity: 1; }
   .handle:focus-visible { outline: none; }
-  .tip { position: absolute; top: 50%; left: 12px; margin-top: -18px; white-space: nowrap; padding: 6px 10px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface); font-size: 12px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); z-index: 5; pointer-events: none; }
+  .tip { position: absolute; top: 50%; left: 12px; margin-top: -14px; white-space: nowrap; padding: 4px 8px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface); font: 11.5px/18px var(--mono); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); z-index: 5; pointer-events: none; }
   .tip.right { left: auto; right: 12px; }
 
   /* Center */
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
-  .appbar { display: flex; align-items: center; justify-content: flex-end; min-height: 48px; padding: 0 8px; min-width: 0; }
+  .appbar { display: flex; align-items: center; justify-content: flex-end; min-height: 36px; padding: 0 6px; min-width: 0; background: var(--surface-low); border-bottom: var(--hair); }
   .modes { flex-shrink: 0; }
   .modes button { padding: 0 10px; white-space: nowrap; }
-  .tabs { display: flex; align-items: flex-end; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--outline-variant); overflow-x: auto; flex: none; }
-  .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; }
-  .tab > button[role="tab"] { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 4px 0 14px; background: transparent; color: var(--on-surface-variant); font-weight: 500; border-radius: 0; }
-  .tab .sub { color: var(--on-surface-variant); }
-  .tab.active > button[role="tab"] { color: var(--primary); }
-  .tab.active::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); pointer-events: none; }
+  /* One strip of console and file tabs (artboard 06): hairlines between tabs, the open one on --surface with a 2 px
+     accent on top. */
+  .tabs { display: flex; align-items: stretch; height: var(--strip); padding: 0 0 0 4px; background: var(--surface-low); border-bottom: var(--hair); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; flex: none; }
+  .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; border-right: var(--hair); }
+  .tab > button[role="tab"] { display: flex; align-items: center; gap: 6px; height: 100%; max-width: 280px; padding: 0 4px 0 10px; background: transparent; color: var(--on-surface-variant); font-size: 12px; font-weight: 400; border-radius: 0; white-space: nowrap; }
+  .tab > button[role="tab"] > :global(svg) { width: 14px; height: 14px; }
+  .tab :global(.agent-ring svg) { width: 16px; height: 16px; }
+  .tab .sub { font: 11px/14px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; }
+  .tab.active { background: var(--surface); }
+  .tab.active > button[role="tab"] { color: var(--on-surface); }
+  .tab.active .sub, .tab:hover .sub { color: var(--on-surface-variant); }
+  .tab.active::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--primary); pointer-events: none; }
   .tab.exited > button[role="tab"] { text-decoration: line-through; }
-  .tab .x { width: 24px; height: 24px; padding: 0; margin-right: 8px; display: grid; place-items: center; border-radius: 50%; background: transparent; color: var(--on-surface-variant); }
-  /* The project's name and path in small type at the end of the tab row (Herdr's "name C:\path" line). */
-  .where { margin-left: auto; align-self: center; display: flex; gap: 6px; min-width: 0; max-width: 45%; padding: 2px 6px; background: transparent; font-size: 11px; line-height: 16px; color: var(--outline); white-space: nowrap; }
-  .where b { font-weight: 600; color: var(--on-surface-variant); }
+  .tab .x { width: 18px; height: 18px; padding: 0; margin-right: 6px; display: grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--outline); }
+  .tab .x :global(svg) { width: 14px; height: 14px; }
+  .tab .x:hover { color: var(--on-surface); }
+  .tabs > .icon-btn { width: 28px; height: auto; align-self: stretch; border-radius: 0; }
+  .tabs > .icon-btn :global(svg) { width: 16px; height: 16px; }
+  /* The project's name and path at the end of the strip (Herdr's "name C:\path" line). */
+  .where { margin-left: auto; align-self: center; display: flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 45%; padding: 2px 8px; background: transparent; font: 11px/16px var(--mono); color: var(--outline); white-space: nowrap; }
+  .where b { font: 600 12px/16px var(--font); color: var(--on-surface-variant); }
   .where span { overflow: hidden; text-overflow: ellipsis; }
-  .where:hover span { color: var(--on-surface); }
-  /* Desktop app: the tab row is the title bar's middle; its empty space drags the window. */
-  :global(.titlebar) .tabs { flex: 1; min-width: 0; align-items: stretch; gap: 2px; padding: 0 4px; border-bottom: 0; scrollbar-width: none; }
-  :global(.titlebar) .tab > button[role="tab"] { height: 100%; gap: 6px; padding-left: 10px; font-size: 13px; }
-  :global(.titlebar) .tab .x { width: 20px; height: 20px; margin-right: 4px; }
-  :global(.titlebar) .tab.active::after { height: 2px; }
-  :global(.titlebar) .tabs > .icon-btn { width: 28px; height: 28px; align-self: center; }
-  div.error { background: #3a1d26; color: var(--error); padding: 6px 12px; margin: 8px 16px 0; border-radius: var(--r-sm); }
+  .where:hover span { color: var(--on-surface-variant); }
+  /* Desktop app: the strip is the title bar's middle; its empty space drags the window. */
+  :global(.titlebar) .tabs { flex: 1; min-width: 0; height: 100%; padding: 0; background: transparent; border-bottom: 0; }
+  :global(.titlebar) .tab:first-child { border-left: var(--hair); }
+  div.error { background: var(--closed-bg); color: var(--error); padding: 4px 10px; margin: 6px 6px 0; border-radius: var(--r-xs); font-size: 12px; }
   .viewport { position: relative; flex: 1; min-height: 0; container-type: inline-size; }
-  .viewport.card { margin: 12px 16px 12px; border-radius: var(--r-md); background: var(--surface-lowest); overflow: hidden; }
+  /* The console's frame: a hairline box on the darkest surface. */
+  .viewport.card { margin: 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
   .layer { position: absolute; inset: 0; }
-  /* Key bar: 36 px Material chips over the keyboard (artboard 03). */
-  .keys { display: none; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--surface-container); overflow-x: auto; scrollbar-width: none; flex: none; }
-  .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 10px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--font); }
+  /* Key bar (artboard 03): 40×36 keys, 4 px gaps, essential keys first. */
+  .keys { display: none; align-items: center; gap: 4px; min-height: var(--p-keys); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-container); border-top: var(--hair); overflow-x: auto; scrollbar-width: none; flex: none; }
+  .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--mono); }
   .keys .kbd { background: var(--primary-container); color: var(--on-primary-container); }
   .keys button:disabled { opacity: 0.5; }
   .keys .attach-note { flex: none; align-self: center; font-size: 12px; color: var(--error); white-space: nowrap; }
 
-  /* Review panel */
-  .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); border-left: 1px solid var(--outline-variant); }
+  /* Review panel: the handle's hairline is its edge, or its own when collapsed to the rail. */
+  .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); }
+  .panel.collapsed { border-left: var(--hair); }
 
   /* Windows narrower than the three columns: the drawer stays, review views replace the console. */
   @media (max-width: 999px) {
-    .drawer { width: 240px; padding: 8px; }
+    .drawer { width: 240px; }
   }
   @media (pointer: coarse) { .keys { display: flex; } }
 
-  /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboards 03, 07). */
+  /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03). */
   /* As tall as what the keyboard leaves visible (`--vh`, keyboard.ts); nothing in it scrolls the page. */
   .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); overflow: hidden; background: var(--surface); }
-  .ptop { display: flex; align-items: center; gap: 6px; min-height: 56px; padding: env(safe-area-inset-top) 4px 0 8px; flex: none; min-width: 0; }
-  .ptop > .logo { margin: 0 6px; }
-  .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .ptop .t.gap { margin-left: 6px; }
-  .ptop .t b { font-size: 16px; font-weight: 600; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ptop .t > span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop { display: flex; align-items: center; gap: 4px; min-height: calc(var(--p-top) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0; border-bottom: var(--hair); flex: none; min-width: 0; }
+  .ptop > .logo { margin: 0 4px 0 8px; }
+  .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; }
+  .ptop .t.gap { margin-left: 4px; }
+  .ptop .t b { font-size: 14px; font-weight: 600; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .t > span { font-size: 11.5px; line-height: 15px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot.off { background: var(--outline); }
   .pbody { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
   .pbody > .viewport { flex: 1; }
   .viewport.scroll { overflow: auto; }
-  .pnav { display: grid; grid-template-columns: repeat(5, 1fr); padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); background: var(--surface-container); flex: none; }
-  .pnav button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; background: transparent; border-radius: 0; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); }
+  .pnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: calc(var(--p-nav) + env(safe-area-inset-bottom)); padding: 0 0 env(safe-area-inset-bottom); background: var(--surface-low); border-top: var(--hair); flex: none; }
+  .pnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; background: transparent; border-radius: 0; font-size: 11px; line-height: 14px; font-weight: 500; color: var(--on-surface-variant); }
   .pnav button:hover, .pnav button:active { box-shadow: none; }
-  .pnav .pill { position: relative; width: 64px; height: 32px; border-radius: 16px; display: grid; place-items: center; }
-  .pnav .app-badge { top: -4px; right: 8px; }
+  .pnav .pill { position: relative; width: 48px; height: 26px; border-radius: 13px; display: grid; place-items: center; }
+  .pnav .app-badge { top: -4px; right: 2px; }
   .pnav .on { color: var(--on-surface); }
   .pnav .on .pill { background: var(--secondary-container); color: var(--on-secondary-container); }
-  .phone .tabs { padding: 0 4px; scrollbar-width: none; }
-  .phone .tab > button[role="tab"] { height: 40px; padding-left: 10px; }
+  /* Console chips: 30 px chips in a 44 px row; each tab's hit area is the whole row. */
+  .phone .tabs { height: 44px; align-items: center; padding: 0 4px; }
+  .phone .tab { height: 30px; margin: 0 4px; border: var(--hair); border-radius: var(--r-sm); }
+  .phone .tab.active { background: var(--surface-highest); border-color: var(--outline); }
+  .phone .tab.active::after { display: none; }
+  .phone .tab > button[role="tab"] { position: relative; padding-left: 10px; font-size: 12.5px; }
+  .phone .tab > button[role="tab"]::before { content: ""; position: absolute; inset: -7px 0; }
   .phone .tab .sub { display: none; }
+  .phone .tab .x { margin-right: 4px; }
+  .phone .tabs > .icon-btn { width: 40px; height: 40px; align-self: center; border-radius: var(--r-full); }
   .phone .keys { display: flex; }
 </style>

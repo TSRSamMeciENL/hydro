@@ -121,18 +121,22 @@
 </div>
 
 <style>
-  .settings { padding: 8px 24px 24px; display: flex; flex-direction: column; gap: 12px; height: 100%; overflow: auto; box-sizing: border-box; }
-  .settings.phone { max-width: 640px; padding: 16px; height: auto; overflow: visible; }
-  .settings h2 { margin: 0 0 8px; }
-  .subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--outline-variant); margin-bottom: 4px; flex: none; }
-  .subtabs button { height: 44px; padding: 0 14px; background: transparent; border-radius: 0; color: var(--on-surface-variant); font-weight: 500; position: relative; }
+  .settings { padding: 0 16px 16px; display: flex; flex-direction: column; height: 100%; overflow: auto; box-sizing: border-box; }
+  .settings.phone { max-width: 640px; padding: 0 0 16px; height: auto; overflow: visible; }
+  .settings h2 { margin: 0; padding: 12px 16px 4px; font-size: 16px; line-height: 22px; font-weight: 600; }
+  /* Sections as a 30 px tab strip over a hairline, the open one with a 2 px accent (as the review panel's). */
+  .subtabs { display: flex; height: 30px; border-bottom: var(--hair); margin-bottom: 4px; flex: none; }
+  .subtabs button { height: 100%; padding: 0 12px; background: transparent; border-radius: 0; color: var(--on-surface-variant); font-size: 12.5px; position: relative; }
   .subtabs button:hover { box-shadow: none; color: var(--on-surface); }
-  .subtabs .on { color: var(--primary); }
-  .subtabs .on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); }
-  .setting { display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-radius: var(--r-md); background: var(--surface-container); flex: none; }
-  .setting .text { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .subtabs .on { color: var(--on-surface); }
+  .subtabs .on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--primary); }
+  /* One row per setting over a hairline, no tonal cards. */
+  .setting { display: flex; align-items: center; gap: 16px; padding: 10px 4px; border-bottom: var(--hair); flex: none; }
+  .settings.phone .setting { padding: 12px 12px 12px 16px; border-bottom: 1px solid var(--surface-container); }
+  .setting .text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .setting .text b { font-weight: 500; }
-  .setting .text span { font-size: 12px; color: var(--on-surface-variant); }
+  .settings.phone .setting .text b { font-size: 14px; line-height: 19px; }
+  .setting .text span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
   .setting.hooks .text { gap: 4px; }
   .setting .agent b { color: var(--on-surface); }
   .setting .agent.silent, .setting .off { color: var(--waiting); }

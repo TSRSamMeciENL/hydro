@@ -110,30 +110,51 @@
 </div>
 
 <style>
-  .logo { width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(135deg, var(--primary-container), #003258); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
-  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 8px; }
+  .logo { width: 20px; height: 20px; border-radius: 5px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  .logo :global(svg) { width: 14px; height: 14px; }
+  .brand { display: flex; align-items: center; gap: 8px; height: var(--strip); padding: 0 10px; border-bottom: var(--hair); flex: none; }
+  .brand .title-m { font-size: 13px; line-height: 16px; }
   /* The desktop app's title bar carries the brand. */
   :global(.chrome) .brand { display: none; }
-  .conn { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--on-surface-variant); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .new { margin: 4px 0 8px; flex: none; }
-  .section { padding: 10px 16px 6px; }
-  .spaces { list-style: none; margin: 0; padding: 0; overflow: auto; min-height: 56px; flex-shrink: 1; }
+  .conn { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font: 11px/14px var(--mono); color: var(--outline); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn.new { margin: 8px 6px 2px; flex: none; height: var(--row); padding: 0 10px; border-radius: var(--r-xs); background: transparent; border: 1px solid var(--outline); color: var(--primary); font-size: 12px; }
+  .btn.new :global(svg) { width: 14px; height: 14px; }
+  /* Section labels: monospace caps, --outline (5.41:1 on the sidebar). */
+  .section { display: flex; align-items: center; height: 24px; margin-top: 6px; padding: 0 6px 0 12px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); flex: none; }
+  .spaces { list-style: none; margin: 0; padding: 0 6px; overflow: auto; min-height: var(--row); flex-shrink: 1; }
   .spaces li { position: relative; }
-  .spaces li.empty { color: var(--on-surface-variant); padding: 8px 16px; font-size: 13px; }
-  .spaces .del { position: absolute; right: 4px; top: 50%; translate: 0 -50%; opacity: 0; }
+  .spaces li.empty { color: var(--on-surface-variant); padding: 4px 6px; font-size: 12px; line-height: 17px; }
+  .nav-item.active::before { left: -6px; }
+  .spaces .nav-item > :global(svg), .bottom .nav-item > :global(svg) { width: 16px; height: 16px; }
+  .bottom .nav-item > :global(svg) { color: var(--on-surface-variant); }
+  /* One line per project and for Processes/Settings: the name, then its count in the monospace meta style. */
+  .spaces .text, .bottom .text { flex-direction: row; align-items: baseline; gap: 8px; }
+  .spaces .text b { flex: 1; min-width: 0; }
+  .spaces .text span, .bottom .text span { flex: none; font-family: var(--mono); }
+  .bottom .text b { flex: none; }
+  .bottom .text span { flex: 1; min-width: 0; text-align: right; }
+  .spaces .del { position: absolute; right: 4px; top: 50%; translate: 0 -50%; width: 20px; height: 20px; opacity: 0; }
+  .spaces .del :global(svg) { width: 14px; height: 14px; }
   .spaces li:hover .del, .spaces .del:focus-visible { opacity: 1; }
   .spaces li:hover .stack { visibility: hidden; }
-  .stack { display: flex; gap: 6px; }
-  .divider { height: 1px; background: var(--outline-variant); margin: 8px 12px; flex: none; }
-  .agents { overflow: auto; min-height: 0; flex-shrink: 1; }
-  .agents .pj { margin: 8px 12px 2px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stack { display: flex; gap: 6px; padding-right: 2px; }
+  .stack :global(svg) { width: 14px; height: 14px; }
+  .divider { height: 1px; background: var(--outline-variant); margin: 6px 12px; flex: none; }
+  .agents { overflow: auto; min-height: 0; flex-shrink: 1; padding: 0 6px; }
+  .agents .pj { padding: 4px 6px 2px 8px; font: 11px/14px var(--mono); letter-spacing: 0; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* An agent row (40 px): icon, name and state (dot + text, no chip) on the first line, its activity below. */
+  .agents .nav-item { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-rows: 16px 14px; column-gap: 8px; align-items: center; padding: 4px 8px; }
+  .agents .nav-item > :global(.agent-ring) { grid-row: 1 / 3; }
+  .agents .nav-item :global(.agent-ring svg) { width: 16px; height: 16px; }
+  .agents .text { display: contents; }
+  .agents .text b { grid-column: 2; grid-row: 1; }
+  .agents .text span { grid-column: 2 / 4; grid-row: 2; }
+  .agents .chip.status { grid-column: 3; grid-row: 1; height: 16px; padding: 0; background: transparent; }
+  .agents .chip.status.waiting { color: var(--waiting); }
+  .agents .chip.status.idle, .agents .chip.status.starting { color: var(--on-surface-variant); }
   /* Not reporting through hooks: a muted dot after the name; the row's tooltip says why. */
   .nohooks b::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--outline); }
-  .hint { margin: 0 16px 6px; font-size: 12px; color: var(--on-surface-variant); line-height: 1.4; }
-  .bottom { margin-top: auto; flex: none; }
-
-  /* Windows narrower than the three columns. */
-  @media (max-width: 999px) {
-    .nav-item { min-height: 48px; }
-  }
+  .hint { margin: 0; padding: 2px 12px 6px; font-size: 12px; color: var(--on-surface-variant); line-height: 17px; }
+  .bottom { margin-top: auto; flex: none; padding: 4px 6px; border-top: var(--hair); }
+  .bottom .divider { display: none; }
 </style>

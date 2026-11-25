@@ -52,15 +52,21 @@
 <button class="fab" onclick={oncreate}><Icon name="i-add" />Project</button>
 
 <style>
-  .pscroll { flex: 1; overflow: auto; padding: 0 16px 96px; }
-  .ph { color: var(--on-surface-variant); margin: 14px 4px 8px; }
-  .hint { margin: 8px 4px; font-size: 12px; color: var(--on-surface-variant); line-height: 1.4; }
+  .pscroll { flex: 1; overflow: auto; padding: 0 0 96px; }
+  /* Section label: monospace caps, --outline (5.84:1 on --surface). */
+  .ph { display: flex; align-items: center; height: 32px; margin: 0; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); }
+  .hint { margin: 4px 16px; font-size: 12px; color: var(--on-surface-variant); line-height: 1.4; }
   .proj .tx, .mini .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .proj .tx span, .mini .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .proj { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 4px; border-radius: 0; border-bottom: 1px solid var(--outline-variant); background: transparent; text-align: left; }
-  .proj .tx b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mini { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: 4px 0 6px; border-radius: var(--r-md); background: linear-gradient(rgba(255, 185, 81, 0.1), rgba(255, 185, 81, 0.1)), var(--surface-high); border: 1px solid rgba(255, 185, 81, 0.35); }
-  .mini .tx { font-size: 13px; line-height: 18px; }
-  .mini .reply { background: var(--waiting); color: #2a1800; }
-  .fab { position: absolute; right: 16px; bottom: 16px; height: 56px; padding: 0 20px; border-radius: 16px; background: var(--primary-container); color: var(--on-primary-container); display: flex; align-items: center; gap: 10px; font-weight: 500; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35); }
+  .proj .tx span, .mini .tx span { font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proj .tx span { color: var(--outline); }
+  .mini .tx span { font-size: 11.5px; color: var(--on-surface-variant); }
+  /* A project row (artboard 03): a full-width 52 px target over a 1 px divider. */
+  .proj { width: 100%; display: flex; align-items: center; gap: 12px; min-height: var(--p-row); padding: 6px 12px 6px 16px; border-radius: 0; border-bottom: 1px solid var(--surface-container); background: transparent; text-align: left; }
+  .proj .tx b { font-size: 14px; line-height: 19px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proj > :global(svg:last-child) { width: 16px; height: 16px; color: var(--outline); }
+  /* "Needs you" mini-title card: the amber tint, its question in --on-waiting-container (10.2:1). */
+  .mini { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; margin: 8px 12px; border-radius: var(--r-md); background: var(--waiting-tint); border: 1px solid rgba(255, 185, 81, 0.35); }
+  .mini .tx b { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--on-waiting-container); }
+  .mini .reply { height: 40px; padding: 0 16px; background: var(--waiting); color: var(--on-waiting); font-weight: 600; }
+  .fab { position: absolute; right: 16px; bottom: 16px; height: 48px; padding: 0 18px 0 14px; border-radius: var(--r-lg); background: var(--primary-container); color: var(--on-primary-container); display: flex; align-items: center; gap: 8px; font-weight: 600; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35); }
 </style>

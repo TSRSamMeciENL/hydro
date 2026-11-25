@@ -160,28 +160,30 @@
 
 <style>
   /* The phone screens' shared parts, as in App.svelte. */
-  div.error { background: #3a1d26; color: var(--error); padding: 6px 12px; margin: 8px 16px 0; border-radius: var(--r-sm); }
+  div.error { background: var(--closed-bg); color: var(--error); padding: 4px 10px; margin: 6px 6px 0; border-radius: var(--r-xs); font-size: 12px; }
   .viewport { position: relative; flex: 1; min-height: 0; container-type: inline-size; }
-  .ptop { display: flex; align-items: center; gap: 6px; min-height: 56px; padding: env(safe-area-inset-top) 4px 0 8px; flex: none; min-width: 0; }
-  .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .ptop .t.gap { margin-left: 6px; }
-  .ptop .t b { font-size: 16px; font-weight: 600; line-height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ptop .t > span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop { display: flex; align-items: center; gap: 4px; min-height: calc(var(--p-top) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0; border-bottom: var(--hair); flex: none; min-width: 0; }
+  .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; }
+  .ptop .t.gap { margin-left: 4px; }
+  .ptop .t b { font-size: 14px; font-weight: 600; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .t > span { font-size: 11.5px; line-height: 15px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptop .chip { flex: none; }
   .ptop .segmented button { padding: 0 10px; }
   .pbody { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
   .pbody > .viewport { flex: 1; }
-  .opt .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .opt .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pnav { display: grid; grid-template-columns: repeat(5, 1fr); padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); background: var(--surface-container); flex: none; }
-  .pnav button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; background: transparent; border-radius: 0; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); }
+  .pnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: calc(var(--p-nav) + env(safe-area-inset-bottom)); padding: 0 0 env(safe-area-inset-bottom); background: var(--surface-low); border-top: var(--hair); flex: none; }
+  .pnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; background: transparent; border-radius: 0; font-size: 11px; line-height: 14px; font-weight: 500; color: var(--on-surface-variant); }
   .pnav button:hover, .pnav button:active { box-shadow: none; }
-  .pnav .pill { position: relative; width: 64px; height: 32px; border-radius: 16px; display: grid; place-items: center; }
-  .pnav .app-badge { top: -4px; right: 8px; }
+  .pnav .pill { position: relative; width: 48px; height: 26px; border-radius: 13px; display: grid; place-items: center; }
+  .pnav .app-badge { top: -4px; right: 2px; }
   .pnav .on { color: var(--on-surface); }
   .pnav .on .pill { background: var(--secondary-container); color: var(--on-secondary-container); }
-  .sheet-sub { margin: 0; padding: 0 20px 8px; font-size: 13px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
-  .opt { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 24px; border-radius: 0; background: transparent; text-align: left; }
-  .opt .tx b { font-weight: 500; }
-  .opt.danger:hover { color: var(--error); }
+  /* Project menu: the path in the monospace meta style, then 48 px options. */
+  .sheet-sub { margin: 0; padding: 2px 20px 8px; font: 11.5px/16px var(--mono); color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  .opt { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 6px 20px; border-radius: 0; background: transparent; text-align: left; }
+  .opt > :global(svg) { color: var(--on-surface-variant); }
+  .opt .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .opt .tx b { font-size: 14px; line-height: 19px; font-weight: 500; }
+  .opt .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .opt.danger, .opt.danger > :global(svg) { color: var(--error); }
 </style>

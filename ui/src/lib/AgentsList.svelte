@@ -46,8 +46,13 @@
 </div>
 
 <style>
-  .agents { height: 100%; overflow: auto; padding: 0 16px 24px; box-sizing: border-box; }
-  .ph { color: var(--on-surface-variant); margin: 14px 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pj { color: var(--on-surface); margin: 8px 4px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hint { margin: 8px 4px; font-size: 12px; color: var(--on-surface-variant); line-height: 1.4; }
+  .agents { height: 100%; overflow: auto; padding: 0 0 24px; box-sizing: border-box; }
+  /* Machine label: monospace caps, --outline (5.84:1 on --surface); the project: monospace meta. */
+  .ph { display: block; margin: 0; padding: 9px 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pj { margin: 0; padding: 6px 16px 2px; font: 11.5px/16px var(--mono); letter-spacing: 0; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A 52 px full-width row over a 1 px divider (artboard 03). */
+  .nav-item { min-height: var(--p-row); gap: 12px; padding: 6px 12px 6px 16px; border-radius: 0; border-bottom: 1px solid var(--surface-container); }
+  .nav-item .text b { font-size: 14px; line-height: 19px; }
+  .nav-item .text span { font-size: 12px; line-height: 16px; }
+  .hint { margin: 4px 16px; font-size: 12px; color: var(--on-surface-variant); line-height: 1.4; }
 </style>

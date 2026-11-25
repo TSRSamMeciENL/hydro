@@ -1,5 +1,6 @@
 /* Material 3 as a system, not a library: tonal color roles, shape, type and states as custom properties
-   (design/hydro-material/04-system-icons.html). System fonts only. */
+   (design/hydro-material/04-system-icons.html), drawn compact (design/hydro-compact/05-system.html): density tokens,
+   1 px hairlines instead of tonal blocks, a monospace stack for chrome labels. System fonts only. */
 :root {
   --primary: #9ecaff;
   --on-primary: #003258;
@@ -19,17 +20,27 @@
   --outline-variant: #43474e;
   --working: #9ecaff;
   --waiting: #ffb951;
+  --on-waiting: #2a1800;
   --waiting-container: #4a3400;
   --on-waiting-container: #ffddb3;
+  --waiting-tint: rgba(255, 185, 81, 0.08);
   --done: #7ddb9a;
   --done-container: #00391c;
   --error: #ffb4ab;
+  --on-error: #690005;
+  --merged: #c792ea;
+  --merged-bg: rgba(199, 146, 234, 0.16);
+  --closed-bg: #3a1d26;
   --add-bg: rgba(46, 160, 67, 0.16);
   --add-fg: #7ddb9a;
+  --add-word: rgba(46, 160, 67, 0.1);
   --del-bg: rgba(248, 81, 73, 0.16);
   --del-fg: #ffb4ab;
+  --del-word: rgba(248, 81, 73, 0.1);
+  --diff-fill: rgba(225, 226, 232, 0.035);
   --hover: rgba(225, 226, 232, 0.08);
   --pressed: rgba(225, 226, 232, 0.12);
+  --row-on: rgba(158, 202, 255, 0.14);
   --r-xs: 4px;
   --r-sm: 8px;
   --r-md: 12px;
@@ -38,6 +49,17 @@
   --r-full: 999px;
   --font: "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
   --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, Menlo, monospace;
+  /* Density: desktop rows, the tab/title strip and status lines; the phone's bars, rows and key bar. */
+  --row: 26px;
+  --strip: 32px;
+  --status: 24px;
+  --p-top: 48px;
+  --p-nav: 56px;
+  --p-row: 52px;
+  --p-row-dense: 36px;
+  --p-keys: 44px;
+  /* Every structural edge; decorative only (1.83:1), so a control's own border uses --outline. */
+  --hair: 1px solid var(--outline-variant);
   /* The names the review views use until they are restyled with the roles above. */
   --bg: var(--surface);
   --panel: var(--surface-low);
@@ -47,106 +69,134 @@
   --accent: var(--primary);
   --danger: var(--error);
   color-scheme: dark;
-  font: 14px/20px var(--font);
+  font: 13px/19px var(--font);
 }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; }
 html, body, #app { margin: 0; height: 100%; background: var(--surface); color: var(--on-surface); }
 /* An app, not a page: only its panels scroll, and no pull-to-refresh or bounce on phones. */
 html, body { overflow: hidden; overscroll-behavior: none; }
 /* The desktop app's frameless window: the page's own title bar (TitleBar.svelte) on top, the app below it. */
-.chrome { --bar: 36px; }
+.chrome { --bar: var(--strip); }
 .chrome #app { padding-top: var(--bar); }
-:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--r-sm); }
-button { font: inherit; color: inherit; background: var(--surface-high); border: 0; border-radius: var(--r-sm); padding: 6px 10px; cursor: pointer; }
+/* Inset, so a dense row or a clipped strip never cuts it; focus is never drawn like selection (fill + accent). */
+:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+button { font: inherit; color: inherit; background: var(--surface-high); border: 0; border-radius: var(--r-xs); padding: 4px 10px; cursor: pointer; }
 button:hover:not(:disabled) { box-shadow: inset 0 0 0 100px var(--hover); }
 button:active:not(:disabled) { box-shadow: inset 0 0 0 100px var(--pressed); }
 button:disabled { opacity: 0.5; cursor: default; }
 button.ghost { background: transparent; color: var(--outline); padding: 4px 8px; }
 button.ghost:hover { color: var(--on-surface); }
 button.danger:hover { color: var(--error); }
-input { font: inherit; color: var(--on-surface); background: var(--surface); border: 1px solid var(--outline-variant); border-radius: var(--r-sm); padding: 7px 9px; width: 100%; }
+input { font: inherit; color: var(--on-surface); background: var(--surface); border: 1px solid var(--outline); border-radius: var(--r-xs); padding: 4px 8px; width: 100%; }
 input:focus { border-color: var(--primary); outline: none; }
 code { color: var(--primary); }
 a { color: var(--primary); }
-a.button { background: var(--surface-high); color: var(--on-surface); border-radius: var(--r-sm); padding: 6px 10px; text-decoration: none; white-space: nowrap; }
+a.button { background: var(--surface-high); color: var(--on-surface); border-radius: var(--r-xs); padding: 4px 10px; text-decoration: none; white-space: nowrap; }
 @keyframes pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 /* Type */
-.label-s { font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0.04em; }
+/* Chrome labels (section titles, counters): the monospace stack. */
+.label-s { font: 600 11px/16px var(--mono); letter-spacing: 0.06em; }
 .label-m { font-size: 12px; line-height: 16px; font-weight: 500; }
 .label-l { font-size: 14px; line-height: 20px; font-weight: 500; }
 .title-m { font-size: 16px; line-height: 24px; font-weight: 600; }
 .title-l { font-size: 22px; line-height: 28px; font-weight: 500; }
 .on-variant { color: var(--on-surface-variant); }
 
-/* Components */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 20px; border-radius: var(--r-full); font-weight: 500; background: transparent; }
+/* Components. Desktop sizes first; phones (and touch screens) get the touch sizes at the end of this file. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: var(--r-xs); font-size: 12.5px; font-weight: 500; background: transparent; white-space: nowrap; }
 .btn.filled { background: var(--primary); color: var(--on-primary); }
 .btn.tonal { background: var(--secondary-container); color: var(--on-secondary-container); }
-.btn.text { color: var(--primary); padding: 0 12px; }
+.btn.text { color: var(--primary); padding: 0 8px; }
 .btn.outlined { border: 1px solid var(--outline); color: var(--primary); }
-.btn.sm { height: 32px; padding: 0 14px; font-size: 13px; }
-.icon-btn { width: 40px; height: 40px; padding: 0; display: inline-grid; place-items: center; border-radius: var(--r-full); background: transparent; color: var(--on-surface-variant); position: relative; flex: none; }
-.icon-btn.sm { width: 32px; height: 32px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--outline-variant); font-size: 12px; font-weight: 500; color: var(--on-surface-variant); white-space: nowrap; min-width: 0; }
-.chip.status { border: 0; height: 24px; padding: 0 8px; border-radius: var(--r-full); }
+.btn.sm { height: 24px; padding: 0 10px; font-size: 12px; }
+.btn.text.sm { padding: 0 6px; }
+.icon-btn { width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--on-surface-variant); position: relative; flex: none; }
+.icon-btn.sm { width: 24px; height: 24px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: var(--r-xs); border: 1px solid var(--outline-variant); font-size: 11.5px; font-weight: 500; color: var(--on-surface-variant); white-space: nowrap; min-width: 0; }
+/* State = colour + text (agentLook) + shape: only Working pulses, idle is a hollow ring. */
+.chip.status { border: 0; height: 22px; padding: 0 8px; border-radius: var(--r-full); font-size: 11px; line-height: 14px; }
 .chip.working { background: rgba(158, 202, 255, 0.14); color: var(--working); }
 .chip.waiting { background: var(--waiting-container); color: var(--on-waiting-container); }
 .chip.done { background: var(--done-container); color: var(--done); }
 .chip.starting, .chip.idle { background: var(--surface-highest); color: var(--on-surface-variant); }
-.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .dot.working { background: var(--working); animation: pulse 1.4s ease-in-out infinite; }
 .dot.waiting { background: var(--waiting); }
 .dot.done { background: var(--done); }
 .dot.starting { background: var(--outline); }
-.dot.idle { background: var(--outline-variant); }
+.dot.idle { background: transparent; border: 1.5px solid var(--outline); }
 .dot.error { background: var(--error); }
 .agent-ring { position: relative; display: inline-grid; flex: none; }
-.agent-ring::after { content: ""; position: absolute; inset: -3px; border-radius: 8px; border: 2px solid transparent; }
+.agent-ring::after { content: ""; position: absolute; inset: -2px; border-radius: 6px; border: 1.5px solid transparent; }
 .agent-ring.waiting::after { border-color: var(--waiting); }
 .agent-ring.working::after { border-color: var(--working); animation: pulse 1.4s ease-in-out infinite; }
 .agent-ring.done::after { border-color: var(--done); }
 .agent-ring.starting::after { border-color: var(--outline-variant); }
-.nav-item { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 12px 6px 16px; border-radius: var(--r-full); text-align: left; width: 100%; background: transparent; color: var(--on-surface); }
-.nav-item.compact { min-height: 48px; }
-.nav-item.active { background: var(--secondary-container); color: var(--on-secondary-container); }
+/* A list row: selected = fill + a 2 px accent at the left; dim text turns --on-surface-variant on a fill (05 §1:
+   --outline is 4.44:1 under the hover layer); a row whose agent waits gets the amber tint. */
+.nav-item { position: relative; display: flex; align-items: center; gap: 8px; min-height: var(--row); padding: 3px 8px; border-radius: var(--r-xs); text-align: left; width: 100%; background: transparent; color: var(--on-surface); font-size: 12.5px; line-height: 16px; }
+.nav-item.active { background: var(--surface-high); color: var(--on-surface); }
+.nav-item.active::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; border-radius: 2px; background: var(--primary); }
+.nav-item:has(.chip.status.waiting):not(.active) { background: var(--waiting-tint); }
 .nav-item .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .nav-item .text b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-item .text span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.segmented { display: inline-flex; border: 1px solid var(--outline); border-radius: var(--r-full); overflow: hidden; height: 32px; flex: none; }
-.segmented button { padding: 0 14px; font-size: 12px; font-weight: 500; border-radius: 0; background: transparent; color: var(--on-surface); }
+.nav-item .text span { font-size: 11px; line-height: 14px; color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item:hover .text span, .nav-item.active .text span { color: var(--on-surface-variant); }
+.nav-item:has(.chip.status.waiting):not(.active) .text span { color: var(--on-waiting-container); }
+.segmented { display: inline-flex; border: 1px solid var(--outline); border-radius: var(--r-xs); overflow: hidden; height: 24px; flex: none; }
+.segmented button { padding: 0 10px; font-size: 12px; font-weight: 500; border-radius: 0; background: transparent; color: var(--on-surface-variant); }
 .segmented button + button { border-left: 1px solid var(--outline); }
 .segmented button.on { background: var(--secondary-container); color: var(--on-secondary-container); }
-.app-badge { position: absolute; top: 2px; right: 0; min-width: 18px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
-.app-badge.waiting { background: var(--waiting); color: #2a1800; }
+.app-badge { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.app-badge.waiting { background: var(--waiting); color: var(--on-waiting); }
 /* WSL consoles (`.tab.wsl`, from `Console.wsl`) and WSL spaces (their rows' title is the cwd, `\\wsl.localhost\…` or
    `\\wsl$\…`, the daemon's own test for `Space.wsl`): a badge drawn in CSS, so it costs (almost) no first-load JS.
    Every mix of the two separators is covered (`\\WSL$/…` too): a cwd is whatever the user's state holds. */
 :is(.nav-item, .proj):is([title^="\\\\wsl.localhost\\" i], [title^="\\\\wsl.localhost/" i], [title^="//wsl.localhost\\" i], [title^="//wsl.localhost/" i], [title^="\\\\wsl$\\" i], [title^="\\\\wsl$/" i], [title^="//wsl$\\" i], [title^="//wsl$/" i])::after,
 .tab.wsl > [role="tab"]::after {
-  content: "WSL"; flex: none; padding: 0 5px; border-radius: var(--r-sm); background: var(--surface-highest); color: var(--on-surface-variant); font-size: 10px; font-weight: 600; line-height: 16px; letter-spacing: 0.04em;
+  content: "WSL"; flex: none; padding: 0 4px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/14px var(--font); letter-spacing: 0.04em;
 }
 .proj:is([title^="\\\\wsl.localhost\\" i], [title^="\\\\wsl.localhost/" i], [title^="//wsl.localhost\\" i], [title^="//wsl.localhost/" i], [title^="\\\\wsl$\\" i], [title^="\\\\wsl$/" i], [title^="//wsl$\\" i], [title^="//wsl$/" i]) > :last-child { order: 1; }
 .placeholder { display: grid; place-items: center; height: 100%; color: var(--on-surface-variant); padding: 16px; text-align: center; }
-select { font: inherit; font-size: 13px; color: var(--on-surface); background: var(--surface-container); border: 1px solid var(--outline-variant); border-radius: var(--r-sm); height: 32px; padding: 0 8px; min-width: 0; }
+select { font: inherit; font-size: 12.5px; color: var(--on-surface); background: var(--surface); border: 1px solid var(--outline); border-radius: var(--r-xs); min-height: 26px; padding: 2px 6px; min-width: 0; }
 select:focus { border-color: var(--primary); outline: none; }
 .switch { position: relative; width: 36px; height: 20px; padding: 0; border-radius: 10px; background: var(--surface-highest); border: 2px solid var(--outline); flex: none; }
 .switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--outline); transition: left 0.15s; }
 .switch[aria-checked="true"] { background: var(--primary); border-color: var(--primary); }
 .switch[aria-checked="true"]::after { left: 18px; background: var(--on-primary); }
-.list-card { border-radius: var(--r-md); background: var(--surface-container); }
+.list-card { border: var(--hair); border-radius: var(--r-sm); background: var(--surface); }
 .st { font: 600 11px var(--mono); width: 12px; text-align: center; flex: none; }
 .st.mod { color: var(--waiting); }
 .st.new { color: var(--done); }
 .st.del, .st.conflict { color: var(--error); }
-.plus { color: var(--add-fg); font-family: var(--mono); font-size: 12px; }
-.minus { color: var(--del-fg); font-family: var(--mono); font-size: 12px; }
-.alert { margin: 8px; padding: 8px 12px; border-radius: var(--r-sm); background: #3a1d26; color: var(--error); font-size: 13px; }
-.note { padding: 6px 12px; font-size: 12px; color: var(--waiting); }
+.plus { color: var(--add-fg); font-family: var(--mono); font-size: 11px; }
+.minus { color: var(--del-fg); font-family: var(--mono); font-size: 11px; }
+.alert { margin: 6px; padding: 6px 8px; border-radius: var(--r-xs); background: var(--closed-bg); color: var(--error); font-size: 12px; line-height: 17px; }
+.note { padding: 4px 10px; font-size: 12px; color: var(--waiting); }
+
+/* Touch: phones (≤ 760 px, the Android app's layout) and coarse pointers keep ≥ 40 px primary targets (05 §3). */
+@media (max-width: 760px), (pointer: coarse) {
+  .btn { height: 40px; padding: 0 18px; border-radius: var(--r-full); font-size: 14px; }
+  .btn.text { padding: 0 12px; }
+  .btn.sm { height: 32px; padding: 0 14px; font-size: 13px; }
+  .icon-btn { width: 40px; height: 40px; border-radius: var(--r-full); }
+  .icon-btn.sm { width: 32px; height: 32px; }
+  .segmented { height: 32px; }
+  .segmented button { color: var(--on-surface); }
+  input { padding: 7px 9px; border-radius: var(--r-sm); }
+  select { min-height: 36px; font-size: 13px; border-radius: var(--r-sm); }
+  .agent-ring::after { inset: -3px; border-radius: 8px; border-width: 2px; }
+  /* Visual 44×24 in a 56×44 hit area (the pseudo-element takes the taps). */
+  .switch { width: 44px; height: 24px; border-radius: 12px; }
+  .switch::before { content: ""; position: absolute; inset: -12px -8px; }
+  .switch::after { left: 3px; top: 3px; width: 14px; height: 14px; }
+  .switch[aria-checked="true"]::after { left: 23px; }
+}
 
 /* Login */
 .login { display: grid; place-items: center; height: 100%; padding: 16px; overflow: auto; }
-.login form { display: grid; gap: 12px; width: min(360px, 100%); padding: 24px; border-radius: var(--r-xl); background: var(--surface-low); }
+.login form { display: grid; gap: 12px; width: min(360px, 100%); padding: 24px; border: var(--hair); border-radius: var(--r-md); background: var(--surface-low); }
 .login h1 { margin: 0; display: flex; align-items: center; gap: 10px; }
 .login p { margin: 0; color: var(--on-surface-variant); }
