@@ -74,7 +74,8 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `vite.config.ts` | xterm in its own chunk; dev proxy `/api` → `127.0.0.1:7420`. |
 | `index.html`, `public/` | Entry; `favicon.svg`, `sprite-lazy.svg` (lazy sprite symbols). |
 | `src/main.ts` | Mounts `App.svelte`. |
-| `src/App.svelte` | Whole shell: layout, state, events, console tabs, terminal, key bar, phone navigation; lazy imports of every secondary view and of the pieces below. |
+| `src/App.svelte` | Whole shell: layout, state (center tabs, unsaved files), events, terminal, key bar, phone navigation; lazy imports of every secondary view and of the pieces below. |
+| `src/lib/TabStrip.svelte`, `Breadcrumbs.svelte`, `tabStrip.ts` | Lazy centre tab strip (consoles then files; preview/kept/unsaved tabs, tab menu, list of all tabs; phone console chips) and the file tab's breadcrumbs; pure helpers (`closeFiles`, `crumbParts`, `askReveal`/`onReveal`, `rovingIndex`, `listRows`; `ui/tests/tabStrip.test.ts`). |
 | `src/lib/Drawer.svelte`, `ReviewPanel.svelte`, `WaitingBanner.svelte` | Lazy desktop pieces: the drawer body (projects in "This computer" and WSL-distro groups with avatar chip, waiting badge and branch; agents by project with elapsed time; Processes, Settings), the review panel's tabs and open view, the "needs you" banner. |
 | `src/lib/ConsoleStatus.svelte`, `sidebar.ts` | Lazy console status line (branch ± changed files, agent state, activity · elapsed, hooks reporting, machine › project; polls `git/status` of the active space) and the pure sidebar helpers (`projectAvatar`, `groupSpaces`, `branchLabel`, `spaceBadge`, `elapsedShort`, `changedLabel`; `ui/tests/sidebar.test.ts`). |
 | `src/lib/PhoneMachines.svelte`, `PhoneProjects.svelte`, `PhoneProject.svelte` | Lazy phone screens: machine cards, a machine's projects, a project with its tabs and menu (fetched on mount). |
@@ -92,7 +93,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/lib/wsl.ts`, `wslConsole.ts`, `consoleKind.ts`, `ConsoleKind.svelte` | WSL: picker roots, Windows-or-WSL choice for a new console (lazy, in the `dialog.ts` chunk). |
 | `src/lib/TitleBar.svelte`, `titlebar.ts` | Desktop-app frameless title bar (only with `client=desktop`). |
 | `src/lib/Sprite.svelte`, `Icon.svelte`, `AgentIcon.svelte`, `icons.ts`, `fileIcons.ts` | Inline SVG sprite and icon helpers. |
-| `src/lib/panels.ts`, `tabs.ts`, `mobile.ts`, `transfer.ts`, `text.ts` | Panel widths, tab logic, phone navigation, downloads/uploads. |
+| `src/lib/panels.ts`, `tabs.ts`, `mobile.ts`, `transfer.ts`, `text.ts` | Panel widths, tab logic (center tabs with the preview slot, saved in `hydro.centerFiles`), phone navigation, downloads/uploads. |
 | `tests/*.test.ts` | Node test runner tests of the plain-TS modules. |
 
 ## apps/desktop

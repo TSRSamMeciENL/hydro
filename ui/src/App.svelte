@@ -3,7 +3,7 @@
   import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
-  import { closeCenterTab, focusOnPick, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
+  import { closeCenterTab, focusOnPick, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     CURRENT,
@@ -58,6 +58,8 @@
   const loadTitleBar = () => import("./lib/TitleBar.svelte");
   const loadDrawer = () => import("./lib/Drawer.svelte");
   const loadStatus = () => import("./lib/ConsoleStatus.svelte");
+  const loadTabs = () => import("./lib/TabStrip.svelte");
+  const loadCrumbs = () => import("./lib/Breadcrumbs.svelte");
   const loadMachines = () => import("./lib/PhoneMachines.svelte");
   const loadProjects = () => import("./lib/PhoneProjects.svelte");
   const loadProject = () => import("./lib/PhoneProject.svelte");
@@ -117,8 +119,8 @@
   let panel = $state<View>(loadPanelTab(localStorage));
   /** Desktop: the files open as center tabs in each space, saved so a reload keeps them. */
   let center = $state<CenterState>(loadCenter(localStorage));
-  /** File-type icons for those tabs, loaded with the first one; the plain file icon until then. */
-  let fileIcon = $state<(path: string) => string>(() => "f-file");
+  /** Files whose editor holds unsaved text, keyed `<space id>\n<path>`: their tab shows a dot and stays kept. */
+  let dirty = $state<Record<string, true>>({});
   /** The review panel folded to its tabs, so the console takes the space; saved like its width. */
   let collapsed = $state(loadCollapsed(localStorage));
 
@@ -375,10 +377,18 @@
     saveCenter(localStorage, center);
   }
 
-  /** A file picked in the explorer (desktop): a center tab next to the consoles. */
-  function openFile(path: string) {
-    setCenter(activeSpaceId, openCenterFile(strip, path));
+  /** A file picked in the explorer (desktop): a center tab next to the consoles; a single click there previews it. */
+  function openFile(path: string, how?: "preview") {
+    setCenter(activeSpaceId, openCenterFile(strip, path, how === "preview"));
     mode = "terminal";
+  }
+
+  function setDirty(path: string, on: boolean) {
+    const k = `${activeSpaceId}\n${path}`;
+    if (on === !!dirty[k]) return;
+    const { [k]: _, ...rest } = dirty;
+    dirty = on ? { ...rest, [k]: true } : rest;
+    if (on) setCenter(activeSpaceId, pinCenterFile(strip, path));
   }
 
   function closeTab(tab: { file: string } | { console: string }) {
@@ -402,9 +412,6 @@
   let strip = $derived((!phone && activeSpaceId && center[activeSpaceId]) || NO_FILES);
   /** The file tab on screen in place of the console. */
   let fileOn = $derived(consoleShown ? strip.file : null);
-  $effect(() => {
-    if (strip.files.length) import("./lib/fileIcons").then((m) => (fileIcon = m.fileIcon));
-  });
   let banner = $derived(consoleShown ? waitingBanner(activeSpace, fileOn ? null : activeConsoleId, dismissed) : null);
   let activeAgent = $derived(activeSpace?.consoles.find((c) => c.id === activeConsoleId)?.agent ?? null);
   /** Hook health texts, loaded once the daemon reports it (older daemons do not). */
@@ -601,15 +608,6 @@
     closeTab({ console: id });
     await call("DELETE", `/consoles/${id}`);
     await refresh();
-  }
-
-  let copied = $state(false);
-  /** A click on the project path beside the console tabs copies it. */
-  function copyPath(path: string) {
-    navigator.clipboard?.writeText(path).then(() => {
-      copied = true;
-      setTimeout(() => (copied = false), 1500);
-    }, () => {});
   }
 
   function dismissBanner(id: string) {
@@ -864,7 +862,7 @@
       {#if activeSpace && consoleShown && !chrome}{@render consoleTabs(activeSpace)}{/if}
       {#if error}<div class="error">{error}</div>{/if}
       {#if banner}{@render bannerBar(banner)}{/if}
-      <div class="viewport" class:card={wide && onConsole && !!(activeConsoleId || fileOn)}>
+      <div class="viewport" class:card={wide && onConsole && !!(activeConsoleId || fileOn)} id="center-panel" role="tabpanel" aria-labelledby={fileOn ? `tab-f${strip.files.indexOf(fileOn)}` : `tab-c${activeConsoleId}`}>
         {#if page === "processes"}
           {#await loadProcesses() then view}
             <view.default token={token!} onopen={openConsole} onchange={refresh} {spaces} live={!!token && !!live[token]} />
@@ -892,10 +890,17 @@
           <div class="placeholder"><button class="btn tonal" onclick={() => (creating = true)}><Icon name="i-add" size={18} />Open a project folder</button></div>
         {/if}
         {#if fileOn && activeSpace}
-          <div class="layer">
-            {#await loadFileTab() then view}
-              <view.default token={token!} spaceId={activeSpace.id} path={fileOn} onopen={openFile} onback={() => pickConsole(activeConsoleId)} />
-            {/await}
+          <div class="layer fileon">
+            <div class="crumbs">
+              {#await loadCrumbs() then view}
+                <view.default machine={machines[0]?.name} space={activeSpace} path={fileOn} onconsole={() => pickConsole(activeConsoleId)} onreveal={() => openView("files")} />
+              {:catch e}{@render chunkFail(e)}{/await}
+            </div>
+            <div class="fbody">
+              {#await loadFileTab() then view}
+                <view.default token={token!} spaceId={activeSpace.id} path={fileOn} onopen={openFile} onback={() => pickConsole(activeConsoleId)} ondirty={setDirty} />
+              {/await}
+            </div>
           </div>
         {/if}
       </div>
@@ -932,36 +937,10 @@
 {/snippet}
 
 {#snippet consoleTabs(space: Space)}
-  <div class="tabs" role="tablist" aria-label="Consoles">
-    {#each space.consoles as c (c.id)}
-      <div class="tab" class:active={c.id === activeConsoleId && !strip.file} class:exited={c.exited} class:wsl={c.wsl}>
-        <button
-          role="tab"
-          aria-selected={c.id === activeConsoleId && !strip.file}
-          onclick={() => pickConsole(c.id)}
-          title={c.agent ? agentTip(c.agent, now, c.id) : c.title}
-        >
-          {#if c.agent}
-            <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{c.agent.label}<span class="sub label-m">{c.title}</span>
-          {:else}
-            <Icon name="i-terminal" size={18} />{c.title}
-          {/if}
-        </button>
-        <button class="x" title="Close console" aria-label="Close {c.title}" onclick={() => closeConsole(c.id)}><Icon name="i-close" size={16} /></button>
-      </div>
-    {/each}
-    {#each strip.files as path (path)}
-      {@const name = path.slice(path.lastIndexOf("/") + 1)}
-      <div class="tab" class:active={path === strip.file}>
-        <button role="tab" aria-selected={path === strip.file} title={path} onclick={() => setCenter(activeSpaceId, openCenterFile(strip, path))}><Icon name={fileIcon(path)} size={18} />{name}</button>
-        <button class="x" title="Close file" aria-label="Close {name}" onclick={() => closeTab({ file: path })}><Icon name="i-close" size={16} /></button>
-      </div>
-    {/each}
-    <button class="icon-btn" title="New console" aria-label="New console" onclick={newConsole}><Icon name="i-add" /></button>
-    {#if !phone}
-      <button class="where" title="Copy {space.cwd}" onclick={() => copyPath(space.cwd)}><b>{space.name}</b><span>{copied ? "Copied" : space.cwd}</span></button>
-    {/if}
-  </div>
+  <!-- The strip keeps its height while it loads, so the console below never moves. -->
+  {#await loadTabs()}<div class="strip-wait"></div>{:then view}
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onkill={closeConsole} onnew={newConsole} ondirty={setDirty} onreveal={() => openView("files")} />
+  {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
 {#snippet bannerBar(b: Banner)}
@@ -1054,37 +1033,18 @@
   .appbar { display: flex; align-items: center; justify-content: flex-end; min-height: 36px; padding: 0 6px; min-width: 0; background: var(--surface-low); border-bottom: var(--hair); }
   .modes { flex-shrink: 0; }
   .modes button { padding: 0 10px; white-space: nowrap; }
-  /* One strip of console and file tabs (artboard 06): hairlines between tabs, the open one on --surface with a 2 px
-     accent on top. */
-  .tabs { display: flex; align-items: stretch; height: var(--strip); padding: 0 0 0 4px; background: var(--surface-low); border-bottom: var(--hair); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; flex: none; }
-  .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; border-right: var(--hair); }
-  .tab > button[role="tab"] { display: flex; align-items: center; gap: 6px; height: 100%; max-width: 280px; padding: 0 4px 0 10px; background: transparent; color: var(--on-surface-variant); font-size: 12px; font-weight: 400; border-radius: 0; white-space: nowrap; }
-  .tab > button[role="tab"] > :global(svg) { width: 14px; height: 14px; }
-  .tab :global(.agent-ring svg) { width: 16px; height: 16px; }
-  .tab .sub { font: 11px/14px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; }
-  .tab.active { background: var(--surface); }
-  .tab.active > button[role="tab"] { color: var(--on-surface); }
-  .tab.active .sub, .tab:hover .sub { color: var(--on-surface-variant); }
-  .tab.active::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--primary); pointer-events: none; }
-  .tab.exited > button[role="tab"] { text-decoration: line-through; }
-  .tab .x { width: 18px; height: 18px; padding: 0; margin-right: 6px; display: grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--outline); }
-  .tab .x :global(svg) { width: 14px; height: 14px; }
-  .tab .x:hover { color: var(--on-surface); }
-  .tabs > .icon-btn { width: 28px; height: auto; align-self: stretch; border-radius: 0; }
-  .tabs > .icon-btn :global(svg) { width: 16px; height: 16px; }
-  /* The project's name and path at the end of the strip (Herdr's "name C:\path" line). */
-  .where { margin-left: auto; align-self: center; display: flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 45%; padding: 2px 8px; background: transparent; font: 11px/16px var(--mono); color: var(--outline); white-space: nowrap; }
-  .where b { font: 600 12px/16px var(--font); color: var(--on-surface-variant); }
-  .where span { overflow: hidden; text-overflow: ellipsis; }
-  .where:hover span { color: var(--on-surface-variant); }
-  /* Desktop app: the strip is the title bar's middle; its empty space drags the window. */
-  :global(.titlebar) .tabs { flex: 1; min-width: 0; height: 100%; padding: 0; background: transparent; border-bottom: 0; }
-  :global(.titlebar) .tab:first-child { border-left: var(--hair); }
+  /* The tab strip (lazy TabStrip.svelte) and the file tab's breadcrumbs keep their height while they load. */
+  .strip-wait { height: var(--strip); flex: none; background: var(--surface-low); border-bottom: var(--hair); }
+  :global(.titlebar) .strip-wait { flex: 1; height: 100%; background: transparent; border-bottom: 0; }
+  .phone .strip-wait { height: 44px; }
   div.error { background: var(--closed-bg); color: var(--error); padding: 4px 10px; margin: 6px 6px 0; border-radius: var(--r-xs); font-size: 12px; }
   .viewport { position: relative; flex: 1; min-height: 0; container-type: inline-size; }
   /* The console's frame: a hairline box on the darkest surface. */
   .viewport.card { margin: 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
   .layer { position: absolute; inset: 0; }
+  .fileon { display: flex; flex-direction: column; }
+  .crumbs { height: var(--status); flex: none; }
+  .fbody { position: relative; flex: 1; min-height: 0; }
   .cstatus { position: absolute; inset: 0 0 auto; height: var(--status); }
   .layer.con { top: var(--status); }
   /* Key bar (artboard 03): 40×36 keys, 4 px gaps, essential keys first. */
@@ -1124,15 +1084,5 @@
   .pnav .app-badge { top: -4px; right: 2px; }
   .pnav .on { color: var(--on-surface); }
   .pnav .on .pill { background: var(--secondary-container); color: var(--on-secondary-container); }
-  /* Console chips: 30 px chips in a 44 px row; each tab's hit area is the whole row. */
-  .phone .tabs { height: 44px; align-items: center; padding: 0 4px; }
-  .phone .tab { height: 30px; margin: 0 4px; border: var(--hair); border-radius: var(--r-sm); }
-  .phone .tab.active { background: var(--surface-highest); border-color: var(--outline); }
-  .phone .tab.active::after { display: none; }
-  .phone .tab > button[role="tab"] { position: relative; padding-left: 10px; font-size: 12.5px; }
-  .phone .tab > button[role="tab"]::before { content: ""; position: absolute; inset: -7px 0; }
-  .phone .tab .sub { display: none; }
-  .phone .tab .x { margin-right: 4px; }
-  .phone .tabs > .icon-btn { width: 40px; height: 40px; align-self: center; border-radius: var(--r-full); }
   .phone .keys { display: flex; }
 </style>

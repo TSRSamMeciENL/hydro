@@ -1,0 +1,431 @@
+<script lang="ts">
+  // The centre's one tab strip (artboard 06; 08 states 15-17): consoles, then files (preview tabs italic, unsaved ones
+  // with a dot that turns into the ✕), a menu per file tab, a list of every tab when they overflow, and New console.
+  // Lazy: App keeps a slot of the same height while it loads. Phones get the console chips only.
+  import { tick } from "svelte";
+  import type { AgentInfo, Space } from "./api";
+  import { ask } from "./dialog";
+  import { clearDraft, unsavedMessage } from "./fileEdit";
+  import { fileIcon } from "./fileIcons";
+  import { openCenterFile, pinCenterFile, type CenterFiles } from "./tabs";
+  import { absolutePath, askReveal, closeFiles, discardQuestion, fileTabTitle, filterRows, listRows, rovingIndex, stripOrder, type StripTab } from "./tabStrip";
+  import AgentIcon from "./AgentIcon.svelte";
+  import Icon from "./Icon.svelte";
+
+  let {
+    space,
+    phone,
+    now,
+    strip,
+    dirty,
+    activeConsoleId,
+    tip,
+    onpick,
+    onfile,
+    onclose,
+    onkill,
+    onnew,
+    ondirty,
+    onreveal,
+  }: {
+    space: Space;
+    phone: boolean;
+    now: number;
+    /** The space's file tabs. */
+    strip: CenterFiles;
+    /** Unsaved files, keyed `<space id>\n<path>`. */
+    dirty: Record<string, true>;
+    activeConsoleId: string | null;
+    tip: (a: AgentInfo, now: number, id: string) => string;
+    onpick: (id: string) => void;
+    onfile: (c: CenterFiles) => void;
+    /** Closes one tab with the shell's rule for the next one on screen. */
+    onclose: (tab: { file: string }) => void;
+    /** Ends a console. */
+    onkill: (id: string) => void;
+    onnew: () => void;
+    ondirty: (path: string, dirty: boolean) => void;
+    /** Shows the Files view; the tree then gets the reveal request itself. */
+    onreveal: () => void;
+  } = $props();
+
+  let dirtySet = $derived(new Set(strip.files.filter((p) => dirty[`${space.id}\n${p}`])));
+  let order = $derived(stripOrder(space.consoles.map((c) => c.id), strip));
+  const keyOf = (t: StripTab) => ("file" in t ? `f:${t.file}` : `c:${t.console}`);
+  let activeKey = $derived(strip.file !== null ? `f:${strip.file}` : `c:${activeConsoleId}`);
+  /** The tab that holds the strip's one tab stop (roving tabindex): the one on screen until arrows move it. */
+  let focusKey = $state<string | null>(null);
+  let stop = $derived(order.some((t) => keyOf(t) === focusKey) ? focusKey : activeKey);
+  const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+  const tabId = (t: StripTab) => ("file" in t ? `tab-f${strip.files.indexOf(t.file)}` : `tab-c${t.console}`);
+
+  let scroller = $state<HTMLDivElement>();
+  let list = $state<HTMLDivElement>();
+  /** The tabs are wider than the strip: it scrolls sideways, fades at the cut and offers the list of all tabs. */
+  let cut = $state(false);
+  let atEnd = $state(true);
+  function measure() {
+    if (!scroller) return;
+    cut = scroller.scrollWidth > scroller.clientWidth + 1;
+    atEnd = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 1;
+  }
+  $effect(() => {
+    if (!scroller || !list) return;
+    const ro = new ResizeObserver(showActive);
+    ro.observe(scroller);
+    ro.observe(list);
+    // A vertical wheel scrolls the strip sideways (a passive listener could not keep the page from scrolling).
+    const wheel = (e: WheelEvent) => {
+      if (!cut || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      scroller!.scrollLeft += e.deltaY;
+      e.preventDefault();
+    };
+    scroller.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      ro.disconnect();
+      scroller?.removeEventListener("wheel", wheel);
+    };
+  });
+  /** The tab on screen stays in view, ✕ included; only the strip scrolls (never the page or the title bar). */
+  function showActive() {
+    const el = list?.querySelector<HTMLElement>(".tab.active");
+    if (el && scroller) {
+      const a = el.getBoundingClientRect();
+      const r = scroller.getBoundingClientRect();
+      if (a.left < r.left) scroller.scrollLeft -= r.left - a.left;
+      else if (a.right > r.right) scroller.scrollLeft += a.right - r.right;
+    }
+    measure();
+  }
+  $effect(() => {
+    void activeKey;
+    void order.length;
+    tick().then(() => requestAnimationFrame(showActive));
+  });
+
+  /** The open menu: a file tab's actions, or the list of every tab. */
+  type Menu = { kind: "file"; path: string; x: number; y: number; from: HTMLElement | null } | { kind: "all"; x: number; y: number; from: HTMLElement | null };
+  let menu = $state<Menu | null>(null);
+  let query = $state("");
+  let menuEl = $state<HTMLDivElement>();
+
+  function openMenu(m: Menu) {
+    query = "";
+    menu = m;
+    tick().then(() => (menuEl?.querySelector<HTMLElement>("input, [role='menuitem']:not([aria-disabled='true'])"))?.focus());
+  }
+
+  function closeMenu(refocus = true) {
+    const from = menu?.from;
+    menu = null;
+    if (refocus) from?.focus();
+  }
+
+  /** Runs a menu action on the file the menu was opened for, after closing it (its markup reads `menu`). */
+  function act(refocus: boolean, fn: (path: string) => void) {
+    const path = menu?.kind === "file" ? menu.path : null;
+    closeMenu(refocus);
+    if (path !== null) fn(path);
+  }
+
+  function fileMenu(path: string, el: HTMLElement, at?: MouseEvent) {
+    const r = el.getBoundingClientRect();
+    openMenu({ kind: "file", path, x: at ? at.clientX : r.left, y: at ? at.clientY : r.bottom, from: el });
+  }
+
+  function allMenu(el: HTMLElement) {
+    const r = el.getBoundingClientRect();
+    openMenu({ kind: "all", x: r.right, y: r.bottom, from: el });
+  }
+
+  // Outside the menu a press closes it.
+  $effect(() => {
+    if (!menu) return;
+    const down = (e: PointerEvent) => {
+      const t = e.target as Element;
+      // The ⌄ button toggles the list itself.
+      if (!menuEl?.contains(t) && !t.closest?.(".ovf")) closeMenu(false);
+    };
+    addEventListener("pointerdown", down, true);
+    return () => removeEventListener("pointerdown", down, true);
+  });
+
+  function menuKeys(e: KeyboardEvent) {
+    const items = [...(menuEl?.querySelectorAll<HTMLElement>("[role='menuitem']:not([aria-disabled='true'])") ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape") closeMenu();
+    else if ((e.target as HTMLElement).tagName === "INPUT" && e.key !== "Tab") return;
+    else if (e.key === "Tab") closeMenu(false);
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+    else if (e.key === "Home" || e.key === "End") items[e.key === "Home" ? 0 : items.length - 1]?.focus();
+    else return;
+    e.preventDefault();
+  }
+
+  /** ↓ in the list's filter goes to its first row. */
+  function intoList(e: KeyboardEvent) {
+    if (e.key !== "ArrowDown") return;
+    e.preventDefault();
+    menuEl?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
+  }
+
+  function pick(t: StripTab) {
+    if ("file" in t) onfile(openCenterFile(strip, t.file, true));
+    else onpick(t.console);
+  }
+
+  function focusTab(key: string) {
+    focusKey = key;
+    tick().then(() => list?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus());
+  }
+
+  /** Closes one file tab; the focus goes to the tab now in its place. */
+  function closeFile(path: string, refocus = false) {
+    const i = order.findIndex((t) => "file" in t && t.file === path);
+    const next = order[i + 1] ?? order[i - 1];
+    onclose({ file: path });
+    if (refocus && next) focusTab(keyOf(next));
+  }
+
+  /** Close others / to the right: one question for the unsaved ones; their drafts go once the answer is Discard. */
+  async function closeSome(scope: "others" | "right", target: string) {
+    const r = closeFiles(strip, scope, target, dirtySet);
+    if (!r.closing.length) return;
+    if (r.dirty.length && !(await ask(discardQuestion(r.dirty, unsavedMessage)))) return;
+    if (r.dirty.length && strip.file !== null && r.closing.includes(strip.file)) {
+      // Unmount the open editor first, so it neither asks again nor keeps the draft it writes while leaving.
+      onfile({ ...strip, file: null });
+      await tick();
+    }
+    for (const p of r.dirty) {
+      clearDraft(sessionStorage, space.id, p);
+      ondirty(p, false);
+    }
+    onfile(r.files);
+  }
+
+  function copy(text: string) {
+    navigator.clipboard?.writeText(text).catch(() => {});
+  }
+
+  function reveal(path: string) {
+    onreveal();
+    askReveal(path, false);
+  }
+
+  function stripKeys(e: KeyboardEvent) {
+    const el = (e.target as HTMLElement).closest<HTMLElement>("[role='tab']");
+    if (!el) return;
+    const key = el.dataset.key!;
+    const i = order.findIndex((t) => keyOf(t) === key);
+    const to = rovingIndex(i, e.key, order.length);
+    const file = key.startsWith("f:") ? key.slice(2) : null;
+    if (to !== null) focusTab(keyOf(order[to]));
+    else if (file && (e.key === "Delete" || (e.ctrlKey && e.key.toLowerCase() === "w"))) closeFile(file, true);
+    else if (file && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) fileMenu(file, el);
+    else return;
+    e.preventDefault();
+  }
+</script>
+
+<div class="strip" class:phone>
+  <div class="scroll" class:fade={cut && !atEnd} bind:this={scroller} onscroll={measure}>
+    <!-- Arrows move between tabs (roving tabindex), Enter shows one; on a file tab Delete or Ctrl+W closes it and
+         Shift+F10 or the menu key opens its menu. -->
+    <div
+      class="tabs"
+      role="tablist"
+      aria-label="Consoles and files"
+      tabindex="-1"
+      bind:this={list}
+      onkeydown={stripKeys}
+      onfocusout={(e) => !list?.contains(e.relatedTarget as Node) && (focusKey = null)}
+    >
+      {#each space.consoles as c (c.id)}
+        {@const t = { console: c.id }}
+        {@const on = keyOf(t) === activeKey}
+        <div class="tab" class:active={on} class:exited={c.exited} class:wsl={c.wsl} role="presentation">
+          <button
+            role="tab"
+            id={tabId(t)}
+            data-key={keyOf(t)}
+            aria-selected={on}
+            aria-controls="center-panel"
+            tabindex={keyOf(t) === stop ? 0 : -1}
+            onclick={() => onpick(c.id)}
+            onfocus={() => (focusKey = keyOf(t))}
+            title={c.agent ? tip(c.agent, now, c.id) : c.title}
+          >
+            {#if c.agent}
+              <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} /><span class="t">{c.agent.label}</span><span class="sub label-m">{c.title}</span>
+            {:else}
+              <Icon name="i-terminal" size={18} /><span class="t">{c.title}</span>
+            {/if}
+          </button>
+          <button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Close console" aria-label="Close {c.title}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>
+        </div>
+      {/each}
+      {#each strip.files as path, i (path)}
+        {@const t = { file: path }}
+        {@const on = keyOf(t) === activeKey}
+        {@const preview = strip.preview === path}
+        {@const unsaved = dirtySet.has(path)}
+        {@const name = baseName(path)}
+        <div class="tab file" class:active={on} class:preview class:unsaved class:first={i === 0} role="presentation">
+          <button
+            role="tab"
+            id={tabId(t)}
+            data-key={keyOf(t)}
+            aria-selected={on}
+            aria-controls="center-panel"
+            aria-haspopup="menu"
+            tabindex={keyOf(t) === stop ? 0 : -1}
+            title={fileTabTitle(path, preview, unsaved)}
+            onclick={() => pick(t)}
+            ondblclick={() => onfile(pinCenterFile(strip, path))}
+            onfocus={() => (focusKey = keyOf(t))}
+            onmousedown={(e) => e.button === 1 && e.preventDefault()}
+            onauxclick={(e) => e.button === 1 && closeFile(path)}
+            oncontextmenu={(e) => {
+              e.preventDefault();
+              fileMenu(path, e.currentTarget, e);
+            }}
+          >
+            <Icon name={fileIcon(path)} size={16} /><span class="t">{name}</span>
+          </button>
+          <button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title={unsaved ? "Unsaved changes · Close" : "Close"} aria-label="Close {name}{unsaved ? ' (unsaved changes)' : ''}" onclick={() => closeFile(path)}>
+            <span class="dd" aria-hidden="true"></span><Icon name="i-close" size={16} />
+          </button>
+        </div>
+      {/each}
+    </div>
+  </div>
+  {#if cut && !phone}
+    <button class="icon-btn ovf" class:on={menu?.kind === "all"} aria-haspopup="menu" aria-expanded={menu?.kind === "all"} aria-label="All {order.length} tabs" title="All tabs ({order.length})" onclick={(e) => (menu?.kind === "all" ? closeMenu() : allMenu(e.currentTarget))}>
+      <Icon name="i-chev" size={16} /><span class="n" aria-hidden="true">{order.length}</span>
+    </button>
+  {/if}
+  <button class="icon-btn add" title="New console" aria-label="New console" onclick={onnew}><Icon name="i-add" /></button>
+</div>
+
+{#if menu?.kind === "file"}
+  {@const path = menu.path}
+  {@const right = closeFiles(strip, "right", path, dirtySet)}
+  {@const others = closeFiles(strip, "others", path, dirtySet)}
+  {@const preview = strip.preview === path}
+  <div class="menu" role="menu" aria-label={baseName(path)} tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:left="{Math.max(4, Math.min(menu.x, innerWidth - 276))}px" style:top="{menu.y}px">
+    <button role="menuitem" tabindex="-1" onclick={() => act(true, (p) => closeFile(p, true))}>Close<kbd>Del</kbd></button>
+    <button role="menuitem" tabindex="-1" aria-disabled={!others.closing.length} onclick={() => others.closing.length && act(true, (p) => closeSome("others", p))}>
+      Close others{#if others.dirty.length}<span class="r">asks for {others.dirty.length} unsaved</span>{/if}
+    </button>
+    <button role="menuitem" tabindex="-1" aria-disabled={!right.closing.length} onclick={() => right.closing.length && act(true, (p) => closeSome("right", p))}>
+      Close to the right<span class="r">{right.closing.length} {right.closing.length === 1 ? "tab" : "tabs"}</span>
+    </button>
+    <div role="separator"></div>
+    <button role="menuitem" tabindex="-1" title={absolutePath(space.cwd, path)} onclick={() => act(true, (p) => copy(absolutePath(space.cwd, p)))}>Copy path<span class="r path">{space.cwd}</span></button>
+    <button role="menuitem" tabindex="-1" onclick={() => act(true, copy)}>Copy relative path</button>
+    <button role="menuitem" tabindex="-1" onclick={() => act(false, reveal)}><Icon name="i-files" size={16} />Reveal in Files</button>
+    <div role="separator"></div>
+    <button role="menuitem" tabindex="-1" aria-disabled={!preview} onclick={() => preview && act(true, (p) => onfile(pinCenterFile(strip, p)))}>
+      Keep open{#if !preview}<span class="r">already kept</span>{/if}
+    </button>
+  </div>
+{:else if menu?.kind === "all"}
+  {@const rows = filterRows(listRows(space.consoles, activeConsoleId, strip, dirtySet), query)}
+  <div class="menu all" role="menu" aria-label="All tabs" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:right="{Math.max(4, innerWidth - menu.x)}px" style:top="{menu.y}px">
+    <label class="find">
+      <span class="sr">Filter tabs</span>
+      <input placeholder="Filter {order.length} tabs" bind:value={query} onkeydown={intoList} />
+    </label>
+    {#each rows as row, i (keyOf(row.tab))}
+      {@const c = "console" in row.tab ? space.consoles.find((k) => "console" in row.tab && k.id === row.tab.console) : null}
+      {#if i > 0 && !c && rows[i - 1] && "console" in rows[i - 1].tab}<div role="separator"></div>{/if}
+      <button role="menuitem" tabindex="-1" class:on={row.active} aria-current={row.active ? "true" : undefined} onclick={() => { const t = row.tab; closeMenu(false); pick(t); }}>
+        {#if c?.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} size={16} />
+        {:else if c}<Icon name="i-terminal" size={16} />
+        {:else if "file" in row.tab}<Icon name={fileIcon(row.tab.file)} size={16} />{/if}
+        <span class="t">{row.label}</span>
+        {#if row.waiting}<span class="wait"><span class="dot waiting"></span>Needs you</span>{/if}
+        <span class="r">{#if row.dirty}<span class="ddot" role="img" aria-label="unsaved changes" title="Unsaved changes"></span>{/if}{row.detail}</span>
+      </button>
+    {:else}
+      <div class="none">No tab matches.</div>
+    {/each}
+  </div>
+{/if}
+
+<style>
+  /* One 32 px strip (artboard 06): hairlines between tabs, the open one on --surface with a 2 px accent on top; files
+     after a 6 px gap. It scrolls sideways and fades at the cut; ⌄ lists every tab. */
+  .strip { display: flex; align-items: stretch; height: var(--strip); min-width: 0; background: var(--surface-low); border-bottom: var(--hair); flex: none; }
+  .scroll { position: relative; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .scroll.fade { -webkit-mask-image: linear-gradient(to left, transparent, var(--surface-low) 36px); mask-image: linear-gradient(to left, transparent, var(--surface-low) 36px); }
+  .tabs { display: flex; align-items: stretch; height: 100%; width: max-content; padding-left: 4px; }
+  .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; border-right: var(--hair); }
+  .tab > button[role="tab"] { display: flex; align-items: center; gap: 6px; height: 100%; max-width: 280px; padding: 0 4px 0 10px; background: transparent; color: var(--on-surface-variant); font-size: 12px; font-weight: 400; border-radius: 0; white-space: nowrap; }
+  .tab > button[role="tab"] > :global(svg) { width: 14px; height: 14px; flex: none; }
+  .tab :global(.agent-ring svg) { width: 16px; height: 16px; }
+  .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .file .t { max-width: 200px; }
+  .tab.preview .t { font-style: italic; }
+  .tab .sub { font: 11px/14px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; }
+  .tab.active { background: var(--surface); }
+  .tab.active > button[role="tab"] { color: var(--on-surface); }
+  .tab.active .sub, .tab:hover .sub { color: var(--on-surface-variant); }
+  .tab.active::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--primary); pointer-events: none; }
+  .tab.exited > button[role="tab"] { text-decoration: line-through; }
+  .tab.first { margin-left: 6px; border-left: var(--hair); }
+  .tab .x { width: 18px; height: 18px; padding: 0; margin-right: 6px; display: grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--outline); }
+  .tab .x :global(svg) { width: 14px; height: 14px; }
+  .tab .x:hover { color: var(--on-surface); }
+  /* Unsaved: the ✕ is a dot until the tab is hovered or focused. */
+  .dd { display: none; width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
+  .tab.active .dd { background: var(--on-surface); }
+  .unsaved .dd { display: block; }
+  .unsaved .x :global(svg) { display: none; }
+  .unsaved:hover .dd, .unsaved:focus-within .dd { display: none; }
+  .unsaved:hover .x :global(svg), .unsaved:focus-within .x :global(svg) { display: block; }
+  .strip > .icon-btn { width: 28px; height: auto; align-self: stretch; border-radius: 0; flex: none; }
+  .strip > .icon-btn :global(svg) { width: 16px; height: 16px; }
+  .ovf { position: relative; }
+  .ovf.on { background: var(--pressed); }
+  .ovf :global(svg) { transform: rotate(90deg); }
+  .ovf .n { position: absolute; top: 3px; right: 1px; font: 600 9.5px/12px var(--mono); color: var(--on-surface-variant); }
+  /* Desktop app: the strip is the title bar's middle; its empty space drags the window. */
+  :global(.titlebar) .strip { flex: 1; height: 100%; background: transparent; border-bottom: 0; }
+  :global(.titlebar) .tabs { padding-left: 0; }
+  :global(.titlebar) .tab:first-child { border-left: var(--hair); }
+
+  /* Menus (08 states 15 and 17): 24 px rows on --surface-high, the hint at the right in mono. */
+  .menu { position: fixed; z-index: 45; min-width: 240px; max-width: min(360px, calc(100vw - 8px)); max-height: min(420px, calc(100dvh - 48px)); overflow: auto; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-xs); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+  .menu.all { width: 300px; }
+  .menu [role="menuitem"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; background: transparent; border-radius: var(--r-xs); text-align: left; font-size: 12px; font-weight: 400; color: var(--on-surface); white-space: nowrap; }
+  .menu [role="menuitem"] > :global(svg) { width: 14px; height: 14px; flex: none; }
+  .menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus-visible, .menu [role="menuitem"].on { background: var(--row-on); box-shadow: none; }
+  .menu [role="menuitem"][aria-disabled="true"] { color: var(--outline); }
+  .menu [role="menuitem"][aria-disabled="true"]:hover { background: transparent; }
+  .menu kbd, .menu .r { margin-left: auto; font: 11px/14px var(--mono); color: var(--outline); }
+  .menu .r { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .menu .r.path { max-width: 120px; display: block; }
+  .menu [role="menuitem"]:hover :is(.r, kbd), .menu [role="menuitem"]:focus-visible :is(.r, kbd), .menu [role="menuitem"].on .r { color: var(--on-surface-variant); }
+  .menu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--outline-variant); }
+  .menu .wait { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--waiting); flex: none; }
+  .ddot { width: 7px; height: 7px; border-radius: 50%; background: var(--on-surface-variant); flex: none; }
+  .find { display: block; padding: 0 0 4px; }
+  .find input { width: 100%; height: 24px; font-size: 12px; }
+  .none { padding: 4px 8px; font-size: 12px; color: var(--outline); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* Phones: console chips, 30 px in a 44 px row; each tab's hit area is the whole row. */
+  .phone { height: 44px; align-items: center; padding-right: 4px; border-bottom: var(--hair); }
+  .phone .scroll, .phone .tabs { height: 100%; }
+  .phone .tabs { align-items: center; padding: 0 4px; }
+  .phone .tab { height: 30px; margin: 0 4px; border: var(--hair); border-radius: var(--r-sm); }
+  .phone .tab.active { background: var(--surface-highest); border-color: var(--outline); }
+  .phone .tab.active::after { display: none; }
+  .phone .tab > button[role="tab"] { position: relative; padding-left: 10px; font-size: 12.5px; }
+  .phone .tab > button[role="tab"]::before { content: ""; position: absolute; inset: -7px 0; }
+  .phone .tab .sub { display: none; }
+  .phone .tab .x { margin-right: 4px; }
+  .phone > .icon-btn { width: 40px; height: 40px; align-self: center; border-radius: var(--r-full); }
+</style>

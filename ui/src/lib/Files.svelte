@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { api, getPreferences, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
   import { Conflict, downloadClick, downloadUrl, formatSize, upload } from "./transfer";
   import { ask } from "./dialog";
@@ -8,6 +8,7 @@
   import { countTree, fsOp } from "./fileOps";
   import { fileIcon } from "./fileIcons";
   import { openFileRows, openFiles, type OpenFilesAction } from "./tabs";
+  import { onReveal, revealSteps, type Reveal } from "./tabStrip";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
   import Viewer from "./Viewer.svelte";
@@ -22,8 +23,9 @@
     token: string;
     space: Space;
     compact?: boolean;
-    /** Desktop: files open as center tabs, so only the explorer shows here; `opened` is what those tabs hold. */
-    onopen?: (path: string) => void;
+    /** Desktop: files open as center tabs, so only the explorer shows here; `opened` is what those tabs hold. A single
+     * click opens a `preview` tab, a double click a kept one. */
+    onopen?: (path: string, how?: "preview") => void;
     opened?: { files: string[]; file: string | null };
   } = $props();
 
@@ -167,15 +169,39 @@
     ({ tabs, active, viewing, sheet } = openFiles({ tabs, active, viewing, sheet }, action));
   }
 
-  function open(entry: TreeEntry) {
+  function open(entry: TreeEntry, keep = false) {
     currentDir = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
-    if (onopen) onopen(entry.path);
+    if (onopen) onopen(entry.path, keep ? undefined : "preview");
     else apply({ type: "open", path: entry.path });
   }
 
   function close(path: string) {
     void closeWithGuard(path);
   }
+
+  let tree = $state<HTMLDivElement>();
+  /** The row a tab or breadcrumb asked to see, marked for a moment. */
+  let revealed = $state<string | null>(null);
+  let revealTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** "Reveal in Files": opens the folders above the path, then scrolls to its row and focuses it. */
+  async function reveal(r: Reveal) {
+    filter = "";
+    for (const dir of ["", ...revealSteps(r.path)]) {
+      expanded[dir] = true;
+      if (!children[dir]) await load(dir);
+    }
+    currentDir = r.dir ? r.path : parentPath(r.path);
+    await tick();
+    const row = [...(tree?.querySelectorAll<HTMLElement>("[data-path]") ?? [])].find((el) => el.dataset.path === r.path);
+    row?.scrollIntoView({ block: "nearest" });
+    row?.focus();
+    revealed = r.path;
+    clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => (revealed = null), 1500);
+  }
+
+  $effect(() => untrack(() => onReveal((r) => void reveal(r))));
 
   async function closeWithGuard(path: string) {
     if (path === active && editDirty && !(await ask(unsavedMessage(baseName(path))))) return;
@@ -334,7 +360,7 @@
       <input type="search" placeholder="Filter files…" bind:value={filter} aria-label="Filter files" />
     </label>
     {#if error}<div class="error">{error}</div>{/if}
-    <div class="tree" role="tree" aria-label="Files">
+    <div class="tree" role="tree" aria-label="Files" bind:this={tree}>
       {#each rows as row (row.entry.path)}
         {@const e = row.entry}
         {@const st = rowStatus(row, git)}
@@ -343,6 +369,8 @@
             class="row {st.tone ?? ''}"
             class:open={openPaths.includes(e.path)}
             class:active={e.path === shownPath}
+            class:revealed={e.path === revealed}
+            data-path={e.path}
             role="treeitem"
             aria-level={row.depth + 1}
             aria-expanded={e.dir ? row.expanded : undefined}
@@ -350,6 +378,7 @@
             style:padding-left="{8 + row.depth * 12}px"
             title={e.path}
             onclick={() => (e.dir ? toggle(e) : open(e))}
+            ondblclick={() => !e.dir && onopen && open(e, true)}
           >
             {#each { length: row.depth } as _, i}<span class="guide" style:left="{14 + i * 12}px"></span>{/each}
             <span class="chev">{e.dir ? (row.expanded ? "▾" : "▸") : ""}</span>
@@ -479,6 +508,7 @@
   .rowline .row:hover { box-shadow: none; }
   .rowline:has(.row.open) { background: color-mix(in srgb, var(--primary) 6%, transparent); }
   .rowline:has(.row.active) { background: var(--row-on); }
+  .row.revealed { outline: 1px solid var(--primary); outline-offset: -1px; }
   /* One row's actions: hidden until the row is hovered or focused, always there on the phone. */
   .rowline .more { display: none; width: 20px; height: 20px; }
   .rowline:hover .more, .rowline:focus-within .more { display: inline-grid; }

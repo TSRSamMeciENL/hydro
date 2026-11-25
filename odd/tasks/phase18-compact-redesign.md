@@ -126,3 +126,28 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   inline rename/delete (T5, standard `ask()`), 07's new icons (sprite), rail counts (ReviewPanel), word-level diff,
   centre-tab diffs, HEAD subject line, "Updated every 5 s". `color-mix` needs Chromium 111+ (Android WebView: check on the beta).
   The worker left a stray file in `C:\Users\Public` (removed by the parent) and ran one `rm`/`git stash` inside its scratch repo.
+- L12 (T5a, worker mww32qaw-d-a4s2) Editor per 06/08: always editable on desktop and phone (no Edit toggle); Ctrl/Cmd+S saves; on touch a
+  40 px Save button enabled only when dirty, plus Revert; overlay gutter with git marks, current-line band, indent guides,
+  soft wrap (Alt+Z), Tab through `execCommand` (undo works), find Ctrl+F (case, whole word, "n of m", Enter/Shift+Enter/F3),
+  go to line Ctrl+G (`12`, `12:5`), status bar (Ln/Col, indentation, UTF-8/Not UTF-8, LF/CRLF, language, wrap, size, git
+  letter), files over 2 MiB open with `head=1` as «Showing the first 2 MiB of N MB — read only» + Download, binary/non-UTF-8
+  states per 08, Markdown Code/Split/Preview, `showCrumbs` optional prop on Viewer. Phase 17 guarantees re-checked in a real
+  browser (drafts, stale draft → conflict → Reload / Keep mine via `ask()`, Revert ask, dirty-switch ask, CRLF kept).
+  `editorTools.ts` 20 tests, tokens 5; RED seen. Typing latency on a 2 MiB file: editor 48 ms median / p95 62, bare textarea
+  40 ms (the editor adds ~8–10 ms). First-load 118.103 → 118.043 KiB isolated. Decision needed: syntax colouring is NOT shipped
+  in the editor (a transparent textarea over a highlighted `<pre>` would show stale text, lag on scroll, hide IME text, drift
+  on wrap errors); the old read-only viewer coloured files up to 400 KiB, so viewing lost its colours (Shiki is now loaded only by
+  DiffView). Not done: Compare, dashed unsaved-line bars, ruler ticks, Ctrl+H, "⋯" overflow, "Reveal in Files" from the editor,
+  new lazy icons. Not verified: real IME, phone selection handles/keyboard, Android WebView, Tauri, `beforeunload`.
+- L13 (T4b, worker mww32548-c-zo5a) One strip for console and file tabs and a breadcrumbs row: lazy `TabStrip.svelte`/`Breadcrumbs.svelte`
+  with fixed-height slots and `{:catch}`; preview tabs (single click = italic preview that the next single click replaces;
+  double click, "Keep open" or the first edit pins; `preview` optional in `hydro.centerFiles`, old state loads as kept);
+  unsaved dot → × on hover; menu (Close, Close others, Close to the right, Copy path, Copy relative path, Reveal in Files,
+  Keep open; file tabs only); keyboard (roving tabindex, arrows, Home/End, Delete/Ctrl+W, Shift+F10); overflow list with filter;
+  breadcrumbs `machine › project › folders › file`, reveal switching the right panel to Files; `FileTab` passes
+  `showCrumbs={false}`. RED seen (centerTabs 6 fail, tabStrip 0/11). Combined tree: ui 345/345, check 0/0, first-load
+  117.925 KiB. Browser-checked at 1440/900 px with 15 files and 4 consoles. Not done: git letters on tabs, diff/PR tabs,
+  Go to file box, menu entries Open changes/Download/Close saved. Not verified: Tauri title-bar strip, real agents in the list,
+  touch typing, Ctrl+W inside the desktop app, the `{:catch}` alerts, high-DPI, Android WebView. Suggestion: drop Viewer's
+  "Discard changes?" guard for centre tabs (the dot and the draft cover it); unsaved dots are not restored after reload until
+  the file is opened.

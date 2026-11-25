@@ -9,6 +9,7 @@
     path,
     onback,
     onopen,
+    ondirty,
   }: {
     token: string;
     spaceId: string;
@@ -16,6 +17,8 @@
     onback: () => void;
     /** Opens a file a Markdown link points to as its own tab; without it the file shows in this tab. */
     onopen?: (path: string) => void;
+    /** The editor's text differs from disk (or no longer does), so the strip shows its dot and keeps the tab. */
+    ondirty?: (path: string, dirty: boolean) => void;
   } = $props();
 
   let change = $state<ChangeKind | null>(null);
@@ -42,10 +45,20 @@
     return () => clearInterval(timer);
   });
 
+  /** The file the editor reported unsaved text for: the viewer keeps editing it while it asks before a switch. */
+  let dirtyPath: string | null = null;
+  function editDirty(dirty: boolean) {
+    if (dirty && dirtyPath === null) dirtyPath = shown;
+    const p = dirtyPath ?? shown;
+    if (!dirty) dirtyPath = null;
+    ondirty?.(p, dirty);
+  }
+
   function open(to: string) {
     if (onopen) onopen(to);
     else jumped = { from: path, to };
   }
 </script>
 
-<Viewer {token} spaceId={id} path={shown} {change} {onback} onopen={open} />
+<!-- The centre's Breadcrumbs row already shows the path, so the viewer leaves out its own. -->
+<Viewer {token} spaceId={id} path={shown} {change} {onback} onopen={open} oneditdirty={editDirty} showCrumbs={false} />
