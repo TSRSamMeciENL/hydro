@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   bodyKind,
   changedLines,
+  COLOUR_LIMIT,
+  colourable,
+  colourPlan,
   currentMatch,
   cursorLabel,
   detectEol,
@@ -229,3 +232,27 @@ test("changedLines finds the lines an edit touched, so a wrapped 2 MiB file re-m
   assert.deepEqual(changedLines(a, a, 0), { from: 3, oldTo: 4, newTo: 4 }, "same length: the caller adds the caret's line");
 });
 
+
+test("colourPlan colours a file in a known language up to COLOUR_LIMIT and says why a bigger one is plain", () => {
+  const base = { path: "src/a.ts", composing: false, coarse: false, focused: true, drift: false };
+  assert.deepEqual(colourPlan({ ...base, length: COLOUR_LIMIT }), { load: true, show: true, note: null });
+  assert.deepEqual(colourPlan({ ...base, length: COLOUR_LIMIT + 1 }), { load: false, show: false, note: "Plain text: file too large for colours" });
+  assert.deepEqual(colourPlan({ ...base, path: "notes.txt", length: 10 }), { load: false, show: false, note: null }, "no language: no note either");
+  assert.deepEqual(colourPlan({ ...base, path: "big.txt", length: COLOUR_LIMIT * 4 }), { load: false, show: false, note: null });
+});
+
+test("colourPlan shows the textarea's own text while an IME composes, and on touch while the field has focus", () => {
+  const base = { path: "a.rs", length: 100, composing: false, coarse: false, focused: true, drift: false };
+  assert.deepEqual(colourPlan({ ...base, composing: true }), { load: true, show: false, note: null }, "composed text is never invisible");
+  assert.deepEqual(colourPlan({ ...base, coarse: true, focused: true }), { load: true, show: false, note: null }, "touch: handles, magnifier and keyboard see real text");
+  assert.deepEqual(colourPlan({ ...base, coarse: true, focused: false }), { load: true, show: true, note: null }, "touch: colours while reading");
+  assert.deepEqual(colourPlan({ ...base, drift: true }), { load: true, show: false, note: "Plain text: colours off, the line layout differs" });
+});
+
+test("colourable is true only where the status bar names a language", () => {
+  assert.equal(colourable("ui/src/App.svelte"), true);
+  assert.equal(colourable("crates/hydrod/src/lib.rs"), true);
+  assert.equal(colourable("notes.txt"), false);
+  assert.equal(colourable("data.unknownext"), false);
+  assert.equal(colourable("LICENSE"), false);
+});

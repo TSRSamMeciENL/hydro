@@ -345,3 +345,49 @@ export function changedLines(old: readonly number[], neu: readonly number[], del
   while (old.length - 1 - s > from && neu.length - 1 - s > from && old[old.length - 1 - s] + delta === neu[neu.length - 1 - s]) s++;
   return { from, oldTo: old.length - s, newTo: neu.length - s };
 }
+
+// Status bar languages Shiki has no grammar for (`highlight.ts` `languageFor` answers "text"): edited without colours,
+// and without downloading Shiki. `tests/highlight.test.ts` checks the two lists agree.
+const UNCOLOURED = new Set(["Plain Text", "Lock", "Properties", "EditorConfig"]);
+
+/** The editor colours a file when the status bar names a language for it that Shiki has a grammar for (an SVG reads
+ * as XML here, but Shiki knows no `svg`; `.env` reads as Properties, but Shiki colours it as a shell script). */
+export function colourable(path: string): boolean {
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  return name === ".env" || (!UNCOLOURED.has(languageName(name)) && !name.endsWith(".svg"));
+}
+
+/** Above this many characters the editor is plain text (measured: phase 18 T5 Log). */
+export const COLOUR_LIMIT = 400 * 1024;
+
+export interface ColourInput {
+  path: string;
+  /** The text's length now (a paste can take it over the limit). */
+  length: number;
+  /** An IME is composing (`compositionstart` … `compositionend`). */
+  composing: boolean;
+  /** A touch screen: its selection handles, magnifier and keyboard read the textarea's own text. */
+  coarse: boolean;
+  focused: boolean;
+  /** The textarea's height disagrees with the rows the overlay counted (a glyph that changes a row's height). */
+  drift: boolean;
+}
+
+/**
+ * Whether the editor keeps syntax colours for this text (`load`), whether it draws them now in place of the textarea's
+ * own text (`show`), and the status bar's one-line reason when it does not. The textarea always holds the text; the
+ * coloured layer behind it is only a picture of it, hidden whenever the textarea's own text must be seen.
+ */
+export function colourPlan(s: ColourInput): { load: boolean; show: boolean; note: string | null } {
+  if (!colourable(s.path)) return { load: false, show: false, note: null };
+  if (s.length > COLOUR_LIMIT) return { load: false, show: false, note: "Plain text: file too large for colours" };
+  if (s.drift) return { load: true, show: false, note: "Plain text: colours off, the line layout differs" };
+  return { load: true, show: !s.composing && !(s.coarse && s.focused), note: null };
+}
+
+/** A counter that tells the answer to the newest request from the stale ones (the editor loads Shiki asynchronously:
+ * an answer for a request that a newer one replaced, or for an editor that is gone, is dropped). */
+export function latest() {
+  let n = 0;
+  return { next: () => ++n, current: (ticket: number) => ticket === n };
+}

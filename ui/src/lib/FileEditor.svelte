@@ -12,8 +12,10 @@
   import { writeFile, type FileWritten } from "./fileOps";
   import { ask } from "./dialog";
   import type { LineMark } from "./explorer";
+  import type { LineColours, Part } from "./highlight";
   import {
     changedLines,
+    colourPlan,
     currentMatch,
     detectEol,
     detectIndent,
@@ -22,6 +24,7 @@
     FIND_LIMIT,
     headBanner,
     languageName,
+    latest,
     lineIndex,
     lineOffset,
     lineRows,
@@ -202,6 +205,32 @@
   let textChanged = false;
   let force = false;
 
+  // Syntax colours (design/hydro-compact 08), drawn the way VS Code shows them while typing: the textarea's text turns
+  // transparent (its caret, selection, IME and touch handles stay its own) over a layer that draws the same lines,
+  // coloured, in the gutter's rows. The layer always shows the current text: every input redraws the edited lines at
+  // once, plain; only their colours wait (150 ms after typing stops, then idle slices: `highlight.ts` `LineColours`).
+  // The textarea's own text shows instead while an IME composes, on touch while the field has focus, and when its rows
+  // disagree with the overlay's (`colourPlan`).
+  const coarse = matchMedia("(pointer: coarse)").matches;
+  let composing = $state(false);
+  let focused = $state(false);
+  let drift = $state(false);
+  let plan = $derived(colourPlan({ path, length: text.length, composing, coarse, focused, drift }));
+  let wantColours = $derived(plan.load);
+  let colours: LineColours<unknown> | null = null;
+  let ready = $state(false);
+  let showing = $derived(ready && plan.show);
+  const loads = latest();
+  let loading = false;
+  let idleId = 0;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  type CodeLine = { i: number; y: number; line: string; src: Part[] | null; parts: Part[] };
+  let code = $state.raw<CodeLine[]>([]);
+  let drawn = new Map<number, CodeLine>();
+  let layerCode = $state<HTMLDivElement>();
+  let vbar = $state(0);
+  let lineW = $state(0);
+
   const top = (i: number) => (tops ? tops[i] : i);
   const lineEnd = (i: number) => (i + 1 < starts.length ? starts[i + 1] - 1 : text.length);
 
@@ -260,7 +289,20 @@
     lh = parseFloat(getComputedStyle(area).lineHeight) || lh;
     cols = Math.floor((area.clientWidth - padLeft - PAD_RIGHT) / cw + 0.001);
     hbar = area.offsetHeight - area.clientHeight;
+    vbar = area.offsetWidth - area.clientWidth;
+    lineW = Math.max(0, area.clientWidth - padLeft - PAD_RIGHT);
     wide = root.clientWidth >= 900;
+  }
+
+  function frameWork() {
+    if (area) glue();
+    if (textChanged) {
+      textChanged = false;
+      reindex(false);
+      force = true;
+    }
+    caret();
+    paint();
   }
 
   function schedule(textToo = false) {
@@ -268,22 +310,30 @@
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      if (textChanged) {
-        textChanged = false;
-        reindex(false);
-        force = true;
-      }
-      caret();
-      paint();
+      frameWork();
     });
   }
 
-  function onscroll() {
+  /** The frame's work now, in the input's own task: the coloured layer never shows a frame of the old text. */
+  function frameNow() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    textChanged = true;
+    frameWork();
+  }
+
+  /** The layers follow the textarea's scroll: in its scroll event and again in the frame, so they never lag it. */
+  function glue() {
     st = area.scrollTop;
     sl = area.scrollLeft;
     layerY.style.transform = `translateY(${-st}px)`;
     layerXY.style.transform = `translate(${-sl}px, ${-st}px)`;
     nums.style.transform = `translateY(${-st}px)`;
+    if (layerCode) layerCode.style.transform = `translate(${-sl}px, ${-st}px)`;
+  }
+
+  function onscroll() {
+    glue();
     schedule();
   }
 
@@ -336,7 +386,104 @@
     numbers = ns;
     guides = gs;
     hits = hitsIn(windowFrom, windowTo);
+    if (colours) {
+      drawCode();
+      checkDrift();
+    }
   }
+
+  /** The drawn window's lines for the coloured layer: a line whose colours are not known for its text now is plain. */
+  function drawCode() {
+    const next = new Map<number, CodeLine>();
+    const out: CodeLine[] = [];
+    for (let i = windowFrom; i < windowTo; i++) {
+      const line = text.slice(starts[i], lineEnd(i));
+      const y = PAD_TOP + top(i) * lh;
+      const src = colours ? colours.parts(i, line) : null;
+      const old = drawn.get(i);
+      // An unchanged line keeps its object, so Svelte leaves its spans alone.
+      const l = old && old.y === y && old.line === line && old.src === src ? old : { i, y, line, src, parts: src ?? (line ? [{ t: line, c: "" }] : []) };
+      next.set(i, l);
+      out.push(l);
+    }
+    drawn = next;
+    code = out;
+  }
+
+  /** A glyph that makes its row taller (an emoji from a fallback font) moves every row below it in the textarea but not
+   * in the overlay; the textarea's height tells. Then the textarea's own text is shown. */
+  function checkDrift() {
+    const want = (tops ? tops[starts.length] : starts.length) * lh + 2 * PAD_TOP;
+    drift = want > area.clientHeight + lh && Math.abs(area.scrollHeight - want) >= lh / 2;
+  }
+
+  const idle = (run: (d: IdleDeadline) => void): number =>
+    typeof requestIdleCallback === "function"
+      ? requestIdleCallback(run, { timeout: 500 })
+      : (setTimeout(() => run({ didTimeout: true, timeRemaining: () => 0 }), 16) as unknown as number);
+
+  function stopIdle() {
+    clearTimeout(idleTimer);
+    if (idleId) (typeof cancelIdleCallback === "function" ? cancelIdleCallback : clearTimeout)(idleId);
+    idleId = 0;
+  }
+
+  /** Colours follow 150 ms after typing stops, in idle slices of at most 10 ms. */
+  function recolour(delay = 150) {
+    stopIdle();
+    idleTimer = setTimeout(slice, delay);
+  }
+
+  function slice() {
+    idleId = idle((deadline) => {
+      idleId = 0;
+      const c = colours;
+      if (!c) return;
+      const t0 = performance.now();
+      const got = c.run(() => performance.now() - t0 < 10 && (deadline.didTimeout || deadline.timeRemaining() > 1));
+      if (got && got.from < windowTo && got.to > windowFrom) drawCode();
+      if (c.pending) slice();
+    });
+  }
+
+  // Shiki is loaded only for a file in a language it colours, under the size limit; the answer is used only if it is
+  // still the newest request, and it starts from the text as it is then, not as it was when asked.
+  function startColours() {
+    if (colours || loading) return;
+    loading = true;
+    const ticket = loads.next();
+    import("./highlight")
+      .then(async (hl) => {
+        const tok = await hl.shikiTokenizer(hl.languageFor(path));
+        if (!loads.current(ticket)) return;
+        colours = new hl.LineColours(tok, text);
+        drawCode();
+        ready = true;
+        await tick();
+        if (area) glue();
+        recolour(0);
+      })
+      // Colours are optional: a grammar that fails to load leaves the text plain.
+      .catch(() => {})
+      .finally(() => {
+        if (loads.current(ticket)) loading = false;
+      });
+  }
+
+  function stopColours() {
+    loads.next();
+    loading = false;
+    stopIdle();
+    colours = null;
+    ready = false;
+    code = [];
+    drawn = new Map();
+  }
+
+  $effect(() => {
+    const want = wantColours;
+    untrack(() => (want ? startColours() : stopColours()));
+  });
 
   // Find (Ctrl+F): matches are searched in the textarea's own string; the current one is selected in it.
   let finding = $state(false);
@@ -503,12 +650,20 @@
     }
     reindex(true);
     force = true;
+    if (colours) {
+      colours.setText(next);
+      recolour(0);
+    }
     schedule();
   }
 
   function oninput() {
     text = area.value;
-    schedule(true);
+    if (colours) {
+      colours.setText(text);
+      recolour();
+      frameNow();
+    } else schedule(true);
     if (finding) {
       clearTimeout(findTimer);
       findTimer = setTimeout(() => search(area.selectionStart), 150);
@@ -752,7 +907,9 @@
       measure();
       if (wrap && cols !== was) reindex(true);
       force = true;
-      schedule();
+      // With colours the layer's width changed already: its rows move in the same frame, not the next one.
+      if (colours) frameWork();
+      else schedule();
     });
     ro.observe(edBox);
     ro.observe(root);
@@ -767,6 +924,7 @@
     };
     addEventListener("pagehide", flush);
     return () => {
+      stopColours();
       ro.disconnect();
       removeEventListener("pagehide", flush);
       document.removeEventListener("selectionchange", selection);
@@ -822,7 +980,7 @@
     <div class="ban err" role="alert"><span class="grow">{error}</span></div>
   {/if}
   <div class="body" class:split={shown === "split"}>
-    <div class="ed" class:hidden={shown === "preview"} bind:this={edBox}>
+    <div class="ed" class:hidden={shown === "preview"} class:colour={showing} bind:this={edBox}>
       <span class="probe" bind:this={probe} aria-hidden="true">{"0".repeat(64)}</span>
       <div class="layer" aria-hidden="true">
         <div class="ly" bind:this={layerY}>
@@ -832,12 +990,30 @@
           {#each guides as g, i (i)}<div class="guide" style:top="{g.y}px" style:left="{padLeft}px" style:width="{g.w}px" style:--step="{unit * cw}px"></div>{/each}
           {#each hits as h, i (i)}<div class="hit" class:on={h.on} style:top="{h.y}px" style:left="{h.x}px" style:width="{h.w}px"></div>{/each}
         </div>
+        {#if ready}
+          <!-- File text only ever as text nodes: a file holding markup stays text. -->
+          <div class="code" class:off={!showing} style:right="{vbar}px" style:bottom="{hbar}px">
+            <div class="lc" bind:this={layerCode} style:--pl="{padLeft}px" style:--lw="{lineW}px">
+              {#each code as l (l.i)}<div class="cl" style:top="{l.y}px">{#each l.parts as p}<span class="{p.c}">{p.t}</span>{/each}</div>{/each}
+            </div>
+          </div>
+        {/if}
       </div>
       <textarea
         bind:this={area}
         class:wrap
         readonly={!editable}
         {oninput}
+        oncompositionstart={() => (composing = true)}
+        oncompositionend={() => {
+          composing = false;
+          if (colours) frameNow();
+        }}
+        onfocus={() => (focused = true)}
+        onblur={() => {
+          focused = false;
+          composing = false;
+        }}
         onkeydown={areaKeys}
         {onscroll}
         onpointerup={() => schedule()}
@@ -926,6 +1102,9 @@
     {:else if !editable}
       <span class="ro">Read-only{body === "head" ? " · first 2 MiB" : ""}</span>
     {/if}
+    {#if plan.note}
+      <span class="plain" title={plan.note}>{plan.note}</span>
+    {/if}
     {#if git}
       <span class="git"><span class="st {git.tone}">{git.letter}</span>{#if git.additions || git.deletions}<span class="plus">+{git.additions}</span><span class="minus">−{git.deletions}</span>{/if}</span>
     {/if}
@@ -981,6 +1160,22 @@
   /* Rows break at the column limit, spaces included, so the gutter can count them (editorTools `wrapRows`). */
   textarea.wrap { white-space: break-spaces; line-break: anywhere; word-break: break-all; overflow-wrap: anywhere; overflow-x: hidden; }
   textarea::selection { background: var(--sel); }
+  /* Colours: the layer draws the text; the textarea keeps the caret, the selection's tint and every input. */
+  .colour textarea, .colour textarea::selection { color: transparent; }
+  .code { position: absolute; left: 0; top: 0; overflow: hidden; }
+  .code.off { display: none; }
+  .lc { position: absolute; left: 0; top: 0; width: 100%; will-change: transform; }
+  /* The textarea's own box metrics, so a soft-wrapped line breaks where the textarea breaks it. */
+  .cl { position: absolute; left: var(--pl); min-height: var(--ed-lh); white-space: pre; tab-size: 4; -moz-tab-size: 4; color: var(--on-surface); }
+  .wrap .cl { width: var(--lw); white-space: break-spaces; line-break: anywhere; word-break: break-all; overflow-wrap: anywhere; }
+  /* github-dark-default's classes (highlight.ts) on design tokens; all ≥ 6.1:1 on --surface-lowest. */
+  .cl :global(.kw) { color: var(--error); }
+  .cl :global(.str) { color: var(--primary); }
+  .cl :global(.num) { color: color-mix(in srgb, var(--primary) 70%, var(--primary-container)); }
+  .cl :global(.fn) { color: var(--merged); }
+  .cl :global(.cm) { color: var(--outline); }
+  .cl :global(.ty) { color: var(--waiting); }
+  .cl :global(.tag) { color: var(--done); }
   textarea:focus-visible { outline: none; box-shadow: none; }
   .gutter { position: absolute; left: 0; top: 0; overflow: hidden; background: var(--surface-lowest); z-index: 1; }
   /* Focus shows as the gutter's edge in the accent colour (the textarea has no ring of its own). */
@@ -1015,6 +1210,7 @@
   .sb { background: transparent; color: inherit; font: inherit; }
   .sb:hover { color: var(--on-surface); }
   .uns, .warn { color: var(--waiting); font-weight: 600; }
+  .sbar > .plain { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
   /* The centre narrows (a wide review panel, a 900 px window): hints go first, then the secondary fields. */
   @container editor (max-width: 999px) {
     .fbtn kbd, .keyhint { display: none; }

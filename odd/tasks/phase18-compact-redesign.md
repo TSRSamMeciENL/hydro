@@ -191,3 +191,20 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   Edge/Firefox (untested there; WebView2 has none); "recent" has no timestamps; after opening, focus goes to the tab, not the
   editor. Not verified: row click, Tauri title-bar drag region around the box, macOS Cmd+P, screen reader, `{:catch}`, WSL,
   linked machines (owner token, desktop only).
+- L17 (T5c, worker mww4w0rs-g-mlsg; user's choice «Colores también al editar») Syntax colours while editing: a coloured layer behind the textarea
+  (its text transparent; caret, selection, IME and touch handles stay the textarea's own), drawn only for the lines in view at
+  the gutter's row positions; line-by-line Shiki tokenizing with per-line colours, re-colouring after an edit only until the
+  grammar state converges; stale-text guard (every `input` redraws the layer in the same task, a line is coloured only if its
+  stored text equals the current one; colours return 150 ms later in idle slices ≤ 10 ms; load counter drops old answers);
+  one scroll source; IME shows the textarea's own text; drift check falls back to plain with "Plain text: colours off, the line
+  layout differs"; `COLOUR_LIMIT` 400 KiB ("Plain text: file too large for colours"); touch hides colours while the field has focus
+  (Gboard composes every word). No new token (colour classes map to existing tokens; keyword is `--error` #ffb4ab, lighter than
+  the artboard's #ff7b72). RED seen; highlight 15 tests + editorTools 3; ui 405/405, check 0/0; first-load +0.003 KiB. Typing
+  on a ~400 KiB file: +2–4 ms median (colours 9–12 ms vs 7–10 colourless), 0 long tasks while typing. Drift 0 mismatches at
+  five widths; XSS test (`<script>`, `<img onerror>` stay text); real Chrome composition via CDP. UNMET (accepted by the parent,
+  option A): the first colouring of a file in a newly used language produces tasks of 50–300 ms (once 730 ms) while opening
+  (V8 compiling Shiki's regexes inside one tokenize call that cannot be split); none while typing or scrolling; the bottom of
+  a 400 KiB file stays plain for seconds after opening. Alternatives not taken: a Worker tokenizer (needs `vite.config.ts`
+  `worker.format = "es"` and a new `highlightWorker.ts`, a delivery risk) and an idle regex warm-up (~2× smaller tasks).
+  Not verified: a real Windows IME, Android WebView/Tauri, 60 fps fling, a real phone keyboard and selection handles.
+  `languageFor` now also maps .h, .hpp, .cc, .htm, .dockerignore (DiffView colours them too).
