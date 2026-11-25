@@ -63,8 +63,8 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 - Never print environment variables or dump `HKCU\Environment`.
 - Keep the capability to the 6 window commands; any change updates `tests/capabilities.rs` in the same change.
 - Inside the desktop app show only native notifications (`showsToast`, `events.ts:159-161`).
-- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 120.401 used after slice C:
-  about 0.6 KiB left.
+- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 117.833 used after phase 18 T1:
+  about 3.2 KiB left.
 - No new dependencies; only `master` is long-lived.
 
 ## Decision table
@@ -93,5 +93,5 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 
 All of them, with phase/Log ids: `references/pitfalls.md`. Top ones: keep the 6 window commands (any 127.0.0.1 port in
 `main` gets them, phase 12 L10); native toasts only from the installed build (phase 10 L4, L11); keep `showsToast`
-(phase 11 L1, L6); `ask()` instead of `confirm()` (phase 10 L12, L13); with about 0.6 KiB of the 121.00 KiB budget
+(phase 11 L1, L6); `ask()` instead of `confirm()` (phase 10 L12, L13); with about 3.2 KiB of the 121.00 KiB budget
 left, TitleBar, FileTab, Settings, Ask and ConsoleKind stay lazy (phase 16 L26).

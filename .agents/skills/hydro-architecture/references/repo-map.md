@@ -74,7 +74,9 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `vite.config.ts` | xterm in its own chunk; dev proxy `/api` → `127.0.0.1:7420`. |
 | `index.html`, `public/` | Entry; `favicon.svg`, `sprite-lazy.svg` (lazy sprite symbols). |
 | `src/main.ts` | Mounts `App.svelte`. |
-| `src/App.svelte` | Whole shell: desktop drawer/panels/tabs, phone Machines → Projects → Project, events, lazy imports of every secondary view. |
+| `src/App.svelte` | Whole shell: layout, state, events, console tabs, terminal, key bar, phone navigation; lazy imports of every secondary view and of the pieces below. |
+| `src/lib/Drawer.svelte`, `ReviewPanel.svelte`, `WaitingBanner.svelte` | Lazy desktop pieces: the drawer body (spaces, agents, Processes, Settings), the review panel's tabs and open view, the "needs you" banner. |
+| `src/lib/PhoneMachines.svelte`, `PhoneProjects.svelte`, `PhoneProject.svelte` | Lazy phone screens: machine cards, a machine's projects, a project with its tabs and menu (fetched on mount). |
 | `src/app.css` | Material-light tokens and base components (see hydro-design). |
 | `src/lib/api.ts` | Types mirroring hydro-proto, `api()` fetch wrapper, token in localStorage `hydro.token`, origin map for paired machines, WS URLs (`?token=`). |
 | `src/lib/events.ts` | `/api/events` socket per machine, backoff 1-30 s, polling 2.5 s/30 s, desktop/mobile client detection, toast rule. |

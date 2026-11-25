@@ -203,8 +203,8 @@ In the UI: `i-hydro` symbol (24 master, `Sprite.svelte:12-13`) in a 32 px `.logo
 
 ## 8. Budget measurement
 
-Budget: first-load JS ≤ **121.00 KiB gzip** (phase 16 L26 raised it; 120.40 was the phase 13 L35 limit); 120.401 KiB
-used after phase 16 slice C (L26), about 0.6 KiB of headroom. The rule stands: new UI goes in a lazy chunk. First
+Budget: first-load JS ≤ **121.00 KiB gzip** (phase 16 L26 raised it; 120.40 was the phase 13 L35 limit); 117.833 KiB
+used after phase 18 T1, about 3.2 KiB of headroom. The rule stands: new UI goes in a lazy chunk. First
 load = the entry
 script plus its `modulepreload` chunks listed in `ui/dist/index.html` (today `index-*.js`, `disclose-version-*.js`,
 `xterm-*.js`). After `npm run build -w ui` (writes the gitignored `ui/dist`), measure with the

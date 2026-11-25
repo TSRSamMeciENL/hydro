@@ -31,7 +31,7 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
 
 ## Tasks
 
-- [ ] T1 (S11) Free first-load budget: move the desktop drawer/sidebar and the phone home into lazy chunks without visual change. UI only. Measure before/after.
+- [x] T1 (S11) Free first-load budget: move the desktop drawer/sidebar and the phone home into lazy chunks without visual change. UI only. Measure before/after.
 - [x] T2 (S8, S10) Daemon: capped read of a file over 2 MiB (read-only marker) and a project file list for quick open, test-first through the HTTP API, Sandbox rules, ignore rules. Risk item 2 (reads) → independent verify.
 - [ ] T3 (S1) Compact tokens and CSS restyle (density, 1 px lines, monospace chrome, state chips), no markup change.
 - [ ] T4 (S2, S3) Desktop shell per 06/07: sidebar groups, one tab strip with preview/pinned/dirty tabs and tab menu, breadcrumbs, right panel restyle.
@@ -74,3 +74,13 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   and Hydro's state dir when it lies inside a space (only writes are protected); a NUL after the 8000-byte sniff of a >2 MiB
   file renders as text (read-only); duplicate `head` → 400. Not verified: the 5 s walk limit, WSL/9P, memory with 1 M files.
   The verifier's four regression tests were added (files 21/21, files_list 8/8).
+- L7 (T1, worker mwvkzodm-5-bfnl) First-load JS 120.896 → 117.833 KiB (3.17 KiB of 121.00 left): seven pieces of `App.svelte` moved to
+  lazy components, chosen by measuring each block (new `Drawer`, `ReviewPanel`, `PhoneMachines`, `PhoneProjects`,
+  `PhoneProject`, `WaitingBanner`); first-screen frames (drawer width, panel width, phone shell) stay in App so nothing
+  jumps; phone screens and the banner are fetched on mount. No style/feature change. ui 293/293, check 0/0. Before/after
+  pixel diff of 23 screen pairs in ego lite against a scratch hydrod: identical except live terminal text/pulsing dots;
+  no page errors. Not verified: Android app (tauri.localhost), a phone over Tailscale, the desktop TitleBar, toasts, touch
+  typing, project-menu New console/Delete clicks. Found, not fixed: hydrod serves `index.html` with `last-modified`
+  and no `cache-control`, so a browser can show a stale UI after an update (candidate for a small daemon fix).
+  Could still move if needed: console tabs ~0.9 KiB, key bar ~0.65, resize handles ~0.59, lazy Sheet ~0.4.
+  Skills' budget numbers updated (117.833 used).

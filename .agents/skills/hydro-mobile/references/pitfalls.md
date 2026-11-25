@@ -16,5 +16,5 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - WebGL painted blank on DPR ≥ 2 phones (phase1 L5).
 - xterm 6 misreads synthetic wheels (Chromium fills `wheelDeltaY` with the wrong sign and scale): touch swipes never
   scrolled shell history; use `term.scrollLines` (phase14).
-- First-load JS budget 121.00 KiB: keep phone views lazy (phase13 L35, raised in phase 16 L26); 120.401 used after
-  slice C, about 0.6 KiB left (phase16 L26).
+- First-load JS budget 121.00 KiB: keep phone views lazy (phase13 L35, raised in phase 16 L26); 117.833 used after
+  phase 18 T1, about 3.2 KiB left.

@@ -35,8 +35,8 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 6. **Icons from sprites.** `<Icon name="i-…">` only. First-load symbols live in `ui/src/lib/Sprite.svelte`; symbols
    used only by lazy views go in `ui/public/sprite-lazy.svg` (fetched on mount, `ui/src/App.svelte:678`); file-type
    icons in lazy `ui/src/lib/fileIcons.ts`. Without `label` an icon is decorative (`ui/src/lib/Icon.svelte:6`).
-7. **First-load JS ≤ 121.00 KiB gzip** (phase 16 L26; 120.40 was phase 13 L35); 120.401 used after slice C: about
-   0.6 KiB left. New UI goes in a lazy chunk: `const loadX = () =>
+7. **First-load JS ≤ 121.00 KiB gzip** (phase 16 L26; 120.40 was phase 13 L35); 117.833 used after phase 18 T1: about
+   3.2 KiB left. New UI goes in a lazy chunk: `const loadX = () =>
    import("./lib/X.svelte")` + `{#await}` (`ui/src/App.svelte:33-61`).
 8. **Markdown is untrusted.** Render only through `renderMarkdown` (`ui/src/lib/markdown.ts:84`): all text escaped,
    links http/https/mailto only, images http/https with `referrerpolicy="no-referrer"`, heading ids prefixed `md-`
@@ -98,6 +98,6 @@ closes, focus back after (`Sheet.svelte:17-22`, `Ask.svelte:19-32`). Never open 
 ## Pitfalls (real incidents)
 
 All incidents with phase/Log ids: `references/pitfalls.md`. Four to keep in mind: budget overflow forced late
-lazy-chunk moves, so design lazy from the start (0.6 KiB of 121.00 KiB left after phase 16 slice C, so the WSL badge
+lazy-chunk moves, so design lazy from the start (3.2 KiB of 121.00 KiB left after phase 18 T1, so the WSL badge
 is CSS, L26); narrow desktop modes squeezed at 761–999 px; the phone page scrolled sideways; idle agents shown as
 "Needs you".

@@ -24,10 +24,18 @@ rel="modulepreload">`), each gzipped at the default level (6), summed. After `np
 node -e 'const fs=require("fs"),z=require("zlib"),p=require("path");const h=fs.readFileSync("ui/dist/index.html","utf8");let t=0;for(const m of h.matchAll(/(?:src|href)="\/?([^"]+\.js)"/g)){const n=z.gzipSync(fs.readFileSync(p.join("ui/dist",m[1]))).length;t+=n;console.log(m[1],n)}console.log("first-load KiB",(t/1024).toFixed(3))'
 ```
 
-It gave 120.372 KiB in phase 13 L35, 120.397 KiB after phase 16 slice A (phase 16 L8-L9) and 120.401 KiB after slice C
-(phase 16 L26): about 0.6 KiB of headroom, so any sizeable new first-load code needs a lazy move first. Over budget →
-move code to a lazy `import()` (pattern:
-`fileIcons.ts`, `probe.ts`, `transfer.ts`, `hooks.ts`, `sprite-lazy.svg`); raising the budget is the parent's call.
+It gave 120.372 KiB in phase 13 L35, 120.397 KiB after phase 16 slice A (phase 16 L8-L9), 120.401 KiB after slice C
+(phase 16 L26) and 120.896 KiB after phase 17. Phase 18 T1 moved the desktop drawer body (`Drawer.svelte`), the
+review panel's tabs (`ReviewPanel.svelte`), the phone's Machines, Projects and Project screens (`PhoneMachines`,
+`PhoneProjects`, `PhoneProject.svelte`) and the waiting banner (`WaitingBanner.svelte`) into lazy chunks: 117.833 KiB,
+about 3.2 KiB of headroom. Over budget → move code to a lazy `import()` (pattern: those components, `fileIcons.ts`,
+`probe.ts`, `transfer.ts`, `hooks.ts`, `sprite-lazy.svg`); raising the budget is the parent's call.
+
+A lazy piece of the first screen keeps its frame (width, background, header) in `App.svelte` so nothing jumps while
+it loads, and a piece that shows only after a tap or an event is fetched on mount (`App.svelte` `onMount`). To see
+what the entry holds, build once with `npx vite build --sourcemap --outDir <temp dir>` (from `ui/`) and sum each
+source's share of `index-*.js` from its `.map`; the svelte runtime (`disclose-version-*.js`, ~16.8 KiB) and xterm
+(~80.7 KiB) are the other two first-load files.
 
 ## Daemon (Cargo workspace)
 

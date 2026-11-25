@@ -59,7 +59,7 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
    reports.
 4. `master` is the only long-lived branch; feature branches merge back and are deleted (phase 9 L1-L2).
 5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **121.00 KiB** gzip (phase 13 L35,
-   raised in phase 16 L26); 120.401 KiB used after slice C: about 0.6 KiB of headroom.
+   raised in phase 16 L26); 117.833 KiB used after phase 18 T1: about 3.2 KiB of headroom.
 6. Browser checks use ego lite (ego-browser), not headless Edge (phase 9 L3, L5).
 7. Every new API error is a specific `{"error": "<text>"}`; never a bare `internal error` for a user-actionable
    failure (phase 10 L13).
