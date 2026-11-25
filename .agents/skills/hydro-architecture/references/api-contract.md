@@ -92,14 +92,23 @@ All WSL fields are optional and omitted when absent, so older clients and daemon
 
 ## Files (any) — `crates/hydrod/src/files.rs`
 
-Paths are relative to the space with `/`. Rooted paths, `..`, `:` → 400 `path escapes the space`; links leaving the
-space → same; forbidden characters → 400 `invalid path` (`files.rs:89-101`, `files.rs:104-114`).
+Paths are relative to the space with `/`. Rooted paths, `..`, `:`, UNC and `\\?\` (verbatim) forms → 400 `path
+escapes the space`; links leaving the space → same; forbidden characters → 400 `invalid path` (`files.rs:89-101`,
+`files.rs:104-114`). The write routes are stricter: the last component is a plain Windows-safe name (no reserved
+device name, no trailing dot or space), no component is `.git` — including through 8.3 short names (`GIT~1`) or a
+link/junction, compared on the canonical parent and write target — the space root itself is never a target, Hydro's
+state dir is never a target and no folder that contains it is renamed or deleted, a link is followed only while it
+stays inside the space (and rename/delete act on the link itself), and every rejection is audited `file.rejected`
+`{space_id, op, path, reason}` — contents are never logged. Malformed JSON, a non-UTF-8 body and the body limit are
+audited the same way with an empty path.
 
 | Method path | Request → response | Errors | Code |
 |---|---|---|---|
-| `GET /api/spaces/{id}/tree?path=&all=1` | → `TreeEntry[]` `{name, path, dir, size}`, dirs first, `.git` hidden, ignored files hidden unless `all=1` | 404 `path not found`; 400 `not a directory` | `files.rs:146-189` |
-| `GET /api/spaces/{id}/file/view?path=` | → `{path, size, content}` with `content.kind` `text` (+`text`) \| `binary` \| `too_large` (> 2 MiB) | 400 `not a file` | `files.rs:197-225` |
+| `GET /api/spaces/{id}/tree?path=&all=1` | → `TreeEntry[]` `{name, path, dir, size}`, dirs first, `.git` hidden, ignored files hidden unless `all=1` (the client's default comes from `show_ignored`, `GET/PUT /api/preferences`; the route itself is unchanged) | 404 `path not found`; 400 `not a directory` | `files.rs:146-189` |
+| `GET /api/spaces/{id}/file/view?path=` | → `{path, size, content, modified?, editable?}` with `content.kind` `text` (+`text`) \| `binary` \| `too_large` (> 2 MiB); `modified` is the mtime in ms (`files.rs` `mtime_ms`) the editor sends back — additive, old clients ignore it; `editable: false` when the bytes are not valid UTF-8, so the viewer shows the lossy text but offers no Edit (absent means editable; older daemons never send it) | 400 `not a file` | `files.rs:197-225` |
 | `GET /api/spaces/{id}/file?path=` | → raw bytes, always `application/octet-stream` attachment, `nosniff`; audited `file.downloaded` | 400 `not a file` | `files.rs:227-251` |
+| `PUT /api/spaces/{id}/file` | JSON `{path, content, modified?}` → `{path, size, modified}`; writes UTF-8 text (≤ 2 MiB, request body ≤ 8 MiB) to an existing or new file through a temp file in the same directory + rename, newlines exactly as sent; with `modified`, a file whose mtime differs is a conflict and nothing is written; an existing file over 2 MiB or not valid UTF-8 is never replaced; audited `file.written` `{space_id, path, size}` | 400 `invalid file name`, `invalid path`, `cannot write binary content`, `cannot edit a binary file`, `cannot edit a file that is not UTF-8`, `not a file`, `body must be {…}`; 403 `refusing to write inside .git`, `refusing to write Hydro's own state`; 404 `path not found`; 409 `file changed on disk`, `the file is in use by another program`; 413 `file too large to edit`; 400 `path escapes the space` | `files.rs` (write) |
+| `POST /api/spaces/{id}/fs` | JSON `{op, path, to?, recursive?}`: `create` (empty file) \| `mkdir` → 201 `TreeEntry`; `rename` (`to`, within the space, never over an existing target) → 200 `TreeEntry`; `delete` → 204 (a symlink or junction is removed itself, never what it points to; a directory only empty, unless `recursive`) | 400 `unknown op`, `body must be {…}`, `invalid file name`, `not a directory`, `path must not be the space root`, `cannot move a folder into itself`; 403 `refusing to write inside .git`, `refusing to write Hydro's own state`; 404 `path not found`; 409 `target already exists: <n>`, `directory not empty: <n>`, `the file is in use by another program` | `files.rs` (fs) |
 | `POST /api/consoles/{id}/attachments` | one multipart part `file`, png/jpg/jpeg/gif/webp (≤ 20 MiB) → 201 `{path, name, size, wsl_path?}` (`wsl_path` = `/mnt/<drive lower>/…` when the console was started as WSL or `wsl.exe` is in its process tree, `attachments.rs:155-168`); stored in `<state>/attachments/<console>/`, never the project; files > 7 days pruned on each attach; console/space delete clears its folder | 400 `only images can be attached (png, jpg, gif, webp)`, `attach one image in a part named "file"`, `attach one image at a time`; 404 `console not found`; 413 `image too large (max 20 MiB)` | `attachments.rs` |
 | `POST /api/spaces/{id}/upload?path=&overwrite=1` | multipart files (≤ 1 GiB request, `api.rs:29`) → 201 `TreeEntry[]`; all-or-nothing | 400 `not a directory`, `invalid file name`, `duplicate file name: <n>`, multipart text; 409 `file exists: <n>` (without `overwrite=1`), `cannot replace: <n>` | `files.rs:299-347`, `files.rs:46-60` |
 
@@ -144,7 +153,9 @@ Never post to real GitHub from tests or verification (phase 4 L3); tests use `te
 | `DELETE /api/orphans/{pid}` | → 204, kills a recorded orphan's tree | 404 `process not found` | `api.rs:509-525` |
 | `GET /api/fs/dirs?path=` | → `DirListing` `{path, parent, roots, named_roots?, home, git, suggested_name, name_source: "git"\|"folder", entries:[{name,path,git}]}` (default: home). `roots`: drives, then `\\wsl.localhost\<distro>` per distro; `named_roots` `[{name, path}]` names them (a drive by its path, a distro `<distro> (WSL)`, `browse.rs:162-172`); a distro root suggests the distro name (`browse.rs:70-73`); the distro list is cached 30 s (`lib.rs:60,598`) | 400 `path must be absolute`, `not a directory`, `cannot read directory`; 404 `path not found` | `browse.rs:24-58` |
 | `GET /api/wsl/distros` | → `[{name, default}]` from `wsl.exe -l -v` (10 s), cached 30 s; `[]` when WSL is missing, has no distro or does not answer | never an error | `api.rs:288-290`, `wsl.rs:82-97` |
-| `GET /api/machine` | → `{name, os, version, url}` (Tailscale URL while listening there, else `http://<Host>`) | 400 `missing Host header` | `api.rs:363-384` |
+| `GET /api/machine` | → `{name, os, version, url}` (Tailscale URL while listening there, else `http://<Host>`) | 400 `missing Host header` | `api.rs:390-393` |
+| `GET /api/preferences` | → `{show_ignored}`: this machine's preferences, false until set (absent from daemons older than phase 17, which answer 404 and whose clients hide ignored files) | — | `api.rs:395-398` |
+| `PUT /api/preferences` | `{show_ignored: bool}` → the stored `{show_ignored}`; audited `preferences.updated` with the value only | 400 `body must be {"show_ignored": true\|false}` (nothing stored; the body must be that object, not a bare `true` or a sequence) | `api.rs:400-415` |
 
 ## Owner only
 

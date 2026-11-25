@@ -4,7 +4,8 @@
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, RAIL_ICON, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterTab, focusOnPick, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
-  import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
+  import { byProject } from "./lib/agents";
+  import { back, backTo, depth, home, leadAgent, loadNav, machineProjects, project, projectDetail, projectLine, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     CURRENT,
     currentMachine,
@@ -147,6 +148,14 @@
     return null;
   });
   let session = $derived(remoteKey ?? token);
+  /** The key of the last machine the phone was in: its Settings screen sits at the home level, where `session` is the
+   * serving daemon's token (absent in the Android app, which no machine serves). */
+  let lastKey = $state<string | null>(null);
+  $effect(() => {
+    if (session) lastKey = session;
+  });
+  /** Settings changes the preference of the machine in scope (on the app, the last one or its only paired machine). */
+  let settingsToken = $derived(session ?? lastKey ?? paired[0]?.key ?? null);
   let branches = $state<Record<string, string | null>>({});
   let menu = $state<"machine" | "project" | null>(null);
   let review = $state<"changes" | "prs">("changes");
@@ -160,6 +169,7 @@
   ];
   const projectTabs: [ProjectTab, string, string][] = [
     ["consoles", "Consoles", "i-terminal"],
+    ["agents", "Agents", "i-agent"],
     ["review", "Review", "i-diff"],
     ["files", "Files", "i-files"],
     ["history", "History", "i-history"],
@@ -717,7 +727,7 @@
         {#if agent}<AgentIcon kind={agent.kind} label={agent.label} state={agent.state} size={24} />{/if}
         <span class="t" class:gap={!!agent}>
           <b>{agent ? agent.label : tab === "consoles" ? here.name : projectTabs.find(([t]) => t === tab)?.[1]}</b>
-          <span>{agent?.activity ? activityLine(agent.activity, now) : `${navMachine?.name} · ${here.name}`}</span>
+          <span>{projectLine(navMachine?.name, here.name)}{agent?.activity ? ` · ${activityLine(agent.activity, now)}` : ""}</span>
         </span>
         {#if agent?.state === "waiting"}
           <button class="chip status waiting" onclick={() => terminal?.focus()}><span class="dot waiting"></span>Needs you</button>
@@ -745,6 +755,12 @@
             {/if}
           </div>
           {#if activeConsoleId}{@render keyBar()}{/if}
+        {:else if tab === "agents"}
+          <div class="viewport">
+            {#await loadAgents() then view}
+              <view.default {machines} {spaces} {probes} {now} onopen={reveal} />
+            {/await}
+          </div>
         {:else}
           {#key `${tab}:${review}`}
             {#await loaders[tab === "review" ? review : tab]()}
@@ -913,7 +929,9 @@
       <div class="divider"></div>
       <div class="section label-s on-variant">AGENTS{allAgents.length ? ` · ${allAgents.length}` : ""}</div>
       <div class="agents">
-        {#each allAgents as a (a.console.id)}
+        {#each byProject(allAgents) as p (p.space.id)}
+          <div class="pj label-s">{p.space.name}</div>
+          {#each p.agents as a (a.console.id)}
           <button
             class="nav-item compact"
             class:active={a.console.id === activeConsoleId && onConsole}
@@ -922,9 +940,10 @@
 {a.space.name} / {a.console.title}"
           >
             <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
-            <span class="text" class:nohooks={hooks?.silent(a.agent, a.console.id, now)}><b>{a.agent.label}</b><span>{a.agent.activity?.text ?? `${a.space.name} · ${a.console.title}`}</span></span>
+            <span class="text" class:nohooks={hooks?.silent(a.agent, a.console.id, now)}><b>{a.agent.label}</b><span>{a.agent.activity?.text ?? a.console.title}</span></span>
             <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
           </button>
+          {/each}
         {:else}
           <p class="hint">Agents you start in a Hydro console (gentle-shell, claude, codex…) show up here.</p>
         {/each}
@@ -1120,7 +1139,7 @@
 
 {#snippet settings()}
   {#await loadSettings() then view}
-    <view.default token={token!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
+    <view.default token={settingsToken!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
   {/await}
 {/snippet}
 
@@ -1177,6 +1196,7 @@
   .stack { display: flex; gap: 6px; }
   .divider { height: 1px; background: var(--outline-variant); margin: 8px 12px; flex: none; }
   .agents { overflow: auto; min-height: 0; flex-shrink: 1; }
+  .agents .pj { margin: 8px 12px 2px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* Not reporting through hooks: a muted dot after the name; the row's tooltip says why. */
   .nohooks b::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--outline); }
   .hint { margin: 0 16px 6px; font-size: 12px; color: var(--on-surface-variant); line-height: 1.4; }
@@ -1292,7 +1312,7 @@
   .mini .tx { font-size: 13px; line-height: 18px; }
   .mini .reply { background: var(--waiting); color: #2a1800; }
   .fab { position: absolute; right: 16px; bottom: 16px; height: 56px; padding: 0 20px; border-radius: 16px; background: var(--primary-container); color: var(--on-primary-container); display: flex; align-items: center; gap: 10px; font-weight: 500; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35); }
-  .pnav { display: grid; grid-template-columns: repeat(4, 1fr); padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); background: var(--surface-container); flex: none; }
+  .pnav { display: grid; grid-template-columns: repeat(5, 1fr); padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); background: var(--surface-container); flex: none; }
   .pnav button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; background: transparent; border-radius: 0; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); }
   .pnav button:hover, .pnav button:active { box-shadow: none; }
   .pnav .pill { position: relative; width: 64px; height: 32px; border-radius: 16px; display: grid; place-items: center; }

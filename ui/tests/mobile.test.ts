@@ -10,6 +10,7 @@ import {
   machineProjects,
   project,
   projectDetail,
+  projectLine,
   reconcile,
   saveNav,
   withTab,
@@ -46,6 +47,18 @@ test("the project's bottom navigation switches tabs and keeps the machine and pr
   assert.deepEqual(withTab(project("local", "s1"), "review"), { screen: "project", machine: "local", space: "s1", tab: "review" });
   const projects = machineProjects("local");
   assert.equal(withTab(projects, "files"), projects, "outside a project a tab changes nothing");
+});
+
+test("Agents is a tab of the open project, saved and restored with it", () => {
+  assert.deepEqual(withTab(project("local", "s1"), "agents"), { screen: "project", machine: "local", space: "s1", tab: "agents" });
+  const s = store();
+  saveNav(s, project("local", "s1", "agents"));
+  assert.deepEqual(loadNav(s), project("local", "s1", "agents"));
+});
+
+test("the phone header always says which machine and project an agent is in", () => {
+  assert.equal(projectLine("DESKTOP-1", "proyect-hydro"), "DESKTOP-1 › proyect-hydro");
+  assert.equal(projectLine(undefined, "proyect-hydro"), "proyect-hydro");
 });
 
 test("back goes project → its machine's projects → machines; other sections go back to machines", () => {

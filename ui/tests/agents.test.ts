@@ -1,7 +1,7 @@
 // The phone's Agents tab (phase 13, S6): the agents of every machine, grouped by machine.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentsByMachine } from "../src/lib/agents.ts";
+import { agentsByMachine, byProject } from "../src/lib/agents.ts";
 import { machineAgents, type Machine } from "../src/lib/machines.ts";
 import type { AgentState, Console, Space } from "../src/lib/api.ts";
 
@@ -48,4 +48,19 @@ test("machines without agents, offline ones (no spaces) and not yet probed ones 
     idle: { spaces: [space("z", [con("sh")])] },
   }, machineAgents);
   assert.deepEqual(groups, []);
+});
+
+test("a machine's agents are grouped by project, the project with an agent waiting for you first", () => {
+  const groups = agentsByMachine(
+    [machine("local", true)],
+    [space("a", [con("a1", "working")]), space("b", [con("b1", "done"), con("b2", "waiting")]), space("c", [con("c1", "working"), con("c2", "working")])],
+    {},
+    machineAgents,
+  );
+  const projects = byProject(groups[0].agents);
+  assert.deepEqual(projects.map((p) => [p.space.id, p.agents.map((a) => a.console.id)]), [
+    ["b", ["b2", "b1"]],
+    ["a", ["a1"]],
+    ["c", ["c1", "c2"]],
+  ]);
 });

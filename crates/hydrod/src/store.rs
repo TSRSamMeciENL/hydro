@@ -19,36 +19,51 @@ pub struct SpaceRecord {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct StateFile {
     spaces: Vec<SpaceRecord>,
+    /// A daemon older than phase 17 has no such field: its state file still loads, hidden (false).
+    #[serde(default)]
+    show_ignored: bool,
 }
 
 pub struct Store {
     path: PathBuf,
     pub spaces: Vec<SpaceRecord>,
+    /// The `show_ignored` preference: entries `.gitignore` hides are listed by default.
+    pub show_ignored: bool,
 }
 
 impl Store {
     pub fn open(dir: &Path) -> anyhow::Result<Self> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating state dir {}", dir.display()))?;
         let path = dir.join(STATE_FILE);
-        let spaces = match std::fs::read(&path) {
+        let (spaces, show_ignored) = match std::fs::read(&path) {
             Ok(bytes) => {
                 let file: StateFile = serde_json::from_slice(&bytes)
                     .with_context(|| format!("parsing {}", path.display()))?;
-                file.spaces
+                (file.spaces, file.show_ignored)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), false),
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
-        Ok(Self { path, spaces })
+        Ok(Self { path, spaces, show_ignored })
     }
 
     /// Writes the state atomically: a temp file next to the target, then a rename.
     pub fn save(&self) -> anyhow::Result<()> {
-        let file = StateFile { spaces: self.spaces.clone() };
+        let file = StateFile { spaces: self.spaces.clone(), show_ignored: self.show_ignored };
         let tmp = self.path.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&file)?)
             .with_context(|| format!("writing {}", tmp.display()))?;
         std::fs::rename(&tmp, &self.path).with_context(|| format!("replacing {}", self.path.display()))?;
+        Ok(())
+    }
+
+    /// Stores the `show_ignored` preference; a failed write leaves the stored value as it was.
+    pub fn set_show_ignored(&mut self, value: bool) -> anyhow::Result<()> {
+        let old = std::mem::replace(&mut self.show_ignored, value);
+        if let Err(e) = self.save() {
+            self.show_ignored = old;
+            return Err(e);
+        }
         Ok(())
     }
 }

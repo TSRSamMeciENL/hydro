@@ -2,6 +2,8 @@
   import { untrack } from "svelte";
   import { downloadClick, downloadUrl, formatSize } from "./transfer";
   import { api, type ChangeKind, type Diff, type FileDiff, type FileView } from "./api";
+  import { baseName, forEdit, loadDraft, unsavedMessage, type DraftStorage } from "./fileEdit";
+  import { ask } from "./dialog";
   import { gutterMarks, indentLevels, isMarkdown, markdownMode, type MarkdownMode } from "./explorer";
   import { escapeHtml, HIGHLIGHT_LIMIT } from "./text";
   import { keepsScroll, viewKey } from "./viewerScroll";
@@ -14,6 +16,7 @@
     change = null,
     onback,
     onopen,
+    oneditdirty,
   }: {
     token: string;
     spaceId: string;
@@ -22,6 +25,8 @@
     onback: () => void;
     /** Opens a project file a Markdown link points to. */
     onopen?: (path: string) => void;
+    /** The editor's unsaved state, so a parent that can unmount the viewer asks before closing it. */
+    oneditdirty?: (dirty: boolean) => void;
   } = $props();
 
   const stored = (key: string, fallback: boolean) => {
@@ -39,6 +44,16 @@
   // Phones wrap by default (artboard 07); a choice once made is kept.
   let wrap = $state(stored("hydro.wrap", matchMedia("(pointer: coarse)").matches));
   let showChanges = $state(stored("hydro.marks", true));
+  /** The editor replaces the code view while it is open; saving reloads the file. It stays pinned to the file it was
+   * opened on (and to the mtime it saw), so a tab switch while it has unsaved text never throws that text away. */
+  let editingPath = $state<string | null>(null);
+  let editingRaw = $state<string | null>(null);
+  let editingModified = $state<number | undefined>(undefined);
+  /** Reported by the editor: its text differs from what was read. */
+  let draftDirty = $state(false);
+  /** The viewer was asked to show another file while the editor had unsaved text; the load waits for the answer. */
+  let deferred = $state(false);
+  let asking = false;
   let fileDiff = $state<FileDiff | null>(null);
   let lang = $state("text");
   /** The file's text, for the Markdown preview. */
@@ -56,16 +71,98 @@
   let shown: string | null = null;
 
   const loadMarkdown = () => import("./MarkdownView.svelte");
+  const loadEditor = () => import("./FileEditor.svelte");
+
+  /** The rendered editor, so a parent that already got the user's answer can settle its draft before it unmounts. */
+  let editor = $state<{ dropDraft: () => void } | undefined>(undefined);
+
+  /** Forgets the draft of the file being edited: the user chose to drop the unsaved text (a switch, a closed tab, a
+   * deleted file). Without this the editor would write it back while unmounting. */
+  export function dropDraft() {
+    editor?.dropDraft();
+  }
+
+  /** `sessionStorage`, or null where the browser refuses it: then nothing was ever stored to restore. */
+  function storage(): DraftStorage | null {
+    try {
+      return sessionStorage;
+    } catch {
+      return null;
+    }
+  }
 
   $effect(() => {
     const next = key;
     if (keepsScroll(shown, next)) return;
     shown = next;
+    if (editingPath !== null && editingPath !== path) {
+      // Unsaved text is never dropped silently: ask first, and keep editing the old file if the answer is no.
+      if (draftDirty) {
+        deferred = true;
+        untrack(confirmLeave);
+        return;
+      }
+      endEdit();
+    }
     untrack(load);
   });
 
+  $effect(() => {
+    if (!draftDirty) return;
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  });
+
+  function endEdit() {
+    editingPath = null;
+    editingRaw = null;
+    editingModified = undefined;
+    draftDirty = false;
+    oneditdirty?.(false);
+  }
+
+  function startEdit() {
+    if (source === null) return;
+    editingPath = path;
+    editingRaw = source;
+    editingModified = view?.modified;
+    draftDirty = false;
+  }
+
+  /** The answer to a switch that was held back for unsaved text. */
+  async function confirmLeave() {
+    const old = editingPath;
+    if (old === null || asking) return;
+    asking = true;
+    const discard = await ask(unsavedMessage(baseName(old)));
+    asking = false;
+    if (!discard) return;
+    deferred = false;
+    editor?.dropDraft();
+    endEdit();
+    load();
+  }
+
+  function closeEdit() {
+    const pending = deferred;
+    deferred = false;
+    endEdit();
+    if (pending) load();
+  }
+
+  function savedEdit() {
+    deferred = false;
+    endEdit();
+    load();
+  }
+
   function load() {
     const target = path;
+    const sid = spaceId;
     view = null;
     lines = [];
     source = null;
@@ -76,6 +173,17 @@
         view = v;
         if (v.content.kind !== "text") return;
         source = v.content.text;
+        // Unsaved text from an editor an unmount took away (tab switch, space switch, closed center tab) reopens the
+        // editor with it, marked as restored, instead of being dropped.
+        if (editingPath === null && v.editable !== false) {
+          const store = storage();
+          const draft = store ? loadDraft(store, sid, target) : null;
+          if (draft && draft.text !== forEdit(v.content.text)) {
+            editingPath = target;
+            editingRaw = v.content.text;
+            editingModified = v.modified;
+          }
+        }
         const text = v.content.text.replace(/\r\n/g, "\n").replace(/\n$/, "");
         const raw = text.split("\n");
         guides = indentLevels(raw);
@@ -140,7 +248,7 @@
     </span>
     {#if view}
       <span class="meta">
-        {#if lines.length}{lines.length} lines{:else}{formatSize(view.size)}{/if}<span class="ro">{" · read-only"}</span>{#if fileDiff}{" · "}<span class="plus">+{fileDiff.additions}</span> <span class="minus">−{fileDiff.deletions}</span>{/if}
+        {#if lines.length}{lines.length} lines{:else}{formatSize(view.size)}{/if}<span class="ro">{view.content.kind !== "text" || view.editable === false ? " · read-only" : ""}</span>{#if fileDiff}{" · "}<span class="plus">+{fileDiff.additions}</span> <span class="minus">−{fileDiff.deletions}</span>{/if}
       </span>
     {/if}
     <span class="grow"></span>
@@ -156,10 +264,38 @@
       </button>
       <button class="tg" class:on={wrap} aria-pressed={wrap} title="Wrap long lines" onclick={() => (wrap = toggle("hydro.wrap", !wrap))}>Wrap</button>
     {/if}
+    {#if view?.content.kind === "text" && view?.editable !== false}
+      <!-- The pressed toggle does nothing: leaving edit mode is the editor's own Cancel, which knows whether there is
+           unsaved text and asks before dropping it. -->
+      <button class="tg" class:on={editingPath !== null} aria-pressed={editingPath !== null} title="Edit this file" onclick={() => editingPath === null && startEdit()}>Edit</button>
+    {/if}
     <a class="icon-btn sm download" href={downloadUrl(token, spaceId, path)} onclick={download} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
   </header>
   {#if saved}<div class="saved" class:failed={saved.failed} role="status">{saved.text}</div>{/if}
-  {#if error}
+  {#if editingPath !== null && editingRaw !== null}
+    {#await loadEditor() then ed}
+      <div class="editpane">
+        {#key editingPath}
+          <ed.default
+            bind:this={editor}
+            {token}
+            {spaceId}
+            path={editingPath}
+            raw={editingRaw}
+            modified={editingModified}
+            onclose={closeEdit}
+            onsaved={savedEdit}
+            ondirty={(dirty: boolean) => {
+              draftDirty = dirty;
+              oneditdirty?.(dirty);
+            }}
+          />
+        {/key}
+      </div>
+    {:catch e}
+      <div class="notice error">{(e as Error).message}</div>
+    {/await}
+  {:else if error}
     <div class="notice error">{error}</div>
   {:else if !view}
     <div class="notice">Loading…</div>
@@ -206,6 +342,7 @@
   .seg button + button { border-left: 1px solid var(--outline-variant); }
   .seg button.on { background: var(--secondary-container); color: var(--on-secondary-container); }
   .preview { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .editpane { flex: 1; min-height: 0; }
   .download :global(svg) { rotate: 180deg; }
   .notice { padding: 24px; color: var(--on-surface-variant); }
   .notice.error { color: var(--error); }

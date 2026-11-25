@@ -15,6 +15,7 @@ use axum::{middleware, Json, Router};
 use hydro_proto::{
     ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Network, Orphan, PairRequest, Paired,
     PairingCode,
+    Preferences,
     ProcInfo, ProcessReport, PushToken, RenameDevice, RenameSpace, ServerMsg, Space,
 };
 use serde_json::json;
@@ -32,6 +33,8 @@ const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
 const PAIR_LIMIT: usize = 4096;
 /// Longest device name or platform, in characters after trimming.
 const DEVICE_FIELD_MAX: usize = 64;
+/// The one body `PUT /api/preferences` accepts; anything else is rejected as a whole, leaving the stored value alone.
+const PREFERENCES_BODY: &str = "body must be {\"show_ignored\": true|false}";
 
 pub struct ApiErr(pub StatusCode, pub String);
 
@@ -71,8 +74,9 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces/{id}", delete(delete_space).patch(rename_space))
         .route("/spaces/{id}/consoles", post(create_console))
         .route("/spaces/{id}/tree", get(files::tree))
-        .route("/spaces/{id}/file", get(files::download))
+        .route("/spaces/{id}/file", get(files::download).put(files::write).layer(DefaultBodyLimit::max(files::WRITE_BODY_LIMIT)))
         .route("/spaces/{id}/file/view", get(files::view))
+        .route("/spaces/{id}/fs", post(files::fs_change))
         .route("/spaces/{id}/git/status", get(git::status))
         .route("/spaces/{id}/git/branches", get(git::branches))
         .route("/spaces/{id}/git/diff", get(git::diff))
@@ -97,6 +101,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/audit.csv", get(export_audit))
         .route("/orphans/{pid}", delete(kill_orphan))
         .route("/machine", get(this_machine))
+        .route("/preferences", get(get_preferences).put(set_preferences))
         .route("/network", get(network))
         .route("/network/tailscale", post(enable_tailscale))
         .route("/events", get(events_ws))
@@ -386,6 +391,29 @@ fn machine(url: String) -> Machine {
 /// This daemon, for a client that talks to several machines (any authenticated principal).
 async fn this_machine(State(d): State<Daemon>, headers: HeaderMap) -> ApiResult<Json<Machine>> {
     Ok(Json(machine(base_url(&d, &headers)?)))
+}
+
+/// This daemon's preferences (any authenticated principal: a paired phone changes them from its own Settings).
+async fn get_preferences(State(d): State<Daemon>) -> Json<Preferences> {
+    Json(Preferences { show_ignored: d.inner.store.lock().await.show_ignored })
+}
+
+/// Stores the preferences; an invalid body is rejected and changes nothing. Audited with its value and nothing else.
+async fn set_preferences(
+    who: auth::Who,
+    State(d): State<Daemon>,
+    body: Result<Json<serde_json::Value>, JsonRejection>,
+) -> ApiResult<Json<Preferences>> {
+    let Json(body) = body.map_err(|_| ApiErr::bad_request(PREFERENCES_BODY))?;
+    // Read the one field from an object only: serde would also take a sequence positionally (`[true]`).
+    let show_ignored = body
+        .get("show_ignored")
+        .and_then(serde_json::Value::as_bool)
+        .ok_or_else(|| ApiErr::bad_request(PREFERENCES_BODY))?;
+    let prefs = Preferences { show_ignored };
+    d.inner.store.lock().await.set_show_ignored(prefs.show_ignored).map_err(ApiErr::internal)?;
+    d.audit("preferences.updated", who.actor, who.ip, json!({ "show_ignored": prefs.show_ignored }));
+    Ok(Json(prefs))
 }
 
 /// How this daemon is reachable on the network: Tailscale and whether it listens there (owner only).

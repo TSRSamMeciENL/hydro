@@ -69,6 +69,12 @@ export interface FileView {
   path: string;
   size: number;
   content: FileContent;
+  /** The file's mtime in milliseconds since the epoch, sent back with a save so a file changed by someone else is
+   * never overwritten; absent from daemons older than phase 17. */
+  modified?: number;
+  /** `false` when the daemon cannot save the file as text (its bytes are not UTF-8); absent means editable, and
+   * older daemons never send it. */
+  editable?: boolean;
 }
 
 export type ChangeKind = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "untracked" | "conflicted";
@@ -263,6 +269,54 @@ export function clearToken() {
 
 export class Unauthorized extends Error {}
 
+/** A non-2xx answer, keeping its status: callers can tell "this daemon has no such route" (404) from a failure. */
+export class HttpError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "HttpError";
+    this.status = status;
+  }
+}
+
+/** This daemon's preferences (`GET/PUT /api/preferences`). */
+export interface Preferences {
+  /** Show the entries `.gitignore` hides in a space's files tree. */
+  show_ignored: boolean;
+}
+
+/** Listeners of a saved preference: Settings and any Files panel, mounted or not. */
+const preferenceListeners = new Set<(prefs: Preferences) => void>();
+
+/** Calls `fn` with every saved preference until the returned function is called, so a panel that stays mounted under
+ * the Settings sheet follows the switch instead of reading it once. */
+export function onPreferences(fn: (prefs: Preferences) => void): () => void {
+  preferenceListeners.add(fn);
+  return () => {
+    preferenceListeners.delete(fn);
+  };
+}
+
+const preferenceOf = (p: Preferences): Preferences => ({ show_ignored: p?.show_ignored === true });
+
+/** This machine's preferences; a daemon older than phase 17 answers 404 and hides the ignored files. */
+export async function getPreferences(token: string): Promise<Preferences> {
+  try {
+    return preferenceOf(await api<Preferences>(token, "GET", "/preferences"));
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return { show_ignored: false };
+    throw e;
+  }
+}
+
+/** Stores the preference on the machine `token` reaches and tells every listener; a rejected body reaches none. */
+export async function setPreferences(token: string, prefs: Preferences): Promise<Preferences> {
+  const saved = preferenceOf(await api<Preferences>(token, "PUT", "/preferences", prefs));
+  for (const fn of preferenceListeners) fn(saved);
+  return saved;
+}
+
 /** Where each paired machine's key is valid; the token of the machine serving the UI is not listed (same origin). */
 const origins = new Map<string, string>();
 
@@ -312,7 +366,7 @@ export async function api<T>(token: string, method: string, path: string, body?:
     throw new Error(`Cannot reach hydrod: ${errorMessage(e)}`);
   }
   if (res.status === 401) throw new Unauthorized("unauthorized");
-  if (!res.ok) throw new Error(errorText(res.status, res.statusText, await res.text().catch(() => "")));
+  if (!res.ok) throw new HttpError(res.status, errorText(res.status, res.statusText, await res.text().catch(() => "")));
   if (res.status === 204) return undefined as T;
   return res.json().catch((e) => {
     throw new Error(`Invalid answer from hydrod (HTTP ${res.status}): ${errorMessage(e)}`);

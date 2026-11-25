@@ -14,6 +14,11 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - Alternating dev hydrod and installed app rewrites hook paths; Codex re-asks trust (phase 10 L9).
 - hydrod from a stripped env created a literal `%USERPROFILE%` folder (phase 10 L14, L15).
 - A desktop Terminal's resize took over the phone's console (phase 13 L35) — keep `in_use`.
+- A console mounted in an already laid out host fitted its grid with the cell size xterm has before its renderer (the
+  lazily loaded WebGL addon) and the system font have measured theirs: the grid did not fill the host (a blank strip at
+  the right, the shell wrapping early) and the PTY kept it until something else resized the window. Every mount, the
+  renderer arriving and `document.fonts.ready` ask for one more fit, and `terminalSize.ts` `sizeToSend` sends it
+  (phase 17 L10, S6).
 - Env dumps leaked a token twice (phase 10 L15, phase 12 L10).
 - Action Center toast clicks relaunch → single-instance handler only shows the window, not the
   console (`lib.rs:38,46-48`).

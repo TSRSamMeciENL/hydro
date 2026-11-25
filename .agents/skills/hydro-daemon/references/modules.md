@@ -80,7 +80,7 @@ you rely on one.
 ## api.rs — routes
 
 - `router` (`:68`). Routes inside the `auth::require_token` layer (`:103`): spaces, consoles, files, git, github,
-  processes, `fs/dirs`, `wsl/distros`, shutdown, devices, `devices/self/push`, audit, orphans, machine, network,
+  processes, `fs/dirs`, `wsl/distros`, shutdown, devices, `devices/self/push`, audit, orphans, machine, preferences,
   events. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` (`hooks::BODY_LIMIT`) and `/health`
   (header `x-hydrod-pid`). The fallback is a JSON 404 `not found`. `cors::cors` wraps all of `/api`. The UI is
   served from `ui_dir` with an SPA fallback.
@@ -104,7 +104,13 @@ you rely on one.
 - `create_console` audits `console.created`. Default size 80×24 (`max(1)`). An empty `command` is refused before any
   WSL work. A WSL space always gets `wsl::console_command` with its Linux path; a Windows space only with
   `wsl: true`, in `wsl::default_distro` with the Windows cwd (none → 400 `WSL is not installed on this machine`).
-  `space_view` derives `Space.wsl` from the cwd on every read (`:123`); nothing new is stored in `state.json`.
+  `space_view` derives `Space.wsl` from the cwd on every read (`:123`); nothing new is stored in `state.json` except
+  the preferences below.
+- `get_preferences`/`set_preferences` (`:396-415`): the daemon-wide preferences, any authenticated principal (the
+  owner token or a paired device key: a phone changes them from its own Settings). The PUT takes the object
+  `{"show_ignored": bool}` only (a bare value or a sequence is a 400 `body must be {"show_ignored": true|false}`),
+  stores it through `Store::set_show_ignored` and audits `preferences.updated` with the value, never a path or
+  contents. The files tree keeps its own `?all=1`; the preference only sets each client's default.
 
 ## console.rs — PTY
 
@@ -329,9 +335,34 @@ you rely on one.
 
 - `Sandbox` (`:65`): `components` (`:89`) rejects rooted paths, `..` and `:`. `resolve` canonicalizes and
   rejects links that leave the space with 400 `path escapes the space`.
-- Constants: `VIEW_LIMIT` 2 MiB, `BINARY_SNIFF` 8000, `TEMP_SUFFIX` `.hydro-upload`.
+- Constants: `VIEW_LIMIT` 2 MiB, `BINARY_SNIFF` 8000, `TEMP_SUFFIX` `.hydro-upload`, `EDIT_SUFFIX` `.hydro-edit`,
+  `WRITE_BODY_LIMIT` 8 MiB.
 - Uploads are staged and committed together, with no overwrite unless `overwrite=1` (409 `file exists: …`).
   Windows-reserved names are refused. Audits `file.downloaded`/`file.uploaded`.
+- Writing (phase 17 T2) never resolves a path the read side would accept blindly: `entry` (`entry()`) splits the
+  client path, refuses `.git` at any depth and a name `valid_upload_name` rejects, canonicalizes only the *parent*
+  (must exist, be a directory and stay inside the space) and keeps the last component unresolved, so `rename` and
+  `delete` act on a link itself. `write_target` follows that last link while it stays inside the space and refuses a
+  directory; `protect` refuses the daemon's state dir even when it sits inside a space. Canonical paths are checked
+  too, so a `.git` reached through an 8.3 short name (`GIT~1`) or a junction/link is still refused for write, create,
+  mkdir, rename (source and target) and delete; `protect` refuses the state dir itself and every folder that contains
+  it, so `rename AppData → Moved` cannot take the token, devices and audit with it.
+- `PUT …/file` (`write`, `write_text`): 2 MiB of text, `modified` compared to the file's mtime (409 `file changed on
+  disk`, nothing written), binary content and binary targets refused, an existing file over the limit read as 413
+  `file too large to edit` and a target that is not valid UTF-8 as 400 `cannot edit a file that is not UTF-8` (at
+  most `VIEW_LIMIT + 1` bytes are read for those checks), written to `.<uuid>.hydro-edit` in the same directory and
+  renamed over the target. Newlines are never normalized: bytes as sent. A locked target (Windows sharing
+  violation / access denied) answers 409 `the file is in use by another program` and leaves the file and no temp.
+- `POST …/fs` (`fs_change`, `fs_apply`): `create`, `mkdir`, `rename` (never over an existing target, never into the
+  folder's own child: 400 `cannot move a folder into itself`), `delete` (a non-empty directory only with
+  `recursive`). Audits `file.created`, `file.dir_created`, `file.renamed`, `file.deleted` and, for both routes,
+  `file.rejected` `{space_id, op, path, reason}` — never contents; malformed JSON, a non-UTF-8 body and the body
+  limit are audited too (empty path).
+- `GET …/file/view` gains `modified` (mtime ms, `mtime_ms`) and, for a file whose bytes are not valid UTF-8,
+  `editable: false` (the viewer shows the lossy text but offers no Edit; absent means editable): both additive, and
+  `modified` is what the editor sends back with a save. The UI's unsaved-changes guard (`fileEdit.ts`
+  `unsavedMessage`, `Viewer.svelte`) asks before switching files and before the page unloads; `forSave` restores the
+  line ending most of the original file's lines used.
 
 ## attachments.rs
 
@@ -394,8 +425,10 @@ you rely on one.
   `authorization, content-type`, max-age 600. Never credentials.
 - `clock.rs`: `Clock` with an offset; `now`, `wall` and `advance` serve pairing expiry, lockouts, agent states,
   push token expiry and audit times.
-- `store.rs`: `state.json` (spaces) and `token`. The token file must hold at least 32 characters from
-  `[A-Za-z0-9_-]`, else startup fails.
+- `store.rs`: `state.json` (spaces, `show_ignored`) and `token`. `show_ignored` is `#[serde(default)]`, so a state
+  file from before phase 17 loads with it false. `Store::save` writes atomically; `set_show_ignored` puts the old
+  value back when the write fails. The token file must hold at least 32 characters from `[A-Za-z0-9_-]`, else
+  startup fails.
 
 ## main.rs — CLI
 
