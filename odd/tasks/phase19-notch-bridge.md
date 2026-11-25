@@ -25,7 +25,7 @@ push and PR are the user's decision. AGENTS.md critical rules apply (never touch
 ## Tasks
 
 - [x] T1 (S1, S2) Focus route + `focus` event + desktop handler, test-first through HTTP/WS (`crates/hydrod/tests/`), desktop plan unit test. Risk: item 2 (new token-guarded route). — 04bc9f6
-- [ ] T2 (S3, S4) Viewed reporting over the events socket, viewed set route + event, UI reporting (App.svelte + small lib module, ui/tests). Risk: item 4 (per-socket state, socket close).
+- [x] T2 (S3, S4) Viewed reporting over the events socket, viewed set route + event, UI reporting (App.svelte + small lib module, ui/tests). Risk: item 4 (per-socket state, socket close). — b69d86d
 - [ ] T3 (S5) Docs; full suite; independent verify.
 
 ## Log
@@ -51,3 +51,19 @@ push and PR are the user's decision. AGENTS.md critical rules apply (never touch
   passed) rather than through `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml`. `cargo test -p hydrod
   --test hooks` here: 15 passed, 24 failed — the same 24 tests fail at the base commit 39618bf (`6 subagents running`
   from fake-agent process trees under WSL), not a regression.
+- L5 (T2, b69d86d). Viewed reporting. RED: `cargo test -p hydrod --test viewed` → 4 tests, 4 failed on the missing
+  route (`405` for `GET /api/consoles/viewed`, nothing streamed on `/api/events`); `npm test -w ui` →
+  `tests/viewed.test.ts` not found (no `ui/src/lib/viewed.ts` yet) and the new `connectEvents` sender test failed
+  (0 callbacks, 1 expected). GREEN after `DaemonEvent::Viewed`, `EventsMsg::Viewed`, the per-socket entry in `Inner`,
+  `GET /api/consoles/viewed` and the `viewed` frames on the events socket: 5 passed, including the preserve test that
+  a `notify` frame still reaches the socket byte for byte. Covered: the exact frames (`{"type":"viewed",
+  "console_ids":[…]}` in one sorted order; the route answers `{"console_ids":[…]}`), one id once across two clients
+  (owner and device key), no event when nothing changed, the entry dropped when its reporting socket closes, junk
+  frames (`not json`, `{"type":"viewed"}` without an id, unknown types) ignored without disconnecting, `401`
+  `unauthorized` without a key. UI: `ui/src/lib/viewed.ts` (3 node tests) and `connectEvents`' `onSocket` (1 test),
+  `npm test -w ui` → 406 tests, 405 passed, 1 failed: `tests/highlight.test.ts` fails on this machine because `shiki`
+  is not installed (no `node_modules` anywhere), as it does at the base. App.svelte reports its active console while
+  the console is on screen, the document is visible and the window focused, re-reports on every change and once per
+  new socket. Not verified live here: `npm run check -w ui`, `npm run build -w ui` and the first-load measurement
+  (no `node_modules`, installing them was not authorized); the added first-load source is 2810 B, 1.126 KiB gzipped
+  as-is, against the 2.3 KiB of headroom.
