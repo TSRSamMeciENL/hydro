@@ -3,7 +3,7 @@
   import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
-  import { closeCenterTab, focusOnPick, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
+  import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     CURRENT,
@@ -401,6 +401,22 @@
     const { [k]: _, ...rest } = dirty;
     dirty = on ? { ...rest, [k]: true } : rest;
     if (on) setCenter(activeSpaceId, pinCenterFile(strip, path));
+  }
+
+  /** A rename in Files: the unsaved mark of the file (or of every file under the folder) follows it. */
+  function moveDirtyKeys(from: string, to: string) {
+    if (!activeSpaceId) return;
+    const next = moveDirty(dirty, activeSpaceId, from, to);
+    if (next !== dirty) dirty = next;
+  }
+
+  /** A confirmed delete in Files: its center tabs close without a second question; the tab on screen hands over. */
+  function removeTabs(paths: string[]) {
+    if (!activeSpaceId || !paths.length) return;
+    const next = closeCenterFiles(strip, activeSpace?.consoles.map((c) => c.id) ?? [], activeConsoleId, paths);
+    activeConsoleId = next.console;
+    setCenter(activeSpaceId, next.files);
+    if (!next.files.file) focusConsole();
   }
 
   function closeTab(tab: { file: string } | { console: string }) {
@@ -960,7 +976,7 @@
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
-    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onkill={closeConsole} onnew={newConsole} ondirty={setDirty} onreveal={() => openView("files")} goto={quick} ongoto={() => (quick = !quick)} />
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={newConsole} ondirty={setDirty} onreveal={() => openView("files")} goto={quick} ongoto={() => (quick = !quick)} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 

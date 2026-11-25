@@ -96,6 +96,52 @@ export function closeCenterTab(
   return { files: center(files, null, c.preview), console: next ? next.slice(2) : null };
 }
 
+/**
+ * Closing several file tabs at once (a confirmed delete in Files): the strip's next-tab rule applies to each, in the
+ * order they are given, and the file on screen hands over to its neighbour or back to the console. The same files
+ * object comes back when none of `paths` was open.
+ */
+export function closeCenterFiles(
+  c: CenterFiles,
+  consoles: string[],
+  activeConsole: string | null,
+  paths: string[],
+): { files: CenterFiles; console: string | null } {
+  let files = c;
+  let console = activeConsole;
+  for (const path of paths) {
+    if (!files.files.includes(path)) continue;
+    const next = closeCenterTab(files, consoles, console, { file: path });
+    files = next.files;
+    console = next.console;
+  }
+  return { files, console };
+}
+
+/** The exact key App keeps an unsaved file under: its space id and path. */
+export const dirtyKey = (spaceId: string, path: string) => `${spaceId}\n${path}`;
+
+/**
+ * Unsaved marks after a tree change: those of `from` (or under it) follow a rename to `to`, or go with a delete
+ * (`to` null). A path is inside `from` only after a `/`, so `ab` is not inside `a`. Other spaces are untouched.
+ */
+export function moveDirty(dirty: Record<string, true>, spaceId: string, from: string, to: string | null): Record<string, true> {
+  const prefix = `${spaceId}\n`;
+  const out: Record<string, true> = {};
+  let changed = false;
+  for (const [key, on] of Object.entries(dirty)) {
+    if (!key.startsWith(prefix)) {
+      out[key] = on;
+      continue;
+    }
+    const path = key.slice(prefix.length);
+    const move = path === from || path.startsWith(`${from}/`) ? (to === null ? null : `${to}${path.slice(from.length)}`) : path;
+    if (move !== path) changed = true;
+    if (move !== null) out[move === path ? key : `${prefix}${move}`] = on;
+  }
+  return changed ? out : dirty;
+}
+
 const CENTER_KEY = "hydro.centerFiles";
 
 /** The file tabs saved per space; anything unreadable counts as none. */

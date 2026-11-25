@@ -5,7 +5,8 @@
   import { baseName, unsavedMessage } from "./fileEdit";
   import type { FileWritten } from "./fileOps";
   import { ask } from "./dialog";
-  import { gitMark, gutterMarks, isMarkdown } from "./explorer";
+  import { gitMark, gutterMarks, isMarkdown, movedPath } from "./explorer";
+  import { onMoved } from "./tabStrip";
   import { bodyKind, needsHead } from "./editorTools";
   import { keepsScroll, viewKey } from "./viewerScroll";
   import Icon from "./Icon.svelte";
@@ -27,8 +28,9 @@
     onback: () => void;
     /** Opens a project file a Markdown link points to. */
     onopen?: (path: string) => void;
-    /** The editor's unsaved state, so a parent that can unmount the viewer asks before closing it. */
-    oneditdirty?: (dirty: boolean) => void;
+    /** The editor's unsaved state and the file it belongs to (a rename moves that path), so a parent that can unmount
+     * the viewer asks before closing it. */
+    oneditdirty?: (dirty: boolean, path: string) => void;
     /** False where the parent already shows the file's path above the viewer (the desktop centre tab's breadcrumbs):
      * the bar then keeps only its actions. */
     showCrumbs?: boolean;
@@ -79,6 +81,32 @@
     editor?.dropDraft();
   }
 
+  // Files announces what a rename or a confirmed delete moved. A rename is the SAME document (the daemon keeps its
+  // mtime and Files moved its draft): the text, the base mtime and the caret stay, the tab follows the new path and a
+  // save goes there; no reload and no "Discard changes?" question. A delete was already confirmed: the draft is
+  // dropped here, before the strip unmounts this editor and it writes the text back as an orphan draft.
+  $effect(() =>
+    onMoved((m) => {
+      if (m.space !== spaceId || doc === null) return;
+      if (m.to === null) {
+        if (movedPath(doc.path, m.from, m.from) !== null) {
+          editor?.dropDraft();
+          endEdit();
+          // Its tab closes (or the next one takes its place): no reload and never a second "Discard changes?".
+          deferred = false;
+          doc = null;
+          view = null;
+          shown = null;
+        }
+        return;
+      }
+      const to = movedPath(doc.path, m.from, m.to);
+      if (to === null) return;
+      shown = viewKey(spaceId, to);
+      doc = { ...doc, path: to, key: shown };
+    }),
+  );
+
   $effect(() => {
     const next = key;
     if (keepsScroll(shown, next)) return;
@@ -109,7 +137,7 @@
 
   function endEdit() {
     draftDirty = false;
-    oneditdirty?.(false);
+    oneditdirty?.(false, doc?.path ?? path);
   }
 
   /** The answer to a switch that was held back for unsaved text. */
@@ -260,7 +288,7 @@
           onsaved={savedEdit}
           ondirty={(dirty: boolean) => {
             draftDirty = dirty;
-            oneditdirty?.(dirty);
+            oneditdirty?.(dirty, doc?.path ?? path);
           }}
           onopen={(p: string) => onopen?.(p)}
         />

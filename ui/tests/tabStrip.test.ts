@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Console } from "../src/lib/api.ts";
 import { unsavedMessage } from "../src/lib/fileEdit.ts";
 import type { CenterFiles } from "../src/lib/tabs.ts";
-import { absolutePath, askReveal, closeFiles, crumbParts, discardQuestion, fileTabTitle, filterRows, listRows, announceMoved, onMoved, onReveal, revealSteps, rovingIndex, stripOrder } from "../src/lib/tabStrip.ts";
+import { absolutePath, askReveal, closeFiles, crumbParts, discardQuestion, fileTabTitle, filterRows, listRows, announceMoved, onMoved, onReveal, pathsUnder, revealSteps, rovingIndex, stripOrder } from "../src/lib/tabStrip.ts";
 
 const con = (id: string, title: string, agent?: { label: string; state: "working" | "waiting" | "idle" }): Console => ({
   id,
@@ -119,4 +119,10 @@ test("Files tells the tab owner what a rename or a delete moved; only listeners 
   off();
   announceMoved({ space: "s1", from: "x", to: "y" });
   assert.deepEqual(heard, [{ space: "s1", from: "ui/a.ts", to: "ui/b.ts" }, { space: "s1", from: "ui/old", to: null }]);
+});
+
+test("the tabs under a deleted path are itself and everything inside it, never a sibling sharing the prefix", () => {
+  assert.deepEqual(pathsUnder(["a", "a/x.ts", "ab", "ab/x.ts", "src/a"], "a"), ["a", "a/x.ts"]);
+  assert.deepEqual(pathsUnder(["a/x.ts"], "a/b"), []);
+  assert.deepEqual(pathsUnder([], "a"), []);
 });

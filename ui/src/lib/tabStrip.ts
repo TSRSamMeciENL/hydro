@@ -110,6 +110,11 @@ export function onMoved(fn: (m: Moved) => void): () => void {
   return () => moves.delete(fn);
 }
 
+/** The open paths a delete of `path` takes with it: itself and everything inside it, never a sibling sharing the prefix. */
+export function pathsUnder(paths: string[], path: string): string[] {
+  return paths.filter((p) => p === path || p.startsWith(`${path}/`));
+}
+
 /** Roving focus over `count` tabs: arrows wrap around, Home and End jump; null for any other key. */
 export function rovingIndex(index: number, key: string, count: number): number | null {
   if (!count) return null;

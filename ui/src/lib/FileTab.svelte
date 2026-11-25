@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type ChangeKind, type GitStatus } from "./api";
+    import { api, type ChangeKind, type GitStatus } from "./api";
   import Viewer from "./Viewer.svelte";
 
   /** A file tab of the center strip (desktop): the viewer, with changed-line marks when git reports the file changed. */
@@ -45,12 +45,9 @@
     return () => clearInterval(timer);
   });
 
-  /** The file the editor reported unsaved text for: the viewer keeps editing it while it asks before a switch. */
-  let dirtyPath: string | null = null;
-  function editDirty(dirty: boolean) {
-    if (dirty && dirtyPath === null) dirtyPath = shown;
-    const p = dirtyPath ?? shown;
-    if (!dirty) dirtyPath = null;
+  /** The viewer says which file its unsaved text belongs to (it follows a rename), so the shell's dot is never put on
+   * another tab's path. */
+  function editDirty(dirty: boolean, p: string) {
     ondirty?.(p, dirty);
   }
 

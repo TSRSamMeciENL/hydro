@@ -523,10 +523,11 @@
     <div class="tools">
       <span class="label-s lb" title={currentDir || space.name}>EXPLORER</span>
       <span class="grow pn" title={space.name}>{space.name}</span>
+      <button class="icon-btn sm ofiles" title="Open files ({tabs.length})" aria-label="Open files ({tabs.length})" aria-haspopup="dialog" onclick={() => apply({ type: "sheet", open: true })}><Icon name="i-files" size={16} />{#if tabs.length}<span class="app-badge" aria-hidden="true">{tabs.length}</span>{/if}</button>
       <button class="icon-btn sm" title="New file in /{currentDir}" aria-label="New file" onclick={() => startNew("create", currentDir)}><Icon name="i-file-add" size={16} /></button>
-      <button class="icon-btn sm" title="New folder in /{currentDir}" aria-label="New folder" onclick={() => startNew("mkdir", currentDir)}><Icon name="i-folder-add" size={16} /></button>
+      <button class="icon-btn sm newfolder" title="New folder in /{currentDir}" aria-label="New folder" onclick={() => startNew("mkdir", currentDir)}><Icon name="i-folder-add" size={16} /></button>
       <button class="icon-btn sm" title={busy ? "Uploading…" : `Upload to /${currentDir}`} aria-label="Upload files" disabled={busy} onclick={() => picker.click()}><Icon name="i-upload" size={16} /></button>
-      <button class="icon-btn sm" title="Collapse all" aria-label="Collapse all" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
+      <button class="icon-btn sm collapse" title="Collapse all" aria-label="Collapse all" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
       <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Show ignored files" aria-label="Show ignored files" onclick={toggleIgnored}><Icon name="i-tune" size={16} /></button>
       <input type="file" multiple hidden bind:this={picker} onchange={onPick} />
     </div>
@@ -534,6 +535,8 @@
       <Icon name="i-search" size={16} />
       <input type="search" placeholder="Filter files…" bind:value={filter} aria-label="Filter files" />
     </label>
+    <!-- Phones (artboard 03 screen 6): the folder on screen under the toolbar, 30 px, the project at its root. -->
+    <div class="crumbrow" title={absolutePath(space.cwd, currentDir)} aria-hidden="true"><span>{space.name}</span>{#each currentDir.split("/").filter(Boolean) as part, i (i)}<span class="sep">/</span><span>{part}</span>{/each}</div>
     {#if error}<div class="error">{error}</div>{/if}
     <div class="tree" role="tree" aria-label="Files" bind:this={tree}>
       {#if edit && edit.kind !== "rename" && edit.dir === ""}{@render field(0, edit.kind === "mkdir" ? "f-folder" : "f-file")}{/if}
@@ -689,12 +692,12 @@
 {#if actions}
   {@const entry = actions}
   <Sheet title={entry.name} onclose={() => closeActions()}>
-    <button class="menu" onclick={() => startNew("create", folderOf(entry))}>New file<span class="at">/{folderOf(entry)}</span></button>
-    <button class="menu" onclick={() => startNew("mkdir", folderOf(entry))}>New folder<span class="at">/{folderOf(entry)}</span></button>
-    <button class="menu" onclick={() => startRename(entry)}>Rename</button>
-    <button class="menu danger" onclick={() => remove(entry)}>Delete</button>
-    <button class="menu" onclick={() => copyText(absolutePath(space.cwd, entry.path))}>Copy path</button>
-    <button class="menu" onclick={() => copyText(entry.path)}>Copy relative path</button>
+    <button class="menu" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={20} />New file<span class="at">/{folderOf(entry)}</span></button>
+    <button class="menu" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={20} />New folder<span class="at">/{folderOf(entry)}</span></button>
+    <button class="menu" onclick={() => startRename(entry)}><Icon name="i-edit" size={20} />Rename</button>
+    <button class="menu danger" onclick={() => remove(entry)}><Icon name="i-trash" size={20} />Delete…</button>
+    <button class="menu" onclick={() => copyText(absolutePath(space.cwd, entry.path))}><Icon name="i-link" size={20} />Copy path</button>
+    <button class="menu" onclick={() => copyText(entry.path)}><Icon name="i-link" size={20} />Copy relative path</button>
   </Sheet>
 {/if}
 {#if menu}
@@ -731,10 +734,15 @@
   .tools .lb { letter-spacing: 0.08em; flex: none; }
   .tools .pn { flex: 1; min-width: 0; margin-left: 6px; font: 11px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tools .on { background: var(--secondary-container); color: var(--on-secondary-container); }
+  /* Phone only (artboard 03 screen 6): the open-files button and the folder crumbs; desktop keeps its head. */
+  .ofiles, .crumbrow { display: none; }
+  .crumbrow { align-items: center; gap: 4px; height: 30px; padding: 0 16px; font: 11.5px/1 var(--mono); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; flex: none; }
+  .crumbrow .sep { color: var(--outline); }
+  .crumbrow span { overflow: hidden; text-overflow: ellipsis; }
   .filter { display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 8px 4px; padding: 0 8px; border: 1px solid var(--outline); border-radius: var(--r-xs); background: var(--surface-lowest); color: var(--on-surface-variant); flex: none; }
   .filter:focus-within { border-color: var(--primary); }
   .filter :global(svg) { width: 14px; height: 14px; flex: none; }
-  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 12px; }
+  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 12px; min-width: 0; }
   .tree { overflow: auto; flex: 1; padding: 2px 0 8px; }
   .rowline { display: flex; align-items: center; min-width: 0; padding-right: 4px; }
   .rowline .row { flex: 1; min-width: 0; }
@@ -825,6 +833,21 @@
     .rowline.ghost { padding-right: 44px; }
     .row.edit .name-in { height: 32px; padding: 0 8px; font-size: 14px; }
     .tip { font-size: 12.5px; line-height: 18px; padding: 5px 10px; }
+  }
+  /* Phones (artboard 03 screen 6): dense 36 px tree rows whose whole line is the target, a 40×36 ⋮ per row, a 36 px
+     filter with 40 px show-ignored / new / upload buttons, the 30 px crumbs and the open-files badge in the head. This
+     is the documented exception to the 40 px touch target; desktop and the narrow desktop keep their sizes. */
+  @media (max-width: 760px) {
+    .tools { height: 44px; padding: 0 4px; gap: 0; }
+    .tools .lb, .tools .pn, .tools .newfolder, .tools .collapse { display: none; }
+    .ofiles { display: inline-grid; position: relative; }
+    .filter { height: 36px; margin: 0 6px 4px; padding: 0 10px; }
+    .crumbrow { display: flex; }
+    .tree { padding-top: 0; }
+    .row { height: var(--p-row-dense); gap: 6px; font-size: 13px; }
+    .row :global(svg) { width: 18px; height: 18px; }
+    .racts .icon-btn.sm { width: 40px; height: var(--p-row-dense); }
+    .rowline.ghost { padding-right: 40px; }
   }
   @container (max-width: 760px) {
     .files { grid-template-columns: minmax(0, 1fr); }

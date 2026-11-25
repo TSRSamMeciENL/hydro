@@ -705,6 +705,19 @@
     },
   );
 
+  // The viewer keeps this editor mounted when Files renames the file (the same document, same text and base mtime):
+  // the path follows, so a save goes to the new path and the draft is stored under the new key. No stale conflict: a
+  // rename keeps the mtime the editor already has.
+  $effect(() => {
+    const next = path;
+    if (next === file.path) return;
+    untrack(() => {
+      const store = editable ? storage() : null;
+      if (store && keepDraft && dirty) saveDraft(store, file.spaceId, next, seen, text);
+      file.path = next;
+    });
+  });
+
   // The Markdown preview follows the text 150 ms after typing stops.
   $effect(() => {
     const value = text;

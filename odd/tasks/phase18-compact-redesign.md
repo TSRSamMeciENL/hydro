@@ -208,3 +208,16 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   `worker.format = "es"` and a new `highlightWorker.ts`, a delivery risk) and an idle regex warm-up (~2× smaller tasks).
   Not verified: a real Windows IME, Android WebView/Tauri, 60 fps fling, a real phone keyboard and selection handles.
   `languageFor` now also maps .h, .hpp, .cc, .htm, .dockerignore (DiffView colours them too).
+- L18 (T4e, worker mww798f8-i-zpei) Centre tabs follow Files renames and confirmed deletes: a rename keeps the same editor document (text, caret,
+  base mtime; saves go to the new path; no false conflict, no "Discard changes?"), moves the draft and the shell's unsaved
+  mark, and the preview/pinned flag, active tab and strip order follow (file and folder renames, no `a`/`ab` false match);
+  a confirmed delete closes the tabs under the path without a second question, drops the draft before unmount (no orphan in
+  `sessionStorage`) and hands the screen to the next tab or the console. Phone Files tree per 03/07: 36 px whole-row targets,
+  ⋮ 40×36, 48 px option sheet, 36 px filter, 40 px buttons, 30 px crumbs, open-files badge; desktop untouched. RED seen
+  (missing exports; moveDirty dropping another space's key). ui 408/408, check 0/0, first-load +0.249 KiB (118.43 → 118.679).
+  Browser at 1440 and 360/390/412 px: dirty rename keeps text and caret, Ctrl+S writes the new path and the old one is absent;
+  folder rename; clean/dirty deletes leave `sessionStorage` drafts `[]`; cancel paths move nothing. Differences from 03: the
+  badge sits in the Files head (03 draws it in the PhoneProject top bar) and the four action buttons are on their own row.
+  Not verified: Tauri title-bar strip, Android WebView, real long-press/IME/safe areas, WSL/9P, screen readers.
+  Not done by decision (parent): diff tabs in the centre (T4d: the user asked to keep the right panel as today; diffs stay in
+  the panel) and clicking a D row.

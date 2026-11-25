@@ -8,10 +8,11 @@
   import { ask } from "./dialog";
   import { clearDraft, unsavedMessage } from "./fileEdit";
   import { fileIcon } from "./fileIcons";
+  import { moveCenterFiles } from "./explorer";
   import { openCenterFile, pinCenterFile, type CenterFiles } from "./tabs";
   import { agentLook } from "./agentState";
   import { consoleChip } from "./sidebar";
-  import { absolutePath, askReveal, closeFiles, discardQuestion, fileTabTitle, filterRows, listRows, rovingIndex, stripOrder, type StripTab } from "./tabStrip";
+  import { absolutePath, askReveal, closeFiles, discardQuestion, fileTabTitle, filterRows, listRows, onMoved, pathsUnder, rovingIndex, stripOrder, type StripTab } from "./tabStrip";
   import AgentIcon from "./AgentIcon.svelte";
   import Icon from "./Icon.svelte";
 
@@ -26,6 +27,8 @@
     onpick,
     onfile,
     onclose,
+    onrenamed,
+    onremoved,
     onkill,
     onnew,
     ondirty,
@@ -46,6 +49,10 @@
     onfile: (c: CenterFiles) => void;
     /** Closes one tab with the shell's rule for the next one on screen. */
     onclose: (tab: { file: string }) => void;
+    /** A rename in Files: the shell moves its unsaved marks to the new path. */
+    onrenamed: (from: string, to: string) => void;
+    /** Applies the tabs a confirmed delete closed (no question: the delete was already confirmed). */
+    onremoved: (paths: string[]) => void;
     /** Ends a console. */
     onkill: (id: string) => void;
     onnew: () => void;
@@ -58,6 +65,22 @@
     ongoto?: () => void;
   } = $props();
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+  // A rename or delete in Files reaches the tabs of this space: a rename moves them (the open file and the preview
+  // included, in the same order), a confirmed delete closes those under the path without asking.
+  $effect(() =>
+    onMoved((m) => {
+      if (m.space !== space.id) return;
+      if (m.to) {
+        const moved = moveCenterFiles(strip, m.from, m.to);
+        if (moved !== strip) onfile(moved);
+        onrenamed(m.from, m.to);
+      } else {
+        const gone = pathsUnder(strip.files, m.from);
+        if (gone.length) onremoved(gone);
+      }
+    }),
+  );
 
   let dirtySet = $derived(new Set(strip.files.filter((p) => dirty[`${space.id}\n${p}`])));
   let order = $derived(stripOrder(space.consoles.map((c) => c.id), strip));

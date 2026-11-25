@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { closeCenterTab, loadCenter, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, saveCenter, type CenterFiles } from "../src/lib/tabs.ts";
+import { closeCenterFiles, closeCenterTab, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, saveCenter, type CenterFiles } from "../src/lib/tabs.ts";
 
 /** An in-memory stand-in for localStorage. */
 function store(initial: Record<string, string> = {}) {
@@ -106,4 +106,41 @@ test("the preview slot is saved; tabs saved without it (older clients) load as k
   assert.deepEqual(loadCenter(store({ "hydro.centerFiles": old })), { s1: { files: ["a.ts"], file: "a.ts" } });
   const odd = JSON.stringify({ s1: { files: ["a.ts"], file: null, preview: "gone.ts" }, s2: { files: ["b.ts"], file: null, preview: 3 } });
   assert.deepEqual(loadCenter(store({ "hydro.centerFiles": odd })), { s1: { files: ["a.ts"], file: null }, s2: { files: ["b.ts"], file: null } });
+});
+
+// Tree changes reach the centre strip (phase 18 T4e): a rename moves every open tab, a confirmed delete closes them.
+test("unsaved marks of a file or folder follow a rename and go with a delete, inside that space only", () => {
+  const d = { "s1\nui/a.ts": true, "s1\nui/ab.ts": true, "s1\nlib/x.ts": true, "s2\nui/a.ts": true };
+  assert.deepEqual(moveDirty(d, "s1", "ui/a.ts", "ui/b.ts"), {
+    "s1\nui/b.ts": true, "s1\nui/ab.ts": true, "s1\nlib/x.ts": true, "s2\nui/a.ts": true,
+  });
+  assert.deepEqual(moveDirty(d, "s1", "ui", "src"), {
+    "s1\nsrc/a.ts": true, "s1\nsrc/ab.ts": true, "s1\nlib/x.ts": true, "s2\nui/a.ts": true,
+  }, "a folder rewrites everything under it, without false prefix matches");
+  assert.deepEqual(moveDirty(d, "s1", "ui/a.ts", null), {
+    "s1\nui/ab.ts": true, "s1\nlib/x.ts": true, "s2\nui/a.ts": true,
+  }, "a delete drops its mark");
+  assert.equal(moveDirty(d, "s1", "nope", "x"), d, "nothing moved: the same object");
+});
+
+test("a confirmed delete closes its tabs without asking and shows the console when no file is left", () => {
+  const c: CenterFiles = { files: ["a.ts", "b.ts", "c.ts"], file: "b.ts", preview: "c.ts" };
+  assert.deepEqual(closeCenterFiles(c, ["c1", "c2"], "c1", ["b.ts"]), {
+    files: { files: ["a.ts", "c.ts"], file: "c.ts", preview: "c.ts" },
+    console: "c1",
+  }, "the tab after the removed one takes its place");
+  const folder: CenterFiles = { files: ["a/x.ts", "ab.ts", "a/y.ts"], file: "a/y.ts" };
+  assert.deepEqual(closeCenterFiles(folder, ["c1"], "c1", ["a/x.ts", "a/y.ts"]), {
+    files: { files: ["ab.ts"], file: "ab.ts" },
+    console: "c1",
+  }, "a folder takes its tabs, not ab.ts, and the tab on screen steps to the strip's left neighbour");
+  assert.deepEqual(closeCenterFiles({ files: ["a/x.ts"], file: "a/x.ts" }, ["c1", "c2"], "c2", ["a/x.ts"]), {
+    files: NO_FILES,
+    console: "c2",
+  }, "no file left under the folder: the console on screen shows");
+  assert.deepEqual(closeCenterFiles(folder, ["c1"], "c1", ["a/x.ts"]), {
+    files: { files: ["ab.ts", "a/y.ts"], file: "a/y.ts" },
+    console: "c1",
+  }, "a tab that was not on screen leaves the one that was");
+  assert.equal(closeCenterFiles(c, ["c1"], "c1", []).files, c, "no paths: the same files object");
 });
