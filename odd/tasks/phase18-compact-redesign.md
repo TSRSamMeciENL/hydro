@@ -265,3 +265,16 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   real desktop title bar (32 px), WSL spaces, real agents in the sidebar, the editor with colours on large files, quick open
   from a console. The independent verify of the dirty-tab fix (`mww9xk65-n-y52z`) was still running when the beta was built;
   its draft-key reads were blocked by the safety guard (reported unverified, replaced by dot + restored-text evidence).
+- L23 (independent verify of `608fb32`, `gentle-ai-verify`) S4 and S9 met, no blockers: with Cancel every close path (✕, middle click, Delete/Ctrl+W, menu Close / Close
+  others / Close to the right) leaves the tab open, active and dirty; with Discard it closes and the draft goes; switching
+  with three dirty tabs and six rapid clicks never asks and keeps every dot and draft; a dirty tab is pinned by its first edit
+  so opening another file never replaces it; quick open onto another file keeps the dirty one; rename/delete of dirty files,
+  a disk conflict on an inactive tab, a reload with three dirty tabs and the second project all kept text and wrote only the
+  file the editor names (strip tab = breadcrumbs = editor = file written, checked after each step). ui 411/411, check 0/0,
+  first-load 118.662 KiB (118.679 before). Not reproduced on either build: the 0-height textarea on the phone (README.md
+  measures 0 px on both because it opens in Markdown preview) and ResizeObserver errors. Advisories: A-1 on the phone Files
+  panel, after Cancel the chip shows the newly picked file while the editor shows the dirty one (Save writes the editor's file;
+  not run on the baseline); A-2 after a reload, tabs holding a draft show no dot until opened, so ✕ closes them without
+  asking (draft survives; known L13); A-3 the automation tab hung between scripts (same ego issue as L20 P6); A-4 Ctrl+S only saves
+  while focus is inside the editor (`FileEditor.svelte:957`). Draft keys in `sessionStorage` were not read: the safety guard
+  blocked `sessionStorage.key`; checked by dots and restored text instead.
