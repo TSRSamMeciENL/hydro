@@ -33,7 +33,7 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
 
 - [x] T1 (S11) Free first-load budget: move the desktop drawer/sidebar and the phone home into lazy chunks without visual change. UI only. Measure before/after.
 - [x] T2 (S8, S10) Daemon: capped read of a file over 2 MiB (read-only marker) and a project file list for quick open, test-first through the HTTP API, Sandbox rules, ignore rules. Risk item 2 (reads) → independent verify.
-- [ ] T3 (S1) Compact tokens and CSS restyle (density, 1 px lines, monospace chrome, state chips), no markup change.
+- [x] T3 (S1) Compact tokens and CSS restyle (density, 1 px lines, monospace chrome, state chips), no markup change.
 - [ ] T4 (S2, S3) Desktop shell per 06/07: sidebar groups, one tab strip with preview/pinned/dirty tabs and tab menu, breadcrumbs, right panel restyle.
 - [ ] T5 (S4, S7, S9) Editor: always editable, gutter, find, go to line, status bar, phone Save button, Markdown split, delete via ask(), large-file view (needs T2).
 - [ ] T6 (S5) Phone per 03: compact bars, bottom navigation, Needs-you card, key bar.
@@ -84,3 +84,27 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   and no `cache-control`, so a browser can show a stale UI after an update (candidate for a small daemon fix).
   Could still move if needed: console tabs ~0.9 KiB, key bar ~0.65, resize handles ~0.59, lazy Sheet ~0.4.
   Skills' budget numbers updated (117.833 used).
+- L8 (independent verify of `f386c3d`, `gentle-ai-verify`, Risk item 6) S11 met: first-load measured independently, base 120.896 → 117.833 KiB;
+  desktop (drawer, review tabs, console tabs, Processes, Settings) and phone (machines → projects → project, menu "New
+  console", `history.back()` chain) identical to the base, no page errors; ui 293/293, check 0/0. Blocker B1 (change-caused):
+  `{#await loadX() then …}` of the first-screen lazy components had no `{:catch}`, so a failed chunk request (offline, or the
+  stale `index.html` served without `cache-control`) left the drawer or the phone project screen blank until a reload.
+  Fixed by the parent test-first (`ui/tests/lazyChunks.test.ts`, depth-aware, RED `loadDrawer needs a {:catch}`): the six
+  first-screen blocks now end in `{:catch e}{@render chunkFail(e)}` (an alert with the error and a Reload button); first-load
+  117.927 KiB, ui 297/297, check 0/0. Not verified by anyone: phone "Delete project" confirm, touch typing and key bar,
+  the Tauri TitleBar, toasts, link-a-machine, base phone screenshots; the transient empty drawer while its chunk loads.
+- L9 (T3, worker mwvm1gd7-8-3s41, CSS only, `bb2d6f3`) Compact tokens and density in `app.css` and the shell components' styles:
+  `--row` 26, `--strip` 32, `--status` 24, `--p-top` 48, `--p-nav` 56, `--p-row` 52, `--p-row-dense` 36, `--p-keys` 44,
+  `--hair`, `--waiting-tint`, `--row-on`, `--merged`/`--merged-bg`/`--closed-bg`, `--diff-fill`, `--add-word`/`--del-word`, plus
+  `--on-waiting` and `--on-error`; hairlines, monospace chrome labels, hollow-ring idle dot, selected row = fill + 2 px
+  accent, dim text switching on hover/selected; touch sizes restored under `(max-width:760px),(pointer:coarse)`. Contrast
+  numbers recorded by the worker (idle dot 1.83 → 5.41, input border 1.98 → 5.84). `tokens.test.ts` 3/3 (written after the
+  CSS, checked to fail on the base). 18 before/after screens in a real browser; no overflow at 360/390/412/760/761.
+  First-load JS 117.833 → 117.827; first-load CSS gzip 5.09 → 5.74 KiB. Needs markup (for T4-T6): avatar chips, branch at
+  the right of project rows, Windows/WSL group headings, "PROJECTS +", per-project waiting count, elapsed time on agent
+  rows, tab states (preview/pinned/dirty) and tab menu, status line, breadcrumbs, Files tree at `--tree-row`, PR chips with
+  `--merged`, editor tokens (`--ed-font`, `--crumb`, `--tree-row`, `--ln-fg`, `--cur-line`, `--guide`, `--sel`, `--hit`),
+  toasts restyle, phone "Needs you" card, console chips with state dot, status line above the key bar, dense Files
+  tree, Save button; raw colours remain in Devices, FileEditor, Files, LinkMachine, NewSpace, Processes, Pulls, Viewer.
+  Not verified: Android safe areas, the real Tauri title bar (now 32 px, was 36), toasts, touch typing, high-DPI.
+  Stale: `hydro-design/SKILL.md` still says base 14/20 px (T8).

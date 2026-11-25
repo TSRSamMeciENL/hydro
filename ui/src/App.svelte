@@ -701,8 +701,11 @@
 </script>
 
 <Sprite />
+{#snippet chunkFail(e: unknown)}
+  <div class="alert chunk-fail" role="alert">{errorMessage(e)} <button class="btn tonal sm" onclick={() => location.reload()}>Reload</button></div>
+{/snippet}
 {#if chrome}
-  {#await loadTitleBar() then bar}
+{#await loadTitleBar() then bar}
     <bar.default {error}>{#if token && !phone && activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}</bar.default>
   {/await}
 {/if}
@@ -748,7 +751,7 @@
           ondelete={deleteSpace}
           onreveal={reveal}
         />
-      {/await}
+      {:catch e}{@render chunkFail(e)}{/await}
     {:else if nav.screen === "projects" && navMachine}
       {@const m = navMachine}
       {@const look = machineState(!m.current && probes[m.id]?.state === "revoked" ? "revoked" : reachable ? "online" : "offline")}
@@ -761,7 +764,7 @@
       <div class="pbody">
         {#await loadProjects() then view}
           <view.default {spaces} {branches} agents={allAgents} onpick={(id: string) => go(project(m.id, id))} onreply={openAgent} oncreate={() => (creating = true)} />
-        {/await}
+        {:catch e}{@render chunkFail(e)}{/await}
       </div>
       {@render homeNav("machines")}
       {#if menu === "machine"}
@@ -792,7 +795,7 @@
         {#if section === "machines"}
           {#await loadMachines() then view}
             <view.default {machines} {probes} {spaces} {reachable} onpick={(id: string) => go(machineProjects(id))} onlink={() => (linking = { url: "" })} />
-          {/await}
+          {:catch e}{@render chunkFail(e)}{/await}
         {:else if section === "agents"}
           <div class="viewport">
             {#await loadAgents() then view}
@@ -836,7 +839,7 @@
           onprocesses={() => openPage("processes")}
           onsettings={openSettings}
         />
-      {/await}
+      {:catch e}{@render chunkFail(e)}{/await}
     </nav>
     {#if wide}
       {@render handle("left", "Resize spaces panel")}
@@ -895,7 +898,7 @@
       <aside class="panel" class:collapsed aria-label="Review" style:width="{collapsed ? RAIL : rightWidth}px">
         {#await loadReview() then view}
           <view.default {views} {panel} {collapsed} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} />
-        {/await}
+        {:catch e}{@render chunkFail(e)}{/await}
       </aside>
     {/if}
     {#if creating}{@render openProject(location.hostname)}{/if}
@@ -955,7 +958,7 @@
 {#snippet bannerBar(b: Banner)}
   {#await loadBanner() then view}
     <view.default {b} {wide} {now} tip={agentTip} ondiff={() => openView("changes")} onreply={() => terminal?.focus()} onpick={pickConsole} ondismiss={dismissBanner} />
-  {/await}
+  {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
 {#snippet terminalView()}
