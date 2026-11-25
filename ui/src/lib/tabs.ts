@@ -8,6 +8,20 @@ export function nextActive(ids: string[], closing: string, active: string | null
   return ids[i + 1] ?? ids[i - 1] ?? null;
 }
 
+/** The console each space was left on, so coming back to it restores that one instead of the last. */
+export type ConsoleMemory = Record<string, string>;
+
+/** Remembers `consoleId` as the console `spaceId` comes back to; the same object when it already is. */
+export function rememberConsole(memory: ConsoleMemory, spaceId: string, consoleId: string): ConsoleMemory {
+  return memory[spaceId] === consoleId ? memory : { ...memory, [spaceId]: consoleId };
+}
+
+/** The console to show in a space: the remembered one while it is still there, else the last one, as before. */
+export function recallConsole(memory: ConsoleMemory, spaceId: string, consoleIds: string[]): string | null {
+  const remembered = memory[spaceId];
+  return remembered !== undefined && consoleIds.includes(remembered) ? remembered : (consoleIds.at(-1) ?? null);
+}
+
 /**
  * Whether picking a console (its tab, a space or an agent) puts the cursor in it. With a keyboard it does, so typing
  * does not go to the button that was clicked; on touch screens and phones it would raise the on-screen keyboard.

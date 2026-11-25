@@ -3,7 +3,7 @@
   import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
-  import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState } from "./lib/tabs";
+  import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     CURRENT,
@@ -86,6 +86,8 @@
   let spaces = $state<Space[]>([]);
   let activeSpaceId = $state<string | null>(null);
   let activeConsoleId = $state<string | null>(null);
+  /** The console each space was left on this session, so switching back to it restores that one, not the last. */
+  let consoleMemory = $state<ConsoleMemory>({});
   let error = $state<string | null>(null);
   let drawerOpen = $state(false);
   let creating = $state(false);
@@ -250,6 +252,7 @@
       branches = {};
       activeSpaceId = null;
       activeConsoleId = null;
+      consoleMemory = {};
       error = null;
       reachable = true;
       if (s) refresh();
@@ -504,7 +507,7 @@
     }
     if (!spaces.some((s) => s.id === activeSpaceId)) activeSpaceId = spaces[0]?.id ?? null;
     const consoles = activeSpace?.consoles ?? [];
-    if (!consoles.some((c) => c.id === activeConsoleId)) activeConsoleId = consoles.at(-1)?.id ?? null;
+    if (!consoles.some((c) => c.id === activeConsoleId)) activeConsoleId = activeSpaceId ? recallConsole(consoleMemory, activeSpaceId, consoles.map((c) => c.id)) : null;
     const place = reconcile(nav, machines.map((m) => m.id), list.map((s) => s.id));
     if (place !== nav) nav = place;
     if (phone && nav.screen === "project" && nav.space !== activeSpaceId) selectSpace(nav.space);
@@ -585,8 +588,11 @@
   function selectSpace(id: string) {
     page = "console";
     creating = false;
+    const leaving = activeSpaceId;
+    const leavingConsole = activeConsoleId;
+    if (leaving && leaving !== id && leavingConsole) consoleMemory = rememberConsole(consoleMemory, leaving, leavingConsole);
     activeSpaceId = id;
-    activeConsoleId = spaces.find((s) => s.id === id)?.consoles.at(-1)?.id ?? null;
+    activeConsoleId = recallConsole(consoleMemory, id, spaces.find((s) => s.id === id)?.consoles.map((c) => c.id) ?? []);
     drawerOpen = false;
     focusConsole();
   }
