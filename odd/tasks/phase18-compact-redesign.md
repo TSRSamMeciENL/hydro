@@ -179,3 +179,15 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   slot `{:catch}`, "N more" link, a real WSL distro. Seen, not fixed: reloading inside a linked machine's project lands on its
   Projects screen; an offline machine's Projects shows "No projects yet" under the error. The worker's scratch dir was not
   found when the parent went to remove it (its junctions to the repo `node_modules` are gone with it; `node_modules` intact).
+- L16 (T7, worker mww663na-h-bnyj) Quick open: lazy `QuickOpen.svelte` + pure `quickOpen.ts` (fuzzy score: consecutive chars, word/folder/camelCase
+  starts, file name over folder, shorter path on ties, smart case; highlights; recent tabs first on an empty query; 60 rows;
+  per-space list cache 30 s keyed by space + `show_ignored`; footer with "N files / list truncated at 20000"; error + Retry);
+  opens from Ctrl/Cmd+P and a "Go to file" box at the right of the strip (28 px icon under 600 px strip width), desktop
+  only. Enter = preview tab, Alt/Ctrl+Enter = kept, Esc returns focus. SHORTCUT DECISION (evidence in the worker report: xterm
+  turns Ctrl+P into byte 0x10 and cancels the event; `.direct` touch field bubbles): Ctrl+P opens it unless focus is in
+  `.xterm` or `.direct`; Ctrl+Shift+P, Cmd+P and the box work anywhere. RED 0/19 → 19/19 (+ lazyChunks `loadQuick`). Browser:
+  295- and 20 001-file projects, console/editor/tree focus, Settings switch on/off, offline Retry, 1440/900/761/390 px.
+  Query on 20 000 paths ~8–65 ms. First-load +0.213 KiB (118.203 → 118.416 isolated). Risks: Ctrl+Shift+P is InPrivate in
+  Edge/Firefox (untested there; WebView2 has none); "recent" has no timestamps; after opening, focus goes to the tab, not the
+  editor. Not verified: row click, Tauri title-bar drag region around the box, macOS Cmd+P, screen reader, `{:catch}`, WSL,
+  linked machines (owner token, desktop only).

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-const FIRST_SCREEN = ["loadDrawer", "loadStatus", "loadTabs", "loadCrumbs", "loadMachines", "loadProjects", "loadProject", "loadReview", "loadBanner"];
+const FIRST_SCREEN = ["loadDrawer", "loadStatus", "loadTabs", "loadCrumbs", "loadMachines", "loadProjects", "loadProject", "loadReview", "loadBanner", "loadQuick"];
 
 /** The body of each `{#await name() …}` block, nested awaits included, found with a depth count. */
 function awaitBlocks(text: string): Map<string, string[]> {

@@ -65,6 +65,7 @@
   const loadProject = () => import("./lib/PhoneProject.svelte");
   const loadReview = () => import("./lib/ReviewPanel.svelte");
   const loadBanner = () => import("./lib/WaitingBanner.svelte");
+  const loadQuick = () => import("./lib/QuickOpen.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
@@ -95,6 +96,17 @@
   let page = $state<"console" | "processes">("console");
   /** Desktop: Settings is a large modal over whatever is on screen. */
   let settingsOpen = $state(false);
+  /** Desktop: quick open (Ctrl+P) over the centre; its key rules load with the lazy quickOpen module. */
+  let quick = $state(false);
+  let qo: typeof import("./lib/quickOpen") | null = null;
+  $effect(() => {
+    if (!phone && !qo) import("./lib/quickOpen").then((m) => (qo = m), () => {});
+  });
+  function quickKey(e: KeyboardEvent) {
+    if (!qo?.opensQuickOpen(e, qo.focusKind(document.activeElement)) || phone || !activeSpace || !onConsole || settingsOpen || creating) return;
+    e.preventDefault();
+    quick = true;
+  }
 
   /** Consoles whose "needs a decision" banner was closed; it comes back once the agent works again. */
   let dismissed = $state(new Set<string>());
@@ -701,6 +713,7 @@
 </script>
 
 <Sprite />
+<svelte:window onkeydown={quickKey} />
 {#snippet chunkFail(e: unknown)}
   <div class="alert chunk-fail" role="alert">{errorMessage(e)} <button class="btn tonal sm" onclick={() => location.reload()}>Reload</button></div>
 {/snippet}
@@ -906,6 +919,11 @@
             </div>
           </div>
         {/if}
+        {#if quick && activeSpace}
+          {#await loadQuick() then view}
+            <view.default token={token!} space={activeSpace} {strip} onopen={openFile} onclose={() => (quick = false)} />
+          {:catch e}{@render chunkFail(e)}{/await}
+        {/if}
       </div>
       {#if activeConsoleId && consoleShown && !fileOn}{@render keyBar()}{/if}
     </section>
@@ -942,7 +960,7 @@
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
-    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onkill={closeConsole} onnew={newConsole} ondirty={setDirty} onreveal={() => openView("files")} />
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onkill={closeConsole} onnew={newConsole} ondirty={setDirty} onreveal={() => openView("files")} goto={quick} ongoto={() => (quick = !quick)} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 

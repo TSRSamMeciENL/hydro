@@ -30,6 +30,8 @@
     onnew,
     ondirty,
     onreveal,
+    goto = false,
+    ongoto,
   }: {
     space: Space;
     phone: boolean;
@@ -50,7 +52,12 @@
     ondirty: (path: string, dirty: boolean) => void;
     /** Shows the Files view; the tree then gets the reveal request itself. */
     onreveal: () => void;
+    /** Whether quick open is showing (the Go to file box draws as pressed). */
+    goto?: boolean;
+    /** The Go to file box: opens or closes quick open. */
+    ongoto?: () => void;
   } = $props();
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
   let dirtySet = $derived(new Set(strip.files.filter((p) => dirty[`${space.id}\n${p}`])));
   let order = $derived(stripOrder(space.consoles.map((c) => c.id), strip));
@@ -313,6 +320,11 @@
     </button>
   {/if}
   <button class="icon-btn add" title="New console" aria-label="New console" onclick={onnew}><Icon name="i-add" /></button>
+  {#if !phone && ongoto}
+    <button class="goto" aria-haspopup="dialog" aria-expanded={goto} aria-keyshortcuts={mac ? "Meta+P" : "Control+P"} aria-label="Go to file in {space.name}" title="Go to a file in {space.name} ({mac ? '⌘P' : 'Ctrl+P'}; Ctrl+Shift+P in a console) · {space.cwd}" onclick={ongoto}>
+      <Icon name="i-search" size={16} /><span class="grow"><b>{space.name}</b> · Go to file…</span><kbd>{mac ? "⌘P" : "Ctrl P"}</kbd>
+    </button>
+  {/if}
 </div>
 
 {#if menu?.kind === "file"}
@@ -398,6 +410,18 @@
   .ovf.on { background: var(--pressed); }
   .ovf :global(svg) { transform: rotate(90deg); }
   .ovf .n { position: absolute; top: 3px; right: 1px; font: 600 9.5px/12px var(--mono); color: var(--on-surface-variant); }
+  /* Go to file (artboard 06): a 22 px search box at the right end; a 28 px icon when the strip is narrow. */
+  .strip { container-type: inline-size; }
+  .goto { display: flex; align-items: center; gap: 8px; flex: none; align-self: center; width: 236px; height: 22px; padding: 0 6px 0 8px; margin: 0 8px 0 auto; border: var(--hair); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); font-size: 12px; font-weight: 400; white-space: nowrap; }
+  .goto :global(svg) { width: 14px; height: 14px; flex: none; }
+  .goto .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  .goto b { font-weight: 600; color: var(--on-surface); }
+  .goto kbd { flex: none; padding: 0 3px; border: var(--hair); border-radius: var(--r-xs); font: 10.5px/14px var(--mono); color: var(--on-surface-variant); }
+  .goto[aria-expanded="true"] { border-color: var(--primary); }
+  @container (max-width: 600px) {
+    .goto { width: 28px; padding: 0; justify-content: center; }
+    .goto .grow, .goto kbd { display: none; }
+  }
   /* Desktop app: the strip is the title bar's middle; its empty space drags the window. */
   :global(.titlebar) .strip { flex: 1; height: 100%; background: transparent; border-bottom: 0; }
   :global(.titlebar) .tabs { padding-left: 0; }
