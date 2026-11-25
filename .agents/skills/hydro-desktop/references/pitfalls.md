@@ -19,6 +19,11 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   the right, the shell wrapping early) and the PTY kept it until something else resized the window. Every mount, the
   renderer arriving and `document.fonts.ready` ask for one more fit, and `terminalSize.ts` `sizeToSend` sends it
   (phase 17 L10, S6).
+- A component class named like a global one inherits its rules: the status line's state text used `.st`, app.css's git
+  status letter (fixed 12 px wide), and "Working" showed as "Wor" (phase 18 T4). Check `app.css` before naming a class.
+- Flex items shrink in proportion to their basis: a long agent activity made the branch and project name shrink to
+  "ma…" too. Pin the segments that must stay (`flex: none`, names capped in `ch`) and let only the long one shrink
+  (phase 18 T4, `ConsoleStatus.svelte`; layout in `layout.md`).
 - Env dumps leaked a token twice (phase 10 L15, phase 12 L10).
 - Action Center toast clicks relaunch → single-instance handler only shows the window, not the
   console (`lib.rs:38,46-48`).

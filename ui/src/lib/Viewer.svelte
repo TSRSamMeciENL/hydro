@@ -326,7 +326,7 @@
 
 <style>
   .viewer { display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--surface-lowest); }
-  .crumbbar { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 6px 0 14px; border-bottom: 1px solid #1c2027; font-size: 12px; color: var(--on-surface-variant); min-width: 0; flex: none; }
+  .crumbbar { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 6px 0 14px; border-bottom: var(--hair); font-size: 12px; color: var(--on-surface-variant); min-width: 0; flex: none; }
   .back { display: none; }
   .crumbs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; flex-shrink: 1; }
   .crumbs .dir { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -347,20 +347,20 @@
   .notice { padding: 24px; color: var(--on-surface-variant); }
   .notice.error { color: var(--error); }
   .saved { padding: 6px 14px; background: var(--surface-high); color: var(--on-surface); font-size: 13px; overflow-wrap: anywhere; flex: none; }
-  .saved.failed { background: #3a1d26; color: var(--error); }
+  .saved.failed { background: var(--closed-bg); color: var(--error); }
   .code { flex: 1; overflow: auto; padding-top: 6px; font: 13px/21px var(--mono); tab-size: 4; -moz-tab-size: 4; }
   table { border-collapse: collapse; min-width: 100%; }
   td { padding: 0; vertical-align: top; }
-  .ln { width: 1px; white-space: nowrap; color: #4b5263; text-align: right; padding: 0 16px 0 10px; user-select: none; position: sticky; left: 0; background-color: var(--surface-lowest); min-width: 3ch; }
+  .ln { width: 1px; white-space: nowrap; color: var(--outline); text-align: right; padding: 0 16px 0 10px; user-select: none; position: sticky; left: 0; background-color: var(--surface-lowest); min-width: 3ch; }
   /* Changed-line marks: a 3 px bar on the gutter's left edge. */
   .ln.add { box-shadow: inset 3px 0 var(--add-fg); }
   .ln.mod { box-shadow: inset 3px 0 var(--waiting); }
   .ln.del { background-image: linear-gradient(var(--del-fg), var(--del-fg)); background-size: 3px 6px; background-repeat: no-repeat; }
-  .src { white-space: pre; padding-right: 24px; color: #e6edf3; }
+  .src { white-space: pre; padding-right: 24px; color: var(--on-surface); }
   /* Indent guides: one 1 px line per indentation unit, drawn under the leading whitespace. */
-  .src { background-image: repeating-linear-gradient(to right, #262b34 0 1px, transparent 1px calc(var(--unit) * 1ch)); background-size: calc(var(--ig, 0) * var(--unit) * 1ch) 100%; background-repeat: no-repeat; }
+  .src { background-image: repeating-linear-gradient(to right, var(--surface-high) 0 1px, transparent 1px calc(var(--unit) * 1ch)); background-size: calc(var(--ig, 0) * var(--unit) * 1ch) 100%; background-repeat: no-repeat; }
   .wrap .src { white-space: pre-wrap; word-break: break-all; }
-  tr:hover .src, tr:hover .ln { background-color: #161b22; }
+  tr:hover .src, tr:hover .ln { background-color: var(--surface-low); }
   @container (max-width: 760px) {
     .back { display: inline-grid; }
     .crumbbar { padding-left: 2px; }

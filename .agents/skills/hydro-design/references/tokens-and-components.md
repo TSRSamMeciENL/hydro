@@ -111,14 +111,21 @@ z-index: sheet 30/31, Ask 40/41, title bar 40, toasts 50.
 
 ### Raw colors that already exist (allowed exceptions, do not spread)
 
-`app.css` has no raw hex outside `:root` (pinned by `ui/tests/tokens.test.ts`).
+`app.css` has no raw hex outside `:root`, and the `<style>` of the review views and dialogs (`Files`, `Changes`,
+`History`, `Pulls`, `PrView`, `DiffView`, `Viewer`, `Devices`, `LinkMachine`, `NewSpace`, `Processes`, `MarkdownView`)
+has no raw colour except black scrims/shadows `rgba(0, 0, 0, …)` and the QR's `#fff` in `Devices` (both pinned by
+`ui/tests/tokens.test.ts`). A tint with no token of its own is mixed from one: `color-mix(in srgb, var(--primary) 6%,
+transparent)` (a file open in a tab), `color-mix(in srgb, var(--primary) 8%, transparent)` (Devices note),
+`color-mix(in srgb, var(--waiting) 65%, var(--on-surface))` (changed file names, artboard 07's soft amber; 10.92:1 on
+`--surface-low`, 8.00:1 on `--row-on`).
 
 | Value | Where | Why |
 |---|---|---|
 | `rgba(158, 202, 255, 0.14)` | `.chip.working` (`app.css:120`) | Tinted working chip (same value as `--row-on`) |
 | `rgba(255, 185, 81, 0.35)` | phone "Needs you" card border (`PhoneProjects.svelte:68`) | Amber edge |
 | `#c42b1c` / `#fff` | title bar Close hover (`TitleBar.svelte:46`) | Windows close convention |
-| `#3a1d26`, `#2a1800`, `rgba(158, 202, 255, 0.14)` | Devices, FileEditor, Files, LinkMachine, NewSpace, Processes, Pulls, Viewer | Not yet moved to `--closed-bg` / `--on-waiting` / `--row-on` (T4-T5) |
+| `#3a1d26`, `rgba(158, 202, 255, 0.14)` | FileEditor | Not yet moved to `--closed-bg` / `--row-on` (T5) |
+| `rgba(0, 0, 0, 0.55)`, `#fff`/`#000` | Devices / LinkMachine scrims and camera hint; the QR code (`Devices.svelte`) | Scrim; a QR needs black on white |
 | Agent/file icon fills | `Sprite.svelte:56-72`, `fileIcons.ts:4-19` | Third-party brand colors |
 
 ## 2. Base elements and CSS components (`ui/src/app.css`)
@@ -143,6 +150,7 @@ z-index: sheet 30/31, Ask 40/41, title bar 40, toasts 50.
 | `.switch[aria-checked]` | 165-168 | 36×20 toggle; touch 44×24 with a 56×44 `::before` hit area; use `role="switch"` |
 | `.list-card` | 169 | Hairline card: `--hair`, `--r-sm`, `--surface` |
 | `.st` + `.mod/.new/.del/.conflict` | 170-173 | Git status letter (mono 11 px) |
+| Review panel views (scoped, phase 18 T4) | — | Artboard 07: rows at `--row` (artboard draws 22 px; no `--tree-row` token yet), 12 px indent + 1 px guides, selected = `--row-on` + 2 px `--primary` bar, name in the tone colour + `M/A/U/D/R/!` letter, folder dot 6 px, `+/−` right-aligned 30 px, label-caps section with mono count, branch summary `dl` (hairline box, mono 11.5), PR state chip 18 px `--r-xs` mono (open `--done-container`, draft dashed `--outline`, merged `--merged-bg`, closed `--closed-bg`), diff hunk = 24 px `--surface-low` strip, split blank side hatched `--diff-fill`; touch (`(max-width:760px),(pointer:coarse)`) restores 40-44 px rows and 40 px icon buttons |
 | `.plus` / `.minus` | 174-175 | Diff counts, mono 11 px |
 | `.alert`, `.note` | 176-177 | Error box on `--closed-bg` (`--r-xs`, 12 px) / amber note |
 | Touch sizes | 180-196 | `@media (max-width: 760px), (pointer: coarse)` |

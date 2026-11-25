@@ -57,6 +57,7 @@
   const loadFileTab = () => import("./lib/FileTab.svelte");
   const loadTitleBar = () => import("./lib/TitleBar.svelte");
   const loadDrawer = () => import("./lib/Drawer.svelte");
+  const loadStatus = () => import("./lib/ConsoleStatus.svelte");
   const loadMachines = () => import("./lib/PhoneMachines.svelte");
   const loadProjects = () => import("./lib/PhoneProjects.svelte");
   const loadProject = () => import("./lib/PhoneProject.svelte");
@@ -198,10 +199,11 @@
     openConsole(a.space.id, a.console.id);
   }
 
-  // Branch names for the project rows, fetched when the projects screen shows or the list of spaces changes.
+  // Branch names for the project rows (the drawer, the phone's projects screen), fetched when they show or the list of
+  // spaces changes.
   let spaceKey = $derived(spaces.map((s) => s.id).join("\n"));
   $effect(() => {
-    if (!phone || nav.screen !== "projects" || !spaceKey) return;
+    if ((phone && nav.screen !== "projects") || !spaceKey) return;
     const ids = spaceKey.split("\n");
     untrack(() => loadBranches(ids));
   });
@@ -818,10 +820,11 @@
   </div>
 {:else}
   <div class="shell" class:wide class:drawer-open={drawerOpen} class:dragging={dragging !== null}>
-    <nav class="drawer" aria-label="Spaces and agents" style:width={wide ? `${leftWidth}px` : null}>
+    <nav class="drawer" aria-label="Projects and agents" style:width={wide ? `${leftWidth}px` : null}>
       {#await loadDrawer() then view}
         <view.default
           {spaces}
+          {branches}
           agents={allAgents}
           {activeSpaceId}
           {activeConsoleId}
@@ -875,8 +878,14 @@
             <div class="alert">{errorMessage(e)}</div>
           {/await}
         {:else if activeConsoleId}
+          <!-- The status line keeps its height while it loads, so the terminal never resizes for it. -->
+          <div class="cstatus">
+            {#await loadStatus() then view}
+              <view.default token={token!} space={activeSpace} consoleId={activeConsoleId} machine={machines[0]?.name} {now} {hooks} />
+            {:catch e}{@render chunkFail(e)}{/await}
+          </div>
           <!-- Kept running under a file tab; inert so typing never reaches the hidden console. -->
-          <div class="layer" inert={!!fileOn}>{@render terminalView()}</div>
+          <div class="layer con" inert={!!fileOn}>{@render terminalView()}</div>
         {:else if activeSpace}
           <div class="placeholder"><button class="btn tonal" onclick={newConsole}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
         {:else}
@@ -1076,6 +1085,8 @@
   /* The console's frame: a hairline box on the darkest surface. */
   .viewport.card { margin: 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
   .layer { position: absolute; inset: 0; }
+  .cstatus { position: absolute; inset: 0 0 auto; height: var(--status); }
+  .layer.con { top: var(--status); }
   /* Key bar (artboard 03): 40×36 keys, 4 px gaps, essential keys first. */
   .keys { display: none; align-items: center; gap: 4px; min-height: var(--p-keys); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-container); border-top: var(--hair); overflow-x: auto; scrollbar-width: none; flex: none; }
   .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--mono); }

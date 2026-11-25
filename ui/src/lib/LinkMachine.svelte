@@ -195,7 +195,7 @@
   .ptop .t b { font-size: 16px; font-weight: 600; line-height: 22px; }
   .ptop .t span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
-  .cam { flex: 1; min-height: 260px; position: relative; display: grid; place-items: center; overflow: hidden; background: linear-gradient(160deg, #20262e, #0c0f13); }
+  .cam { flex: 1; min-height: 260px; position: relative; display: grid; place-items: center; overflow: hidden; background: linear-gradient(160deg, var(--surface-high), var(--surface-lowest)); }
   .cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .cam.idle { min-height: 160px; }
   .frame { position: relative; width: 236px; height: 236px; border: 3px solid var(--primary); border-radius: 20px; clip-path: polygon(0 0, 28% 0, 28% 6%, 6% 6%, 6% 28%, 0 28%, 0 72%, 6% 72%, 6% 94%, 28% 94%, 28% 100%, 72% 100%, 72% 94%, 94% 94%, 94% 72%, 100% 72%, 100% 28%, 94% 28%, 94% 6%, 72% 6%, 72% 0, 100% 0, 100% 100%, 0 100%); }
@@ -205,12 +205,12 @@
   :global(html.scanning), :global(html.scanning body), :global(html.scanning #app), :global(html.scanning .phone) { background: transparent !important; }
   .native { position: fixed; inset: 0; display: grid; place-items: center; }
   .native .stopcam { bottom: calc(32px + env(safe-area-inset-bottom)); left: 50%; translate: -50% 0; }
-  .native .hint { position: absolute; top: calc(48px + env(safe-area-inset-top)); left: 24px; right: 24px; text-align: center; padding: 8px 12px; border-radius: var(--r-sm); background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 13px; }
+  .native .hint { position: absolute; top: calc(48px + env(safe-area-inset-top)); left: 24px; right: 24px; text-align: center; padding: 8px 12px; border-radius: var(--r-sm); background: rgba(0, 0, 0, 0.55); color: var(--on-surface); font-size: 13px; }
   .noscan { max-width: 340px; margin: 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; font-size: 13px; line-height: 19px; color: var(--on-surface-variant); }
   .pairsheet { background: var(--surface-low); border-radius: 28px 28px 0 0; padding: 16px 20px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
   .muted { font-size: 12px; line-height: 17px; color: var(--on-surface-variant); }
   .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--on-surface-variant); }
   .field input { height: 48px; padding: 0 14px; border-color: var(--outline); font-size: 15px; }
   .field .code { font: 16px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
-  .err { background: #3a1d26; color: var(--error); padding: 8px 12px; border-radius: var(--r-sm); font-size: 13px; line-height: 18px; }
+  .err { background: var(--closed-bg); color: var(--error); padding: 8px 12px; border-radius: var(--r-sm); font-size: 13px; line-height: 18px; }
 </style>

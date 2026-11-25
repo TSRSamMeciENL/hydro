@@ -168,16 +168,18 @@
   table.split .lncol { width: 4.5em; }
   table.split .code { white-space: pre-wrap; word-break: break-all; }
   td { padding: 0 8px; vertical-align: top; }
-  .hunk td { background: rgba(158, 202, 255, 0.08); color: #93a9d6; padding: 4px 12px; position: sticky; left: 0; }
-  .ln { color: #5c6370; text-align: right; user-select: none; min-width: 3.5ch; padding: 0 6px; }
-  .sign { user-select: none; width: 1ch; padding: 0 4px; color: var(--on-surface-variant); }
-  .code { white-space: pre; color: #d6dae1; width: 100%; }
+  /* Hunk header as artboard 08: a 24 px mono strip on the panel surface between hairlines. */
+  .hunk td { height: 24px; background: var(--surface-low); border-block: var(--hair); color: var(--on-surface-variant); font-size: 11.5px; padding: 2px 12px; position: sticky; left: 0; }
+  .ln { color: var(--outline); text-align: right; user-select: none; min-width: 3.5ch; padding: 0 6px; }
+  .sign { user-select: none; width: 1ch; padding: 0 4px; color: var(--outline); }
+  .code { white-space: pre; color: var(--on-surface); width: 100%; }
   .add { background: var(--add-bg); }
   .del { background: var(--del-bg); }
   .sign.add, .ln.add { color: var(--add-fg); }
   .sign.del, .ln.del { color: var(--del-fg); }
   .no_newline { color: var(--on-surface-variant); font-style: italic; }
-  .empty { background: var(--surface-lowest); }
+  /* The side of a split row with no line: hatched, so it never reads as an empty line. */
+  .empty { background: repeating-linear-gradient(-45deg, var(--diff-fill) 0 5px, transparent 5px 10px); }
   .lnbtn { background: transparent; color: inherit; padding: 0; border-radius: var(--r-xs); font: inherit; min-width: 3ch; text-align: right; }
   .lnbtn:hover { background: var(--primary); color: var(--on-primary); box-shadow: none; }
   .extra td { padding: 0; background: var(--surface-low); white-space: normal; font-family: var(--font); }

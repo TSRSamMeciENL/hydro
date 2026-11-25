@@ -103,13 +103,13 @@
   .path { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .wsl { flex-shrink: 0; padding: 0 5px; border-radius: var(--r-sm); background: var(--surface-highest); color: var(--on-surface-variant); font-size: 10px; font-weight: 600; line-height: 16px; letter-spacing: 0.04em; }
   .list { flex: 1; overflow: auto; }
-  .row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border-radius: 0; padding: 9px 14px; border-bottom: 1px solid #1a1e28; }
+  .row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border-radius: 0; padding: 9px 14px; border-bottom: 1px solid var(--surface-container); }
   .row:hover { background: var(--panel); }
   .icon { width: 18px; text-align: center; color: var(--muted); }
   .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .git { font-size: 11px; color: #3fb950; border: 1px solid #2c5a37; border-radius: 8px; padding: 0 6px; }
+  .git { font: 600 10.5px/16px var(--mono); color: var(--done); background: var(--done-container); border-radius: var(--r-xs); padding: 0 6px; }
   .empty { color: var(--muted); padding: 16px; }
-  .error { background: #3a1d26; color: var(--danger); padding: 8px 12px; }
+  .error { background: var(--closed-bg); color: var(--danger); padding: 8px 12px; }
   .footer { display: flex; align-items: flex-end; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
   .footer label { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
   .footer em { font-style: normal; color: var(--accent); }

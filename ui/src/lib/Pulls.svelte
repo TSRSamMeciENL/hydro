@@ -77,15 +77,15 @@
     {#if error}
       <div class="alert">{error}</div>
     {:else if list}
-      <div class="list list-card">
+      <div class="list">
         {#each list.prs as pr (pr.number)}
-          <button class="pr" onclick={() => (opened = pr.number)}>
-            <span class="state {pr.draft ? 'draft' : pr.state}"><Icon name="i-pr" size={16} />{pr.draft ? "draft" : pr.state}</span>
+          <button class="pr" onclick={() => (opened = pr.number)} title="#{pr.number} {pr.title}">
+            <span class="state {pr.draft ? 'draft' : pr.state}"><Icon name={pr.state === "closed" && !pr.draft ? "i-close" : "i-pr"} size={16} />{pr.draft ? "draft" : pr.state}</span>
             <span class="main">
-              <span class="title">{pr.title}</span>
-              <span class="meta"><span class="num">#{pr.number}</span> · {pr.author} · <span class="mono">{pr.head} → {pr.base}</span> · {ago(pr.updated_at)}</span>
+              <span class="title">{pr.title}<span class="num">#{pr.number}</span></span>
+              <span class="meta">{pr.author} · <span class="mono">{pr.head} → {pr.base}</span> · {ago(pr.updated_at)}</span>
             </span>
-            <Icon name="i-chev" size={18} />
+            <Icon name="i-chev" size={16} />
           </button>
         {:else}
           <div class="empty">No {prState === "all" ? "" : prState} pull requests.</div>
@@ -99,22 +99,31 @@
 
 <style>
   .pulls { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; min-width: 0; }
+  /* Compact tools row (artboard 07): the state filter as a segmented control, the repo chip, refresh. */
+  .toolbar { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 6px 4px 10px; min-width: 0; flex: none; }
   .grow { flex: 1; }
-  .repo { min-width: 0; overflow: hidden; font-family: var(--mono); }
+  .repo { height: 20px; padding: 0 6px; min-width: 0; overflow: hidden; font: 11px var(--mono); }
+  .repo :global(svg) { width: 14px; height: 14px; flex: none; }
   .repo span { overflow: hidden; text-overflow: ellipsis; }
-  .list { overflow: auto; margin: 0 8px 8px; flex: 0 1 auto; min-height: 0; }
-  .pr { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; text-align: left; background: transparent; border-radius: 0; padding: 8px 12px 8px 16px; color: var(--on-surface-variant); }
-  .pr + .pr { border-top: 1px solid var(--outline-variant); }
-  .main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-  .title { font-weight: 500; color: var(--on-surface); overflow-wrap: anywhere; }
-  .meta { font-size: 12px; overflow-wrap: anywhere; }
-  .num { color: var(--primary); font-family: var(--mono); }
-  .mono { font-family: var(--mono); }
-  .state { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 6px; border-radius: var(--r-full); font-size: 11px; font-weight: 500; flex-shrink: 0; }
+  .list { overflow: auto; flex: 0 1 auto; min-height: 0; border-top: var(--hair); }
+  /* A pull request: state chip (colour + word) over two lines, title + number, author · branches · age. */
+  .pr { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 42px; text-align: left; background: transparent; border-radius: 0; padding: 4px 8px 4px 10px; color: var(--outline); border-bottom: var(--hair); }
+  .pr > :global(svg) { width: 14px; height: 14px; flex: none; }
+  .main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .title { font-size: 12.5px; line-height: 18px; color: var(--on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { font-size: 11.5px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .num { margin-left: 4px; font: 11.5px var(--mono); color: var(--outline); }
+  .pr:hover .meta, .pr:hover .num { color: var(--on-surface-variant); }
+  .mono { font: 11px var(--mono); }
+  .state { display: inline-flex; align-items: center; gap: 4px; min-width: 64px; height: 18px; padding: 0 6px 0 4px; border-radius: var(--r-xs); font: 600 10.5px/1 var(--mono); flex: none; }
+  .state :global(svg) { width: 12px; height: 12px; flex: none; }
   .state.open { background: var(--done-container); color: var(--done); }
-  .state.merged { background: rgba(199, 146, 234, 0.16); color: #c792ea; }
-  .state.closed { background: #3a1d26; color: var(--error); }
-  .state.draft { background: var(--surface-highest); color: var(--on-surface-variant); }
-  .empty { color: var(--on-surface-variant); padding: 16px; }
+  .state.merged { background: var(--merged-bg); color: var(--merged); }
+  .state.closed { background: var(--closed-bg); color: var(--error); }
+  .state.draft { background: transparent; border: 1px dashed var(--outline); color: var(--on-surface-variant); }
+  .empty { color: var(--on-surface-variant); padding: 10px 12px; font-size: 12px; }
+  @media (max-width: 760px), (pointer: coarse) {
+    .pr { min-height: 52px; }
+    .icon-btn.sm { width: 40px; height: 40px; }
+  }
 </style>

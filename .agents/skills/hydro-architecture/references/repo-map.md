@@ -75,7 +75,8 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `index.html`, `public/` | Entry; `favicon.svg`, `sprite-lazy.svg` (lazy sprite symbols). |
 | `src/main.ts` | Mounts `App.svelte`. |
 | `src/App.svelte` | Whole shell: layout, state, events, console tabs, terminal, key bar, phone navigation; lazy imports of every secondary view and of the pieces below. |
-| `src/lib/Drawer.svelte`, `ReviewPanel.svelte`, `WaitingBanner.svelte` | Lazy desktop pieces: the drawer body (spaces, agents, Processes, Settings), the review panel's tabs and open view, the "needs you" banner. |
+| `src/lib/Drawer.svelte`, `ReviewPanel.svelte`, `WaitingBanner.svelte` | Lazy desktop pieces: the drawer body (projects in "This computer" and WSL-distro groups with avatar chip, waiting badge and branch; agents by project with elapsed time; Processes, Settings), the review panel's tabs and open view, the "needs you" banner. |
+| `src/lib/ConsoleStatus.svelte`, `sidebar.ts` | Lazy console status line (branch ± changed files, agent state, activity · elapsed, hooks reporting, machine › project; polls `git/status` of the active space) and the pure sidebar helpers (`projectAvatar`, `groupSpaces`, `branchLabel`, `spaceBadge`, `elapsedShort`, `changedLabel`; `ui/tests/sidebar.test.ts`). |
 | `src/lib/PhoneMachines.svelte`, `PhoneProjects.svelte`, `PhoneProject.svelte` | Lazy phone screens: machine cards, a machine's projects, a project with its tabs and menu (fetched on mount). |
 | `src/app.css` | Material-light tokens and base components (see hydro-design). |
 | `src/lib/api.ts` | Types mirroring hydro-proto, `api()` fetch wrapper, token in localStorage `hydro.token`, origin map for paired machines, WS URLs (`?token=`). |

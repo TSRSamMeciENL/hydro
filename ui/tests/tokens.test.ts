@@ -55,3 +55,17 @@ test("app.css writes no raw hex colour outside :root", () => {
   const rest = css.replace(root, "").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.deepEqual(rest.match(/#[0-9a-f]{3,8}\b/gi) ?? [], []);
 });
+
+// The review panel's views and the dialogs restyled in phase 18 T4 read colours by token name. What stays raw:
+// black scrims and shadows (no token, reference §1) and the QR code's white quiet zone, which a scanner needs.
+const cleaned = ["Files", "Changes", "History", "Pulls", "PrView", "DiffView", "Viewer", "Devices", "LinkMachine", "NewSpace", "Processes", "MarkdownView"];
+
+test("the review views and dialogs write no raw colour in their styles, only tokens", () => {
+  for (const name of cleaned) {
+    const src = readFileSync(new URL(`../src/lib/${name}.svelte`, import.meta.url), "utf8");
+    const style = (src.match(/<style>([\s\S]*?)<\/style>/) ?? ["", ""])[1].replace(/\/\*[\s\S]*?\*\//g, "");
+    const raw = [...(style.match(/#[0-9a-f]{3,8}\b/gi) ?? []), ...(style.match(/rgba?\([^)]*\)/gi) ?? [])];
+    const allowed = raw.filter((c) => /^rgba\(0, 0, 0, 0?\.\d+\)$/.test(c) || (name === "Devices" && c === "#fff"));
+    assert.deepEqual(raw, allowed, name);
+  }
+});

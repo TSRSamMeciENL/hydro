@@ -320,18 +320,19 @@
 
 <div class="files" class:solo={!!onopen} class:viewing={viewing && active !== null}>
   <section class="explorer" aria-label="Project files">
+    <div class="tools">
+      <span class="label-s lb" title={currentDir || space.name}>EXPLORER</span>
+      <span class="grow pn" title={space.name}>{space.name}</span>
+      <button class="icon-btn sm" title="New file or folder in /{currentDir}" aria-label="New file or folder" onclick={() => (add = { dir: currentDir })}><Icon name="i-add" size={16} /></button>
+      <button class="icon-btn sm" title={busy ? "Uploading…" : `Upload to /${currentDir}`} aria-label="Upload files" disabled={busy} onclick={() => picker.click()}><Icon name="i-upload" size={16} /></button>
+      <button class="icon-btn sm" title="Collapse all" aria-label="Collapse all" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
+      <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Show ignored files" aria-label="Show ignored files" onclick={toggleIgnored}><Icon name="i-tune" size={16} /></button>
+      <input type="file" multiple hidden bind:this={picker} onchange={onPick} />
+    </div>
     <label class="filter">
       <Icon name="i-search" size={16} />
       <input type="search" placeholder="Filter files…" bind:value={filter} aria-label="Filter files" />
     </label>
-    <div class="tools">
-      <span class="grow label-s" title={currentDir || space.name}>EXPLORER</span>
-      <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Show ignored files" aria-label="Show ignored files" onclick={toggleIgnored}><Icon name="i-tune" size={16} /></button>
-      <button class="icon-btn sm" title="New file or folder in /{currentDir}" aria-label="New file or folder" onclick={() => (add = { dir: currentDir })}><Icon name="i-add" size={16} /></button>
-      <button class="icon-btn sm" title={busy ? "Uploading…" : `Upload to /${currentDir}`} aria-label="Upload files" disabled={busy} onclick={() => picker.click()}><Icon name="i-upload" size={16} /></button>
-      <button class="icon-btn sm" title="Collapse all" aria-label="Collapse all" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
-      <input type="file" multiple hidden bind:this={picker} onchange={onPick} />
-    </div>
     {#if error}<div class="error">{error}</div>{/if}
     <div class="tree" role="tree" aria-label="Files">
       {#each rows as row (row.entry.path)}
@@ -346,15 +347,16 @@
             aria-level={row.depth + 1}
             aria-expanded={e.dir ? row.expanded : undefined}
             aria-selected={e.path === shownPath}
-            style:padding-left="{10 + row.depth * 14}px"
+            style:padding-left="{8 + row.depth * 12}px"
             title={e.path}
             onclick={() => (e.dir ? toggle(e) : open(e))}
           >
-            {#each { length: row.depth } as _, i}<span class="guide" style:left="{17 + i * 14}px"></span>{/each}
+            {#each { length: row.depth } as _, i}<span class="guide" style:left="{14 + i * 12}px"></span>{/each}
             <span class="chev">{e.dir ? (row.expanded ? "▾" : "▸") : ""}</span>
             <Icon name={fileIcon(e.path, e.dir)} size={16} />
             <span class="name">{e.name}</span>
-            {#if st.dot}<span class="g {st.tone}" aria-label="has changes">●</span>
+            {#if st.tone === "ign" && ignored.has(e.path) && !ignored.has(parentPath(e.path))}<span class="ign-tag">ignored</span>{/if}
+            {#if st.dot}<span class="dotg {st.tone}" role="img" aria-label="has changes" title="Has changes"></span>
             {:else if st.letter}<span class="g {st.tone}">{st.letter}</span>
             {:else if compact && !e.dir}<span class="size">{formatSize(e.size)}</span>{/if}
           </button>
@@ -364,6 +366,9 @@
         <div class="empty">{filter.trim() ? "No loaded file matches." : "Empty folder."}</div>
       {/each}
     </div>
+    {#if showIgnored || status?.branch}
+      <footer class="pfoot"><span>{showIgnored ? "Ignored files shown · this machine" : ""}</span><span class="grow"></span><span class="branch">{status?.branch ?? ""}</span></footer>
+    {/if}
   </section>
   {#if !onopen}
   <section class="editor" aria-label="Open files">
@@ -454,41 +459,61 @@
 
 <style>
   .files { display: grid; grid-template-columns: minmax(220px, 290px) 1fr; height: 100%; min-height: 0; }
-  .explorer { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--outline-variant); }
+  .explorer { display: flex; flex-direction: column; min-height: 0; border-right: var(--hair); }
   .solo { grid-template-columns: 1fr; }
   .solo .explorer { border-right: 0; }
-  .filter { display: flex; align-items: center; gap: 8px; height: 36px; margin: 10px 10px 6px; padding: 0 12px; border-radius: var(--r-full); background: var(--surface-container); color: var(--on-surface-variant); flex: none; }
-  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 13px; }
-  .tools { display: flex; align-items: center; gap: 2px; padding: 0 4px 4px 14px; color: var(--on-surface-variant); flex: none; }
-  .tools .grow { flex: 1; font-weight: 600; letter-spacing: 0.06em; }
+  /* Explorer head (artboard 07): label-caps title, the project in mono, then the tools; the filter under it. */
+  .tools { display: flex; align-items: center; gap: 1px; height: 28px; padding: 0 4px 0 12px; color: var(--on-surface-variant); flex: none; min-width: 0; }
+  .tools .lb { letter-spacing: 0.08em; flex: none; }
+  .tools .pn { flex: 1; min-width: 0; margin-left: 6px; font: 11px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tools .on { background: var(--secondary-container); color: var(--on-secondary-container); }
-  .tree { overflow: auto; flex: 1; padding-bottom: 8px; }
-  .rowline { display: flex; align-items: center; min-width: 0; }
+  .filter { display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 8px 4px; padding: 0 8px; border: 1px solid var(--outline); border-radius: var(--r-xs); background: var(--surface-lowest); color: var(--on-surface-variant); flex: none; }
+  .filter:focus-within { border-color: var(--primary); }
+  .filter :global(svg) { width: 14px; height: 14px; flex: none; }
+  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 12px; }
+  .tree { overflow: auto; flex: 1; padding: 2px 0 8px; }
+  .rowline { display: flex; align-items: center; min-width: 0; padding-right: 4px; }
   .rowline .row { flex: 1; min-width: 0; }
+  /* The whole line is the row: hover and selection cover its action button too (no sticky hover after a tap). */
+  @media (hover: hover) { .rowline:hover { background: var(--hover); } }
+  .rowline .row:hover { box-shadow: none; }
+  .rowline:has(.row.open) { background: color-mix(in srgb, var(--primary) 6%, transparent); }
+  .rowline:has(.row.active) { background: var(--row-on); }
   /* One row's actions: hidden until the row is hovered or focused, always there on the phone. */
-  .rowline .more { display: none; }
+  .rowline .more { display: none; width: 20px; height: 20px; }
   .rowline:hover .more, .rowline:focus-within .more { display: inline-grid; }
   .menu { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 20px; border-radius: 0; background: transparent; text-align: left; font-size: 14px; color: var(--on-surface); }
   .menu.danger { color: var(--error); }
   .prompt { display: grid; gap: 10px; padding: 4px 20px 8px; }
   .prompt-error { margin: 0; font-size: 12px; color: var(--error); }
   .prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
-  .row { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 10px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font-size: 13px; white-space: nowrap; color: var(--on-surface); }
-  .row .chev { width: 14px; color: var(--on-surface-variant); font-size: 10px; text-align: center; flex: none; }
+  /* Tree rows at --row (26 px; artboard 07 draws 22 px): 12 px per level, 1 px guides, a 2 px accent when selected. */
+  .row { display: flex; align-items: center; gap: 5px; width: 100%; height: var(--row); padding: 0 4px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font-size: 12.5px; white-space: nowrap; color: var(--on-surface); }
+  .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
+  .row :global(svg) { width: 14px; height: 14px; flex: none; }
+  .row .chev { width: 12px; color: var(--on-surface-variant); font-size: 9px; text-align: center; flex: none; }
   .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .row .guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--outline-variant); }
-  .row.open { background: rgba(158, 202, 255, 0.06); }
-  .row.active { background: rgba(158, 202, 255, 0.14); }
-  .row.mod .name { color: #f2c97d; }
+  /* Changed names in a softer amber than the M letter (artboard 07's #f2c97d, mixed from the tokens). */
+  .row.mod .name { color: color-mix(in srgb, var(--waiting) 65%, var(--on-surface)); }
   .row.new .name { color: var(--add-fg); }
   .row.del .name, .row.conflict .name { color: var(--del-fg); }
   .row.ign .name { color: var(--outline); }
-  .g { font: 600 11px var(--mono); min-width: 12px; text-align: center; flex: none; }
+  .ign-tag { font: 10px/14px var(--mono); color: var(--outline); flex: none; }
+  .rowline:hover .ign-tag, .rowline:has(.row.active) .ign-tag, .rowline:hover .row.ign .name, .rowline:has(.row.active) .row.ign .name { color: var(--on-surface-variant); }
+  .g { font: 600 11px/1 var(--mono); min-width: 12px; text-align: center; flex: none; }
   .g.mod { color: var(--waiting); }
   .g.new { color: var(--done); }
   .g.del, .g.conflict { color: var(--del-fg); }
-  .size { font-size: 11px; color: var(--on-surface-variant); flex: none; }
-  .empty { padding: 8px 16px; font-size: 13px; color: var(--on-surface-variant); }
+  .dotg { width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; flex: none; background: var(--waiting); }
+  .dotg.new { background: var(--done); }
+  .dotg.del, .dotg.conflict { background: var(--del-fg); }
+  .size { font: 11px var(--mono); color: var(--on-surface-variant); flex: none; }
+  .empty { padding: 8px 12px; font-size: 12px; color: var(--on-surface-variant); }
+  .pfoot { display: flex; align-items: center; gap: 6px; height: var(--status); padding: 0 10px; border-top: var(--hair); color: var(--outline); font: 11px var(--mono); white-space: nowrap; overflow: hidden; flex: none; }
+  .pfoot span { overflow: hidden; text-overflow: ellipsis; }
+  .pfoot .grow { flex: 1; }
+  .pfoot .branch { flex: none; max-width: 50%; }
   .editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .otabs-row { display: flex; align-items: flex-end; background: var(--surface-container); flex: none; min-width: 0; }
   .otabs-row .list { display: none; }
@@ -499,12 +524,20 @@
   .otab .g { font-size: 10px; }
   .otab .x { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: transparent; color: var(--on-surface-variant); }
   .view { flex: 1; min-width: 0; min-height: 0; }
-  .error { background: #3a1d26; color: var(--error); padding: 6px 10px; font-size: 13px; }
+  .error { background: var(--closed-bg); color: var(--error); padding: 6px 10px; font-size: 12px; }
+  /* Touch: 40 px rows and an always visible actions button (05 §3). */
+  @media (max-width: 760px), (pointer: coarse) {
+    .tools { height: 44px; }
+    .icon-btn.sm { width: 40px; height: 40px; }
+    .filter { height: 40px; margin: 0 10px 6px; padding: 0 12px; border-radius: var(--r-sm); }
+    .filter input { font-size: 14px; }
+    .row { height: 40px; gap: 7px; font-size: 13.5px; }
+    .row :global(svg) { width: 16px; height: 16px; }
+    .rowline .more { display: inline-grid; width: 40px; height: 40px; }
+  }
   @container (max-width: 760px) {
     .files { grid-template-columns: 1fr; }
     .explorer { border-right: 0; }
-    .row { height: 40px; gap: 7px; font-size: 13.5px; }
-    .rowline .more { display: inline-grid; width: 40px; height: 40px; }
     .editor { display: none; }
     .viewing .explorer { display: none; }
     .viewing .editor { display: flex; }
@@ -518,7 +551,7 @@
     .otab .x { width: 24px; height: 24px; color: inherit; }
   }
   .of { display: flex; align-items: center; gap: 4px; height: 52px; padding: 0 12px 0 0; }
-  .of.on { background: rgba(158, 202, 255, 0.1); }
+  .of.on { background: var(--row-on); }
   .of .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 100%; padding: 0 0 0 20px; background: transparent; border-radius: 0; text-align: left; }
   .of .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 17px; }
   .of .tx b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -528,5 +561,5 @@
   .ci { width: 48px; height: 48px; border-radius: 16px; background: var(--surface-high); display: grid; place-items: center; color: var(--on-surface); }
   .ci.down :global(svg) { rotate: 180deg; }
   .saved { margin: 6px 12px 0; padding: 6px 10px; border-radius: var(--r-sm); background: var(--surface-high); color: var(--on-surface); font-size: 13px; overflow-wrap: anywhere; }
-  .saved.error { background: #3a1d26; color: var(--error); }
+  .saved.error { background: var(--closed-bg); color: var(--error); }
 </style>
