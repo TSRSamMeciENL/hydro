@@ -258,3 +258,10 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   second file in the Files panel sometimes mounts the editor with a 0-height textarea (a resize restores it). Not verified:
   Close-others-Discard and middle-click-Discard (only Cancel exercised), the multi-file dialog in a browser, Tauri strip.
   Docs: `layout.md` and `phone.md` updated (P1: the phone chip strip stays visible while typing).
+- L22 (beta wsl6, built from `608fb32`, tree clean) `beta/Hydro_0.1.0_x64-setup-beta-wsl6.exe` (7,295,484 bytes, sha256 7adc74ff…) and
+  `beta/hydro-beta-wsl6-release.apk` (9,788,823 bytes, sha256 7de08190…); first-load 118.662 KiB; the four stable outputs
+  hashed before and after: identical. Neither installed nor run. `beta/` was empty before the build (earlier betas gone).
+  Left for the user's test: Android WebView (colours via `color-mix`, long press on a console chip, keyboard and IME), the
+  real desktop title bar (32 px), WSL spaces, real agents in the sidebar, the editor with colours on large files, quick open
+  from a console. The independent verify of the dirty-tab fix (`mww9xk65-n-y52z`) was still running when the beta was built;
+  its draft-key reads were blocked by the safety guard (reported unverified, replaced by dot + restored-text evidence).
