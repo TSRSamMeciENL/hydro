@@ -476,3 +476,37 @@ fn assert_no_temp_files(dir: &Path) {
         .collect();
     assert!(leftovers.is_empty(), "temp files left: {leftovers:?}");
 }
+
+#[tokio::test]
+async fn head_answers_every_refused_path_exactly_as_the_plain_view_does() {
+    let (_d, srv, space, _) = project().await;
+    for p in [
+        "%2e%2e", "%2e%2e%2foutside.txt", "app%2F..%2F..%2Foutside.txt", "%2Fetc%2Fpasswd",
+        "%5C%5C%3F%5CC%3A%5Cwindows%5Cwin.ini", "%5C%5C127.0.0.1%5Cc%24%5Cx", "c%3A", "c%3A%2Fwindows%2Fwin.ini",
+        "big.txt%3Astream", "big.txt%3A%3A%24DATA", "CON", "NUL", "COM1", "aux", "con.txt", "nul.", "big.txt%20",
+    ] {
+        let plain = srv.get(&format!("/api/spaces/{}/file/view?path={p}", space.id)).send().await.unwrap();
+        let plain = (plain.status(), plain.text().await.unwrap());
+        let head = srv.get(&format!("/api/spaces/{}/file/view?path={p}&head=1", space.id)).send().await.unwrap();
+        let head = (head.status(), head.text().await.unwrap());
+        assert_eq!(plain, head, "{p}: head must not change the answer");
+        assert_ne!(plain.0, StatusCode::OK, "{p} was accepted");
+    }
+}
+
+#[tokio::test]
+async fn every_multibyte_character_split_by_the_cut_is_dropped_whole() {
+    let (_d, srv, space, root) = project().await;
+    for (i, (ch, width)) in [('é', 2usize), ('€', 3), ('😀', 4)].into_iter().enumerate() {
+        for k in 1..width {
+            let mut text = "a".repeat(LIMIT - k);
+            text.push(ch);
+            text.push_str(&"z".repeat(10));
+            let name = format!("cut{i}{k}.txt");
+            std::fs::write(root.join(&name), &text).unwrap();
+            let v = view_json(&srv, &space, &name, "&head=1").await;
+            assert_eq!(v["content"]["text"].as_str().unwrap(), "a".repeat(LIMIT - k), "{ch} with {k} bytes inside");
+            assert_eq!((v["truncated"].as_bool(), v["editable"].as_bool()), (Some(true), Some(false)));
+        }
+    }
+}

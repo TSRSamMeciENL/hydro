@@ -175,3 +175,41 @@ fn remove_link(link: &Path) {
         std::fs::remove_file(link).unwrap();
     }
 }
+
+#[tokio::test]
+async fn a_junction_loop_and_a_link_to_a_file_never_enter_the_list() {
+    let (_d, srv, space, root) = project().await;
+    let outside = root.parent().unwrap().to_path_buf();
+    std::fs::write(outside.join("outside-file.txt"), "secret").unwrap();
+    if !make_dir_link(&root, &root.join("loop")) || !make_dir_link(&outside, &root.join("escape")) {
+        eprintln!("skipping: cannot create junctions here");
+        return;
+    }
+    let linked = std::os::windows::fs::symlink_file(outside.join("outside-file.txt"), root.join("filelink.txt")).is_ok();
+    let started = std::time::Instant::now();
+    let files = list(&srv, &space, "?all=1").await.files;
+    let took = started.elapsed();
+    remove_link(&root.join("loop"));
+    remove_link(&root.join("escape"));
+    if linked {
+        let _ = std::fs::remove_file(root.join("filelink.txt"));
+    }
+    assert!(took < std::time::Duration::from_secs(5), "a junction loop took {took:?}");
+    assert!(files.iter().all(|f| !f.starts_with("loop") && !f.starts_with("escape") && f != "filelink.txt"), "{files:?}");
+}
+
+#[tokio::test]
+async fn exactly_the_cap_is_whole_and_one_file_more_is_truncated() {
+    let (_d, srv, space, root) = project().await;
+    let many = root.join("many");
+    std::fs::create_dir_all(&many).unwrap();
+    for i in 0..19_995 {
+        std::fs::File::create(many.join(format!("f{i:05}.txt"))).unwrap();
+    }
+    let body: serde_json::Value = srv.get(&format!("/api/spaces/{}/files", space.id)).send().await.unwrap().json().await.unwrap();
+    assert_eq!(body["files"].as_array().unwrap().len(), 20_000);
+    assert!(body.get("truncated").is_none(), "a whole 20 000-file list claims to be truncated: {body:?}");
+    std::fs::File::create(many.join("zz.txt")).unwrap();
+    let body: serde_json::Value = srv.get(&format!("/api/spaces/{}/files", space.id)).send().await.unwrap().json().await.unwrap();
+    assert_eq!((body["truncated"].clone(), body["files"].as_array().unwrap().len()), (json!(true), 20_000));
+}

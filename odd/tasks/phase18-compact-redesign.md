@@ -66,3 +66,11 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   20000 files / 5 s; the route ignores the `show_ignored` preference like the tree: the client sends `?all=1`). RED seen
   for both; `files` 19/19, `files_write` 23/23, `files_list` 6/6, `hydro-proto` 3/3. Not run: WSL/9P space, symlink to a
   file, the 5 s limit. Independent verify (Risk item 2) pending.
+- L6 (independent verify of `d5b94a7`, read-only, `gentle-ai-verify`) S8 and S10 met, no blockers. head=1: ≤2 MiB, never splits a
+  2/3/4-byte character, 3 GiB sparse file answered in ~135 ms, PUT of the head text still 413 and the file byte-identical,
+  24 refused-path forms answer identically with and without `head`. files: `.git` never listed (any depth/case), junction
+  loops, folder links and file links never followed, list set == recursive tree set with and without `?all=1`, cap exact
+  (20 000 whole, 20 001 truncated), 401/200/404 as specified. Advisories (pre-existing, not fixed): `file/view` can read `.git`
+  and Hydro's state dir when it lies inside a space (only writes are protected); a NUL after the 8000-byte sniff of a >2 MiB
+  file renders as text (read-only); duplicate `head` → 400. Not verified: the 5 s walk limit, WSL/9P, memory with 1 M files.
+  The verifier's four regression tests were added (files 21/21, files_list 8/8).
