@@ -338,6 +338,12 @@ impl Daemon {
         let _ = self.inner.events.send(event);
     }
 
+    /// Asks every client to open a console (`POST /api/consoles/{id}/focus`): the desktop app raises its window on
+    /// it, in the console the UI shows through its `#console=<id>` hash.
+    fn publish_focus(&self, console_id: Uuid, space_id: Uuid) {
+        let _ = self.inner.events.send(DaemonEvent::Focus { console_id, space_id });
+    }
+
     /// Queues a hook from `console`'s agent for [`Daemon::apply_hook`]. The console's hook worker, owned by the daemon,
     /// applies its hooks one at a time in the order they were queued, so one is never lost when its client stops
     /// waiting, and a slow one is never overtaken by the next. Resolves once it is applied.

@@ -119,6 +119,16 @@ pub fn focus_console_script(console_id: &str) -> Option<String> {
     shaped.then(|| format!("location.hash='console={console_id}'"))
 }
 
+/// The script that opens the console a `focus` event asks for (an outside app such as Notch); other events, a broken
+/// message and an id that is not UUID-shaped ask for nothing.
+pub fn focus_script(message: &str) -> Option<String> {
+    let event: serde_json::Value = serde_json::from_str(message).ok()?;
+    if event.get("type")?.as_str()? != "focus" {
+        return None;
+    }
+    focus_console_script(event.get("console_id")?.as_str()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +213,26 @@ mod tests {
             toast(msg),
             Some(Toast { title: "Claude needs input".into(), body: "Allow Bash: npm test?".into(), console_id: Some("c1".into()) })
         );
+    }
+
+    #[test]
+    fn focus_events_open_their_console_and_nothing_else_does() {
+        let id = "0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
+        let msg = format!(r#"{{"type":"focus","console_id":"{id}","space_id":"1c7d3b1f-6e50-4d4c-8b9f-8a7e6d5c4b32"}}"#);
+        assert_eq!(focus_script(&msg).as_deref(), Some("location.hash='console=0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21'"));
+        // Only a `focus` event whose id is UUID-shaped opens anything: nothing from an event can inject code.
+        for other in [
+            r#"{"type":"notify","console_id":"c1","space_id":"s1","kind":"pi","title":"t","body":"b"}"#,
+            r#"{"type":"agent","console_id":"c1"}"#,
+            r#"{"type":"viewed","console_ids":["c1"]}"#,
+            r#"{"type":"focus"}"#,
+            r#"{"type":"focus","console_id":"x';alert(1);'"}"#,
+            r#"{"type":"focus","console_id":""}"#,
+            r#"{"type":"focus","console_id":7}"#,
+            "not json",
+        ] {
+            assert_eq!(focus_script(other), None, "{other}");
+        }
     }
 
     #[test]

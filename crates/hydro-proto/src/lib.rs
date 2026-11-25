@@ -133,6 +133,8 @@ pub enum DaemonEvent {
     },
     /// A main agent started waiting for the user or finished a turn.
     Notify { console_id: Uuid, space_id: Uuid, kind: String, title: String, body: String },
+    /// A client asked to open a console (`POST /api/consoles/{id}/focus`): the desktop app raises its window on it.
+    Focus { console_id: Uuid, space_id: Uuid },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -701,6 +703,57 @@ mod tests {
         let json = serde_json::to_value(&info).unwrap();
         assert_eq!(json["state"], "waiting");
         assert_eq!((json["source"].as_str(), json["activity"].is_null()), (Some("terminal"), true));
+    }
+
+    /// Notch, the desktop app and older clients keep reading these bytes, so `agent` and `notify` are pinned here:
+    /// adding the `focus` and `viewed` events must not change one byte of them.
+    #[test]
+    fn agent_and_notify_events_keep_their_wire_bytes() {
+        let console = Uuid::parse_str("0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21").unwrap();
+        let space = Uuid::parse_str("1c7d3b1f-6e50-4d4c-8b9f-8a7e6d5c4b32").unwrap();
+        let agent = DaemonEvent::Agent {
+            console_id: console,
+            space_id: space,
+            kind: Some("pi".into()),
+            label: Some("Pi".into()),
+            state: Some(AgentState::Working),
+            activity: Some(AgentActivity { text: "Bash: npm test".into(), since: "2026-11-21T10:00:00Z".into() }),
+            source: Some(AgentSource::Hook),
+            hooks: Some(HookHealth::Reporting),
+        };
+        let expected = format!(
+            r#"{{"type":"agent","console_id":"{console}","space_id":"{space}","kind":"pi","label":"Pi","state":"working","activity":{{"text":"Bash: npm test","since":"2026-11-21T10:00:00Z"}},"source":"hook","hooks":"reporting"}}"#
+        );
+        assert_eq!(serde_json::to_string(&agent).unwrap(), expected);
+        let quiet = DaemonEvent::Agent {
+            console_id: console,
+            space_id: space,
+            kind: None,
+            label: None,
+            state: None,
+            activity: None,
+            source: None,
+            hooks: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&quiet).unwrap(),
+            format!(
+                r#"{{"type":"agent","console_id":"{console}","space_id":"{space}","kind":null,"label":null,"state":null,"activity":null,"source":null}}"#
+            )
+        );
+        let notify = DaemonEvent::Notify {
+            console_id: console,
+            space_id: space,
+            kind: "pi".into(),
+            title: "Pi is waiting in hydro".into(),
+            body: "Waiting for your input".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&notify).unwrap(),
+            format!(
+                r#"{{"type":"notify","console_id":"{console}","space_id":"{space}","kind":"pi","title":"Pi is waiting in hydro","body":"Waiting for your input"}}"#
+            )
+        );
     }
 
     #[test]

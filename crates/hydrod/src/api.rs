@@ -88,6 +88,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces/{id}/github/prs/{number}/comments", get(github::list_comments).post(github::post_comment))
         .route("/spaces/{id}/upload", post(files::upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)))
         .route("/consoles/{id}", delete(delete_console))
+        .route("/consoles/{id}/focus", post(focus_console))
         .route("/consoles/{id}/ws", get(console_ws))
         .route("/consoles/{id}/attachments", post(attachments::attach).layer(DefaultBodyLimit::max(attachments::LIMIT)))
         .route("/processes", get(processes))
@@ -278,6 +279,16 @@ async fn create_console(
         d.install_wsl_hooks(distro.clone());
     }
     Ok((StatusCode::CREATED, Json(d.console_info(&console))))
+}
+
+/// Asks for a console to be opened: `204` for one that exists, and every client is told on `/api/events`, so the
+/// desktop app raises its window on it (an outside app such as Notch's "Ver" pill). Audited like the other console
+/// actions.
+async fn focus_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    d.audit("console.focused", who.actor, who.ip, console_detail(&console));
+    d.publish_focus(console.id, console.space_id);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
