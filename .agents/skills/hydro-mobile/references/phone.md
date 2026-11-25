@@ -24,8 +24,8 @@ branch of `App.svelte`, and the plain modules `mobile.ts`, `sidebar.ts`, `machin
 
 - Console chips (30 px in a 44 px strip): icon, title and a state dot; **no ✕ in the thumb zone** — the accessible name
   says the state, closing a console lives in the project menu ("Close console <title>") and in a long press
-  (`contextmenu`) on the chip, which opens that console's menu. While the keyboard is up the strip goes away with the
-  nav.
+  (`contextmenu`) on the chip, which opens that console's menu. While the keyboard is up the nav and the status line step aside, but the
+  chip strip stays visible (phase 18 verify P1: the code keeps it; the strip is 28 px tall, the artboard says 30).
 - Question bar: above the terminal while the agent waits (`questionBar` in `sidebar.ts`: the last activity text and its
   elapsed time), `--waiting-container` on `--on-waiting-container`, at most 3 lines of 12.5 px, 10.2:1.
 - Status line: a 26 px `ConsoleStatus` (`phone` prop) over the key bar, hidden while typing; its frame is rendered

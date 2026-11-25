@@ -47,8 +47,9 @@ Artboard 06 and 08 states 15-17. App's `consoleTabs` snippet renders it in a slo
   (`CenterFiles.preview`, italic). A double click on the tab or the tree row, the menu's Keep open, or the editor's first
   unsaved change (`FileTab` `ondirty` → App `setDirty` → `pinCenterFile`) keeps it. Opening an open file only focuses
   it. `preview` is optional in `hydro.centerFiles`, so older saved tabs load as kept.
-- Unsaved: App's `dirty` (`<space id>\n<path>`) shows a dot that becomes the ✕ on hover/focus. Closing one tab keeps
-  the viewer's own guard (it asks on a switch; an unmounted editor keeps its draft in `sessionStorage`).
+- Unsaved: App's `dirty` (`<space id>\n<path>`) shows a dot that becomes the ✕ on hover/focus. Switching tabs never asks
+  (`FileTab` passes `guardSwitch={false}`: the dot and the `sessionStorage` draft keep the text). Closing one dirty tab (✕, middle
+  click, Delete/Ctrl+W, menu Close) asks once in the strip BEFORE closing (`closeQuestion`); Cancel keeps it open and active.
 - Menu (right click, Shift+F10, menu key): Close, Close others, Close to the right (file tabs only: closing a console
   ends it), Copy path (`absolutePath`, the cwd's separator), Copy relative path, Reveal in Files, Keep open. Closing
   several asks once for the unsaved ones (`discardQuestion`); on Discard the open editor is unmounted first, then the
@@ -102,7 +103,7 @@ Always live: no Edit toggle on desktop or phone (phase 18 S9); the `<textarea>` 
 - Files over 2 MiB open through `file/view?head=1` as "Showing the first 2 MiB of N MB -- read only" with a Download;
   binary and non-UTF-8 files keep their own states (artboard 08). Markdown has Code/Split/Preview.
 - Drafts stay (`sessionStorage`, keyed by space + path, based on the file's `modified`): a stale draft becomes a
-  conflict with Reload / Keep mine; switching a dirty file asks first (phase 17 guarantees, re-checked in phase 18 T5a).
+  conflict with Reload / Keep mine; switching a dirty file asks first only in the Files panel and the phone viewer (`guardSwitch` default true; phase 17 guarantees, phase 18 T5a/A1).
 - Colours while editing: a coloured layer behind the textarea, line by line, at the gutter's row positions; the
   textarea's text is transparent so the caret, selection, IME and touch handles stay its own; every `input` redraws the
   layer plain in the same task and colours return 150 ms later; a stale line is never coloured. Off above

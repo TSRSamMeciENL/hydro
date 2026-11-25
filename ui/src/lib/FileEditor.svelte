@@ -914,15 +914,20 @@
     area.setSelectionRange(0, 0);
     relayout();
     onscroll();
+    // The work waits for the next frame: measuring and moving the layers inside the observer's own callback changed
+    // the observed boxes again and the page logged "ResizeObserver loop completed with undelivered notifications" on
+    // every keystroke (phase 18 A3).
+    let roFrame = 0;
     const ro = new ResizeObserver(() => {
-      if (shown === "preview") return;
-      const was = cols;
-      measure();
-      if (wrap && cols !== was) reindex(true);
-      force = true;
-      // With colours the layer's width changed already: its rows move in the same frame, not the next one.
-      if (colours) frameWork();
-      else schedule();
+      cancelAnimationFrame(roFrame);
+      roFrame = requestAnimationFrame(() => {
+        if (shown === "preview") return;
+        const was = cols;
+        measure();
+        if (wrap && cols !== was) reindex(true);
+        force = true;
+        frameWork();
+      });
     });
     ro.observe(edBox);
     ro.observe(root);
@@ -939,6 +944,7 @@
     return () => {
       stopColours();
       ro.disconnect();
+      cancelAnimationFrame(roFrame);
       removeEventListener("pagehide", flush);
       document.removeEventListener("selectionchange", selection);
       cancelAnimationFrame(frame);

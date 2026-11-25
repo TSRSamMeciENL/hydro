@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Console } from "../src/lib/api.ts";
 import { unsavedMessage } from "../src/lib/fileEdit.ts";
 import type { CenterFiles } from "../src/lib/tabs.ts";
-import { absolutePath, askReveal, closeFiles, crumbParts, discardQuestion, fileTabTitle, filterRows, listRows, announceMoved, onMoved, onReveal, pathsUnder, revealSteps, rovingIndex, stripOrder } from "../src/lib/tabStrip.ts";
+import { absolutePath, askReveal, closeFiles, closeQuestion, crumbParts, discardQuestion, fileTabTitle, filterRows, listRows, announceMoved, onMoved, onReveal, pathsUnder, revealSteps, rovingIndex, stripOrder } from "../src/lib/tabStrip.ts";
 
 const con = (id: string, title: string, agent?: { label: string; state: "working" | "waiting" | "idle" }): Console => ({
   id,
@@ -41,6 +41,27 @@ test("closing several dirty tabs asks once and names them; one dirty tab asks th
     confirm: "Discard",
     danger: true,
   });
+});
+
+// The question comes BEFORE anything closes (phase 18 A1): a Cancel must leave every tab where it was, so the strip
+// decides with this and only then closes.
+test("closing one file tab asks the standard question before it closes, and only when it holds unsaved text", () => {
+  assert.deepEqual(closeQuestion(["ui/src/a.ts"], new Set(["ui/src/a.ts"]), unsavedMessage), {
+    dirty: ["ui/src/a.ts"],
+    question: unsavedMessage("a.ts"),
+  }, "the ✕, a middle click, Delete/Ctrl+W and the menu's Close name that file");
+  assert.deepEqual(closeQuestion(["b.ts"], new Set(["a.ts"]), unsavedMessage), { dirty: [], question: null }, "a clean tab never asks");
+  assert.deepEqual(closeQuestion([], new Set(["a.ts"]), unsavedMessage), { dirty: [], question: null });
+});
+
+test("close others and Close to the right ask once, naming every unsaved file they would close", () => {
+  const c: CenterFiles = { files: ["a.ts", "lib/b.rs", "c.md"], file: "a.ts" };
+  const others = closeFiles(c, "others", "c.md", new Set(["a.ts", "lib/b.rs"]));
+  assert.deepEqual(closeQuestion(others.closing, new Set(["a.ts", "lib/b.rs"]), unsavedMessage), {
+    dirty: ["a.ts", "lib/b.rs"],
+    question: discardQuestion(["a.ts", "lib/b.rs"], unsavedMessage),
+  }, "the same one question the menu shows, in strip order");
+  assert.deepEqual(closeQuestion(others.closing, new Set(), unsavedMessage).question, null, "nothing unsaved in range: no question");
 });
 
 test("breadcrumbs are machine › project › folders › file, each folder with its path", () => {

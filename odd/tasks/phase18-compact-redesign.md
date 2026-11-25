@@ -244,3 +244,17 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   ellipsis; P5 Files reopens on the tree after a tab switch (one tap restores the draft); P6 one unexplained renderer hang in a
   long-lived automation tab. Not verified on either side: real Android WebView/Tauri/IME/long press/safe areas,
   a real WSL distro, real agents in the sidebar, "N more need you", Markdown Split, Cmd+P, Ctrl+W.
+- L21 (verify advisory A1/A2/A3, worker mww980qc-m-abcg) Closing a dirty file tab (✕, middle click, Delete/Ctrl+W, menu Close) now asks ONCE in the strip BEFORE closing
+  (`closeQuestion`, standard `ask()` naming the file); Cancel keeps the tab open, active and dirty; Discard closes and clears
+  the draft after the editor unmounts. Switching centre tabs never asks (`Viewer` `guardSwitch={false}` from `FileTab`): the
+  dot and the `sessionStorage` draft keep the text; the Files panel and the phone viewer keep their guard (after Cancel there the
+  chips can still show the newly picked file while the editor shows the dirty one; it asks first so nothing is lost; fixing it
+  needs `Files.svelte` to set `active` only after the answer). A2: test added documenting the phase 17 majority-newline rule.
+  A3: the editor's `ResizeObserver` work now runs in `requestAnimationFrame`; the error was NOT reproduced before or after, so
+  this is a precaution (revert that hunk if unwanted). RED seen (`closeQuestion` missing). ui 411/411, check 0/0, first-load
+  118.662 KiB (−0.017). Browser: the exact repro (× then Cancel: tab, breadcrumbs and editor agree; × then Discard), tab switch
+  with a dirty file (no dialog, dot kept, draft restored), Close others with a dirty file in range (one ask, Cancel keeps all),
+  middle click and Ctrl+W ask, T4e rename/delete re-run, phone Files panel still guarded. Seen on the phone, not diagnosed: opening a
+  second file in the Files panel sometimes mounts the editor with a 0-height textarea (a resize restores it). Not verified:
+  Close-others-Discard and middle-click-Discard (only Cancel exercised), the multi-file dialog in a browser, Tauri strip.
+  Docs: `layout.md` and `phone.md` updated (P1: the phone chip strip stays visible while typing).

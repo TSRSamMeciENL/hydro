@@ -63,6 +63,13 @@ test("LF-only and CRLF-only files round-trip unchanged, and a tie keeps LF", () 
   assert.equal(forSave("a\r\nb\n", "x\ny\n"), "x\ny\n", "one CRLF and one LF: no reason to rewrite to CRLF");
 });
 
+test("the majority newline decides the whole save, and a tie keeps LF (phase 17 rule)", () => {
+  // Two CRLF and two LF in the file: a tie, so the saved text stays LF even though it replaces every line.
+  assert.equal(forSave("a\r\nb\nc\r\nd\n", "a\nb\nc\nd\ne"), "a\nb\nc\nd\ne");
+  // One more CRLF than LF: every saved line comes back as CRLF, the added line too.
+  assert.equal(forSave("a\r\nb\r\nc\n", "a\nb\nc\nx"), "a\r\nb\r\nc\r\nx");
+});
+
 test("leaving with unsaved changes asks first, naming the file", () => {
   assert.deepEqual(unsavedMessage("notes.md"), {
     title: "Discard changes?",

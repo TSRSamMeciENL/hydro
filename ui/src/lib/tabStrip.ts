@@ -48,6 +48,20 @@ export function discardQuestion(paths: string[], one: (name: string) => Asked): 
   };
 }
 
+/**
+ * What closing `closing` asks, decided BEFORE anything closes: a Cancel must leave every tab where it was (the ✕ of a
+ * dirty tab, a middle click, Delete/Ctrl+W, the menu's Close, Close others, Close to the right). `dirty` is the list it
+ * asks about, `question` null when none of them holds unsaved text. Its drafts go once the editors have unmounted.
+ */
+export function closeQuestion(
+  closing: string[],
+  dirty: ReadonlySet<string>,
+  one: (name: string) => Asked,
+): { dirty: string[]; question: Asked | null } {
+  const unsaved = closing.filter((p) => dirty.has(p));
+  return { dirty: unsaved, question: unsaved.length ? discardQuestion(unsaved, one) : null };
+}
+
 export interface Crumb {
   kind: "machine" | "project" | "folder" | "file";
   label: string;

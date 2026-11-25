@@ -57,5 +57,6 @@
   }
 </script>
 
-<!-- The centre's Breadcrumbs row already shows the path, so the viewer leaves out its own. -->
-<Viewer {token} spaceId={id} path={shown} {change} {onback} onopen={open} oneditdirty={editDirty} showCrumbs={false} />
+<!-- The centre's Breadcrumbs row already shows the path, so the viewer leaves out its own. A centre tab switches
+     without asking (phase 18 A1): the strip's unsaved dot and the draft keep the text, and only closing asks. -->
+<Viewer {token} spaceId={id} path={shown} {change} {onback} onopen={open} oneditdirty={editDirty} showCrumbs={false} guardSwitch={false} />

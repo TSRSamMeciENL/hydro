@@ -20,6 +20,7 @@
     onopen,
     oneditdirty,
     showCrumbs = true,
+    guardSwitch = true,
   }: {
     token: string;
     spaceId: string;
@@ -34,6 +35,10 @@
     /** False where the parent already shows the file's path above the viewer (the desktop centre tab's breadcrumbs):
      * the bar then keeps only its actions. */
     showCrumbs?: boolean;
+    /** Whether showing another file while this one has unsaved text asks first. The Files panel and the phone viewer
+     * keep it (their own tab row has no unsaved dot); a desktop centre tab turns it off: the strip's dot and the
+     * draft in `sessionStorage` already keep the text, so a switch never asks and never loses anything. */
+    guardSwitch?: boolean;
   } = $props();
 
   const stored = (key: string, fallback: boolean) => {
@@ -116,8 +121,9 @@
       deferred = false;
       return;
     }
-    // Unsaved text is never dropped silently: ask first, and keep editing the old file if the answer is no.
-    if (doc !== null && doc.key !== next && draftDirty) {
+    // Unsaved text is never dropped silently: ask first, and keep editing the old file if the answer is no. A centre
+    // tab does not ask (phase 18 A1): the draft keeps the text and its tab keeps the dot.
+    if (guardSwitch && doc !== null && doc.key !== next && draftDirty) {
       deferred = true;
       untrack(confirmLeave);
       return;
@@ -135,9 +141,12 @@
     return () => window.removeEventListener("beforeunload", guard);
   });
 
-  function endEdit() {
+  /** The editor is leaving its file. With `kept` the text stays as a draft (a centre tab switch): the shell's dot
+   * stays on that tab, which says the text is still there to restore. */
+  function endEdit(kept = false) {
+    const was = doc?.path ?? path;
     draftDirty = false;
-    oneditdirty?.(false, doc?.path ?? path);
+    if (!kept) oneditdirty?.(false, was);
   }
 
   /** The answer to a switch that was held back for unsaved text. */
@@ -169,10 +178,10 @@
     const target = path;
     const sid = spaceId;
     const k = key;
+    endEdit(!guardSwitch && draftDirty);
     view = null;
     doc = null;
     error = null;
-    endEdit();
     try {
       const q = new URLSearchParams({ path: target });
       let v = await api<FileView>(token, "GET", `/spaces/${sid}/file/view?${q}`);

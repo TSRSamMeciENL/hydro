@@ -12,7 +12,7 @@
   import { openCenterFile, pinCenterFile, type CenterFiles } from "./tabs";
   import { agentLook } from "./agentState";
   import { consoleChip } from "./sidebar";
-  import { absolutePath, askReveal, closeFiles, discardQuestion, fileTabTitle, filterRows, listRows, onMoved, pathsUnder, rovingIndex, stripOrder, type StripTab } from "./tabStrip";
+  import { absolutePath, askReveal, closeFiles, closeQuestion, fileTabTitle, filterRows, listRows, onMoved, pathsUnder, rovingIndex, stripOrder, type StripTab } from "./tabStrip";
   import AgentIcon from "./AgentIcon.svelte";
   import Icon from "./Icon.svelte";
 
@@ -220,11 +220,30 @@
     if (refocus && next) focusTab(keyOf(next));
   }
 
+  /**
+   * Closing ONE file tab (its ✕, a middle click, Delete/Ctrl+W, the menu's Close): a tab with unsaved text is asked
+   * about ONCE, here, before anything closes, so Cancel leaves it open, on screen, with its dot (phase 18 A1). On
+   * Discard its draft goes after the editor unmounted, which writes it back while leaving.
+   */
+  async function closeOne(path: string, refocus = false) {
+    const { dirty: unsaved, question } = closeQuestion([path], dirtySet, unsavedMessage);
+    if (question && !(await ask(question))) return;
+    closeFile(path, refocus);
+    if (unsaved.length) {
+      await tick();
+      for (const p of unsaved) {
+        clearDraft(sessionStorage, space.id, p);
+        ondirty(p, false);
+      }
+    }
+  }
+
   /** Close others / to the right: one question for the unsaved ones; their drafts go once the answer is Discard. */
   async function closeSome(scope: "others" | "right", target: string) {
     const r = closeFiles(strip, scope, target, dirtySet);
     if (!r.closing.length) return;
-    if (r.dirty.length && !(await ask(discardQuestion(r.dirty, unsavedMessage)))) return;
+    const { question } = closeQuestion(r.closing, dirtySet, unsavedMessage);
+    if (question && !(await ask(question))) return;
     if (r.dirty.length && strip.file !== null && r.closing.includes(strip.file)) {
       // Unmount the open editor first, so it neither asks again nor keeps the draft it writes while leaving.
       onfile({ ...strip, file: null });
@@ -254,7 +273,7 @@
     const to = rovingIndex(i, e.key, order.length);
     const file = key.startsWith("f:") ? key.slice(2) : null;
     if (to !== null) focusTab(keyOf(order[to]));
-    else if (file && (e.key === "Delete" || (e.ctrlKey && e.key.toLowerCase() === "w"))) closeFile(file, true);
+    else if (file && (e.key === "Delete" || (e.ctrlKey && e.key.toLowerCase() === "w"))) void closeOne(file, true);
     else if (file && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) fileMenu(file, el);
     else return;
     e.preventDefault();
@@ -322,7 +341,7 @@
             ondblclick={() => onfile(pinCenterFile(strip, path))}
             onfocus={() => (focusKey = keyOf(t))}
             onmousedown={(e) => e.button === 1 && e.preventDefault()}
-            onauxclick={(e) => e.button === 1 && closeFile(path)}
+            onauxclick={(e) => e.button === 1 && void closeOne(path)}
             oncontextmenu={(e) => {
               e.preventDefault();
               fileMenu(path, e.currentTarget, e);
@@ -330,7 +349,7 @@
           >
             <Icon name={fileIcon(path)} size={16} /><span class="t">{name}</span>
           </button>
-          <button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title={unsaved ? "Unsaved changes · Close" : "Close"} aria-label="Close {name}{unsaved ? ' (unsaved changes)' : ''}" onclick={() => closeFile(path)}>
+          <button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title={unsaved ? "Unsaved changes · Close" : "Close"} aria-label="Close {name}{unsaved ? ' (unsaved changes)' : ''}" onclick={() => void closeOne(path)}>
             <span class="dd" aria-hidden="true"></span><Icon name="i-close" size={16} />
           </button>
         </div>
@@ -356,7 +375,7 @@
   {@const others = closeFiles(strip, "others", path, dirtySet)}
   {@const preview = strip.preview === path}
   <div class="menu" role="menu" aria-label={baseName(path)} tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:left="{Math.max(4, Math.min(menu.x, innerWidth - 276))}px" style:top="{menu.y}px">
-    <button role="menuitem" tabindex="-1" onclick={() => act(true, (p) => closeFile(p, true))}>Close<kbd>Del</kbd></button>
+    <button role="menuitem" tabindex="-1" onclick={() => act(true, (p) => void closeOne(p, true))}>Close<kbd>Del</kbd></button>
     <button role="menuitem" tabindex="-1" aria-disabled={!others.closing.length} onclick={() => others.closing.length && act(true, (p) => closeSome("others", p))}>
       Close others{#if others.dirty.length}<span class="r">asks for {others.dirty.length} unsaved</span>{/if}
     </button>
