@@ -221,3 +221,8 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   Not verified: Tauri title-bar strip, Android WebView, real long-press/IME/safe areas, WSL/9P, screen readers.
   Not done by decision (parent): diff tabs in the centre (T4d: the user asked to keep the right panel as today; diffs stay in
   the panel) and clicking a D row.
+- L19 (T8 docs, worker mww7vs9v-j-q8lt; suite) Skills updated for phase 18 (architecture, design, desktop, mobile + new `hydro-mobile/references/phone.md`, daemon);
+  every SKILL.md <= 950 words (948/933/948/940/949), `npm test -w ui` 408/408; the daemon pitfalls list two open items: the
+  read-side sandbox advisory (`file/view`/download/`read_head` can read `.git` and a state dir inside a space) and `index.html`
+  served without `cache-control`. `cargo test --workspace --no-fail-fast` at `b8745b6` with a fresh target dir (no
+  `HYDRO_HOOKS_HOME`): 425 passed, 0 failed.

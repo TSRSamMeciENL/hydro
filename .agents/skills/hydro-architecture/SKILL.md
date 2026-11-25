@@ -7,9 +7,10 @@ description: "Trigger: any work in the Hydro repo, architecture, how the app wor
 
 ## Activation
 
-Load first for any task in this repo. Then load the area skill from the decision table. Details:
-`references/repo-map.md`, `references/api-contract.md`, `references/build-and-test.md`, `references/pitfalls.md`,
-`references/ui-code.md` (Svelte 5 runes, UI tests), `references/changing-contracts.md` (wire type checklist).
+Load first for any task in this repo. Then load the area skill from the decision table. Read next: `references/repo-map.md`
+(where every file lives), `references/api-contract.md` (routes, types, errors), `references/build-and-test.md` (commands,
+budget, scratch daemon, browser checks), `references/pitfalls.md`, `references/ui-code.md` (runes, UI tests),
+`references/changing-contracts.md` (wire types).
 
 ## What Hydro is
 
@@ -30,11 +31,11 @@ and the phone. One Rust daemon owns everything; every client is the same Svelte 
 
 Flows (end to end):
 - **Request**: client → `/api/*` → CORS (`crates/hydrod/src/cors.rs:21`) → `auth::require_token`
-  (`crates/hydrod/src/auth.rs:63`) → handler (`crates/hydrod/src/api.rs:68-115`) → `{"error": "..."}` on failure;
-  hooks, `/pair`, `/health` sit outside the auth layer (`api.rs:103-106`).
+  (`crates/hydrod/src/auth.rs:63`) → handler (`crates/hydrod/src/api.rs:71-115`) → `{"error": "..."}` on failure;
+  hooks, `/pair`, `/health` sit outside the auth layer (`api.rs:110-112`).
 - **Console**: `POST /api/spaces/{id}/consoles` spawns a PTY with `HYDRO_URL`, `HYDRO_CONSOLE_ID`,
   `HYDRO_HOOK_SECRET` (`crates/hydrod/src/console.rs:201-209`). WS sends the scrollback as binary, then
-  `{"type":"replayed"}`, then live binary output; client sends `input`/`resize` text frames (`api.rs:638-684`).
+  `{"type":"replayed"}`, then live binary output; client sends `input`/`resize` text frames (`api.rs` `console_ws`).
 - **Agent state**: the 1 s monitor tick (`procs.rs:14`, `lib.rs:424`, `lib.rs:897`) detects agents from process
   trees; hook state wins over the terminal guess while the same agent pid lives (`lib.rs:216-239`, `apply_hook`
   `lib.rs:287`); changes stream as `{"type":"agent",...}` on `/api/events`
@@ -58,8 +59,9 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
 3. hydrod prints `open: …?token=<owner token>` on start (`main.rs:342`, `main.rs:409`): never paste that output into
    reports.
 4. `master` is the only long-lived branch; feature branches merge back and are deleted (phase 9 L1-L2).
-5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **121.00 KiB** gzip (phase 13 L35,
-   raised in phase 16 L26); 117.833 KiB used after phase 18 T1: about 3.2 KiB of headroom.
+5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **121.00 KiB** gzip (phase 16 L26);
+   118.68 KiB used after phase 18 T4e: about 2.3 KiB of headroom. New UI goes in a lazy chunk whose `{#await}` has a
+   `{:catch}` (`ui/tests/lazyChunks.test.ts`; a failed chunk must never leave a blank screen, phase 18 L8).
 6. Browser checks use ego lite (ego-browser), not headless Edge (phase 9 L3, L5).
 7. Every new API error is a specific `{"error": "<text>"}`; never a bare `internal error` for a user-actionable
    failure (phase 10 L13).
@@ -74,13 +76,13 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
 
 | What | Path |
 |---|---|
-| Routes | `crates/hydrod/src/api.rs:68-115` |
+| Routes | `crates/hydrod/src/api.rs:71-115` |
 | Auth / roles | `crates/hydrod/src/auth.rs:63-117` |
 | Daemon core, tick, events, Tailscale | `crates/hydrod/src/lib.rs` |
 | Hook signals / install | `crates/hydrod/src/hooks.rs:82-162`, `hooks/install.rs:185` |
 | Wire types | `crates/hydro-proto/src/lib.rs` |
 | WSL paths, distros, console commands, hooks inside a distro | `crates/hydrod/src/wsl.rs`, `hooks/wsl.rs` |
-| UI API client, token, origins | `ui/src/lib/api.ts:240-330` |
+| UI API client, token, origins | `ui/src/lib/api.ts` |
 | Live events in UI | `ui/src/lib/events.ts` |
 | Desktop boot | `apps/desktop/src-tauri/src/lib.rs:155` |
 | Android entry | `apps/mobile/src-tauri/src/lib.rs` |
@@ -98,7 +100,7 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
 
 ## How to test / verify
 
-Exact commands in `references/build-and-test.md`. Minimum: `cargo test --workspace`, `npm test -w ui`,
+Exact commands in `references/build-and-test.md`. Minimum: `cargo test --workspace --no-fail-fast`, `npm test -w ui`,
 `npm run check -w ui`, `npm run build -w ui` + first-load measurement for UI changes.
 
 ## Pitfalls (real incidents)
@@ -106,7 +108,6 @@ Exact commands in `references/build-and-test.md`. Minimum: `cargo test --workspa
 Top ones; the full list with phase/Log ids is in `references/pitfalls.md`.
 
 - The gentle-shell launcher was taken for the main agent, so every Pi hook was dropped (phase 12 L3, L7).
-- Claude `idle_prompt` mapped to waiting → false "Needs you" (phase 11 L7).
+- Claude `idle_prompt` mapped to waiting → false "Needs you" (phase 11 L7); a state is never derived in the UI.
+- A design token is added to `:root`, never inlined; a component class may collide with a global one (`.st`, phase 18 L10).
 - Last resize won: a passive desktop client forced PC width onto the phone (phase 13 L18-L22, L35).
-- Lockout checked before the owner token let any web page lock the desktop out (phase 7 L10).
-- A plausible hypothesis (DECCKM) was false; reproduce before fixing (phase 13 L20).

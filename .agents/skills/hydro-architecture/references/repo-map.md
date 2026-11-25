@@ -13,7 +13,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `ui/` | Svelte 5 + Vite web UI, served by hydrod and bundled by both apps. |
 | `apps/desktop/` | Tauri v2 Windows app (own Cargo workspace and npm package). |
 | `apps/mobile/` | Tauri v2 Android app (own Cargo workspace and npm package). |
-| `design/` | Approved HTML artboards: `hydro-material/` (UI system, 01-07), `hydro-brand/` (logo directions 01-16; chosen: `14-chorro-de-salida.html`, phase 13 L31). |
+| `design/` | Approved HTML artboards: `hydro-material/` (UI system, 01-07), `hydro-compact/` (phase 18: 03 phone, 05 system and tokens, 06 desktop workspace, 07 right panel, 08 editor and quick open), `hydro-brand/` (logo directions 01-16; chosen: `14-chorro-de-salida.html`, phase 13 L31). |
 | `odd/tasks/` | One ODD doc per phase: Specs, Tasks, Log (decisions and incidents). Read the relevant phase before changing an area. |
 | `scripts/fetch-conpty.mjs` | `npm run conpty`: downloads Microsoft ConPTY 1.25.261109001 (SHA-256 pinned) into `vendor/conpty/x64`. |
 | `vendor/conpty/x64/` | Ignored. `conpty.dll` + `OpenConsole.exe`; `crates/hydrod/build.rs` copies them beside the built binary. |
@@ -74,11 +74,13 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `vite.config.ts` | xterm in its own chunk; dev proxy `/api` → `127.0.0.1:7420`. |
 | `index.html`, `public/` | Entry; `favicon.svg`, `sprite-lazy.svg` (lazy sprite symbols). |
 | `src/main.ts` | Mounts `App.svelte`. |
-| `src/App.svelte` | Whole shell: layout, state (center tabs, unsaved files), events, terminal, key bar, phone navigation; lazy imports of every secondary view and of the pieces below. |
-| `src/lib/TabStrip.svelte`, `Breadcrumbs.svelte`, `tabStrip.ts` | Lazy centre tab strip (consoles then files; preview/kept/unsaved tabs, tab menu, list of all tabs; phone console chips) and the file tab's breadcrumbs; pure helpers (`closeFiles`, `crumbParts`, `askReveal`/`onReveal`, `rovingIndex`, `listRows`; `ui/tests/tabStrip.test.ts`). |
-| `src/lib/Drawer.svelte`, `ReviewPanel.svelte`, `WaitingBanner.svelte` | Lazy desktop pieces: the drawer body (projects in "This computer" and WSL-distro groups with avatar chip, waiting badge and branch; agents by project with elapsed time; Processes, Settings), the review panel's tabs and open view, the "needs you" banner. |
-| `src/lib/ConsoleStatus.svelte`, `sidebar.ts` | Lazy console status line (branch ± changed files, agent state, activity · elapsed, hooks reporting, machine › project; polls `git/status` of the active space) and the pure sidebar helpers (`projectAvatar`, `groupSpaces`, `branchLabel`, `spaceBadge`, `elapsedShort`, `changedLabel`; `ui/tests/sidebar.test.ts`). |
-| `src/lib/PhoneMachines.svelte`, `PhoneProjects.svelte`, `PhoneProject.svelte` | Lazy phone screens: machine cards, a machine's projects, a project with its tabs and menu (fetched on mount). |
+| `src/App.svelte` | Whole shell: layout, state (center tabs with their preview/pinned/dirty flags, unsaved files, quick open), events, terminal, key bar, phone navigation; lazy imports of every secondary view and of the pieces below. |
+| `src/lib/TabStrip.svelte`, `Breadcrumbs.svelte`, `tabStrip.ts` | Lazy centre tab strip (consoles then files; preview/kept/dirty tabs, tab menu, overflow list, phone console chips; follows a Files rename/confirmed delete through `onMoved`/`pathsUnder`) and the file tab's breadcrumbs; pure helpers (`closeFiles`, `crumbParts`, `askReveal`/`onReveal`, `onMoved`, `pathsUnder`, `rovingIndex`, `listRows`, `filterRows`, `stripOrder`; `ui/tests/tabStrip.test.ts`). |
+| `src/lib/QuickOpen.svelte`, `quickOpen.ts` | Lazy quick open (Ctrl/Cmd+P and the strip's "Go to file" box): fuzzy score, highlights, recent tabs first, 60 rows, a 30 s per-space list cache, `opensQuickOpen`/`focusKind` (Ctrl+P is refused inside `.xterm`/`.direct`, phase 18 L16; `ui/tests/quickOpen.test.ts`). |
+| `src/lib/FileEditor.svelte`, `editorTools.ts`, `highlight.ts`, `fileEdit.ts`, `saveFile.ts` | Always-live file editor (one `<textarea>`, no Edit toggle): overlay gutter with git marks, current-line band, indent guides, soft wrap, find Ctrl+F, go to line Ctrl+G, status bar, Markdown Code/Split/Preview, phone Save/Revert; `editorTools.ts` (lines/columns, goto, find, EOL, indent, `COLOUR_LIMIT` 400 KiB, `colourPlan`), `highlight.ts` (Shiki line tokenizer and the colour layer), `fileEdit.ts` (drafts, rename/delete draft moves, the shared `unsavedMessage`/`deleteMessage` asks), `saveFile.ts` (download on the phone). Tests: `editorTools`, `highlight`, `fileEdit`, `saveFile`, `viewer`, `openFiles`. |
+| `src/lib/Drawer.svelte`, `ReviewPanel.svelte`, `WaitingBanner.svelte`, `NeedsYouCard.svelte` | Lazy desktop pieces: the drawer body (projects in "This computer" and WSL-distro groups with avatar chip, waiting badge and branch; agents by project with elapsed time; Processes, Settings), the review panel's tabs and open view, the "needs you" banner, and the phone's "Needs you" card on the Machines home. |
+| `src/lib/ConsoleStatus.svelte`, `sidebar.ts` | Lazy console status line (branch ± changed files, agent state, activity · elapsed, hooks reporting, machine › project; polls `git/status` of the active space) and the pure sidebar helpers (`projectAvatar`, `groupSpaces`, `branchLabel`, `spaceBadge`, `elapsedShort`, `changedLabel`, `projectRow`, `consoleChip`, `statusText`, `questionBar`; `ui/tests/sidebar.test.ts`). |
+| `src/lib/PhoneMachines.svelte`, `PhoneProjects.svelte`, `PhoneProject.svelte` | Lazy phone screens: machine cards, a machine's projects (grouped, avatar rows), a project with its console chips, question bar, status line, tabs, menu and sheets (fetched on mount). |
 | `src/app.css` | Material-light tokens and base components (see hydro-design). |
 | `src/lib/api.ts` | Types mirroring hydro-proto, `api()` fetch wrapper, token in localStorage `hydro.token`, origin map for paired machines, WS URLs (`?token=`). |
 | `src/lib/events.ts` | `/api/events` socket per machine, backoff 1-30 s, polling 2.5 s/30 s, desktop/mobile client detection, toast rule. |
@@ -86,7 +88,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/lib/terminalSize.ts`, `directInput.ts`, `touch.ts`, `keyboard.ts` | Console sizing rule, phone typing diff, tap/swipe → mouse, phone keyboard/viewport. |
 | `src/lib/machines.ts`, `probe.ts`, `pairing.ts`, `pairingNetwork.ts`, `qr.ts`, `LinkMachine.svelte`, `Devices.svelte` | Multi-machine and pairing (phone link, desktop Devices + QR, Tailscale check). |
 | `src/lib/native.ts` | Android app IPC: QR scan, FCM token, system notifications (lazy, app only). |
-| `src/lib/Files.svelte`, `Viewer.svelte`, `FileTab.svelte`, `explorer.ts`, `viewerScroll.ts`, `markdown.ts`, `MarkdownView.svelte`, `highlight.ts` | Explorer, code viewer (Shiki), Markdown preview (escaped, in-house). |
+| `src/lib/Files.svelte`, `Viewer.svelte`, `FileTab.svelte`, `explorer.ts`, `viewerScroll.ts`, `markdown.ts`, `MarkdownView.svelte` | Explorer (git letters, ignored tag, inline New file/folder/Rename, delete via `ask()`, deleted D rows, `.cmenu`, dense 36 px phone tree), the file tab (Viewer or editor), Markdown preview (escaped, in-house). |
 | `src/lib/Changes.svelte`, `DiffView.svelte`, `History.svelte`, `Pulls.svelte`, `PrView.svelte`, `review.ts` | Review views. |
 | `src/lib/Processes.svelte`, `AgentsList.svelte`, `Alerts.svelte`, `alerts.ts`, `agents.ts`, `agentState.ts`, `hooks.ts` | Processes (incl. a console's processes inside its distro, names only), agents, alerts, state looks, hook health. |
 | `src/lib/Sheet.svelte`, `Ask.svelte`, `ask.ts`, `dialog.ts`, `Settings.svelte`, `NewSpace.svelte`, `SignIn.svelte`, `MachineMenu.svelte`, `Toasts.svelte` | Dialogs/sheets (no browser `confirm()`), settings, project picker. |
@@ -94,7 +96,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/lib/TitleBar.svelte`, `titlebar.ts` | Desktop-app frameless title bar (only with `client=desktop`). |
 | `src/lib/Sprite.svelte`, `Icon.svelte`, `AgentIcon.svelte`, `icons.ts`, `fileIcons.ts` | Inline SVG sprite and icon helpers. |
 | `src/lib/panels.ts`, `tabs.ts`, `mobile.ts`, `transfer.ts`, `text.ts` | Panel widths, tab logic (center tabs with the preview slot, saved in `hydro.centerFiles`), phone navigation, downloads/uploads. |
-| `tests/*.test.ts` | Node test runner tests of the plain-TS modules. |
+| `tests/*.test.ts` | Node test runner tests of the plain-TS modules. Added in phase 18: `sidebar`, `tabStrip` (with `centerTabs`), `quickOpen`, `editorTools`, `highlight`, `lazyChunks`, `tokens` (compact tokens, editor tokens, no raw hex), plus `fileEdit`, `explorer`, `fileOps`, `preferences`. |
 
 ## apps/desktop
 

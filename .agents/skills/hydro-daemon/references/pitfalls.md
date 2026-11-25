@@ -29,3 +29,9 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   app reopen replayed into a normal-buffer terminal without mouse tracking: taps selected text and swipes never
   reached the TUI. The fix replays the trimmed modes first (`modes.rs`); ConPTY passes TUI output through as
   written and sets `?1004h` itself (phase 14 L4, T3).
+- **Open, not fixed** (phase 18 L6, independent verify of T2): the *read* side is not protected like the write side —
+  `file/view` and `file` can read `.git` and Hydro's own state dir when either lies inside a space. Only writes,
+  creates, renames and deletes refuse them. Do not describe the read routes as sandboxed against those two paths.
+- **Open, not fixed** (phase 18 L7): hydrod serves `index.html` with `last-modified` and no `cache-control`, so a
+  browser (or a WebView) can keep running the previous UI until a hard reload. Candidate for a small static-UI fix;
+  until then see `static_ui` tests and remember it when a browser check shows old code.

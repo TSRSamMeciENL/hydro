@@ -34,6 +34,12 @@
 - `tests/files_list.rs` builds a 20 001-file folder to prove the cap (about 10 s on Windows, mostly file creation;
   the walk itself takes well under a second) and removes its junctions with `remove_dir` before asserting.
   `tests/files.rs` pins the plain `file/view` JSON of a large file key by key, so `head=1` stays opt-in.
+- Phase 18 T2 quick open and the head view (`files` 21 tests, `files_list` 8, `files_write` 23): `files_list.rs` covers
+  sorted relative `/` paths, ignored files only with `?all=1` (the route ignores the preference), a junction loop and a
+  file link never entering the list, exactly 20 000 whole / 20 001 truncated, and 401/404; `files.rs` covers
+  `without_head_a_large_file_answers_exactly_what_it_always_did`, the first 2 MiB as read-only, small/binary/non-UTF-8
+  unchanged, every refused path answering the same with and without `head`, and every multibyte character split by the
+  cut dropped whole (the last four from the independent verifier, phase 18 L6).
 - `use_vendored_conpty` puts `vendor/conpty/x64` first on PATH when it exists (`npm run conpty` fetches it, which
   needs network: ask first). With `HYDRO_REQUIRE_CONPTY=1`, the mouse and startup-query tests fail instead of
   passing when the vendor dir is missing (`tests/consoles.rs:220,248`).

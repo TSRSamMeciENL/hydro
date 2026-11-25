@@ -371,6 +371,9 @@ you rely on one.
   `filter_entry`, names sorted per directory; files only, file links kept when their canonical target is a file
   inside the root. `LIST_LIMIT` 20 000 files and `LIST_BUDGET` 5 s stop the walk with `truncated`; then sorted by
   lowercase path (exact path breaks ties).
+- Reads are not protected the way writes are: `view`/`download` (and thus `read_head`) can read `.git` and Hydro's own
+  state dir when either lies inside a space (phase 18 L6, advisory, open). Only `entry`/`protect` refuse them, and only
+  for writes.
 
 ## attachments.rs
 

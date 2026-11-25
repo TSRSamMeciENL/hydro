@@ -1,0 +1,88 @@
+# Phone UI reference (artboard `design/hydro-compact/03-mobile.html`, phase 18 T6)
+
+Implementation: `ui/src/lib/PhoneMachines.svelte`, `PhoneProjects.svelte`, `PhoneProject.svelte`,
+`NeedsYouCard.svelte`, `AgentsList.svelte`, `Alerts.svelte`, `Settings.svelte`, `TabStrip.svelte` (chips), the phone
+branch of `App.svelte`, and the plain modules `mobile.ts`, `sidebar.ts`, `machines.ts`, `agents.ts`, `touch.ts`,
+`directInput.ts`, `terminalSize.ts`, `keyboard.ts`. Tokens and touch sizes: hydro-design
+`references/tokens-and-components.md` §1 and §6. Every phone screenshot check is done at 360/390/412 px with touch.
+
+## Navigation and chrome
+
+- Machines → Projects → Project (`mobile.ts`); every step forward is one `history.pushState` so Android back walks up
+  (`depth`/`back`). `reconcile` keeps the place valid when a machine or space disappears.
+- Top-level bottom nav: Machines, Agents, Alerts, Settings. A project's nav: Consoles, Agents, Review, Files, History.
+  Processes lives in the machine menu (`MachineMenu.svelte`).
+- Top bar: `--p-top` 48 px + `env(safe-area-inset-top)`, 40 px back and menu buttons. The title is the section's name
+  (`Hydro` on Machines) over a subtitle; Machines is the only section with the "Link a machine" `+` button.
+  A project's top bar shows the agent (icon, label, state) or the tab's name, `machine › project` under it, a "Needs
+  you" chip while the agent waits, the Changes/PRs segmented control on Review and the project menu `⋮`.
+- Bottom nav: `--p-nav` 56 px + `env(safe-area-inset-bottom)`, equal cells with a 48×26 pill; an app badge counts
+  waiting agents on Agents. The nav and the console status line step aside while the terminal's keyboard field has the
+  focus (`typing`), so the terminal keeps the height.
+
+## Consoles screen
+
+- Console chips (30 px in a 44 px strip): icon, title and a state dot; **no ✕ in the thumb zone** — the accessible name
+  says the state, closing a console lives in the project menu ("Close console <title>") and in a long press
+  (`contextmenu`) on the chip, which opens that console's menu. While the keyboard is up the strip goes away with the
+  nav.
+- Question bar: above the terminal while the agent waits (`questionBar` in `sidebar.ts`: the last activity text and its
+  elapsed time), `--waiting-container` on `--on-waiting-container`, at most 3 lines of 12.5 px, 10.2:1.
+- Status line: a 26 px `ConsoleStatus` (`phone` prop) over the key bar, hidden while typing; its frame is rendered
+  before the chunk arrives so the terminal does not resize, and a failed chunk shows the error in that slot.
+- The terminal itself is `Terminal.svelte` (see §Input).
+
+## Agents screen
+
+- One section per linked machine (`agentSections` in `agents.ts`): machine name, a state dot and the count. A machine
+  that is offline, revoked or not yet checked reads `<state> · agents unknown` — never "0 agents".
+- Inside a section, one heading per project (with a WSL badge) and one row per agent: `AgentIcon` at 24 px, label and
+  console title, activity + elapsed, and a `chip status <state>`. A tap opens that machine's console.
+- A linked machine's project never lists another machine's agents under its own name (fixed in phase 18 T6).
+
+## Machines home and Projects
+
+- NeedsYouCard (`NeedsYouCard.svelte`, lazy, on the Machines home): every waiting agent across all machines, the
+  agent's question, a 40 px Reply, and "N more need you · Agents" when there are more than it shows.
+- Machines: one card per linked machine (state, URL/name, project count, Agents shortcut).
+- Projects: the desktop sidebar's grouping (`groupSpaces`): "This computer", then one group per WSL distro, with
+  counts; a `.prow` row is `--p-row` 52 px tall with a 2-letter `.av` avatar, name, the activity/question line, the
+  branch, state chips, and `--waiting-tint` when an agent waits. The New project FAB is 48 px.
+- Settings (a page, `phone` prop): a "This browser" or "This phone" label, then the machine whose files are shown;
+  "Ignored files" says `· saved on <machine>` because the preference belongs to that machine; Agent hooks list the
+  serving machine's agents and say if one is "not reporting". Side-panel widths are desktop-only.
+
+## Files screen
+
+- Dense tree per 03/07 (phase 18 L18): `--p-row-dense` 36 px whole-row targets, a 40×36 ⋮ per row, a 36 px filter,
+  40 px new/upload/show-ignored buttons, 30 px crumbs and an open-files badge in the Files head (03 draws it in the top
+  bar). This is the documented exception to the 40 px touch target.
+- Opening a file shows it in the same panel (container query), the open files as chips with a sheet listing all of
+  them.
+
+## Editor on the phone
+
+- Always editable, no Edit toggle (phase 18 S9): there is no Ctrl+S on a phone, so the editor bar (48 px) has a 40 px
+  **Save** button, enabled only when the file is dirty, plus Revert; find, go to line and soft wrap are buttons.
+- Syntax colours hide while the field has focus (Gboard composes every word) and return when it loses focus.
+- Files over 2 MiB open as the first 2 MiB, read-only, with a Download.
+
+## Input
+
+- Typing goes through a hidden textarea; each change is diffed into DELs + new text; the field starts with a space
+  sentinel so Backspace on an empty line still reaches the shell (`directInput.ts`).
+- xterm's textarea gets `inputmode="none"` and a no-op `focus`: taps become mouse clicks for the TUI and never open the
+  keyboard; swipes are wheel notches for a TUI with the mouse, else `scrollLines` on the normal buffer (`touch.ts`).
+- Only ⌨ toggles the keyboard; key-bar buttons `preventDefault` on pointerdown so the keyboard stays. Reply and the
+  "Needs you" chip call `focus()`, a no-op on touch.
+- Key order: ↑ ↓ ← → ↵ Esc Tab ^C ^D ⌫, then 📎 (image → PC path, `attach.ts`).
+- Resize sends `in_use` = visible AND (user activation OR shown < 5 s) and re-claims on `visibilitychange`; never fewer
+  than 10 cols or 3 rows. No xterm WebGL on narrow/touch.
+- Layout: no page scroll (`html, body { overflow: hidden; overscroll-behavior: none }`), `.phone` height
+  `var(--vh, 100dvh)` set from `visualViewport` (`keyboard.ts`), `env(safe-area-inset-*)` on each bar.
+
+## Not verified on a real phone (phase 18 L15, L17, L18)
+
+Android WebView (including whether its Chromium is 111+ for `color-mix`, L11), a real long press, the IME and
+`visualViewport` behaviour under Gboard, safe areas, the Tauri title bar, screen readers, and "N more" on the
+NeedsYouCard. Browser checks dispatch a `contextmenu` and resize with CDP instead.

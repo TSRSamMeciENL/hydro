@@ -5,9 +5,9 @@ Every value below is copied from the code at the cited `path:line`. If the code 
 The look is "Material ligero" drawn **compact** (phase 18 T3, `design/hydro-compact/05-system.html`): the same palette,
 plus density tokens, 1 px hairlines (`--hair`) instead of tonal blocks and pill rows, and the `--mono` stack for chrome
 labels, counters, branches and paths. Desktop sizes are the default; phones (≤ 760 px) and coarse pointers get the
-touch sizes from one media block (`ui/src/app.css:180-196`).
+touch sizes from one media block (`ui/src/app.css`, the `@media` at the end).
 
-## 1. Tokens (`ui/src/app.css:4-73`)
+## 1. Tokens (`ui/src/app.css`, `:root`)
 
 ### Color roles
 
@@ -20,7 +20,7 @@ touch sizes from one media block (`ui/src/app.css:180-196`).
 | `--secondary-container` | `#3b4858` | 9 | Phone nav pill, `.segmented .on` (never dim text on it: `--outline` is 2.95:1) |
 | `--on-secondary-container` | `#d7e3f8` | 10 | Text on `--secondary-container` |
 | `--surface` | `#111418` | 11 | Page, active tab, inputs, `.list-card` |
-| `--surface-lowest` | `#0b0e12` | 12 | Console frame (`.viewport.card`, `App.svelte:1074`) |
+| `--surface-lowest` | `#0b0e12` | 12 | Console frame (`.viewport.card`) |
 | `--surface-low` | `#191c20` | 13 | Sidebar, tab strip, title bar, review panel, phone nav, sheets |
 | `--surface-container` | `#1d2024` | 14 | Key bar; 1 px dividers between phone rows |
 | `--surface-high` | `#272a2f` | 15 | Selected row (+ 2 px accent), default `button`, Ask dialog |
@@ -44,7 +44,7 @@ touch sizes from one media block (`ui/src/app.css:180-196`).
 | `--done-container` | `#00391c` | 28 | Done chip background |
 | `--error` | `#ffb4ab` | 29 | Errors, `.st.del/.conflict`, danger, Ask danger button |
 | `--on-error` | `#690005` | 30 | Text on `--error` (Ask danger button) |
-| `--merged` / `--merged-bg` | `#c792ea` / `rgba(199, 146, 234, 0.16)` | 31-32 | Merged PR state (artboard 07; for T4) |
+| `--merged` / `--merged-bg` | `#c792ea` / `rgba(199, 146, 234, 0.16)` | 31-32 | Merged PR state (artboard 07) and the editor's `.fn` colour |
 | `--closed-bg` | `#3a1d26` | 33 | Error surface: `.alert`, `div.error`, closed PR |
 | `--add-bg` / `--add-fg` / `--add-word` | `rgba(46, 160, 67, 0.16)` / `#7ddb9a` / `rgba(46, 160, 67, 0.1)` | 34-36 | Diff added line / `+` count / changed word (stacked on `--add-bg`) |
 | `--del-bg` / `--del-fg` / `--del-word` | `rgba(248, 81, 73, 0.16)` / `#ffb4ab` / `rgba(248, 81, 73, 0.1)` | 37-39 | Diff removed line / `−` count / changed word |
@@ -66,14 +66,14 @@ touch sizes from one media block (`ui/src/app.css:180-196`).
 | `--font` | `"Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif` | 50 |
 | `--mono` | `"Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, Menlo, monospace` | 51 |
 
-Legacy aliases for the review views, do not use in new code (`:64-70`): `--bg`→`--surface`, `--panel`→`--surface-low`,
+Legacy aliases for the review views, do not use in new code (`:74-82`): `--bg`→`--surface`, `--panel`→`--surface-low`,
 `--line`→`--surface-high`, `--text`→`--on-surface`, `--muted`→`--outline`, `--accent`→`--primary`,
 `--danger`→`--error`. `ui/tests/tokens.test.ts` pins them, the palette and the compact tokens.
 
-Base: `color-scheme: dark; font: 13px/19px var(--font)` (`:71-72`; 14/20 before phase 18 T3). Thin scrollbars in
-`--outline-variant` for every element (`:74`).
+Base: `color-scheme: dark; font: 13px/19px var(--font)` (`:84-85`; 14/20 before phase 18 T3). Thin scrollbars in
+`--outline-variant` for every element (`:86`).
 
-Type classes (`:100-105`): `.label-s` = chrome label, **mono** 600 11/16 +0.06em (section titles, counters,
+Type classes (`:113-117`): `.label-s` = chrome label, **mono** 600 11/16 +0.06em (section titles, counters,
 "EXPLORER"); `.label-m` 12/16 500; `.label-l` 14/20 500; `.title-m` 16/24 600; `.title-l` 22/28 500; `.on-variant` =
 `--on-surface-variant`. Section labels in the shell use the label-caps look: mono 600 11/14, +0.08em, `--outline`.
 
@@ -82,14 +82,21 @@ Type classes (`:100-105`): `.label-s` = chrome label, **mono** 600 11/16 +0.06em
 | Token | Value | Where |
 |---|---|---|
 | `--row` | `26px` | Desktop list row (`.nav-item`), project row, "Open project" button; agent rows are 2 lines (≈ 40 px) |
-| `--strip` | `32px` | Desktop title bar (`.chrome { --bar: var(--strip) }`, `:79`), the centre tab strip, the review tabs |
-| `--status` | `24px` | Status lines (console/editor, T4-T5) |
+| `--strip` | `32px` | Desktop title bar (`.chrome { --bar: var(--strip) }`), the centre tab strip, the review tabs |
+| `--status` | `24px` | Status lines (console/editor), breadcrumb row (`--crumb` is the editor's own) |
 | `--p-top` | `48px` | Phone top bar (+ `env(safe-area-inset-top)`), 40 px back/menu buttons |
 | `--p-nav` | `56px` | Phone bottom nav (+ `env(safe-area-inset-bottom)`), cells fill it, pill 48×26 |
 | `--p-row` | `52px` | Phone rows (projects, agents, alerts), full-width targets |
-| `--p-row-dense` | `36px` | Phone Files tree only (T6) |
+| `--p-row-dense` | `36px` | Phone Files tree only (phase 18 L18) |
 | `--p-keys` | `44px` | Phone key bar: keys 40×36, 4 px gaps, mono 13 px |
 | `--hair` | `1px solid var(--outline-variant)` | Every structural edge: sidebar, strips, frame, cards, dialogs, rows' top bars |
+
+Editor tokens (`:65-73`, artboard 08; `ui/tests/tokens.test.ts` pins them): `--ed-font` 13px and `--ed-lh` 20px (the
+textarea and its gutter share one row height), `--crumb` 26px (the breadcrumb row), `--ln-fg` `--outline` (line
+numbers, 6.1:1 on `--surface-lowest`) / `--ln-fg-on` `--on-surface` (current line), `--cur-line`
+`rgba(225, 226, 232, 0.045)`, `--guide` `rgba(225, 226, 232, 0.09)` (indent guides), `--sel`
+`rgba(158, 202, 255, 0.24)` (selection), `--hit`/`--hit-on` `rgba(255, 185, 81, 0.18)`/`…0.32)` (find hits; the
+current one also gets a `--waiting` ring), `--pop-shadow` `0 4px 12px rgba(0, 0, 0, 0.4)` (find and go-to-line popovers).
 
 Other compact sizes (no token): banner 30 px (phone 52 with 40 px buttons); console chips 30 px in a 44 px strip with
 a full-height hit area; sheet options 48 px; switch 36×20 on desktop, 44×24 in a 56×44 hit area on touch (`::before`).
@@ -101,65 +108,87 @@ only on dialogs, toasts, tooltips/flyouts and the phone FAB — reuse these:
 
 | Shadow | Where |
 |---|---|
-| `0 8px 24px rgba(0, 0, 0, 0.5)` | Centered dialogs (`Sheet.svelte:49`, `Ask.svelte:46`) |
-| `0 4px 12px rgba(0, 0, 0, 0.4)` | Toasts (`Toasts.svelte:22`) |
-| `0 4px 10px rgba(0, 0, 0, 0.35)` | Phone FAB (`PhoneProjects.svelte:71`) |
-| `0 2px 6px rgba(0, 0, 0, 0.4)` | Resize tooltip (`App.svelte:1037`) |
+| `0 8px 24px rgba(0, 0, 0, 0.5)` | Centered dialogs (`Sheet.svelte`, `Ask.svelte`) |
+| `0 4px 12px rgba(0, 0, 0, 0.4)` | Toasts (`Toasts.svelte`), quick open (`--pop-shadow`), find/go-to popovers |
+| `0 4px 10px rgba(0, 0, 0, 0.35)` | Phone FAB (`PhoneProjects.svelte`) |
+| `0 2px 6px rgba(0, 0, 0, 0.4)` | Resize tooltip (`App.svelte`) |
 
-Scrims: sheets `rgba(0, 0, 0, 0.45)` (`Sheet.svelte:36`), Ask `rgba(0, 0, 0, 0.5)` (`Ask.svelte:43`).
+Scrims: sheets `rgba(0, 0, 0, 0.45)` (`Sheet.svelte`), Ask `rgba(0, 0, 0, 0.5)` (`Ask.svelte`).
 z-index: sheet 30/31, Ask 40/41, title bar 40, toasts 50.
 
 ### Raw colors that already exist (allowed exceptions, do not spread)
 
 `app.css` has no raw hex outside `:root`, and the `<style>` of the review views and dialogs (`Files`, `Changes`,
-`History`, `Pulls`, `PrView`, `DiffView`, `Viewer`, `Devices`, `LinkMachine`, `NewSpace`, `Processes`, `MarkdownView`)
-has no raw colour except black scrims/shadows `rgba(0, 0, 0, …)` and the QR's `#fff` in `Devices` (both pinned by
-`ui/tests/tokens.test.ts`). A tint with no token of its own is mixed from one: `color-mix(in srgb, var(--primary) 6%,
+`History`, `Pulls`, `PrView`, `DiffView`, `Viewer`, `FileEditor`, `Devices`, `LinkMachine`, `NewSpace`, `Processes`,
+`MarkdownView`) has no raw colour except black scrims/shadows `rgba(0, 0, 0, …)` and the QR's `#fff` in `Devices` (both
+pinned by `ui/tests/tokens.test.ts`). A tint with no token of its own is mixed from one: `color-mix(in srgb, var(--primary) 6%,
 transparent)` (a file open in a tab), `color-mix(in srgb, var(--primary) 8%, transparent)` (Devices note),
 `color-mix(in srgb, var(--waiting) 65%, var(--on-surface))` (changed file names, artboard 07's soft amber; 10.92:1 on
 `--surface-low`, 8.00:1 on `--row-on`).
 
 | Value | Where | Why |
 |---|---|---|
-| `rgba(158, 202, 255, 0.14)` | `.chip.working` (`app.css:120`) | Tinted working chip (same value as `--row-on`) |
-| `rgba(255, 185, 81, 0.35)` | phone "Needs you" card border (`PhoneProjects.svelte:68`) | Amber edge |
-| `#c42b1c` / `#fff` | title bar Close hover (`TitleBar.svelte:46`) | Windows close convention |
-| `#3a1d26`, `rgba(158, 202, 255, 0.14)` | FileEditor | Not yet moved to `--closed-bg` / `--row-on` (T5) |
-| `rgba(0, 0, 0, 0.55)`, `#fff`/`#000` | Devices / LinkMachine scrims and camera hint; the QR code (`Devices.svelte`) | Scrim; a QR needs black on white |
-| Agent/file icon fills | `Sprite.svelte:56-72`, `fileIcons.ts:4-19` | Third-party brand colors |
+| `rgba(158, 202, 255, 0.14)` | `.chip.working` (`app.css`) | Tinted working chip (same value as `--row-on`) |
+| `color-mix(in srgb, var(--waiting) 35%, transparent)` | phone "Needs you" card border (`NeedsYouCard.svelte`) | Amber edge, mixed from the token (was `rgba(255, 185, 81, 0.35)`, phase 18 T6) |
+| `#c42b1c` / `#fff` | title bar Close hover (`TitleBar.svelte`) | Windows close convention |
+| `rgba(0, 0, 0, 0.55)`, `#fff`/`#000` | Devices / LinkMachine scrims and camera hint; the QR code | Scrim; a QR needs black on white |
+| Agent/file icon fills | `Sprite.svelte`, `fileIcons.ts` | Third-party brand colors |
 
 ## 2. Base elements and CSS components (`ui/src/app.css`)
 
-| Class / element | Line | Notes |
-|---|---|---|
-| `:focus-visible` | 82 | 2 px `--primary` outline, **inset** (offset −2 px) so dense rows and clipped strips never cut it — keep |
-| `button` | 83-89 | `--surface-high`, `--r-xs`, 4×10 px; `.ghost`, `.danger` (hover red) |
-| `input`, `select` | 90-91, 163-164 | Border `--outline` (a control, 5.84:1), focus `--primary`, `--r-xs`; `select` min 26 px (touch: inputs `--r-sm`, select min 36) |
-| `a.button` | 94 | Link styled as a button |
-| `@keyframes pulse` / reduced motion | 95-96 | Reduced motion disables all animation/transition |
-| `.btn` + `.filled/.tonal/.text/.outlined/.sm` | 108-114 | Desktop 28 px (`.sm` 24), `--r-xs`, 12.5 px; touch: 40 px pill (`.sm` 32) |
-| `.icon-btn` / `.sm` | 115-116 | Desktop 28 / 24 px square `--r-xs`; touch 40 / 32 px round |
-| `.chip` / `.chip.status` + state | 117-123 | 22 px; `.chip` `--r-xs` with a border, `.status` a full-radius pill, 11 px |
-| `.dot` + state + `.error` | 124-130 | 7 px; only `working` pulses; **idle = hollow ring** in `--outline` (shape cue, 5.41:1) |
-| `.agent-ring` + state | 131-136 | 1.5 px ring at −2 px (touch: 2 px at −3 px); `working` pulses, no idle ring |
-| `.nav-item` / `.active` | 139-147 | `--row` row, `--r-xs`, `.text b` + dim `span` (`--outline`, `--on-surface-variant` on hover/selected); `.active` = `--surface-high` + 2 px `--primary` bar (`::before`); a row holding a waiting chip gets `--waiting-tint` and its text `--on-waiting-container`. `.compact` has no style of its own. |
-| `.segmented` | 148-151 | 24 px (touch 32), `--r-xs`, `--outline` borders, `button.on` = secondary container |
-| `.app-badge` / `.waiting` | 152-153 | 16 px count badge on icons |
-| WSL badge (`::after`) | 154-161 | "WSL" chip (600 10/14, `--r-xs`), CSS only: `.tab.wsl` and `.nav-item`/`.proj` whose `title` (the cwd) starts with `\\wsl.localhost\` or `\\wsl$\` (either slash, any case; `::after` on every badge selector; phase 16 L26) |
-| `.placeholder` | 162 | Centered empty state |
-| `.switch[aria-checked]` | 165-168 | 36×20 toggle; touch 44×24 with a 56×44 `::before` hit area; use `role="switch"` |
-| `.list-card` | 169 | Hairline card: `--hair`, `--r-sm`, `--surface` |
-| `.st` + `.mod/.new/.del/.conflict` | 170-173 | Git status letter (mono 11 px) |
-| Review panel views (scoped, phase 18 T4) | — | Artboard 07: rows at `--row` (artboard draws 22 px; no `--tree-row` token yet), 12 px indent + 1 px guides, selected = `--row-on` + 2 px `--primary` bar, name in the tone colour + `M/A/U/D/R/!` letter, folder dot 6 px, `+/−` right-aligned 30 px, label-caps section with mono count, branch summary `dl` (hairline box, mono 11.5), PR state chip 18 px `--r-xs` mono (open `--done-container`, draft dashed `--outline`, merged `--merged-bg`, closed `--closed-bg`), diff hunk = 24 px `--surface-low` strip, split blank side hatched `--diff-fill`; touch (`(max-width:760px),(pointer:coarse)`) restores 40-44 px rows and 40 px icon buttons |
-| `.plus` / `.minus` | 174-175 | Diff counts, mono 11 px |
-| `.alert`, `.note` | 176-177 | Error box on `--closed-bg` (`--r-xs`, 12 px) / amber note |
-| Touch sizes | 180-196 | `@media (max-width: 760px), (pointer: coarse)` |
-| `.login` | 199-202 | Sign-in card, hairline, `--r-md` |
+Class names are stable; line numbers are not, so they are only cited where a range is long-lived.
 
-Shell (scoped styles): one 32 px tab strip (`App.svelte:1045-1070`): hairlines between tabs, the open tab on
-`--surface` with a 2 px `--primary` accent on top, sub-title mono 11 px; in the desktop app it is the title bar's
-middle. Drawer (`Drawer.svelte`): 32 px brand row, label-caps sections, one-line project rows (name + mono count),
-two-line agent rows (state as dot + text, no chip), a hairline foot. Review panel tabs: icon + label, 2 px accent below.
+| Class / element | Notes |
+|---|---|
+| `:focus-visible` | 2 px `--primary` outline, **inset** (offset −2 px) so dense rows and clipped strips never cut it — keep |
+| `button` | `--surface-high`, `--r-xs`, 4×10 px; `.ghost`, `.danger` (hover red) |
+| `input`, `select` | Border `--outline` (a control, 5.84:1), focus `--primary`, `--r-xs`; `select` min 26 px (touch: inputs `--r-sm`, select min 36) |
+| `a.button` | Link styled as a button |
+| `@keyframes pulse` / reduced motion | Reduced motion disables all animation/transition |
+| `.btn` + `.filled/.tonal/.text/.outlined/.sm` | Desktop 28 px (`.sm` 24), `--r-xs`, 12.5 px; touch: 40 px pill (`.sm` 32) |
+| `.icon-btn` / `.sm` | Desktop 28 / 24 px square `--r-xs`; touch 40 / 32 px round |
+| `.chip` / `.chip.status` + state | 22 px; `.chip` `--r-xs` with a border, `.status` a full-radius pill, 11 px |
+| `.dot` + state + `.error` | 7 px; only `working` pulses; **idle = hollow ring** in `--outline` (shape cue, 5.41:1) |
+| `.agent-ring` + state | 1.5 px ring at −2 px (touch: 2 px at −3 px); `working` pulses, no idle ring |
+| `.nav-item` / `.active` | `--row` row, `--r-xs`, `.text b` + dim `span` (`--outline`, `--on-surface-variant` on hover/selected); `.active` = `--surface-high` + 2 px `--primary` bar (`::before`); a row holding a waiting chip gets `--waiting-tint` and its text `--on-waiting-container`. `.compact` has no style of its own. |
+| `.segmented` | 24 px (touch 32), `--r-xs`, `--outline` borders, `button.on` = secondary container |
+| `.app-badge` / `.waiting` | 16 px count badge on icons |
+| WSL badge (`::after`) | "WSL" chip (600 10/14, `--r-xs`), CSS only: `.tab.wsl` and `.nav-item`/`.proj` whose `title` (the cwd) starts with `\\wsl.localhost\` or `\\wsl$\` (either slash, any case; `::after` on every badge selector; phase 16 L26) |
+| `.placeholder` | Centered empty state |
+| `.switch[aria-checked]` | 36×20 toggle; touch 44×24 with a 56×44 `::before` hit area; use `role="switch"` |
+| `.list-card` | Hairline card: `--hair`, `--r-sm`, `--surface` |
+| `.st` + `.mod/.new/.del/.conflict` | Git status letter (mono 11 px). The name is global: a component class reusing `.st` inherited its 12 px width and clipped "Working" to "Wor" (phase 18 T4a) — check this file before naming a class. |
+| Review panel views (scoped, phase 18 T4) | Artboard 07: rows at `--row` (artboard draws 22 px; no `--tree-row` token yet), 12 px indent + 1 px guides, selected = `--row-on` + 2 px `--primary` bar, name in the tone colour + `M/A/U/D/R/!` letter, folder dot 6 px, `+/−` right-aligned 30 px, label-caps section with mono count, branch summary `dl` (hairline box, mono 11.5), PR state chip 18 px `--r-xs` mono (open `--done-container`, draft dashed `--outline`, merged `--merged-bg`, closed `--closed-bg`), diff hunk = 24 px `--surface-low` strip, split blank side hatched `--diff-fill`; touch (`(max-width:760px),(pointer:coarse)`) restores 40-44 px rows and 40 px icon buttons |
+| Tree actions (`Files.svelte`, phase 18 T5b) | 26 px rows, 12 px indent + 1 px `--outline-variant` guides, hover icon buttons; inline New file / New folder / Rename (touch `name-in` 32 px), F2 and Delete keys; a tracked-but-deleted row is struck through with a `D` letter in `--error` (no ⋮ on touch); delete always through `ask()` with the entry count of a folder; deleted rows come from `withDeleted` |
+| `.cmenu` (context menu) | `position: fixed`, z 45, `--surface-high`, `--hair`, `--r-xs`, 24 px `[role="menuitem"]`, hover/`focus-visible` `--row-on`, `.danger` `--error`, mono `kbd`/`.r` hint at the right, `[role="separator"]` 1 px `--outline-variant` |
+| Quick open (`.qo`, `QuickOpen.svelte`) | Drops from the top of the centre: `min(560px, 100% - 24px)`, `--surface-high`, `--hair`, `--r-sm`, `--pop-shadow`, z 20; a 28 px field with a `--primary` border over `--surface-lowest`; 24 px rows (`--row-on` + a `color-mix(in srgb, var(--primary) 40%, transparent)` ring when selected), file name 12.5/600 + dim path 11.5, `mark` hits in `--primary` 700, mono label-caps section headers, hairline footer with the key hints |
+| Phone rows (`PhoneProjects`, `PhoneMachines`, `AgentsList`, `Alerts`) | `.prow`: `--p-row` 52 px, 16 px left / 12 px right, 1 px `--surface-container` dividers; `.av` 28×24 `--r-xs` `--surface-highest` mono 11 two-letter avatar; a waiting row gets `--waiting-tint` and `--on-waiting-container` text |
+| Phone "Needs you" card (`NeedsYouCard.svelte`) | `--r-md` on `--waiting-tint`, border `1px solid color-mix(in srgb, var(--waiting) 35%, transparent)`, 13/18 600 title, mono 11.5 line, 40 px `--waiting` Reply; "N more need you · Agents" below it |
+| Phone tree (dense, `Files.svelte`, phase 18 L18) | `--p-row-dense` 36 px whole-row target (the documented exception to the 40 px touch rule), ⋮ 40×36, 36 px filter, 40 px new/upload/show-ignored buttons, 30 px crumbs, open-files badge in the Files head (03 draws it in the top bar) |
+| `minmax(0, 1fr)` | Every grid/flex split (tree vs editor, panels) gives the text column `minmax(0, 1fr)` or `min-width: 0`; otherwise a long name widens it past the panel and the phone scrolls sideways (phase 18 L14) |
+| `.plus` / `.minus` | Diff counts, mono 11 px |
+| `.alert`, `.note` | Error box on `--closed-bg` (`--r-xs`, 12 px) / amber note |
+| Touch sizes | One block, `@media (max-width: 760px), (pointer: coarse)`: 40 px buttons and icon buttons, 32 px segmented, `--r-sm` inputs (7×9 px), 36 px select, 2 px agent ring, 44×24 switch in a 56×44 hit area |
+| `.login` | Sign-in card, hairline, `--r-md` |
+
+Shell (scoped styles): one 32 px (`--strip`) tab strip: hairlines between tabs, the open tab on `--surface` with a
+2 px `--primary` accent on top, sub-title mono 11 px; in the desktop app it is the title bar's middle (32 px, was 36).
+Drawer (`Drawer.svelte`): 32 px brand row, label-caps sections, one-line project rows (name + mono count), two-line
+agent rows (state as dot + text, no chip), a hairline foot. Review panel tabs: icon + label, 2 px accent below.
+Console status line (`ConsoleStatus.svelte`): `--status` 24 px, hairline-split segments, branch and names pinned
+(`flex: none`, capped in `ch`), only the activity shrinks (`flex: 0 1000 auto`, min 40 px); as a size container it drops
+the hooks segment at ≤ 860 px and the breadcrumb at ≤ 560 px (phase 18 T4).
+
+### Editor colours while editing (`FileEditor.svelte`, `highlight.ts`, phase 18 T5c)
+
+A coloured layer behind the textarea (its text transparent; caret, selection, IME and touch handles stay the
+textarea's), drawn for the lines in view at the gutter's row positions. Shiki's github-dark-default classes on design
+tokens, all ≥ 6.1:1 on `--surface-lowest`: `.kw` `--error` 11.39:1, `.str` `--primary` 11.37:1, `.num`
+`color-mix(in srgb, var(--primary) 70%, var(--primary-container))` 7.28:1, `.fn` `--merged` 8.04:1, `.cm` `--outline`
+6.12:1, `.ty` `--waiting` 11.34:1, `.tag` `--done` 11.49:1. No new token (the keyword is `--error`, lighter than the
+artboard's #ff7b72). Above `COLOUR_LIMIT` 400 KiB: "Plain text: file too large for colours"; on a line-layout drift:
+"Plain text: colours off, the line layout differs"; on touch, colours hide while the field has focus (Gboard composes
+each word).
 
 ## 3. Svelte components
 
@@ -171,10 +200,12 @@ two-line agent rows (state as dot + text, no chip), a hairline foot. Review pane
 | `ui/src/lib/Ask.svelte` | — (listens via `onAsk`) | `role="alertdialog"`, 400 px, `--surface-high`, hairline, `--r-sm`, 16 px title, 13 px message; Cancel `.btn.text` + confirm `.btn.filled` (`.danger` → `--error` / `--on-error`, 7.72:1); restores focus (`:19-25`). |
 | `ui/src/lib/Icon.svelte` | `name`, `size?: 16\|18\|20\|24 = 20`, `label?` (`:3`) | `<svg><use href="#name">`; with `label` → `role="img"` + `aria-label`, else `aria-hidden`. |
 | `ui/src/lib/AgentIcon.svelte` | `kind`, `label`, `state?: AgentState \| "done"`, `size? = 18` (`:8-13`) | Icon from `agentIcon(kind)` inside `.agent-ring <state>`; accessible label "`<label>`, `<words>`" (`:16`). |
-| `ui/src/lib/Toasts.svelte` | `toasts`, `phone`, `onopen(t)`, `ondismiss(id)` (`:5`) | Lazy (`App.svelte:59,1042`); bottom-center 560 px, 96 px from bottom on phone; `aria-live="polite"`. Shown only when `showsToast` allows (`App.svelte:501`); never inside the desktop app (phase 11 S2). |
+| `ui/src/lib/Toasts.svelte` | `toasts`, `phone`, `onopen(t)`, `ondismiss(id)` (`:5`) | Lazy (`App.svelte`); bottom-center 560 px, 96 px from bottom on phone; `aria-live="polite"`. Shown only when `showsToast` allows; never inside the desktop app (phase 11 S2). |
 | `ui/src/lib/TitleBar.svelte` | `error: string \| null`, `children?` (`:10`) | Lazy, desktop app only; 32 px (`--bar` = `--strip`) frameless bar with a hairline: 14 px mark on a 20 px tile + "Hydro" + connection dot, the tab strip, min/max/close 46 px wide (close hides to tray); `data-tauri-drag-region="deep"`. |
-| `ui/src/lib/MarkdownView.svelte` | `source`, `path`, `onopen(path)` (`:5`) | Lazy from `Viewer.svelte:55`; `{@html renderMarkdown(...)}`; `data-path` links open project files, `data-anchor` scrolls. Code/Preview toggle saved in `hydro.markdown`; default Preview on touch or ≤760 px (`Viewer.svelte:43`). |
-| `ui/src/lib/Sprite.svelte` | — | Mounted once (`App.svelte:697`). |
+| `ui/src/lib/MarkdownView.svelte` | `source`, `path`, `onopen(path)` (`:5`) | Lazy from `Viewer.svelte`; `{@html renderMarkdown(...)}`; `data-path` links open project files, `data-anchor` scrolls. Code/Preview toggle saved in `hydro.markdown`; default Preview on touch or ≤760 px. |
+| `ui/src/lib/Sprite.svelte` | — | Mounted once (`App.svelte`). |
+| `ui/src/lib/QuickOpen.svelte` | `token`, `space`, `strip`, `onopen(path, how?)`, `onclose()` | Lazy, desktop only; the combo box over the project's files (see §2), Enter = preview tab, Alt/Ctrl+Enter = kept, Escape returns the focus to where it was; error + Retry; per-space 30 s cache. |
+| `ui/src/lib/FileEditor.svelte` | `token`, `space`, `path`, … | Always editable (no toggle); Ctrl/Cmd+S, find, go to line, status bar, Markdown modes, phone Save/Revert, `COLOUR_LIMIT` for the colour layer. |
 | `ui/src/lib/Settings.svelte` | `token, owner, phone, machine, spaces, panels, app, push, onreset, ondisconnect…` (`:6-30`) | Large modal on desktop, a page on phones. |
 
 Helpers: `agentLook(state)` / `waitingText(agent)` (`agentState.ts:11-18`); `agentIcon(kind)` (`icons.ts:7-10`);
@@ -185,7 +216,7 @@ Helpers: `agentLook(state)` / `waitingText(agent)` (`agentState.ts:11-18`); `age
 
 | State | Label / words (`agentState.ts:3-8`) | Chip | Dot | Ring |
 |---|---|---|---|---|
-| `working` | Working / working | tinted blue, `--working` (`app.css:120`) | `--working`, pulse 1.4 s | `--working`, pulse |
+| `working` | Working / working | tinted blue, `--working` | `--working`, pulse 1.4 s | `--working`, pulse |
 | `waiting` | **Needs you** / waiting for you | `--waiting-container` / `--on-waiting-container` | `--waiting` | `--waiting` |
 | `starting` | Starting / starting | `--surface-highest` / variant | `--outline` | `--outline-variant`, static |
 | `idle` | Idle / idle | `--surface-highest` / variant | hollow 1.5 px ring in `--outline` (5.41:1; was a 1.83:1 fill) | none |
@@ -204,11 +235,11 @@ All are 24×24 viewBox; UI glyphs are 2 px round strokes in `currentColor`.
   `i-history`, `i-files`, `i-cpu`, `i-agent`, `i-tune`, `i-add`, `i-close`, `i-more`, `i-keyboard`, `i-bell`,
   `i-back`, `i-chev`, `i-home`; agents `a-pi`, `a-claude`, `a-codex`, `a-opencode`, `a-gemini` (uses gradient
   `#hy-gem`, `:10`), `a-aider`; files `f-folder`, `f-git`, `f-file`.
-- **Lazy sprite — `ui/public/sprite-lazy.svg`** (fetched in `App.svelte:678`, silent on failure): `i-branch`, `i-check`,
-  `i-link`, `i-comment`, `i-upload`, `i-split`, `i-search`. A view that renders before this fetch completes must
-  not depend on these.
-- **File types — `ui/src/lib/fileIcons.ts`** (inserted on import, `:21-23`; App imports it with the first file tab,
-  `App.svelte:399`): `f-ts`, `f-js`, `f-rs`, `f-py`, `f-go`, `f-md`, `f-json`, `f-css`, `f-html`, `f-toml`, `f-yaml`,
+- **Lazy sprite — `ui/public/sprite-lazy.svg`** (fetched in `App.svelte`, silent on failure): `i-branch`, `i-check`,
+  `i-link`, `i-comment`, `i-attach`, `i-upload`, `i-split`, `i-search`. A view that renders before this fetch completes
+  must not depend on these.
+- **File types and tree actions — `ui/src/lib/fileIcons.ts`** (inserted on import; App imports it with the first file tab):
+  `f-ts`, `f-js`, `f-rs`, `f-py`, `f-go`, `f-md`, `f-json`, `f-css`, `f-html`, `f-toml`, `f-yaml`,
   `f-sh`, `f-vue`, `f-svelte`, `f-lock`, `f-folder-src`. Names win over extensions (`NAMES`, `:26-34`); unknown →
   `f-file`. Tests: `ui/tests/icons.test.ts`.
 
@@ -216,10 +247,10 @@ All are 24×24 viewBox; UI glyphs are 2 px round strokes in `currentColor`.
 
 | Width | Mode | Behaviour (evidence) |
 |---|---|---|
-| ≤ 760 px, or Android app | Phone | `phone = narrowScreen \|\| app` (`App.svelte:108,122`). Machines → Projects → Project; top bar `--p-top` 48 px + safe area (`:1096`); bottom nav `--p-nav` 56 px, equal cells, pills 48×26 (`:1106-1112`); console chips 30 px in a 44 px strip (`:1114-1122`); key bar `--p-keys` (`:1077-1078`, also on `pointer: coarse` `:1091`); rows `--p-row` 52 px with 1 px `--surface-container` dividers (`PhoneMachines`, `PhoneProjects`, `AgentsList`, `Alerts`); FAB 48 px (`PhoneProjects.svelte:71`); shell height `--vh` from `keyboard.ts` (`:1095`); bottom sheets with 48 px options. |
-| 761–999 px | Narrow desktop | Drawer 240 px (`:1088-1090`), same 26 px rows; no review panel; `.segmented.modes` row (Terminal + views) replaces the console (`:951-959`); `Sheet dialog` centered (`Sheet.svelte:46`). |
-| ≥ 1000 px | Wide | `wideQuery` (`App.svelte:107`). Drawer default 272 px (220–400), review default 540 px (≥ 360), console ≥ 320 px, 6 px handles, drag or arrow keys, widths saved (`panels.ts:8-15`; keys `hydro.leftWidth`, `hydro.panelWidth`). Clicking the active review tab collapses it to a 46 px rail with 18 px icons and 10 px labels (`panels.ts:13-14`, `App.svelte:1241-1243`); collapsed by default when unset (phase 10 L13). Files open as center tabs (phase 11 S1). |
-| Panel containers | — | Views get `compact={rightWidth < 760}` (`App.svelte:1022`); `MarkdownView` `@container (max-width: 760px)` (`:58`). |
+| ≤ 760 px, or Android app | Phone | `phone = narrowScreen \|\| app` (`App.svelte`). Machines → Projects → Project; top bar `--p-top` 48 px + safe area; bottom nav `--p-nav` 56 px, equal cells, pills 48×26; console chips 30 px in a 44 px strip with state dot and no ✕ (close from the project menu or a long press); a 32 px question bar over the terminal while the agent waits; a 26 px status line over the key bar, hidden while typing (its frame keeps its height while the chunk loads); key bar `--p-keys`; rows `--p-row` 52 px with 1 px `--surface-container` dividers (`PhoneMachines`, `PhoneProjects`, `AgentsList`, `Alerts`); the `NeedsYouCard` on the Machines home; dense 36 px Files tree; editor bar 48 px with the Save button; FAB 48 px; shell height `--vh` from `keyboard.ts`; bottom sheets with 48 px options. |
+| 761–999 px | Narrow desktop | Drawer 240 px, same 26 px rows; no review panel; `.segmented.modes` row (Terminal + views) replaces the console; `Sheet dialog` centered. |
+| ≥ 1000 px | Wide | `wideQuery`. Drawer default 272 px (220–400), review default 540 px (≥ 360), console ≥ 320 px, 6 px handles, drag or arrow keys, widths saved (`panels.ts`; keys `hydro.leftWidth`, `hydro.panelWidth`). Clicking the active review tab collapses it to a 46 px rail with 18 px icons and 10 px labels; collapsed by default when unset (phase 10 L13). Files open as centre tabs (phase 11 S1), one strip with consoles (phase 18 T4b). |
+| Panel containers | — | Views get `compact={rightWidth < 760}`; `MarkdownView` `@container (max-width: 760px)`; `Files` switches tree ↔ editor by container query, while touch sizes use the media query (phase 18 T4c). |
 
 ## 7. Brand mark — "Chorro de salida" (brand 14)
 
@@ -242,14 +273,15 @@ then rebuilds `icon.ico` as 16 (16 master), 24/32 (24 master), 48/64/256 (512 ma
 (`:66-75`). Android notification small icon: `apps/mobile/src-tauri/gen/android/app/src/main/res/drawable/ic_stat_hydro.xml`
 (24 px silhouette, phase 13 L32).
 
-In the UI: `i-hydro` symbol (24 master, `Sprite.svelte:12-13`) in a 32 px `.logo` tile on drawer/phone header/sign-in
-(`App.svelte:833,889,1161`); 16 px path inlined in `TitleBar.svelte:25` on a 22 px tile (`:38`);
+In the UI: `i-hydro` symbol (24 master) in a 32 px `.logo` tile on drawer/phone header/sign-in
+(`App.svelte`); 16 px path inlined in `TitleBar.svelte` on a 20 px tile;
 `ui/public/favicon.svg` (copy of the 16 master).
 
 ## 8. Budget measurement
 
-Budget: first-load JS ≤ **121.00 KiB gzip** (phase 16 L26 raised it; 120.40 was the phase 13 L35 limit); 117.833 KiB
-used after phase 18 T1, about 3.2 KiB of headroom. The rule stands: new UI goes in a lazy chunk. First
+Budget: first-load JS ≤ **121.00 KiB gzip** (phase 16 L26 raised it; 120.40 was the phase 13 L35 limit); 118.68 KiB
+used after phase 18 T4e, about 2.3 KiB of headroom. The rule stands: new UI goes in a lazy chunk, whose `{#await}`
+carries a `{:catch}` (`ui/tests/lazyChunks.test.ts`, phase 18 L8). First
 load = the entry
 script plus its `modulepreload` chunks listed in `ui/dist/index.html` (today `index-*.js`, `disclose-version-*.js`,
 `xterm-*.js`). After `npm run build -w ui` (writes the gitignored `ui/dist`), measure with the

@@ -8,63 +8,62 @@ description: "Trigger: desktop app, Tauri, apps/desktop, Windows installer, tray
 ## Activation
 
 Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelte` non-phone branch, `TitleBar.svelte`,
-`panels.ts`, `tabs.ts`, `FileTab.svelte`, `Settings.svelte`, `Sheet.svelte`, `ask.ts`/`dialog.ts`/`Ask.svelte`,
+`panels.ts`, `tabs.ts`, `tabStrip.ts`, `TabStrip.svelte`, `Breadcrumbs.svelte`, `FileTab.svelte`, `FileEditor.svelte`,
+`QuickOpen.svelte`, `Settings.svelte`, `Sheet.svelte`, `ask.ts`/`dialog.ts`/`Ask.svelte`,
 `ConsoleKind.svelte`/`consoleKind.ts`/`wslConsole.ts`,
-`events.ts` client helpers). Details: `references/tauri-app.md`, `references/pitfalls.md`.
+`events.ts` client helpers). Layout, tabs, editor and quick open: `references/layout.md`; app internals:
+`references/tauri-app.md`; incidents: `references/pitfalls.md`.
 
 ## How it works
 
-- **Boot** (`apps/desktop/src-tauri/src/lib.rs:155-177`): `hydrod status --state-dir <dir>` → exit 0 attach, 3 start
-  (`plan.rs:42-49`); start = `hydrod start --port <p> --state-dir <dir> [--ui-dir <resources>/ui/dist]`
-  (`plan.rs:69-75`). Wait ≤20 s for `/api/health`, read `daemon.json` url + `token`, navigate the window to
-  `http://127.0.0.1:<port>/?token=…&client=desktop` (`plan.rs:58-60`). Until then `dist/index.html` shows "Starting
-  Hydro…"; boot errors are written there and the system frame comes back (`lib.rs:138-145`).
-- **Lifecycle**: close hides to tray (`lib.rs:60-66`); window-less exits are prevented (`lib.rs:69-73`); only tray
-  "Quit Hydro (closes consoles)" runs `hydrod stop` then exits (`lib.rs:224-241`). Left-click tray = show
-  (`lib.rs:89-93`). Tray icon = exe icon resource at `SM_CXSMICON` (16 px at 100 %) (`lib.rs:103-112`).
-- **Single instance** is the first plugin; a second launch only shows the window (`lib.rs:38`).
+- **Boot** (`apps/desktop/src-tauri/src/lib.rs`): `hydrod status --state-dir <dir>` → exit 0 attach, 3 start
+  (`plan.rs`); start = `hydrod start --port <p> --state-dir <dir> [--ui-dir <resources>/ui/dist]`. Wait ≤20 s for
+  `/api/health`, read `daemon.json` url + `token`, navigate to `http://127.0.0.1:<port>/?token=…&client=desktop`.
+  Until then `dist/index.html` shows "Starting Hydro…"; errors come back there.
+- **Lifecycle**: close hides to tray; window-less exits are prevented; only tray "Quit Hydro (closes consoles)" runs
+  `hydrod stop` then exits. Left-click tray = show. Tray icon = exe icon resource at `SM_CXSMICON` (16 px at 100 %).
+- **Single instance** is the first plugin; a second launch only shows the window.
 - **Autostart** "Hydro Desktop" with `--minimized`, once: runs `hydrod autostart off`, enables its entry, writes
-  `autostart-configured` in the app config dir so a user opt-out sticks (`lib.rs:24-27,180-191`). Skipped when
-  `HYDRO_NO_AUTOSTART` is set (`lib.rs:173`).
+  `autostart-configured` in the app config dir so a user opt-out sticks. Skipped when `HYDRO_NO_AUTOSTART` is set.
 - **Notifications**: WebSocket `ws://…/api/events?token=…`, only `type:"notify"` → native toast, body ≤240 chars,
-  reconnect backoff 1-30 s (`lib.rs:195-221`, `plan.rs:88-112`). A click on an on-screen toast evals
-  `location.hash='console=<uuid>'` (UUID-shaped ids only, `plan.rs:116-120`); the UI opens it (`App.svelte:538-543`).
+  reconnect backoff 1-30 s (`lib.rs`, `plan.rs`). A click on an on-screen toast evals
+  `location.hash='console=<uuid>'` (UUID ids only); the UI opens it.
 - **Frameless window** (`tauri.conf.json` `decorations:false`, `shadow:true`, `visible:false`). Lazy `TitleBar.svelte`
-  (36 px `--bar`, `ui/src/app.css:56-58`) renders only when `?client=desktop` and Tauri IPC exist
-  (`events.ts:126-153`, `App.svelte:66-78,698-702`); it hosts the center tabs. Window calls go through
+  (32 px `--bar` = `--strip`, was 36; verify in the real app) renders only when `?client=desktop` and Tauri IPC exist
+  (`events.ts`, `App.svelte`); it hosts the centre tabs. Window calls go through
   `titlebar.ts` → `plugin:window|…`, allowed by `capabilities/window.json`: 6 `core:window` permissions, window
   `main`, remote `http://127.0.0.1:*` only, `local:false`, pinned by `tests/capabilities.rs`.
 
 ## Desktop UI shell
 
-- Breakpoints (`App.svelte:107-122`): ≥1000 px three columns (drawer resizable 220-400 px, review panel ≥360 px,
-  center ≥320 px, `panels.ts:75-82`); 761-999 px drawer 240 px + a Terminal/Files/Changes/History/PRs switch in the
-  center (`App.svelte:951-959`); ≤760 px or the Android app = phone layout.
-- Right review panel collapses to a 46 px rail with 18 px icons (`panels.ts:80-81`); clicking the open tab collapses,
-  any tab expands (`panels.ts:138-140`); collapsed unless `hydro.panelCollapsed` is `"0"` (`panels.ts:143-145`).
-- Center tabs mix consoles then files per space (`tabs.ts:201-228`, saved in `hydro.centerFiles`); a file tab shows
-  lazy `FileTab.svelte` over the still-mounted, `inert` console (`App.svelte:977-991`).
-- Settings on desktop = `Sheet dialog large` (min(960px, 92vw) × min(720px, 88dvh), `Sheet.svelte:48`,
-  `App.svelte:1035-1037`); the Devices tab shows when the user is the owner and the layout is not the phone
-  layout (`owner && !phone`, `Settings.svelte:36,43`), in the browser or the desktop app.
-- Confirmations: `ask()` from lazy `dialog.ts` (`App.svelte:55-58`, `Devices.svelte:183`); never `confirm()`.
-- New console (`newConsole`, `App.svelte:585-593`, phone too): when `GET /api/wsl/distros` lists a distro, a Windows
-  space first asks "Windows console" or "WSL console" (default distro) in `ConsoleKind.svelte`, mounted by
-  `consoleKind.ts` from the lazy `dialog.ts` chunk; Cancel opens nothing; a WSL space never asks (`wslConsole.ts`
-  `consoleBody`). WSL spaces and consoles get a CSS "WSL" badge (`app.css:123-130`). The Open project picker lists
-  distros as `<distro> (WSL)` after the drives (`named_roots`, else names from `roots` for older daemons, `wsl.ts`)
-  and badges a path inside a distro (`NewSpace.svelte:64-71`). An agent inside WSL now reports: its console gets
-  the same `AgentInfo`/events/toasts from the distro's hooks and a 3 s `/proc` probe (phase 16 slices B-C), and
-  `Processes` lists its distro processes (`linux_processes`, names only).
+- Breakpoints: ≥1000 px three columns (drawer resizable 220-400 px, review panel ≥360 px, centre ≥320 px,
+  `panels.ts`); 761-999 px drawer 240 px + a Terminal/Files/Changes/History/PRs switch in the centre; ≤760 px or the
+  Android app = phone layout.
+- Right review panel collapses to a 46 px rail with 18 px icons; clicking the open tab collapses, any tab expands;
+  collapsed unless `hydro.panelCollapsed` is `"0"`.
+- Center tabs: ONE strip for consoles and files (`TabStrip.svelte`, logic in `tabs.ts` + `tabStrip.ts`, saved in
+  `hydro.centerFiles`): preview/kept/unsaved tabs, tab menu, overflow list, keyboard; tabs follow Files renames and
+  confirmed deletes (phase 18 T4e). A file tab shows lazy `FileTab.svelte` (Viewer or the always-live `FileEditor`)
+  over the `inert` console, with `Breadcrumbs.svelte` above it. Quick open: Ctrl/Cmd+P or the strip's "Go to file"
+  box. Detail: `references/layout.md`.
+- Settings on desktop = `Sheet dialog large` (min(960px, 92vw) × min(720px, 88dvh)); the Devices tab shows when the
+  user is the owner and the layout is not the phone layout (`owner && !phone`), in the browser or the desktop app.
+- Confirmations: `ask()` from lazy `dialog.ts`; never `confirm()`.
+- New console (`newConsole`, phone too): when `GET /api/wsl/distros` lists a distro, a Windows space first asks
+  "Windows console" or "WSL console" (default distro) in `ConsoleKind.svelte`, mounted by `consoleKind.ts` from the lazy
+  `dialog.ts` chunk; Cancel opens nothing; a WSL space never asks (`wslConsole.ts` `consoleBody`). WSL spaces and
+  consoles get a CSS "WSL" badge. The Open project picker lists distros as `<distro> (WSL)` after the drives and
+  badges a path inside a distro (`wsl.ts`, `NewSpace.svelte`). An agent inside WSL reports like any other (distro
+  hooks + a 3 s `/proc` probe, phase 16 B-C).
 
 ## Hard rules
 
 - Never touch the user's running app or hydrod (127.0.0.1:7420, `%APPDATA%\hydro`, identifier `ec.perseo.hydro`).
 - Never print environment variables or dump `HKCU\Environment`.
 - Keep the capability to the 6 window commands; any change updates `tests/capabilities.rs` in the same change.
-- Inside the desktop app show only native notifications (`showsToast`, `events.ts:159-161`).
-- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 117.833 used after phase 18 T1:
-  about 3.2 KiB left.
+- Inside the desktop app show only native notifications (`showsToast`, `events.ts`).
+- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 118.68 used after phase 18 T4e:
+  about 2.3 KiB left.
 - No new dependencies; only `master` is long-lived.
 
 ## Decision table
@@ -74,24 +73,25 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 | Boot/attach/URL/toast logic | `plan.rs` (pure) then `lib.rs` | `cargo test` in `apps/desktop/src-tauri` |
 | Window button / drag | `titlebar.ts`, `TitleBar.svelte`, maybe `capabilities/window.json` | `titlebar.test.ts`, `tests/capabilities.rs` |
 | Panel widths/collapse | `panels.ts` | `panels.test.ts` |
-| Center tabs | `tabs.ts` | `centerTabs.test.ts`, `tabs.test.ts` |
+| Center tabs | `tabs.ts`, `tabStrip.ts` | `centerTabs.test.ts`, `tabs.test.ts`, `tabStrip.test.ts` |
+| Quick open | `quickOpen.ts` | `quickOpen.test.ts` |
+| Editor | `editorTools.ts`, `highlight.ts` | `editorTools.test.ts`, `highlight.test.ts` |
 | Desktop detection / toasts | `events.ts` | `client.test.ts`, `events.test.ts` |
 | A confirmation | `dialog.ts` question + `ask()` | `ask.test.ts` |
 | WSL console choice, picker roots | `wslConsole.ts`, `wsl.ts` (plain TS), `ConsoleKind.svelte`, `NewSpace.svelte` | `wsl.test.ts` |
 | Icons | `icons-src/` + `npm run icons` | inspect `icons/icon.ico` sizes |
-| Bundled files | `tauri.conf.json` `bundle` | `tauri build`, inspect install dir |
 
 ## How to test / verify
 
-- Rust: `cargo test` in `apps/desktop/src-tauri` (12 unit + 2 capability tests).
+- Rust: `cargo test` in `apps/desktop/src-tauri` (unit + `tests/capabilities.rs`).
 - UI: in `ui/`: `npm test`, `npm run check`, `npm run build` (check first-load size).
-- Scratch app run: set `HYDRO_STATE_DIR` (scratch dir), `HYDRO_PORT` (free port), `HYDRO_NO_AUTOSTART=1`,
-  `HYDRO_HOOKS_HOME` (scratch); build with an overridden identifier (see reference) so single instance does not hand
-  off to the user's app. Browser checks with ego lite.
+- Scratch app run: `HYDRO_STATE_DIR`, `HYDRO_PORT`, `HYDRO_NO_AUTOSTART=1`, `HYDRO_HOOKS_HOME` (all scratch) and an
+  overridden identifier (reference) so single instance does not hand off to the user's app; browser checks with ego
+  lite.
 
 ## Pitfalls
 
-All of them, with phase/Log ids: `references/pitfalls.md`. Top ones: keep the 6 window commands (any 127.0.0.1 port in
-`main` gets them, phase 12 L10); native toasts only from the installed build (phase 10 L4, L11); keep `showsToast`
-(phase 11 L1, L6); `ask()` instead of `confirm()` (phase 10 L12, L13); with about 3.2 KiB of the 121.00 KiB budget
-left, TitleBar, FileTab, Settings, Ask and ConsoleKind stay lazy (phase 16 L26).
+All of them, with phase/Log ids: `references/pitfalls.md`. Top ones: keep the 6 window commands (phase 12 L10);
+native toasts only from the installed build (phase 10 L4, L11); keep `showsToast` (phase 11 L1, L6); `ask()` instead of
+`confirm()` (phase 10 L12, L13); with about 2.3 KiB of the 121.00 KiB budget left, TitleBar, FileTab, Settings, Ask,
+TabStrip, FileEditor and QuickOpen stay lazy (phase 18 L8).
