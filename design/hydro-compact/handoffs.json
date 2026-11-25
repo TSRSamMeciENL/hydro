@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "chosen": "06-desktop-workspace-vscode.html",
+  "handoffs": {
+    "06-desktop-workspace-vscode.html": {
+      "status": "sent",
+      "queued": false,
+      "sentAt": "2026-11-25T03:44:43.929Z",
+      "startedAt": null,
+      "implementedAt": null
+    }
+  }
+}

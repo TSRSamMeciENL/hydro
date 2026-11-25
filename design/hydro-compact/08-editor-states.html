@@ -1,0 +1,969 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>Hydro compact · 08 Editor states</title>
+<style>
+/* Hydro tokens, copied from ui/src/app.css (values unchanged); density tokens from 05; editor tokens as in 06, proposed here. */
+:root {
+  --primary: #9ecaff; --on-primary: #003258; --primary-container: #00497d; --on-primary-container: #d1e4ff;
+  --secondary-container: #3b4858; --on-secondary-container: #d7e3f8;
+  --surface: #111418; --surface-lowest: #0b0e12; --surface-low: #191c20; --surface-container: #1d2024;
+  --surface-high: #272a2f; --surface-highest: #32353a; --on-surface: #e1e2e8; --on-surface-variant: #c3c7cf;
+  --outline: #8d9199; --outline-variant: #43474e;
+  --working: #9ecaff; --waiting: #ffb951; --waiting-container: #4a3400; --on-waiting-container: #ffddb3;
+  --done: #7ddb9a; --done-container: #00391c; --error: #ffb4ab;
+  --add-bg: rgba(46, 160, 67, 0.16); --add-fg: #7ddb9a; --del-bg: rgba(248, 81, 73, 0.16); --del-fg: #ffb4ab;
+  --hover: rgba(225, 226, 232, 0.08); --pressed: rgba(225, 226, 232, 0.12);
+  --r-xs: 4px; --r-sm: 8px; --r-full: 999px;
+  --font: "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, Menlo, monospace;
+  /* density (05) */
+  --row: 26px; --strip: 32px; --status: 24px; --hair: 1px solid var(--outline-variant); --waiting-tint: rgba(255, 185, 81, 0.08);
+  /* editor + explorer (proposed, see 08 notes) */
+  --tree-row: 22px; --crumb: 26px; --ed-font: 13px; --ed-lh: 20px;
+  --ln-fg: var(--outline); --ln-fg-on: var(--on-surface);
+  --cur-line: rgba(225, 226, 232, 0.045); --guide: rgba(225, 226, 232, 0.09);
+  --sel: rgba(158, 202, 255, 0.24); --hit: rgba(255, 185, 81, 0.18); --hit-on: rgba(255, 185, 81, 0.32);
+  --pop-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--surface); color: var(--on-surface); overflow-x: hidden; }
+body { width: 1440px; font: 12px/16px var(--font); }
+button { font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; border-radius: var(--r-xs); }
+button:hover { background: var(--hover); }
+input { font: inherit; color: var(--on-surface); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: var(--r-xs); }
+svg.i { width: 14px; height: 14px; flex: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.mono { font-family: var(--mono); }
+.dim { color: var(--outline); }
+.grow { flex: 1; min-width: 0; }
+kbd { font: 10.5px/14px var(--mono); padding: 0 4px; border-radius: 3px; border: 1px solid var(--outline-variant); color: var(--on-surface-variant); background: var(--surface-lowest); }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* state */
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.dot.working { background: var(--working); animation: pulse 1.4s ease-in-out infinite; }
+.dot.waiting { background: var(--waiting); }
+.dot.done { background: var(--done); }
+.dot.idle { border: 1.5px solid var(--outline); }
+.st-t { font: 500 11px/14px var(--font); white-space: nowrap; }
+.st-t.working { color: var(--working); } .st-t.waiting { color: var(--waiting); } .st-t.idle { color: var(--on-surface-variant); }
+.wsl { flex: none; font: 600 10px/14px var(--font); letter-spacing: .04em; padding: 0 4px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); }
+.ag { width: 16px; height: 16px; flex: none; border-radius: 4px; position: relative; }
+.ag.ring::after { content: ""; position: absolute; inset: -2px; border-radius: 5px; border: 1.5px solid transparent; }
+.ag.ring.working::after { border-color: var(--working); animation: pulse 1.4s ease-in-out infinite; }
+.ag.ring.waiting::after { border-color: var(--waiting); }
+
+/* git tones: letter in the state colour, name in today's explorer colours (Files.svelte) */
+.gl { font: 600 11px/1 var(--mono); width: 12px; text-align: center; flex: none; }
+.gl.mod { color: var(--waiting); } .gl.new { color: var(--done); } .gl.del { color: var(--del-fg); }
+.nm-mod { color: #f2c97d; } .nm-new { color: var(--add-fg); } .nm-del { color: var(--del-fg); text-decoration: line-through; }
+
+/* title bar: one strip for console and file tabs */
+.bar { grid-column: 2 / 4; display: flex; align-items: stretch; background: var(--surface-low); border-bottom: var(--hair); min-width: 0; }
+.tabscroll { position: relative; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.tabscroll::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 36px; background: linear-gradient(to right, transparent, var(--surface-low)); pointer-events: none; }
+.tabs { display: flex; align-items: stretch; height: 100%; padding-left: 4px; width: max-content; }
+.tab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border-right: var(--hair); color: var(--on-surface-variant); white-space: nowrap; }
+.tab > .pick { display: flex; align-items: center; gap: 6px; height: 100%; background: none; }
+.tab .t { font-size: 12px; }
+.tab .sub { font: 11px var(--mono); color: var(--outline); }
+.tab .x { width: 18px; height: 18px; display: grid; place-items: center; color: var(--outline); }
+.tab .x .dirty { width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
+.tab.hov .x .dirty { display: none; }
+.tab.on { background: var(--surface); color: var(--on-surface); }
+.tab.on::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--primary); }
+.tab.on .x .dirty { background: var(--on-surface); }
+.tab.preview .t { font-style: italic; }
+.tab.gap { margin-left: 6px; border-left: var(--hair); }
+.ovf, .addtab { width: 28px; flex: none; display: grid; place-items: center; color: var(--on-surface-variant); border-radius: 0; }
+.ovf { position: relative; }
+.ovf .n { position: absolute; top: 4px; right: 1px; font: 600 9.5px/12px var(--mono); color: var(--on-surface-variant); }
+.drag { flex: 1; min-width: 12px; }
+.goto { flex: none; white-space: nowrap; align-self: center; display: flex; align-items: center; gap: 8px; height: 22px; width: 250px; padding: 0 6px 0 8px; margin-right: 8px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); }
+.goto b { font-weight: 600; color: var(--on-surface); }
+.goto .grow { text-align: left; }
+.win { display: flex; }
+.win button { width: 44px; display: grid; place-items: center; color: var(--on-surface-variant); border-radius: 0; }
+
+/* centre: framed file editor */
+.center { min-width: 0; min-height: 0; padding: 6px; display: flex; }
+.frame { flex: 1; min-width: 0; display: flex; flex-direction: column; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
+.crumbs { height: var(--crumb); flex: none; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 8px; border-bottom: var(--hair); color: var(--on-surface-variant); min-width: 0; }
+.crumbs nav { display: flex; align-items: center; min-width: 0; overflow: hidden; }
+.crumbs ol { display: flex; align-items: center; gap: 0; margin: 0; padding: 0; list-style: none; white-space: nowrap; }
+.crumbs li { display: flex; align-items: center; }
+.crumbs li + li::before { content: "›"; padding: 0 3px; color: var(--outline); }
+.crumbs a { display: inline-flex; align-items: center; gap: 4px; padding: 1px 3px; border-radius: 3px; color: inherit; text-decoration: none; font-size: 12px; }
+.crumbs a:hover { background: var(--hover); color: var(--on-surface); }
+.crumbs [aria-current] { color: var(--on-surface); font-weight: 500; }
+.crumbs .acts { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: none; }
+.ib { width: 24px; height: 22px; display: grid; place-items: center; color: var(--on-surface-variant); flex: none; }
+.ib.on { background: var(--surface-highest); color: var(--on-surface); }
+.vsep { width: 1px; height: 14px; background: var(--outline-variant); margin: 0 4px; flex: none; }
+.tbtn { height: 20px; padding: 0 8px; font-size: 11.5px; color: var(--on-surface-variant); border: 1px solid var(--outline); border-radius: var(--r-xs); flex: none; }
+.fbtn { height: 20px; padding: 0 8px; font-size: 11.5px; font-weight: 600; color: var(--on-primary); background: var(--primary); border-radius: var(--r-xs); display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.fbtn:hover { background: var(--primary); box-shadow: inset 0 0 0 100px rgba(0,0,0,.08); }
+.fbtn kbd { border-color: rgba(0,50,88,.35); background: transparent; color: var(--on-primary); }
+
+/* editor: transparent <textarea> over a highlighted <pre> with the gutter in the same rows */
+.ed { position: relative; flex: 1; min-height: 0; overflow: hidden; padding-top: 4px; font: var(--ed-font)/var(--ed-lh) var(--mono); font-variant-ligatures: none; --unit: 2; }
+.l { display: flex; height: var(--ed-lh); white-space: pre; }
+.l.cur { background: var(--cur-line); }
+.gn { position: relative; flex: none; width: 56px; padding-right: 16px; text-align: right; color: var(--ln-fg); user-select: none; }
+.l.cur .gn { color: var(--ln-fg-on); }
+.gn.add::before, .gn.mod::before, .gn.uns::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; width: 3px; }
+.gn.add::before { background: var(--add-fg); }
+.gn.mod::before { background: var(--waiting); }
+.gn.uns::before { background: repeating-linear-gradient(var(--on-surface-variant) 0 3px, transparent 3px 5px); }
+.tx { flex: 1; min-width: 0; color: #e6edf3; padding-right: 24px; background-image: repeating-linear-gradient(to right, var(--guide) 0 1px, transparent 1px calc(var(--unit) * 1ch)); background-size: calc(var(--ig, 0) * var(--unit) * 1ch) 100%; background-repeat: no-repeat; }
+/* Shiki github-dark-default colours (theme output, not tokens) */
+.k { color: #ff7b72; } .s { color: #a5d6ff; } .f { color: #d2a8ff; } .n { color: #79c0ff; } .c { color: #8b949e; } .t { color: #ffa657; }
+mark.hit { background: var(--hit); color: inherit; border-radius: 2px; }
+mark.hit.on { background: var(--hit-on); box-shadow: 0 0 0 1px var(--waiting); }
+.caret { display: inline-block; width: 2px; height: 16px; margin-right: -2px; background: var(--on-surface); vertical-align: -3px; }
+.ruler { position: absolute; top: 0; right: 0; bottom: 0; width: 12px; border-left: 1px solid rgba(225,226,232,.05); }
+.ruler .thumb { position: absolute; left: 2px; right: 2px; border-radius: 3px; background: rgba(225,226,232,.12); }
+.ruler i { position: absolute; left: 3px; right: 3px; height: 2px; background: var(--waiting); }
+.ruler i.g { left: 0; right: auto; width: 2px; height: 4px; background: var(--add-fg); }
+.ruler i.m { left: 0; right: auto; width: 2px; height: 4px; background: var(--waiting); }
+
+/* find widget (Ctrl+F) */
+.find { position: absolute; top: 0; right: 22px; display: flex; align-items: center; gap: 2px; height: 34px; padding: 0 4px; background: var(--surface-high); border: var(--hair); border-top: 0; border-radius: 0 0 var(--r-xs) var(--r-xs); box-shadow: var(--pop-shadow); font: 12px var(--font); z-index: 2; }
+.find .fi { display: flex; align-items: center; height: 24px; width: 230px; padding: 0 2px 0 6px; border: 1px solid var(--primary); border-radius: 3px; background: var(--surface-lowest); }
+.find .fi input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font: 12.5px var(--mono); }
+.find .opt { width: 20px; height: 18px; display: grid; place-items: center; font: 600 10.5px/1 var(--mono); color: var(--on-surface-variant); border-radius: 3px; }
+.find .opt[aria-pressed="true"] { background: var(--primary-container); color: var(--on-primary-container); }
+.find .cnt { min-width: 62px; padding: 0 6px; font: 11.5px var(--mono); color: var(--on-surface-variant); white-space: nowrap; }
+
+/* editor status bar */
+.sbar { height: var(--status); flex: none; display: flex; align-items: center; padding: 0 4px 0 8px; border-top: var(--hair); background: var(--surface-low); font: 11.5px/1 var(--mono); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; }
+.sbar > * { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 3px; }
+.sbar button:hover { color: var(--on-surface); }
+.sbar .uns { color: var(--waiting); font-weight: 600; }
+.sbar .chg { color: var(--waiting); }
+.sbar .plus { color: var(--add-fg); } .sbar .minus { color: var(--del-fg); }
+
+/* notes under the 900 px window */
+.notes { height: 350px; border-top: 2px solid var(--outline-variant); padding: 14px 24px; display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 24px; background: var(--surface); font-size: 12px; line-height: 17px; color: var(--on-surface-variant); }
+.notes h2 { margin: 0 0 6px; font: 700 11px/14px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--on-surface); }
+.notes ul { margin: 0; padding-left: 14px; list-style: disc; }
+.notes li { margin: 0 0 3px; }
+.notes b { color: var(--on-surface); font-weight: 600; }
+.tag { display: inline-block; font: 600 10px/14px var(--mono); padding: 0 4px; border-radius: 3px; margin-right: 4px; vertical-align: 1px; }
+.tag.cheap { background: var(--done-container); color: var(--done); }
+.tag.lazy { background: var(--primary-container); color: var(--on-primary-container); }
+.tag.daemon { background: var(--waiting-container); color: var(--on-waiting-container); }
+.tag.kept { background: var(--surface-highest); color: var(--on-surface-variant); }
+/* ── 08: the sheet of editor states ───────────────────── */
+:root {
+  /* new in 08 (see notes) */
+  --diff-fill: rgba(225, 226, 232, 0.035); --add-word: rgba(46, 160, 67, 0.1); --del-word: rgba(248, 81, 73, 0.1);
+  --row-on: rgba(158, 202, 255, 0.14);
+}
+.sheet-h { padding: 20px 24px 6px; }
+.sheet-h h1 { margin: 0 0 4px; font: 600 18px/24px var(--font); }
+.sheet-h p { margin: 0; max-width: 1100px; color: var(--on-surface-variant); font-size: 12.5px; line-height: 18px; }
+.legend { display: flex; gap: 14px; margin-top: 8px; color: var(--on-surface-variant); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 24px; padding: 16px 24px 28px; }
+.state { min-width: 0; }
+.state.wide { grid-column: 1 / -1; }
+.state > h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font: 600 13px/18px var(--font); }
+.state > h2 .no { font: 600 11px/16px var(--mono); color: var(--outline); min-width: 18px; }
+.state > h2 .k { margin-left: auto; display: flex; gap: 4px; font-weight: 400; }
+.cap { margin: 6px 0 0; font-size: 11.5px; line-height: 16px; color: var(--on-surface-variant); }
+.cap b { color: var(--on-surface); font-weight: 600; }
+.box { position: relative; display: flex; flex-direction: column; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
+.box > .bar { height: var(--strip); flex: none; }
+.box .ed { flex: none; height: calc(var(--rows, 8) * var(--ed-lh) + 8px); }
+.box .bar .drag { min-width: 0; }
+
+/* banners under the breadcrumbs: one line, the actions on the right */
+.ban { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 6px 4px 10px; border-bottom: var(--hair); font-size: 12px; line-height: 16px; flex: none; }
+.ban .grow { white-space: normal; }
+.ban.warn { background: var(--waiting-container); color: var(--on-waiting-container); }
+.ban.info { background: var(--secondary-container); color: var(--on-secondary-container); }
+.ban.ro { background: var(--surface-high); color: var(--on-surface-variant); }
+.ban b { font-weight: 600; color: inherit; }
+.ban .tbtn { color: inherit; border-color: currentColor; }
+.ban .tbtn:hover { background: var(--hover); }
+
+/* a body with no text to edit: binary, too large, no file open */
+.void { flex: none; height: calc(var(--rows, 8) * var(--ed-lh) + 8px); display: grid; place-content: center; justify-items: center; gap: 8px; padding: 16px; text-align: center; color: var(--on-surface-variant); }
+.void h3 { margin: 0; font: 600 13px/18px var(--font); color: var(--on-surface); }
+.void p { margin: 0; max-width: 420px; font-size: 12px; line-height: 17px; }
+.void .row { display: flex; gap: 6px; justify-content: center; margin-top: 2px; }
+.void .big { width: 32px; height: 32px; color: var(--outline); }
+.keys { display: grid; grid-template-columns: auto auto; gap: 4px 12px; margin-top: 6px; text-align: left; font-size: 12px; }
+.keys span:nth-child(odd) { text-align: right; }
+
+/* quick input (Ctrl+P, Ctrl+G): drops from the top of the centre, like VS Code */
+.qo { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); padding: 6px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--pop-shadow); z-index: 4; font: 12px/16px var(--font); }
+.qo .in { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border: 1px solid var(--primary); border-radius: var(--r-xs); background: var(--surface-lowest); }
+.qo .in input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font: 12.5px var(--font); }
+.qo .hint { padding: 6px 4px 2px; font-size: 11.5px; color: var(--on-surface-variant); }
+.qo ul { margin-top: 4px; }
+.qo li { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-radius: var(--r-xs); white-space: nowrap; }
+.qo li[aria-selected="true"] { background: var(--row-on); box-shadow: inset 0 0 0 1px rgba(158, 202, 255, 0.4); }
+.qo li .nm { font-size: 12.5px; }
+.qo li .pa { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--outline); }
+.qo li .r { margin-left: auto; display: flex; align-items: center; gap: 6px; font: 11px var(--mono); color: var(--on-surface-variant); }
+.qo .sec { padding: 6px 8px 2px; font: 600 10.5px/14px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--outline); }
+mark.qm { background: none; color: var(--primary); font-weight: 600; }
+
+/* menus (tab context menu, overflow list) */
+.menu { position: absolute; z-index: 4; min-width: 220px; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-xs); box-shadow: var(--pop-shadow); }
+.menu [role="menuitem"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; text-align: left; font-size: 12px; white-space: nowrap; }
+.menu [role="menuitem"] kbd { margin-left: auto; }
+.menu [role="menuitem"] .r { margin-left: auto; font: 11px var(--mono); color: var(--outline); }
+.menu [role="menuitem"].on, .menu [role="menuitem"]:hover { background: var(--row-on); }
+.menu [role="menuitem"][aria-disabled="true"] { color: var(--outline); }
+.menu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--outline-variant); }
+.seg { display: inline-flex; border: 1px solid var(--outline); border-radius: var(--r-xs); overflow: hidden; flex: none; }
+.seg button { height: 20px; padding: 0 8px; font-size: 11.5px; color: var(--on-surface-variant); border-radius: 0; }
+.seg button + button { border-left: 1px solid var(--outline); }
+.seg button[aria-pressed="true"] { background: var(--secondary-container); color: var(--on-secondary-container); }
+.logo { display: grid; place-items: center; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--primary); }
+
+/* Markdown: Code · Split · Preview; the preview is renderMarkdown's output, styled as MarkdownView */
+.split { display: flex; min-width: 0; }
+.split > .ed { flex: 1 1 0; min-width: 0; border-right: var(--hair); }
+.mdp { flex: 1 1 0; min-width: 0; height: calc(var(--rows, 8) * var(--ed-lh) + 8px); overflow: hidden; padding: 10px 24px; background: var(--surface); font: 13px/20px var(--font); color: var(--on-surface); }
+.mdp h1 { margin: 0 0 8px; padding-bottom: 6px; border-bottom: var(--hair); font: 600 20px/28px var(--font); }
+.mdp h2 { margin: 14px 0 6px; font: 600 15px/22px var(--font); }
+.mdp p { margin: 0 0 8px; }
+.mdp ul, .mdp ol { margin: 0 0 8px; padding-left: 20px; list-style: disc; }
+.mdp ol { list-style: decimal; }
+.mdp code { font: 12px var(--mono); padding: 1px 4px; border-radius: 3px; background: var(--surface-high); }
+.mdp a { color: var(--primary); }
+.mdp .scrolled { position: relative; }
+.mdp .scrolled::before { content: ""; position: absolute; left: -38px; top: 2px; bottom: 2px; width: 2px; border-radius: 2px; background: var(--primary); }
+.stack { display: grid; gap: 28px; align-content: start; min-width: 0; }
+/* diff editor: DiffView's rows, read-only; side by side or inline, hunk navigation, no stage/commit */
+.dv { font: var(--ed-font)/var(--ed-lh) var(--mono); font-variant-ligatures: none; overflow: hidden; }
+.dv .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.dv.inl .row { grid-template-columns: minmax(0, 1fr); }
+.dv .cell { display: flex; height: var(--ed-lh); min-width: 0; white-space: pre; overflow: hidden; }
+.dv .row .cell + .cell { border-left: var(--hair); }
+.dv .dn { flex: none; width: 48px; padding-right: 10px; text-align: right; color: var(--ln-fg); user-select: none; }
+.dv.inl .dn { width: 40px; padding-right: 6px; }
+.dv .sg { flex: none; width: 16px; text-align: center; color: var(--outline); user-select: none; }
+.dv .dt { flex: 1; min-width: 0; color: #e6edf3; padding-right: 12px; }
+.dv .del { background: var(--del-bg); } .dv .del .sg { color: var(--del-fg); }
+.dv .add { background: var(--add-bg); } .dv .add .sg { color: var(--add-fg); }
+.dv .fill { background: repeating-linear-gradient(-45deg, var(--diff-fill) 0 5px, transparent 5px 10px); }
+.dv .wd { border-radius: 2px; }
+.dv .del .wd { background: var(--del-word); } .dv .add .wd { background: var(--add-word); }
+.dv .hh { display: flex; align-items: center; gap: 10px; height: 24px; padding: 0 8px 0 12px; background: var(--surface-low); border-block: var(--hair); color: var(--on-surface-variant); font: 11.5px/1 var(--mono); }
+.dv .hh.on { box-shadow: inset 3px 0 0 var(--primary); color: var(--on-surface); background: var(--surface-container); }
+.dv .hh .hn { margin-left: auto; color: var(--on-surface-variant); }
+.dv .gapr { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 12px; color: var(--on-surface-variant); font: 11.5px var(--font); background: var(--surface-lowest); }
+.dv .gapr button { color: var(--primary); padding: 0 4px; }
+.hunknav { display: inline-flex; align-items: center; gap: 2px; font: 11.5px var(--mono); color: var(--on-surface-variant); flex: none; }
+.hunknav span { padding: 0 6px; white-space: nowrap; }
+.ro-note { display: inline-flex; align-items: center; gap: 5px; }
+.narrow { display: grid; grid-template-columns: 900px minmax(0, 1fr); gap: 24px; align-items: start; }
+.rules { margin: 0; padding-left: 16px; list-style: disc; font-size: 12px; line-height: 18px; color: var(--on-surface-variant); }
+.rules li { margin-bottom: 6px; }
+.rules b { color: var(--on-surface); font-weight: 600; }
+.box .goto.icon { width: 28px; padding: 0; justify-content: center; }
+/* dim text on a selected row: --outline drops to 3.3:1 there, so it lifts to --on-surface-variant */
+.qo li[aria-selected="true"] .pa, .menu [role="menuitem"].on .r, .menu [role="menuitem"]:hover .r { color: var(--on-surface-variant); }
+.notes { height: auto; grid-template-columns: 1.05fr 1.3fr 0.95fr; padding: 18px 24px 32px; }
+.notes h2:not(:first-child) { margin-top: 14px; }
+.tok { width: 100%; border-collapse: collapse; font-size: 11.5px; line-height: 15px; }
+.tok th, .tok td { padding: 3px 6px 3px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--surface-highest); }
+.tok th { font: 600 10.5px var(--mono); color: var(--on-surface); letter-spacing: .04em; }
+.tok td:first-child, .tok td:nth-child(2) { font-family: var(--mono); white-space: nowrap; color: var(--on-surface); }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; border: 1px solid var(--outline-variant); }
+.icons { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 4px 0 0; padding: 0; list-style: none; }
+.icons li { display: inline-flex; align-items: center; gap: 5px; font: 11px var(--mono); color: var(--on-surface); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-hydro" viewBox="0 0 24 24"><path d="M8 2.5h1a.5.5 0 0 1 .5.5v1.5a.5.5 0 0 1-.5.5h-1a.5.5 0 0 1-.5-.5v-1.5a.5.5 0 0 1 .5-.5zm-3 6.5v-1a3.5 3.5 0 0 1 7 0v1h-7zm0-1.5h7a1 1 0 0 1 1 1v.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-.5a1 1 0 0 1 1-1zm1 2h5a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5zm-3.5 2.5h3a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-2a.5.5 0 0 1 .5-.5zm9 0h2a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1-.5-.5v-2a.5.5 0 0 1 .5-.5zm-6.5 7h7a1 1 0 0 1 1 1v.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-.5a1 1 0 0 1 1-1zm1.85-6.11l.98.61l-.98.61a.75.75 0 0 0 .8 1.28l2-1.25a.75.75 0 0 0 0-1.28l-2-1.25a.75.75 0 0 0-.8 1.28zm9.15-1.89a1 1 0 0 1 0-2h4a1 1 0 0 1 0 2zm0 3.5a1 1 0 0 1 0-2h6a1 1 0 0 1 0 2zm0 3.5a1 1 0 0 1 0-2h2a1 1 0 0 1 0 2z" fill="currentColor"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM7 10l3 2-3 2M12.5 15H17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><path d="M7 7h10v10H7zM10 3v2M14 3v2M10 19v2M14 19v2M3 10h2M3 14h2M19 10h2M19 14h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chevd" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 4v10M6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9c0 5-6 4-11.5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-diff" viewBox="0 0 24 24"><path d="M12 3v8M8 7h8M8 18h8M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pr" viewBox="0 0 24 24"><path d="M6 4v16M6 4a2 2 0 1 0 0 .01M18 20a2 2 0 1 0 0-.01M18 18V9a3 3 0 0 0-3-3h-3M14 3l-2 3 2 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-files" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 6h.01M12 12h.01M12 18h.01" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-file-add" viewBox="0 0 24 24"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9zM13 3v6h6M12 12v6M9 15h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-folder-add" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M8 4l4 4 4-4M8 20l4-4 4 4M4 12h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-wrap" viewBox="0 0 24 24"><path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4M15 16l-2 2 2 2M4 18h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM15 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 12h12" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <!-- new in 08 (lazy sprite) -->
+  <symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6L20 8.7M20 4v4.7h-4.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h10v11H9zM5 15V4h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-reveal" viewBox="0 0 24 24"><path d="M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM12 2v3M12 19v3M2 12h3M19 12h3M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-split" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM12 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-binary" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 12v5M13 12h2v5h-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-goto" viewBox="0 0 24 24"><path d="M4 6h9M4 12h16M4 18h9M16 15l3-3-3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><path d="M6.5 6.5h11v11h-11z" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="a-claude" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#D97757"/><g stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13M7.4 7.4l9.2 9.2M16.6 7.4l-9.2 9.2"/></g></symbol>
+  <symbol id="a-codex" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#10A37F"/><path d="M12 5.5l5.7 3.3v6.4L12 18.5l-5.7-3.3V8.8z" stroke="#fff" fill="none" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2" fill="#fff"/></symbol>
+  <symbol id="a-pi" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#7C4DFF"/><path d="M6.5 8.5h11M9.6 8.5v8.2M14.4 8.5v6.6c0 .9.5 1.5 1.6 1.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
+  <!-- file-type icons, as in ui/src/lib/fileIcons.ts / Sprite.svelte -->
+  <symbol id="f-ts" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#3178C6"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#fff">TS</text></symbol>
+  <symbol id="f-rs" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#C4643A"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#fff">RS</text></symbol>
+  <symbol id="f-md" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#4F7CAC"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="8.5" fill="#fff">M↓</text></symbol>
+  <symbol id="f-json" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#C9A227"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="9" fill="#231c00">{ }</text></symbol>
+  <symbol id="f-toml" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#8B5E3C"/><text x="12" y="15.5" text-anchor="middle" font-family="Segoe UI,Roboto,Arial,sans-serif" font-weight="700" font-size="8.5" fill="#fff">TO</text></symbol>
+  <symbol id="f-svelte" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#3A1E14"/><path d="M15.6 5.6c-1.6-1.1-3.8-.8-5 .7L8 9.6c-.9 1.2-.8 2.9.3 3.9-.5 1-.3 2.3.6 3.1 1.6 1.4 4 1.1 5.3-.5l2.6-3.3c.9-1.2.8-2.9-.3-3.9.5-1 .3-2.4-.9-3.3z" fill="#FF3E00"/></symbol>
+  <symbol id="f-folder" viewBox="0 0 24 24"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h5.2l2 2H20a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5z" fill="#E8B84B"/><path d="M2.5 9.5h19" stroke="#B88A23" stroke-width="1"/></symbol>
+  <symbol id="f-file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="#5F6670"/><path d="M14 3v5h5" fill="#8D9199"/></symbol>
+</svg>
+<header class="sheet-h">
+  <h1>08 · Editor states — the VS Code-like file tab, at real size</h1>
+  <p>Each frame is a fragment of the centre of 06 (file tabs, breadcrumbs, editor, status bar) in one state. Same tokens, same strip, same gutter. The right panel (Files · Changes · History · PRs) stays as it is and is not repeated here. Content is invented (hydro-app on <span class="mono">feat/pair-qr</span>, notes-api); every value shown is one the daemon already returns, unless the frame is tagged <span class="tag daemon">needs daemon</span>.</p>
+  <div class="legend" aria-label="Cost tags"><span><span class="tag cheap">cheap</span>CSS or a few lines of TS</span><span><span class="tag lazy">lazy chunk</span>new code, loaded only with the editor</span><span><span class="tag daemon">needs daemon</span>a new endpoint or field</span></div>
+</header>
+
+<main class="grid" aria-label="Editor states">
+<section class="state" aria-labelledby="s1">
+  <h2 id="s1"><span class="no">01</span>Clean — saved, nothing typed<span class="k"><span class="tag cheap">cheap</span><span class="tag lazy">lazy chunk</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="ui/src/lib/pairing.ts · modified vs HEAD"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t">qr.ts</span></button><button class="x" aria-label="Close qr.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">ui</a></li><li><a href="#">src</a></li><li><a href="#">lib</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-ts"/></svg>pairing.ts</a></li></ol></nav>
+      <div class="acts"><button class="ib on" aria-pressed="true" aria-label="Mark changed lines" title="Mark changed lines (vs HEAD)"><svg class="i"><use href="#i-diff"/></svg></button><button class="ib" aria-pressed="false" aria-label="Wrap long lines" title="Wrap long lines (Alt+Z)"><svg class="i"><use href="#i-wrap"/></svg></button><button class="ib" aria-label="More file actions" title="More"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+    <div class="ed" style="--rows:9" data-from="1" data-to="9" data-cur="7" data-caret="end" data-marks="6:mod,7:add" role="group" aria-label="Text of ui/src/lib/pairing.ts"><div class="lines" aria-hidden="true"></div><div class="ruler" aria-hidden="true"><span class="thumb" style="top:0;height:16%"></span></div></div>
+    <footer class="sbar" aria-label="File status"><span title="Saved file vs HEAD"><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg>feat/pair-qr <span class="chg">M</span> <span class="plus">+6</span> <span class="minus">−2</span></span><span class="grow" style="padding:0"></span><button title="Go to line (Ctrl+G)">Ln 7, Col 43</button><span>Spaces: 2</span><span>UTF-8</span><button>LF</button><span>TypeScript</span><span>2.1 KB</span></footer>
+  </div>
+  <p class="cap">No Save or Revert in the breadcrumbs while there is nothing to save. The textarea is always live: typing makes the tab dirty, there is no separate <i>Edit</i> mode any more (today it is a toggle in the viewer bar).</p>
+</section>
+<section class="state" aria-labelledby="s2">
+  <h2 id="s2"><span class="no">02</span>Dirty — typed, not saved<span class="k"><span class="tag cheap">cheap</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="ui/src/lib/pairing.ts · modified · unsaved changes"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts (unsaved changes)" title="Unsaved changes · Close (asks first)"><span class="dirty"></span></button></div>
+      <div class="tab hov"><button class="pick" role="tab" aria-selected="false" title="ui/src/lib/qr.ts · unsaved changes"><svg class="i"><use href="#f-ts"/></svg><span class="t">qr.ts</span></button><button class="x" aria-label="Close qr.ts (unsaved changes)" title="Unsaved changes · Close (asks first)"><span class="dirty"></span><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">ui</a></li><li><a href="#">src</a></li><li><a href="#">lib</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-ts"/></svg>pairing.ts</a></li></ol></nav>
+      <div class="acts"><button class="tbtn" title="Revert to what is on disk (asks first)">Revert</button><button class="fbtn" title="Save (Ctrl+S)">Save <kbd>Ctrl S</kbd></button><span class="vsep"></span><button class="ib on" aria-pressed="true" aria-label="Mark changed lines" title="Mark changed lines (vs HEAD)"><svg class="i"><use href="#i-diff"/></svg></button><button class="ib" aria-label="More file actions" title="More"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+    <div class="ed" style="--rows:9" data-from="29" data-to="37" data-cur="35" data-caret="end" data-marks="33:mod,34:uns,35:uns" role="group" aria-label="Text of ui/src/lib/pairing.ts"><div class="lines" aria-hidden="true"></div><div class="ruler" aria-hidden="true"><span class="thumb" style="top:48%;height:16%"></span></div></div>
+    <footer class="sbar" aria-label="File status"><span class="uns" role="status"><span class="dot waiting"></span>Unsaved</span><span class="dim">Ctrl+S saves</span><span title="Saved file vs HEAD"><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg>feat/pair-qr <span class="chg">M</span> <span class="plus">+6</span> <span class="minus">−2</span></span><span class="grow" style="padding:0"></span><button title="Go to line (Ctrl+G)">Ln 35, Col 41</button><span>Spaces: 2</span><span>UTF-8</span><button>LF</button><span>TypeScript</span></footer>
+  </div>
+  <p class="cap"><b>Dirty</b> = text ≠ what was read (<span class="mono">isDirty</span>). The ✕ becomes a dot until hover (qr.ts is hovered); closing asks first with <span class="mono">unsavedMessage</span>. Dashed bars mark lines typed but not saved (34–35); amber and green bars stay the git marks vs HEAD. The draft is kept in <span class="mono">sessionStorage</span> while typing, as today.</p>
+</section>
+<section class="state" aria-labelledby="s3">
+  <h2 id="s3"><span class="no">03</span>Find — Ctrl+F, match count, previous / next<span class="k"><span class="tag lazy">lazy chunk</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">ui</a></li><li><a href="#">src</a></li><li><a href="#">lib</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-ts"/></svg>pairing.ts</a></li></ol></nav>
+      <div class="acts"><button class="ib on" aria-pressed="true" aria-label="Mark changed lines" title="Mark changed lines (vs HEAD)"><svg class="i"><use href="#i-diff"/></svg></button><button class="ib" aria-label="More file actions" title="More"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+    <div class="ed" style="--rows:9" data-from="31" data-to="39" data-find="minutes" data-findon="33" data-marks="33:mod" role="group" aria-label="Text of ui/src/lib/pairing.ts">
+      <div class="find" role="search" aria-label="Find in pairing.ts">
+        <button class="ib" aria-label="Show replace" title="Replace (Ctrl+H)" aria-expanded="false" style="width:18px"><svg class="i" style="width:12px;height:12px"><use href="#i-chev"/></svg></button>
+        <label class="fi"><span class="sr">Find</span><input value="minutes" aria-label="Find" spellcheck="false"><button class="opt" aria-pressed="false" title="Match case (Alt+C)">Aa</button><button class="opt" aria-pressed="false" title="Whole word (Alt+W)">ab</button><button class="opt" aria-pressed="false" title="Regular expression (Alt+R)">.*</button></label>
+        <span class="cnt" role="status" data-auto>—</span>
+        <button class="ib" aria-label="Previous match" title="Previous match (Shift+Enter)"><svg class="i"><use href="#i-up"/></svg></button>
+        <button class="ib" aria-label="Next match" title="Next match (Enter)"><svg class="i"><use href="#i-down"/></svg></button>
+        <button class="ib" aria-label="Close find" title="Close (Escape)"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="lines" aria-hidden="true"></div><div class="ruler" aria-hidden="true"><span class="thumb" style="top:52%;height:16%"></span></div>
+    </div>
+    <footer class="sbar" aria-label="File status"><span title="Saved file vs HEAD"><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg>feat/pair-qr <span class="chg">M</span></span><span class="grow" style="padding:0"></span><button title="Go to line (Ctrl+G)">Ln 33, Col 24 <span class="dim">(7 selected)</span></button><span>Spaces: 2</span><span>UTF-8</span><button>LF</button><span>TypeScript</span></footer>
+  </div>
+  <p class="cap">The widget floats over the top-right of the text and never pushes it. Matches are found in the textarea's own string (no DOM search), the current one is ringed and selected, ticks mark every match in the overview ruler. Enter / Shift+Enter step; Esc closes and leaves the selection on the match. With no match the count reads <b>No results</b> and the field border turns <span class="mono">--error</span>. Ctrl+H opens a replace row (same chunk).</p>
+</section>
+<section class="state" aria-labelledby="s4">
+  <h2 id="s4"><span class="no">04</span>Go to line — Ctrl+G<span class="k"><span class="tag lazy">lazy chunk</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">ui</a></li><li><a href="#">src</a></li><li><a href="#">lib</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-ts"/></svg>pairing.ts</a></li></ol></nav>
+      <div class="acts"><button class="ib on" aria-pressed="true" aria-label="Mark changed lines" title="Mark changed lines (vs HEAD)"><svg class="i"><use href="#i-diff"/></svg></button><button class="ib" aria-label="More file actions" title="More"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+    <div class="ed" style="--rows:9" data-from="37" data-to="45" data-cur="43" data-marks="41:mod,42:add,43:mod" role="group" aria-label="Text of ui/src/lib/pairing.ts">
+      <div class="qo" role="dialog" aria-label="Go to line" style="width:420px">
+        <label class="in"><svg class="i dim"><use href="#i-goto"/></svg><span class="sr">Line, or line:column</span><input value=":43" spellcheck="false" autocomplete="off"></label>
+        <div class="hint" role="status">Go to line 43 of 59 · now at 33:24. <span class="mono">43:12</span> also picks the column. Enter goes, Esc returns.</div>
+      </div>
+      <div class="lines" aria-hidden="true"></div><div class="ruler" aria-hidden="true"><span class="thumb" style="top:66%;height:16%"></span></div>
+    </div>
+    <footer class="sbar" aria-label="File status"><span title="Saved file vs HEAD"><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg>feat/pair-qr <span class="chg">M</span></span><span class="grow" style="padding:0"></span><button title="Go to line (Ctrl+G)" style="background:var(--pressed);color:var(--on-surface)">Ln 33, Col 24</button><span>Spaces: 2</span><span>UTF-8</span><button>LF</button><span>TypeScript</span></footer>
+  </div>
+  <p class="cap">Same quick-input shell as Ctrl+P (one component). While typing, the text scrolls to the line and tints it as a preview; Esc goes back to 33:24. A number out of range says so in the hint instead of jumping. Clicking <b>Ln, Col</b> in the status bar opens it too. Only needs the textarea's text: no daemon call.</p>
+</section>
+<section class="state" aria-labelledby="s5">
+  <h2 id="s5"><span class="no">05</span>Conflict — changed on disk, nothing saved<span class="k"><span class="tag cheap">cheap</span><span class="tag lazy">lazy chunk</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="ui/src/lib/pairing.ts · unsaved changes · changed on disk"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts (unsaved changes)" title="Unsaved changes · Close (asks first)"><span class="dirty"></span></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">ui</a></li><li><a href="#">src</a></li><li><a href="#">lib</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-ts"/></svg>pairing.ts</a></li></ol></nav>
+      <div class="acts"><button class="tbtn" title="Revert to what is on disk (asks first)">Revert</button><button class="fbtn" title="Save (Ctrl+S)">Save <kbd>Ctrl S</kbd></button></div></div>
+    <div class="ban warn" role="alert"><svg class="i"><use href="#i-warn"/></svg><span class="grow"><b>pairing.ts changed on disk</b> after you opened it. Nothing was saved.</span>
+      <button class="tbtn" title="Read the file again; your text is dropped (asks first)"><svg class="i" style="width:12px;height:12px;vertical-align:-2px"><use href="#i-reload"/></svg> Reload</button><button class="tbtn" title="Overwrite the file on disk with your text (asks first)">Keep mine</button><button class="tbtn" title="Open a diff tab: on disk ↔ yours">Compare</button></div>
+    <div class="ed" style="--rows:7" data-from="32" data-to="38" data-cur="35" data-caret="end" data-marks="33:mod,34:uns,35:uns" role="group" aria-label="Text of ui/src/lib/pairing.ts"><div class="lines" aria-hidden="true"></div><div class="ruler" aria-hidden="true"><span class="thumb" style="top:52%;height:12%"></span></div></div>
+    <footer class="sbar" aria-label="File status"><span class="uns" role="status"><span class="dot waiting"></span>Unsaved · conflict</span><span title="Saved file vs HEAD"><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg>feat/pair-qr <span class="chg">M</span></span><span class="grow" style="padding:0"></span><button>Ln 35, Col 41</button><span>UTF-8</span><button>LF</button><span>TypeScript</span></footer>
+  </div>
+  <p class="cap">The daemon answered 409 (the <span class="mono">modified</span> sent with the save no longer matches). <b>Reload</b> = today's action. <b>Keep mine</b> reads the file again only for its new mtime, then saves with it (asks first: <i>Overwrite pairing.ts on disk?</i>, danger). <b>Compare</b> opens a diff tab <i>pairing.ts · Disk ↔ Yours</i> in the diff editor of 11–12, computed in the browser. Hydro does not know who changed the file, so it does not say.</p>
+</section>
+<section class="state" aria-labelledby="s6">
+  <h2 id="s6"><span class="no">06</span>Restored your unsaved changes<span class="k"><span class="tag cheap">cheap</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="ui/src/lib/pairing.ts · unsaved changes (restored)"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts (unsaved changes)" title="Unsaved changes · Close (asks first)"><span class="dirty"></span></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">ui</a></li><li><a href="#">src</a></li><li><a href="#">lib</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-ts"/></svg>pairing.ts</a></li></ol></nav>
+      <div class="acts"><button class="tbtn" title="Revert to what is on disk (asks first)">Revert</button><button class="fbtn" title="Save (Ctrl+S)">Save <kbd>Ctrl S</kbd></button></div></div>
+    <div class="ban info" role="status"><svg class="i"><use href="#i-history"/></svg><span class="grow"><b>Restored your unsaved changes.</b> The file changed on disk since then; saving asks you to reload first.</span><button class="tbtn" title="Drop the restored text and show the file as it is on disk">Discard</button></div>
+    <div class="ed" style="--rows:7" data-from="32" data-to="38" data-cur="35" data-marks="33:mod,34:uns,35:uns" role="group" aria-label="Text of ui/src/lib/pairing.ts"><div class="lines" aria-hidden="true"></div><div class="ruler" aria-hidden="true"><span class="thumb" style="top:52%;height:12%"></span></div></div>
+    <footer class="sbar" aria-label="File status"><span class="uns" role="status"><span class="dot waiting"></span>Unsaved · restored</span><span title="Saved file vs HEAD"><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg>feat/pair-qr <span class="chg">M</span></span><span class="grow" style="padding:0"></span><button>Ln 35, Col 41</button><span>UTF-8</span><button>LF</button><span>TypeScript</span></footer>
+  </div>
+  <p class="cap">Today's notice and copy, moved into the banner row. Shown when a tab reopens with a draft from <span class="mono">sessionStorage</span> (a tab, space or console switch unmounted it). The second sentence appears only when the draft is stale (<span class="mono">draftIsStale</span>); without it the banner is just <i>Restored your unsaved changes.</i> + Discard. Discard drops the draft at once, no question (it is the user's own undo).</p>
+</section>
+<section class="state" aria-labelledby="s7">
+  <h2 id="s7"><span class="no">07</span>Binary file — read-only, download<span class="k"><span class="tag cheap">cheap</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="ui/public/icons/hydro-192.png · binary"><svg class="i"><use href="#f-file"/></svg><span class="t">hydro-192.png</span></button><button class="x" aria-label="Close hydro-192.png" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">ui</a></li><li><a href="#">public</a></li><li><a href="#">icons</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-file"/></svg>hydro-192.png</a></li></ol></nav>
+      <div class="acts"><button class="ib" aria-label="More file actions" title="More"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+    <div class="void" style="--rows:9">
+      <svg class="big" aria-hidden="true"><use href="#i-binary"/></svg>
+      <h3>Binary file · 18 KB</h3>
+      <p>Hydro opens text only. Download it to open it with another program.</p>
+      <div class="row"><button class="fbtn"><svg class="i" style="width:12px;height:12px"><use href="#i-download"/></svg>Download</button><button class="tbtn">Copy path</button><button class="tbtn">Reveal in Files</button></div>
+    </div>
+    <footer class="sbar" aria-label="File status"><span><svg class="i" style="width:12px;height:12px"><use href="#i-lock"/></svg>Read-only · binary</span><span class="grow" style="padding:0"></span><span>18 KB</span></footer>
+  </div>
+  <p class="cap">Today's message (<i>Binary file. Download it.</i>) made a centred, quiet state with the size the view already returns. No gutter, no find, no Ln/Col: there is no text. Ctrl+S does nothing here. An image preview would need the bytes in the page (the download URL as an <span class="mono">&lt;img&gt;</span>); left out, not asked for.</p>
+</section>
+<section class="state" aria-labelledby="s8">
+  <h2 id="s8"><span class="no">08</span>Too large — over 2 MiB<span class="k"><span class="tag cheap">cheap</span><span class="tag daemon">needs daemon</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="db/seed/customers.sql · too large to open"><svg class="i"><use href="#f-file"/></svg><span class="t">customers.sql</span></button><button class="x" aria-label="Close customers.sql" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">notes-api</a></li><li><a href="#">db</a></li><li><a href="#">seed</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-file"/></svg>customers.sql</a></li></ol></nav>
+      <div class="acts"><button class="ib" aria-label="More file actions" title="More"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+    <div class="void" style="--rows:9">
+      <svg class="big" aria-hidden="true"><use href="#i-files"/></svg>
+      <h3>Too large to open · 14 MB</h3>
+      <p>Hydro opens and edits files up to 2 MiB. Download it, or open it from a console.</p>
+      <div class="row"><button class="fbtn"><svg class="i" style="width:12px;height:12px"><use href="#i-download"/></svg>Download</button><button class="tbtn">Copy path</button><button class="tbtn" title="Needs a daemon read of the first bytes; not available today">View the first 2 MiB <span class="tag daemon" style="margin:0 0 0 4px">daemon</span></button></div>
+    </div>
+    <footer class="sbar" aria-label="File status"><span><svg class="i" style="width:12px;height:12px"><use href="#i-lock"/></svg>Read-only · too large</span><span class="grow" style="padding:0"></span><span>14 MB</span></footer>
+  </div>
+  <p class="cap">Above <span class="mono">VIEW_LIMIT</span> (2 MiB) the daemon sends <span class="mono">too_large</span> and <b>no text at all</b>, so today this can only offer Download. <i>View the first 2 MiB</i> (read-only, a banner says the rest is cut) needs a daemon change: a capped read on <span class="mono">file/view</span>, e.g. <span class="mono">?head=1</span>. Saves above the limit stay refused (<i>file too large to edit</i>).</p>
+</section>
+<section class="state" aria-labelledby="s9">
+  <h2 id="s9"><span class="no">09</span>Not UTF-8 — shown, cannot edit<span class="k"><span class="tag cheap">cheap</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="import/clientes-2019.csv · not UTF-8, read-only"><svg class="i"><use href="#f-file"/></svg><span class="t">clientes-2019.csv</span><svg class="i dim" style="width:12px;height:12px" aria-label="read-only"><use href="#i-lock"/></svg></button><button class="x" aria-label="Close clientes-2019.csv" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">notes-api</a></li><li><a href="#">import</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-file"/></svg>clientes-2019.csv</a></li></ol></nav>
+      <div class="acts"><button class="ib" aria-label="Find" title="Find (Ctrl+F)"><svg class="i"><use href="#i-search"/></svg></button><button class="ib" aria-label="More file actions" title="More"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+    <div class="ban ro" role="status"><svg class="i"><use href="#i-lock"/></svg><span class="grow"><b style="color:var(--on-surface)">Read-only: this file is not UTF-8.</b> Characters Hydro cannot read show as �; saving would change those bytes.</span><button class="tbtn"><svg class="i" style="width:12px;height:12px;vertical-align:-2px"><use href="#i-download"/></svg> Download</button></div>
+    <div class="ed" style="--rows:7" data-src="csv" data-from="1" data-to="7" data-cur="3" role="group" aria-label="Text of import/clientes-2019.csv, read-only"><div class="lines" aria-hidden="true"></div></div>
+    <footer class="sbar" aria-label="File status"><span><svg class="i" style="width:12px;height:12px"><use href="#i-lock"/></svg>Read-only</span><span class="grow" style="padding:0"></span><button>Ln 3, Col 1</button><span title="The daemon reads and saves UTF-8 only" style="color:var(--waiting)">Not UTF-8</span><button>CRLF</button><span>CSV</span><span>2.4 KB</span></footer>
+  </div>
+  <p class="cap">The view answers <span class="mono">editable: false</span> with the lossy text. The textarea is <span class="mono">readonly</span> (select, copy, find and go to line still work; typing does nothing and Save never shows). The lock repeats on the tab so it reads read-only from the strip. Text matches the daemon's own refusal: <i>cannot edit a file that is not UTF-8</i>.</p>
+</section>
+<section class="state" aria-labelledby="s10">
+  <h2 id="s10"><span class="no">10</span>Empty — nothing open in the space<span class="k"><span class="tag cheap">cheap</span></span></h2>
+  <div class="box">
+    <div class="bar"><button class="addtab" aria-label="New console" title="New console"><svg class="i"><use href="#i-add"/></svg></button><span class="drag"></span><button class="goto" style="width:230px" title="Go to a file in hydro-app (Ctrl+P)"><svg class="i"><use href="#i-search"/></svg><span class="grow"><b>hydro-app</b> · Go to file…</span><kbd>Ctrl P</kbd></button></div>
+    <div class="void" style="--rows:11">
+      <span class="logo" style="width:32px;height:32px;border-radius:8px" aria-hidden="true"><svg class="i" style="width:20px;height:20px"><use href="#i-hydro"/></svg></span>
+      <h3>Nothing open in hydro-app</h3>
+      <p>Start a console for an agent, or open a file from the Files panel on the right.</p>
+      <div class="row"><button class="fbtn"><svg class="i" style="width:12px;height:12px"><use href="#i-terminal"/></svg>New console</button><button class="tbtn">Go to file…</button></div>
+      <div class="keys" aria-label="Shortcuts"><span><kbd>Ctrl P</kbd></span><span>Go to file</span><span><kbd>Click</kbd></span><span>Open a file as a preview tab</span><span><kbd>Double-click</kbd></span><span>Open and keep it</span></div>
+    </div>
+  </div>
+  <p class="cap">Consoles and files share the strip (06), so the centre is empty only when the space has neither. Keys are the ones that work in the browser too; no recent-files list (the daemon keeps none). No status bar: there is no file.</p>
+</section>
+<section class="state wide" aria-labelledby="s11">
+  <h2 id="s11"><span class="no">11</span>Markdown — Code · Split · Preview<span class="k"><span class="tag cheap">cheap</span><span class="tag lazy">lazy chunk</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="docs/pairing.md · new file · unsaved changes"><svg class="i"><use href="#f-md"/></svg><span class="t nm-new">pairing.md</span><span class="gl new" aria-label="untracked">U</span></button><button class="x" aria-label="Close pairing.md (unsaved changes)" title="Unsaved changes · Close (asks first)"><span class="dirty"></span></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">docs</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-md"/></svg>pairing.md</a></li></ol></nav>
+      <div class="acts"><div class="seg" role="group" aria-label="Markdown view"><button aria-pressed="false" title="Source only">Code</button><button aria-pressed="true" title="Source and preview side by side (Ctrl+K V)"><svg class="i" style="width:12px;height:12px;vertical-align:-2px"><use href="#i-split"/></svg> Split</button><button aria-pressed="false" title="Preview only">Preview</button></div><span class="vsep"></span><button class="tbtn">Revert</button><button class="fbtn" title="Save (Ctrl+S)">Save <kbd>Ctrl S</kbd></button><button class="ib" aria-label="More file actions" title="More"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+    <div class="split">
+      <div class="ed" style="--rows:13" data-src="md" data-from="1" data-to="13" data-cur="11" data-caret="end" data-marks="10:uns,11:uns" role="group" aria-label="Text of docs/pairing.md"><div class="lines" aria-hidden="true"></div></div>
+      <article class="mdp" style="--rows:13" aria-label="Preview of docs/pairing.md">
+        <h1>Pair a phone</h1>
+        <p>Hydro shows a QR code on this computer. Scan it from the Hydro app on your phone; both must be on the same tailnet.</p>
+        <h2>Steps</h2>
+        <ol><li>Open <b>Settings → Devices → Pair a phone</b>.</li><li>Scan the code, or type it: <code>K7QF 2M9D</code>.</li><li class="scrolled">The code is good for <b>ten minutes</b>; after that, make a new one.<span class="caret" style="height:15px;vertical-align:-2px;margin-left:1px"></span></li></ol>
+        <p>See <a href="#">auth.md</a> for how device keys are stored.</p>
+      </article>
+    </div>
+    <footer class="sbar" aria-label="File status"><span class="uns" role="status"><span class="dot waiting"></span>Unsaved</span><span><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg>feat/pair-qr <span class="plus">U</span></span><span class="grow" style="padding:0"></span><button>Ln 11, Col 19</button><span>UTF-8</span><button>LF</button><span>Markdown</span><button title="Wrap long lines (Alt+Z)">Wrap: on</button></footer>
+  </div>
+  <p class="cap">Today's viewer has Code / Preview; <b>Split</b> is the new middle option (VS Code's side preview). The preview re-renders from the textarea text through <span class="mono">renderMarkdown</span> (untrusted input rules unchanged), 150 ms after typing, and follows the editor's scroll: the line being typed is marked on the left of the preview. Markdown wraps by default. Below ~900 px of centre, Split falls back to Code or Preview (the last one used). Links to project files open as tabs (today's <span class="mono">onopen</span>).</p>
+</section>
+<section class="state wide" aria-labelledby="s12">
+  <h2 id="s12"><span class="no">12</span>Diff editor — side by side, change navigation, read-only<span class="k"><span class="tag cheap">cheap</span><span class="tag lazy">lazy chunk</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="ui/src/lib/PairPhone.svelte · Working tree vs HEAD"><svg class="i" style="color:var(--waiting)"><use href="#i-diff"/></svg><span class="t">PairPhone.svelte</span><span class="sub">Working tree</span></button><button class="x" aria-label="Close diff of PairPhone.svelte" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">ui</a></li><li><a href="#">src</a></li><li><a href="#">lib</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-svelte"/></svg>PairPhone.svelte</a></li><li><span class="dim" style="padding:0 3px">HEAD ↔ Working tree</span></li></ol></nav>
+      <div class="acts"><span class="hunknav" role="group" aria-label="Changes"><button class="ib" aria-label="Previous change" title="Previous change (Shift+F7)"><svg class="i"><use href="#i-up"/></svg></button><span role="status">Change 2 of 3</span><button class="ib" aria-label="Next change" title="Next change (F7)"><svg class="i"><use href="#i-down"/></svg></button></span><span class="vsep"></span><div class="seg" role="group" aria-label="Diff layout"><button aria-pressed="true">Side by side</button><button aria-pressed="false">Inline</button></div><span class="vsep"></span><button class="tbtn" title="Open PairPhone.svelte as a file tab at this line">Open file</button><button class="ib" aria-label="More diff actions" title="Wrap, copy path, reveal in Files"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+    <div class="dv" data-hunks="1,2,3" data-on="2" role="table" aria-label="Changes of PairPhone.svelte, HEAD on the left, working tree on the right"></div>
+    <footer class="sbar" aria-label="Diff status"><span class="ro-note"><svg class="i" style="width:12px;height:12px"><use href="#i-lock"/></svg>Read-only diff</span><span><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg>feat/pair-qr <span class="chg">M</span> <span class="plus">+9</span> <span class="minus">−4</span></span><span class="grow" style="padding:0"></span><span>3 changes</span><span>Svelte</span><button title="Wrap long lines (Alt+Z)">Wrap: off</button></footer>
+  </div>
+  <p class="cap">DiffView's split rows (deletions paired with the additions after them, as <span class="mono">pairs()</span> does), with a hatched filler where one side has no line and the changed words tinted stronger. <b>F7 / Shift+F7</b> and the arrows move between changes; the current one is barred in blue and the count says where you are. Unchanged runs fold into <i>Show 16 unchanged lines</i> (the daemon diff has 3 lines of context). <b>No Stage, Unstage, Revert hunk or Commit</b>: Hydro is read-only for git; the agent in the console does that. <i>Open file</i> jumps to the editor at the same line.</p>
+</section>
+<section class="state" aria-labelledby="s13">
+  <h2 id="s13"><span class="no">13</span>Diff editor — inline<span class="k"><span class="tag cheap">cheap</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true" title="ui/src/lib/PairPhone.svelte · Working tree vs HEAD"><svg class="i" style="color:var(--waiting)"><use href="#i-diff"/></svg><span class="t">PairPhone.svelte</span><span class="sub">Working tree</span></button><button class="x" aria-label="Close diff of PairPhone.svelte" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">…</a></li><li><a href="#">lib</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-svelte"/></svg>PairPhone.svelte</a></li></ol></nav>
+      <div class="acts"><span class="hunknav" role="group" aria-label="Changes"><button class="ib" aria-label="Previous change" title="Previous change (Shift+F7)"><svg class="i"><use href="#i-up"/></svg></button><span role="status">2 of 3</span><button class="ib" aria-label="Next change" title="Next change (F7)"><svg class="i"><use href="#i-down"/></svg></button></span><span class="vsep"></span><div class="seg" role="group" aria-label="Diff layout"><button aria-pressed="false">Side by side</button><button aria-pressed="true">Inline</button></div><button class="ib" aria-label="More diff actions" title="Open file, wrap, copy path"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+    <div class="dv inl" data-hunks="1,2" data-on="2" role="table" aria-label="Changes of PairPhone.svelte, inline"></div>
+    <footer class="sbar" aria-label="Diff status"><span class="ro-note"><svg class="i" style="width:12px;height:12px"><use href="#i-lock"/></svg>Read-only diff</span><span class="plus">+9</span><span class="minus">−4</span><span class="grow" style="padding:0"></span><span>Svelte</span></footer>
+  </div>
+  <p class="cap">Same rows as DiffView's unified mode: two number columns (HEAD, working tree), one text column. Inline is the default when the centre is narrower than ~900 px or on the phone; the choice is remembered per machine. Hunk headers stay sticky while their lines scroll.</p>
+</section>
+<section class="state" aria-labelledby="s14">
+  <h2 id="s14"><span class="no">14</span>Quick open — Ctrl+P over project files<span class="k"><span class="tag lazy">lazy chunk</span><span class="tag daemon">needs daemon</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span><button class="goto" style="width:236px;border-color:var(--primary)" aria-expanded="true" title="Go to a file in hydro-app (Ctrl+P)"><svg class="i"><use href="#i-search"/></svg><span class="grow"><b>hydro-app</b> · Go to file…</span><kbd>Ctrl P</kbd></button></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">ui</a></li><li><a href="#">src</a></li><li><a href="#">lib</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-ts"/></svg>pairing.ts</a></li></ol></nav></div>
+    <div class="ed" style="--rows:19" data-from="1" data-to="19" data-cur="3" role="group" aria-label="Text of ui/src/lib/pairing.ts">
+      <div class="qo" role="dialog" aria-label="Go to file in hydro-app" style="width:500px">
+        <label class="in"><svg class="i dim"><use href="#i-search"/></svg><span class="sr">File name</span><input value="pair" role="combobox" aria-expanded="true" aria-controls="qo-list" aria-activedescendant="qo-1" spellcheck="false" autocomplete="off"></label>
+        <ul id="qo-list" role="listbox" aria-label="Files">
+          <li class="sec" role="presentation">Open</li>
+          <li id="qo-1" role="option" aria-selected="true"><svg class="i"><use href="#f-ts"/></svg><span class="nm nm-mod"><mark class="qm">pair</mark>ing.ts</span><span class="pa">ui/src/lib</span><span class="r"><span class="dot" style="width:6px;height:6px;background:var(--on-surface-variant)" title="Unsaved changes"></span><span class="gl mod">M</span></span></li>
+          <li role="option" aria-selected="false"><svg class="i" style="color:var(--waiting)"><use href="#i-diff"/></svg><span class="nm"><mark class="qm">Pair</mark>Phone.svelte</span><span class="pa">ui/src/lib · diff</span><span class="r"><span class="gl mod">M</span></span></li>
+          <li class="sec" role="presentation">Changed</li>
+          <li role="option" aria-selected="false"><svg class="i"><use href="#f-rs"/></svg><span class="nm nm-new"><mark class="qm">pair</mark>ing.rs</span><span class="pa">crates/hydrod/tests</span><span class="r"><span class="gl new">A</span></span></li>
+          <li role="option" aria-selected="false"><svg class="i"><use href="#f-md"/></svg><span class="nm nm-new"><mark class="qm">pair</mark>ing.md</span><span class="pa">docs</span><span class="r"><span class="gl new">U</span></span></li>
+          <li class="sec" role="presentation">Loaded folders</li>
+          <li role="option" aria-selected="false"><svg class="i"><use href="#f-rs"/></svg><span class="nm">devices_<mark class="qm">pair</mark>.rs</span><span class="pa">crates/hydrod/src</span></li>
+          <li role="option" aria-selected="false"><svg class="i"><use href="#f-svelte"/></svg><span class="nm"><mark class="qm">Pair</mark>edList.svelte</span><span class="pa">ui/src/lib</span></li>
+        </ul>
+        <div class="hint" style="border-top:var(--hair);margin-top:4px"><span class="tag daemon">daemon</span>Searched 4 open tabs, 7 changed files and the 214 files of folders opened in Files. The whole project needs a file-list endpoint.</div>
+        <div class="hint" style="padding-top:2px"><kbd>↑</kbd> <kbd>↓</kbd> choose · <kbd>Enter</kbd> open · <span class="mono">pairing.ts:43</span> opens at line 43 · <kbd>Esc</kbd> close</div>
+      </div>
+      <div class="lines" aria-hidden="true"></div>
+    </div>
+  </div>
+  <p class="cap">The <b>Go to file</b> box in the title bar (06) opens this in place. Results are grouped so the user can tell what was searched: open tabs, git-changed files, then whatever the tree has loaded. Until the daemon lists every file, the honest footer stays.</p>
+</section>
+<section class="state" aria-labelledby="s15">
+  <h2 id="s15"><span class="no">15</span>Tab context menu — right-click or Shift+F10<span class="k"><span class="tag cheap">cheap</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files">
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts (unsaved changes)" title="Unsaved changes"><span class="dirty"></span></button></div>
+      <div class="tab on hov" style="box-shadow:inset 0 0 0 1px var(--primary)"><button class="pick" role="tab" aria-selected="true" aria-haspopup="menu" aria-expanded="true" title="crates/hydrod/src/auth.rs"><svg class="i"><use href="#f-rs"/></svg><span class="t nm-mod">auth.rs</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close auth.rs" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t">qr.ts</span></button><button class="x" aria-label="Close qr.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-md"/></svg><span class="t">AGENTS.md</span></button><button class="x" aria-label="Close AGENTS.md" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span></div>
+    <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#">hydro-app</a></li><li><a href="#">crates</a></li><li><a href="#">hydrod</a></li><li><a href="#">src</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-rs"/></svg>auth.rs</a></li></ol></nav></div>
+    <div class="menu" role="menu" aria-label="auth.rs" style="left:118px;top:30px;width:268px">
+      <button role="menuitem">Close <kbd>Ctrl W</kbd></button>
+      <button role="menuitem" class="on" tabindex="0">Close others <span class="r">asks for 1 unsaved</span></button>
+      <button role="menuitem">Close to the right <span class="r">2 tabs</span></button>
+      <button role="menuitem">Close saved</button>
+      <div role="separator"></div>
+      <button role="menuitem"><svg class="i"><use href="#i-copy"/></svg>Copy path <span class="r">C:\dev\…</span></button>
+      <button role="menuitem"><svg class="i"><use href="#i-copy"/></svg>Copy relative path</button>
+      <button role="menuitem"><svg class="i"><use href="#i-reveal"/></svg>Reveal in Files</button>
+      <button role="menuitem"><svg class="i"><use href="#i-diff"/></svg>Open changes <span class="r">M</span></button>
+      <button role="menuitem"><svg class="i"><use href="#i-download"/></svg>Download</button>
+      <div role="separator"></div>
+      <button role="menuitem"><svg class="i"><use href="#i-pin"/></svg>Keep open <span class="r">already kept</span></button>
+    </div>
+    <div class="ed" style="--rows:16" data-src="rs" data-from="1" data-to="16" data-cur="0" role="group" aria-label="Text of crates/hydrod/src/auth.rs"><div class="lines" aria-hidden="true"></div></div>
+  </div>
+  <p class="cap">Real menu semantics (<span class="mono">role=menu</span>, arrows move, Esc returns focus to the tab). Closing several tabs asks once for the dirty ones (<i>Discard changes?</i> names them), never per tab. <b>Ctrl+W</b> is shown but only works in the desktop app; the browser reserves it. <i>Open changes</i> appears only when git reports the file. <i>Keep open</i> is for a preview tab; on a kept tab it reads <i>already kept</i> and does nothing.</p>
+</section>
+<div class="stack">
+<section class="state" aria-labelledby="s16">
+  <h2 id="s16"><span class="no">16</span>Preview tab (italic) vs kept tab<span class="k"><span class="tag cheap">cheap</span></span></h2>
+  <div class="box">
+    <div class="bar"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files, before">
+      <div class="tab"><button class="pick" role="tab" aria-selected="false" title="Kept: stays until you close it"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts (unsaved changes)" title="Unsaved changes"><span class="dirty"></span></button></div>
+      <div class="tab on preview"><button class="pick" role="tab" aria-selected="true" title="Preview: the next single click in Files replaces it; double-click or edit to keep it"><svg class="i"><use href="#f-rs"/></svg><span class="t nm-mod">auth.rs</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close auth.rs" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t">qr.ts</span></button><button class="x" aria-label="Close qr.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span><span class="dim" style="align-self:center;padding-right:10px">before</span></div>
+    <div class="bar" style="border-bottom:0"><div class="tabscroll"><div class="tabs" role="tablist" aria-label="Files, after one click on api.rs">
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts (unsaved changes)" title="Unsaved changes"><span class="dirty"></span></button></div>
+      <div class="tab on preview"><button class="pick" role="tab" aria-selected="true" title="Preview"><svg class="i"><use href="#f-rs"/></svg><span class="t">api.rs</span></button><button class="x" aria-label="Close api.rs" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t">qr.ts</span></button><button class="x" aria-label="Close qr.ts" title="Close"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+    </div></div><span class="drag"></span><span class="dim" style="align-self:center;padding-right:10px">after one click on api.rs</span></div>
+  </div>
+  <p class="cap">One preview slot per space. A <b>single click</b> in Files opens the file in it (italic name) and replaces whatever was previewing, in the same place. A <b>double-click</b>, typing in it, dragging the tab, or <i>Keep open</i> turns it into a kept tab (upright). A dirty tab is always kept. Diff tabs from Changes follow the same rule.</p>
+</section>
+<section class="state" aria-labelledby="s17">
+  <h2 id="s17"><span class="no">17</span>Tab overflow — fade, wheel scroll, ⌄ lists all<span class="k"><span class="tag cheap">cheap</span></span></h2>
+  <div class="box" style="height:316px">
+    <div class="bar"><div class="tabscroll" style="flex:1"><div class="tabs" role="tablist" aria-label="Consoles and files">
+      <div class="tab"><button class="pick" role="tab" aria-selected="false" title="Claude Code · Working"><svg class="ag ring working" style="width:14px;height:14px"><use href="#a-claude"/></svg><span class="t">Claude Code</span></button></div>
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#i-terminal"/></svg><span class="t">pwsh</span></button></div>
+      <div class="tab gap"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span></button><button class="x" aria-label="Close pairing.ts (unsaved changes)"><span class="dirty"></span></button></div>
+      <div class="tab on"><button class="pick" role="tab" aria-selected="true"><svg class="i"><use href="#f-rs"/></svg><span class="t nm-mod">auth.rs</span></button><button class="x" aria-label="Close auth.rs"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-ts"/></svg><span class="t">qr.ts</span></button><button class="x" aria-label="Close qr.ts"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-md"/></svg><span class="t">AGENTS.md</span></button><button class="x" aria-label="Close AGENTS.md"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-svelte"/></svg><span class="t">App.svelte</span></button><button class="x" aria-label="Close App.svelte"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+      <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i" style="color:var(--waiting)"><use href="#i-diff"/></svg><span class="t">PairPhone.svelte</span><span class="sub">Working tree</span></button></div>
+    </div></div><button class="ovf" aria-label="All 8 tabs" aria-haspopup="menu" aria-expanded="true" title="All tabs (8)" style="background:var(--pressed)"><svg class="i"><use href="#i-chevd"/></svg><span class="n" aria-hidden="true">8</span></button><button class="addtab" aria-label="New console" title="New console"><svg class="i"><use href="#i-add"/></svg></button></div>
+    <div class="menu" role="menu" aria-label="All tabs" style="right:30px;top:30px;width:300px">
+      <div class="qo" style="position:static;transform:none;width:auto;padding:0 0 4px;border:0;box-shadow:none;background:none"><label class="in" style="height:22px"><svg class="i dim"><use href="#i-search"/></svg><span class="sr">Filter tabs</span><input placeholder="Filter 8 tabs" style="font-size:12px"></label></div>
+      <button role="menuitem"><svg class="ag ring working" style="width:14px;height:14px"><use href="#a-claude"/></svg>Claude Code <span class="r">api-work</span></button>
+      <button role="menuitem"><svg class="i"><use href="#i-terminal"/></svg>pwsh <span class="r">console</span></button>
+      <div role="separator"></div>
+      <button role="menuitem"><svg class="i"><use href="#f-ts"/></svg>pairing.ts <span class="r">● ui/src/lib</span></button>
+      <button role="menuitem" class="on"><svg class="i"><use href="#f-rs"/></svg>auth.rs <span class="r">crates/hydrod/src</span></button>
+      <button role="menuitem"><svg class="i"><use href="#f-ts"/></svg>qr.ts <span class="r">ui/src/lib</span></button>
+      <button role="menuitem"><svg class="i"><use href="#f-md"/></svg>AGENTS.md <span class="r">.</span></button>
+      <button role="menuitem"><svg class="i"><use href="#f-svelte"/></svg>App.svelte <span class="r">ui/src</span></button>
+      <button role="menuitem"><svg class="i" style="color:var(--waiting)"><use href="#i-diff"/></svg>PairPhone.svelte <span class="r">diff</span></button>
+    </div>
+    <div class="ed" style="--rows:13" data-src="rs" data-from="1" data-to="12" data-cur="0" role="group" aria-label="Text of crates/hydrod/src/auth.rs"><div class="lines" aria-hidden="true"></div></div>
+  </div>
+  <p class="cap">The strip never wraps or shrinks names: it scrolls sideways (wheel or Shift+wheel), fades at the cut, and keeps the active tab in view. <b>⌄ 8</b> lists every tab, consoles first, with a filter; the active one is marked.</p>
+</section>
+</div>
+<section class="state wide" aria-labelledby="s18">
+  <h2 id="s18"><span class="no">18</span>Centre at 900 px — how the strip, breadcrumbs and status bar collapse<span class="k"><span class="tag cheap">cheap</span></span></h2>
+  <div class="narrow">
+    <div class="box" style="width:900px">
+      <div class="bar">
+        <button class="addtab" aria-label="Projects and agents" title="Projects and agents"><svg class="i"><use href="#i-panel"/></svg></button>
+        <div class="tabscroll"><div class="tabs" role="tablist" aria-label="Consoles and files">
+          <div class="tab" style="padding:0 8px"><button class="pick" role="tab" aria-selected="false" aria-label="Claude Code · api-work · Working" title="Claude Code · api-work · Working"><svg class="ag ring working" style="width:14px;height:14px"><use href="#a-claude"/></svg><span class="dot working" style="width:6px;height:6px"></span></button></div>
+          <div class="tab" style="padding:0 8px"><button class="pick" role="tab" aria-selected="false" aria-label="Codex · review · Idle" title="Codex · review · Idle"><svg class="ag" style="width:14px;height:14px"><use href="#a-codex"/></svg></button></div>
+          <div class="tab" style="padding:0 8px"><button class="pick" role="tab" aria-selected="false" aria-label="pwsh" title="pwsh"><svg class="i"><use href="#i-terminal"/></svg></button></div>
+          <div class="tab on gap"><button class="pick" role="tab" aria-selected="true" title="ui/src/lib/pairing.ts · unsaved changes"><svg class="i"><use href="#f-ts"/></svg><span class="t nm-mod">pairing.ts</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close pairing.ts (unsaved changes)"><span class="dirty"></span></button></div>
+          <div class="tab preview"><button class="pick" role="tab" aria-selected="false"><svg class="i"><use href="#f-rs"/></svg><span class="t nm-mod">auth.rs</span><span class="gl mod" aria-label="modified">M</span></button><button class="x" aria-label="Close auth.rs"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+          <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i" style="color:var(--waiting)"><use href="#i-diff"/></svg><span class="t">PairPhone.svelte</span></button><button class="x" aria-label="Close diff of PairPhone.svelte"><svg class="i" style="width:12px;height:12px"><use href="#i-close"/></svg></button></div>
+          <div class="tab"><button class="pick" role="tab" aria-selected="false"><svg class="i" style="color:var(--done)"><use href="#i-pr"/></svg><span class="t">#42 Pair a phone</span></button></div>
+        </div></div>
+        <button class="ovf" aria-label="All 8 tabs" title="All tabs (8)"><svg class="i"><use href="#i-chevd"/></svg><span class="n" aria-hidden="true">8</span></button><button class="addtab" aria-label="New console" title="New console"><svg class="i"><use href="#i-add"/></svg></button>
+        <span class="drag" aria-hidden="true"></span>
+        <button class="goto icon" aria-label="Go to file in hydro-app (Ctrl+P)" title="Go to file in hydro-app (Ctrl+P)"><svg class="i"><use href="#i-search"/></svg></button>
+        <div class="win"><button aria-label="Minimize" title="Minimize"><svg class="i"><use href="#i-min"/></svg></button><button aria-label="Maximize" title="Maximize"><svg class="i"><use href="#i-max"/></svg></button><button aria-label="Close to tray" title="Close (keeps running in the tray)"><svg class="i"><use href="#i-close"/></svg></button></div>
+      </div>
+      <div class="crumbs"><nav aria-label="Path of the file"><ol><li><a href="#" title="hydro-app / ui / src" aria-label="Show hidden folders: hydro-app, ui, src">…</a></li><li><a href="#">lib</a></li><li><a href="#" aria-current="page"><svg class="i" style="width:13px;height:13px"><use href="#f-ts"/></svg>pairing.ts</a></li></ol></nav>
+        <div class="acts"><button class="tbtn" title="Revert to what is on disk (asks first)">Revert</button><button class="fbtn" title="Save (Ctrl+S)">Save</button><span class="vsep"></span><button class="ib" aria-label="More file actions" title="Marks, wrap, find, go to line, open diff, copy path, reveal, download"><svg class="i"><use href="#i-more"/></svg></button></div></div>
+      <div class="ed" style="--rows:10" data-from="38" data-to="47" data-cur="43" data-caret="end" data-marks="41:mod,42:add,43:mod,46:add,47:add,38:uns,39:uns" role="group" aria-label="Text of ui/src/lib/pairing.ts"><div class="lines" aria-hidden="true"></div><div class="ruler" aria-hidden="true"><span class="thumb" style="top:62%;height:18%"></span></div></div>
+      <footer class="sbar" aria-label="File status"><span class="uns" role="status"><span class="dot waiting"></span>Unsaved</span><span title="feat/pair-qr · saved file vs HEAD"><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg><span class="chg">M</span> <span class="plus">+6</span> <span class="minus">−2</span></span><span class="grow" style="padding:0"></span><button title="Go to line (Ctrl+G)">Ln 43, Col 93</button><span>TypeScript</span><button aria-label="More file details" title="Spaces: 2 · UTF-8 · LF · Wrap: off · 2.1 KB · feat/pair-qr"><svg class="i" style="width:12px;height:12px"><use href="#i-more"/></svg></button></footer>
+    </div>
+    <ul class="rules" aria-label="Collapse rules">
+      <li><b>Container queries on the centre</b>, not the window: the same rules apply when the review panel is wide and squeezes a 1440 window. Three steps: ≥ 1000 px full (06), <b>700–999</b> compact (this frame), <b>&lt; 700</b> minimal.</li>
+      <li><b>Strip</b>: console tabs drop their names (agent icon + state dot, name in the tooltip and <span class="mono">aria-label</span>); file tabs keep theirs, they are what you came for. The diff tab drops <i>Working tree</i>. Go to file becomes a 28 px icon. Below 700 the strip only scrolls more (17); names are never cut.</li>
+      <li><b>Breadcrumbs</b>: the leading folders fold into <b>…</b> (click lists them), the parent folder and the file stay. Save loses its <kbd>Ctrl S</kbd> hint; the marks and wrap toggles move into ⋯.</li>
+      <li><b>Status bar</b>, by priority: Unsaved, git letter and counts, Ln/Col, language stay; branch name, Spaces, encoding, EOL, wrap and size go into ⋯. <i>Not UTF-8</i> and <i>Read-only</i> are never folded.</li>
+      <li>Diff tabs switch to <b>Inline</b> below 900 unless the user chose; Markdown <b>Split</b> falls back to the last single mode.</li>
+      <li>Strip, breadcrumbs and status bar are CSS only (<span class="mono">@container</span>). The diff and Split fallbacks read the centre width with one ResizeObserver in the lazy editor chunk.</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<section class="notes" aria-label="Notes for this sheet">
+  <div>
+    <h2>Cost per state</h2>
+    <ul>
+      <li><span class="tag cheap">cheap</span><b>01 Clean, 02 Dirty, 06 Restored, 07 Binary, 09 Not UTF-8, 10 Empty, 15 Tab menu, 16 Preview / kept, 17 Overflow, 18 Collapse</b>: CSS, markup and a few lines of TS over what the app has (<span class="mono">isDirty</span>, drafts, <span class="mono">editable</span>, <span class="mono">formatSize</span>, <span class="mono">unsavedMessage</span>, <span class="mono">ask()</span>). The preview flag and the tab-menu actions live in <span class="mono">tabs.ts</span> (06 notes its +0.3 KiB first-load risk).</li>
+      <li><span class="tag cheap">cheap</span><b>05 Conflict</b>: Reload exists; <i>Keep mine</i> = one more <span class="mono">file/view</span> for the new mtime, then the same PUT. <span class="tag lazy">lazy</span><i>Compare</i> needs a line diff in the browser (about 1 KiB, shared with the unsaved-line bars).</li>
+      <li><span class="tag lazy">lazy chunk</span><b>03 Find, 04 Go to line, 14 Quick open shell</b>: one editor-overlay chunk (gutter, current line, ruler, find, quick input), about 6–9 KiB gzip, as 06 estimated.</li>
+      <li><span class="tag cheap">cheap</span><span class="tag lazy">lazy</span><b>11 Markdown Split</b>: a third <span class="mono">markdownMode</span>; <span class="mono">MarkdownView</span> and <span class="mono">renderMarkdown</span> are lazy already.</li>
+      <li><span class="tag cheap">cheap</span><b>12–13 Diff editor</b>: DiffView already has split and unified rows with highlighting. New: change navigation, the filler, word tints (a small word diff in the lazy chunk), folded runs (filled from one <span class="mono">file/view</span> of the working tree: unchanged lines are equal on both sides). No git writes.</li>
+      <li><span class="tag daemon">needs daemon</span><b>14 Quick open over every file</b>: a recursive file-list endpoint (honouring .gitignore and the show-ignored preference). Until then it searches open tabs, changed files and loaded folders, and says so. <b>08 first 2 MiB of a large file</b>: a capped read on <span class="mono">file/view</span>; today it is Download only.</li>
+    </ul>
+    <h2>Keys</h2>
+    <ul>
+      <li>Ctrl+S, Ctrl+F, Ctrl+H, Ctrl+G, Ctrl+P, F7 / Shift+F7, Alt+Z and Esc work in the browser too. Ctrl+W, Ctrl+Tab and Ctrl+Shift+T are reserved by the browser: the desktop app gets them; in the browser, close with ✕, a middle click or the tab menu.</li>
+    </ul>
+  </div>
+  <div>
+    <h2>Tokens · proposed for app.css</h2>
+    <table class="tok">
+      <thead><tr><th scope="col">Name</th><th scope="col">Value</th><th scope="col">Why</th></tr></thead>
+      <tbody>
+        <tr><td>--ed-font / --ed-lh</td><td>13px / 20px</td><td>One row height for the textarea, the &lt;pre&gt; and the gutter (today 13/21, no gutter).</td></tr>
+        <tr><td>--crumb</td><td>26px</td><td>Breadcrumb row; banners sit under it.</td></tr>
+        <tr><td>--tree-row</td><td>22px</td><td>Explorer row density (06).</td></tr>
+        <tr><td>--ln-fg</td><td>var(--outline)</td><td>Line numbers: 6.1:1 on surface-lowest, ≥ 5:1 on add/del rows. Today's #4b5263 is 2.5:1.</td></tr>
+        <tr><td>--ln-fg-on</td><td>var(--on-surface)</td><td>Number of the caret's line.</td></tr>
+        <tr><td>--cur-line</td><td><span class="sw" style="background:rgba(225,226,232,.045)"></span>#e1e2e8 4.5%</td><td>Caret line band.</td></tr>
+        <tr><td>--guide</td><td><span class="sw" style="background:rgba(225,226,232,.09)"></span>#e1e2e8 9%</td><td>Indent guides (decorative).</td></tr>
+        <tr><td>--sel</td><td><span class="sw" style="background:rgba(158,202,255,.24)"></span>#9ecaff 24%</td><td>Text selection.</td></tr>
+        <tr><td>--hit / --hit-on</td><td><span class="sw" style="background:rgba(255,185,81,.32)"></span>#ffb951 18% / 32%</td><td>Find matches; the current one also gets a --waiting ring, not colour alone.</td></tr>
+        <tr><td>--pop-shadow</td><td>0 4px 12px #0006</td><td>Find widget, quick input, menus.</td></tr>
+        <tr><td>--row-on</td><td><span class="sw" style="background:rgba(158,202,255,.14)"></span>#9ecaff 14%</td><td>Selected row in menus, quick open, tree (06 had it raw).</td></tr>
+        <tr><td>--diff-fill</td><td><span class="sw" style="background:rgba(225,226,232,.035)"></span>#e1e2e8 3.5%</td><td>Hatched side of a split row that has no line.</td></tr>
+        <tr><td>--add-word / --del-word</td><td><span class="sw" style="background:rgba(46,160,67,.26)"></span>add / del hue 10%</td><td>Changed words, stacked on --add-bg / --del-bg (≈ 24% total): every syntax colour, comments included, stays ≥ 4.5:1.</td></tr>
+      </tbody>
+    </table>
+    <h2>Icons · new, lazy sprite</h2>
+    <ul class="icons" aria-label="New icons">
+      <li><svg class="i" aria-hidden="true"><use href="#i-reload"/></svg>i-reload</li><li><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>i-download</li><li><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>i-copy</li><li><svg class="i" aria-hidden="true"><use href="#i-reveal"/></svg>i-reveal</li><li><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg>i-pin</li><li><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>i-lock</li><li><svg class="i" aria-hidden="true"><use href="#i-warn"/></svg>i-warn</li><li><svg class="i" aria-hidden="true"><use href="#i-binary"/></svg>i-binary</li><li><svg class="i" aria-hidden="true"><use href="#i-goto"/></svg>i-goto</li>
+    </ul>
+    <p class="cap" style="margin-top:6px">Reused: i-split (already in <span class="mono">sprite-lazy.svg</span>), i-diff, i-history, i-search, i-more, i-pr; i-up, i-down, i-chevd, i-wrap, i-panel as proposed in 06.</p>
+  </div>
+  <div>
+    <h2>Honest constraints</h2>
+    <ul>
+      <li><b>The editor stays a plain <span class="mono">&lt;textarea&gt;</span></b>: no Monaco, no CodeMirror, no new dependency. Everything on this sheet is an overlay drawn in the same 20 px rows: gutter, change bars, current line, guides, find hits, ruler, banners.</li>
+      <li><b>First-load JS has about 0.1 KiB left</b> of 121.00 KiB. Every new piece goes in the lazy editor chunk or the lazy sprite; the strip's preview flag is the only first-load risk (06).</li>
+      <li><b>Syntax colour while typing</b> = the textarea made transparent (caret and selection still drawn) over a highlighted <span class="mono">&lt;pre&gt;</span>. Cost: the lazy Shiki chunk the viewer already loads; a re-highlight 150 ms after typing stops (a large file can lag a beat); the text twice in the DOM; scroll synced on every scroll event; off above 400 KiB (<span class="mono">HIGHLIGHT_LIMIT</span>), where it is plain text with the gutter. Wrap needs the &lt;pre&gt; to wrap exactly like the textarea (same font, <span class="mono">tab-size</span>, no ligatures).</li>
+      <li><b>Contrast</b>: line numbers 6.1:1; dim text ≥ 4.5:1 on every surface it sits on, and on a selected row it lifts to --on-surface-variant; banners use the <span class="mono">on-*</span> token of their container.</li>
+      <li><b>Hydro never invents data</b>: no problems, symbols, outline, blame or “changed by”. Git stays read-only: diffs have no Stage, Revert hunk or Commit.</li>
+      <li>Phone is out of scope here. The always-live textarea is desktop only; on touch, editing still starts from <i>Edit</i> so a tap never opens the keyboard.</li>
+    </ul>
+  </div>
+</section>
+
+<script>
+/* ui/src/lib/pairing.ts as Shiki would colour it (k keyword · s string · f function · n constant · c comment · t type). */
+const SRC = [
+'<span class="c">// Pairing codes: what a phone scans to join this machine, and how long each stays good.</span>',
+'<span class="k">import</span> { api } <span class="k">from</span> <span class="s">"./api"</span>;',
+'<span class="k">import</span> { qrSvg } <span class="k">from</span> <span class="s">"./qr"</span>;',
+'<span class="k">import</span> <span class="k">type</span> { Machine } <span class="k">from</span> <span class="s">"./machines"</span>;',
+'',
+'<span class="c">/** A code is good for ten minutes after the daemon issues it (hydrod auth.rs). */</span>',
+'<span class="k">export</span> <span class="k">const</span> <span class="n">TEN_MINUTES</span> = <span class="n">10</span> * <span class="n">60</span> * <span class="n">1000</span>;',
+'',
+'<span class="k">export</span> <span class="k">interface</span> <span class="t">Pairing</span> {',
+'  <span class="c">/** Eight characters, shown as two groups of four. */</span>',
+'  code: <span class="t">string</span>;',
+'  <span class="c">/** When the daemon issued the code, in ms since the epoch. */</span>',
+'  issued_at: <span class="t">number</span>;',
+'  <span class="c">/** Where the phone connects: this machine over Tailscale. */</span>',
+'  url: <span class="t">string</span>;',
+'}',
+'',
+'<span class="k">export</span> <span class="k">async</span> <span class="k">function</span> <span class="f">createPairing</span>(token: <span class="t">string</span>): <span class="t">Promise</span>&lt;<span class="t">Pairing</span>&gt; {',
+'  <span class="k">return</span> <span class="f">api</span>&lt;<span class="t">Pairing</span>&gt;(token, <span class="s">"POST"</span>, <span class="s">"/devices/pairing"</span>);',
+'}',
+'',
+'<span class="c">/** The QR payload: the address and the code, nothing else. */</span>',
+'<span class="k">export</span> <span class="k">function</span> <span class="f">qrPayload</span>(p: <span class="t">Pairing</span>): <span class="t">string</span> {',
+'  <span class="k">const</span> q = <span class="k">new</span> <span class="t">URLSearchParams</span>({ code: p.code });',
+'  <span class="k">return</span> <span class="s">`${</span>p.url<span class="s">}/pair?${</span>q<span class="s">}`</span>;',
+'}',
+'',
+'<span class="k">export</span> <span class="k">function</span> <span class="f">pairingQr</span>(p: <span class="t">Pairing</span>, size = <span class="n">220</span>): <span class="t">string</span> {',
+'  <span class="k">return</span> <span class="f">qrSvg</span>(<span class="f">qrPayload</span>(p), { size, margin: <span class="n">2</span> });',
+'}',
+'',
+'<span class="c">/** Whole minutes left, rounded up, so "1 min" shows until the very end. */</span>',
+'<span class="k">export</span> <span class="k">function</span> <span class="f">minutes</span>(ms: <span class="t">number</span>): <span class="t">string</span> {',
+'  <span class="k">const</span> m = <span class="t">Math</span>.<span class="f">ceil</span>(ms / <span class="n">60_000</span>);',
+'  <span class="k">return</span> m === <span class="n">1</span> ? <span class="s">"1 min"</span> : <span class="s">`${</span>m<span class="s">} min`</span>;',
+'}',
+'',
+'<span class="c">/** "K7QF2M9D" → "K7QF 2M9D": easier to read aloud and to type on a phone. */</span>',
+'<span class="k">const</span> <span class="f">group</span> = (code: <span class="t">string</span>) =&gt; <span class="s">`${</span>code.<span class="f">slice</span>(<span class="n">0</span>, <span class="n">4</span>)<span class="s">} ${</span>code.<span class="f">slice</span>(<span class="n">4</span>)<span class="s">}`</span>;',
+'',
+'<span class="k">export</span> <span class="k">function</span> <span class="f">codeLine</span>(code: <span class="t">string</span>, issuedAt: <span class="t">number</span>, now: <span class="t">number</span>): <span class="t">string</span> {',
+'  <span class="k">const</span> left = <span class="t">Math</span>.<span class="f">max</span>(<span class="n">0</span>, <span class="n">TEN_MINUTES</span> - (now - issuedAt));',
+'  <span class="k">return</span> left ? <span class="s">`${</span><span class="f">group</span>(code)<span class="s">} · expires in ${</span><span class="f">minutes</span>(left)<span class="s">}`</span> : <span class="s">`${</span><span class="f">group</span>(code)<span class="s">} · expired`</span>;',
+'}',
+'',
+'<span class="k">export</span> <span class="k">function</span> <span class="f">isExpired</span>(p: <span class="t">Pairing</span>, now = <span class="t">Date</span>.<span class="f">now</span>()): <span class="t">boolean</span> {',
+'  <span class="k">return</span> now - p.issued_at &gt;= <span class="n">TEN_MINUTES</span>;',
+'}',
+'',
+'<span class="c">/** Machines a new phone sees once paired: only this one until it links others. */</span>',
+'<span class="k">export</span> <span class="k">function</span> <span class="f">visibleTo</span>(machine: <span class="t">Machine</span>): <span class="t">Machine</span>[] {',
+'  <span class="k">return</span> [machine];',
+'}',
+'',
+'<span class="c">/** Milliseconds until the caption changes, so the timer wakes once a minute. */</span>',
+'<span class="k">export</span> <span class="k">function</span> <span class="f">nextTick</span>(issuedAt: <span class="t">number</span>, now: <span class="t">number</span>): <span class="t">number</span> {',
+'  <span class="k">const</span> left = <span class="n">TEN_MINUTES</span> - (now - issuedAt);',
+'  <span class="k">return</span> left &gt; <span class="n">0</span> ? left % <span class="n">60_000</span> || <span class="n">60_000</span> : <span class="n">0</span>;',
+'}',
+];
+const plain = (h) => h.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+/* Other sources a frame can show (data-src); filled in further down. */
+const SRCS = { ts: SRC };
+/* import/clientes-2019.csv: Latin-1 bytes the daemon showed lossily (\ufffd where a byte is not UTF-8). */
+SRCS.csv = [
+  'id;nombre;ciudad;saldo',
+  '1041;Jos\ufffd Pe\ufffda;Quito;120,50',
+  '1042;Mar\ufffda Ca\ufffdar;Cuenca;0,00',
+  '1043;Andr\ufffds Le\ufffdn;Guayaquil;87,10',
+  '1044;Luc\ufffda Ord\ufffd\ufffdez;Loja;15,00',
+  '1045;Sebasti\ufffdn Ib\ufffd\ufffdez;Ambato;342,75',
+  '1046;In\ufffds Mu\ufffdoz;Manta;9,90',
+];
+/* docs/pairing.md, as the lazy highlighter colours Markdown (k heading/marker · s code · f link · t emphasis). */
+SRCS.md = [
+  '<span class="k"># Pair a phone</span>',
+  '',
+  'Hydro shows a QR code on this computer. Scan it from the',
+  'Hydro app on your phone; both must be on the same tailnet.',
+  '',
+  '<span class="k">## Steps</span>',
+  '',
+  '<span class="k">1.</span> Open <span class="t">**Settings → Devices → Pair a phone**</span>.',
+  '<span class="k">2.</span> Scan the code, or type it: <span class="s">`K7QF 2M9D`</span>.',
+  '<span class="k">3.</span> The code is good for <span class="t">**ten minutes**</span>; after that,',
+  '   make a new one.',
+  '',
+  'See <span class="f">[auth.md](auth.md)</span> for how device keys are stored.',
+];
+/* ui/src/lib/PairPhone.svelte, working tree vs HEAD, as git/diff returns it: [kind, old, new, text]; [[…]] = changed words. */
+const DIFF = [
+  { header: "@@ -8,7 +8,9 @@ <script lang=\"ts\">", lines: [
+    ["c", 8, 8, '  import Sheet from "./Sheet.svelte";'],
+    ["d", 9, 0, '  import { createPairing, pairingQr } from "./pairing";'],
+    ["a", 0, 9, '  import { [[codeLine, ]]createPairing, [[nextTick, ]]pairingQr } from "./pairing";'],
+    ["c", 10, 10, '  import type { Pairing } from "./pairing";'],
+    ["c", 11, 11, ''],
+    ["c", 12, 12, '  let { token, onclose }: { token: string; onclose: () => void } = $props();'],
+    ["c", 13, 13, '  let pairing = $state<Pairing | null>(null);'],
+    ["a", 0, 14, '  let now = $state(Date.now());'],
+    ["a", 0, 15, '  let caption = $derived(pairing ? codeLine(pairing.code, pairing.issued_at, now) : "");'],
+    ["c", 14, 16, ''],
+  ] },
+  { header: "@@ -31,5 +33,8 @@ $effect", lines: [
+    ["c", 31, 33, '  $effect(() => {'],
+    ["c", 32, 34, '    if (!pairing) return;'],
+    ["d", 33, 0, '    [[const timer = setInterval(() => (expired = isExpired(pairing)), 1000);]]'],
+    ["d", 34, 0, '    return () => [[clearInterval]](timer);'],
+    ["a", 0, 35, '    [[let timer = setTimeout(function tick() {]]'],
+    ["a", 0, 36, '      now = Date.now();'],
+    ["a", 0, 37, '      timer = setTimeout(tick, nextTick(pairing.issued_at, now));'],
+    ["a", 0, 38, '    }, nextTick(pairing.issued_at, now));'],
+    ["a", 0, 39, '    return () => [[clearTimeout]](timer);'],
+    ["c", 35, 40, '  });'],
+  ] },
+  { header: "@@ -52,4 +57,4 @@ <Sheet", lines: [
+    ["c", 52, 57, '<Sheet title="Pair a phone" {onclose}>'],
+    ["c", 53, 58, '  {#if pairing}'],
+    ["d", 54, 0, '    <p class="code">{[[pairing.code]]}</p>'],
+    ["a", 0, 59, '    <p class="code"[[ aria-live="polite"]]>{[[caption]]}</p>'],
+    ["c", 55, 60, '    <img src={pairingQr(pairing)} alt="QR code to pair a phone" />'],
+  ] },
+];
+/** Escapes, colours strings and keywords, marks [[changed words]]. */
+const dhl = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"[^"]*"/g, (m) => `<span class=s>${m}</span>`)
+  .replace(/\b(import|from|let|const|return|if|type|function)\b/g, "<span class=k>$1</span>")
+  .replace(/\[\[/g, "<span class=wd>").replace(/\]\]/g, "</span>");
+const cell = (kind, n, t) => kind === "fill" ? '<div class="cell fill"></div>'
+  : `<div class="cell ${kind === "d" ? "del" : kind === "a" ? "add" : ""}"><span class="dn">${n || ""}</span><span class="sg">${kind === "d" ? "−" : kind === "a" ? "+" : ""}</span><span class="dt">${dhl(t) || " "}</span></div>`;
+for (const dv of document.querySelectorAll(".dv[data-hunks]")) {
+  const show = dv.dataset.hunks.split(",").map(Number), on = +dv.dataset.on, inline = dv.classList.contains("inl");
+  let html = "";
+  show.forEach((h, i) => {
+    const hunk = DIFF[h - 1];
+    if (i > 0 || h > 1) html += `<div class="gapr"><span>⋯</span><button>Show ${h === 1 ? 7 : 16} unchanged lines</button></div>`;
+    html += `<div class="hh${h === on ? " on" : ""}" ${h === on ? 'aria-current="true"' : ""}><span>${hunk.header.replace(/</g, "&lt;")}</span><span class="hn">change ${h} of ${DIFF.length}</span></div>`;
+    if (inline) {
+      // inline: old and new numbers side by side in the gutter, as git shows it
+      for (const [k, o, n, t] of hunk.lines) html += `<div class="row">${cell(k, n, t).replace('<span class="dn">', `<span class="dn">${o || ""}</span><span class="dn">`)}</div>`;
+    } else {
+      const L = hunk.lines;
+      for (let j = 0; j < L.length; j++) {
+        const [k, o, n, t] = L[j];
+        if (k === "c") { html += `<div class="row">${cell("c", o, t)}${cell("c", n, t)}</div>`; continue; }
+        // a run of deletions pairs with the additions after it (DiffView's pairs())
+        const dels = [], adds = [];
+        while (j < L.length && L[j][0] === "d") dels.push(L[j++]);
+        while (j < L.length && L[j][0] === "a") adds.push(L[j++]);
+        j--;
+        for (let r = 0; r < Math.max(dels.length, adds.length); r++) {
+          const d = dels[r], a = adds[r];
+          html += `<div class="row">${d ? cell("d", d[1], d[3]) : cell("fill")}${a ? cell("a", a[2], a[3]) : cell("fill")}</div>`;
+        }
+      }
+    }
+  });
+  dv.innerHTML = html;
+}
+/* crates/hydrod/src/auth.rs, first lines. */
+SRCS.rs = [
+  '<span class="c">//! Who may call the API: the owner token, paired device keys, and the lockout after bad tries.</span>',
+  '<span class="k">use</span> std::time::{<span class="t">Duration</span>, <span class="t">Instant</span>};',
+  '',
+  '<span class="k">use</span> axum::extract::<span class="t">Request</span>;',
+  '<span class="k">use</span> axum::http::<span class="t">StatusCode</span>;',
+  '',
+  '<span class="c">/// A pairing code is good for ten minutes.</span>',
+  '<span class="k">pub const</span> <span class="n">PAIRING_TTL</span>: <span class="t">Duration</span> = <span class="t">Duration</span>::<span class="f">from_secs</span>(<span class="n">600</span>);',
+  '',
+  '<span class="c">/// Wrong tokens in a row before the API locks for a minute.</span>',
+  '<span class="k">const</span> <span class="n">MAX_FAILURES</span>: <span class="t">u32</span> = <span class="n">5</span>;',
+  '',
+];
+for (const ed of document.querySelectorAll("[data-from]")) {
+  const d = ed.dataset, from = +d.from, to = +d.to, cur = +d.cur;
+  const SRC = SRCS[d.src || "ts"];
+  const marks = Object.fromEntries((d.marks || "").split(",").filter(Boolean).map((p) => p.split(":")));
+  const re = d.find ? new RegExp(d.find, "gi") : null;
+  let html = "";
+  for (let n = from; n <= Math.min(to, SRC.length); n++) {
+    let h = SRC[n - 1];
+    if (re) h = h.replace(re, (m) => (+d.findon === n ? `<mark class="hit on">${m}</mark><span class="caret"></span>` : `<mark class="hit">${m}</mark>`));
+    else if (n === cur && d.caret === "end") h += '<span class="caret"></span>';
+    const ig = Math.floor((plain(SRC[n - 1]).match(/^ */)[0].length) / 2);
+    html += `<div class="l${n === cur ? " cur" : ""}"><span class="gn ${marks[n] || ""}">${n}</span><span class="tx" style="--ig:${ig}">${h || " "}</span></div>`;
+  }
+  ed.querySelector(".lines").innerHTML = html;
+  // "k of N": N matches in the whole file, k the first one on the current line
+  const cnt = ed.querySelector(".cnt[data-auto]");
+  if (cnt && re) {
+    let all = 0, k = 0;
+    SRC.forEach((h, i) => { const m = plain(h).match(re) || []; if (i + 1 === +d.findon) k = all + 1; all += m.length; });
+    cnt.textContent = `${k} of ${all}`;
+  }
+  // overview ruler: find matches (amber ticks) and changed lines (left edge), placed by line / total lines
+  const ruler = ed.querySelector(".ruler");
+  if (ruler) {
+    SRC.forEach((h, i) => {
+      if (re && re.test(plain(h))) ruler.insertAdjacentHTML("beforeend", `<i style="top:${(i / SRC.length) * 100}%"></i>`);
+      if (re) re.lastIndex = 0;
+      const m = marks[i + 1];
+      if (m === "add" || m === "mod") ruler.insertAdjacentHTML("beforeend", `<i class="${m === "add" ? "g" : "m"}" style="top:${(i / SRC.length) * 100}%"></i>`);
+    });
+  }
+}
+</script>
+</body>
+</html>

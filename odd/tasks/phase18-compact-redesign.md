@@ -1,0 +1,61 @@
+# Phase 18 — Compact redesign (desktop and phone) and a VS Code-like editor
+
+Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08, 05 for tokens) on branch
+`feat/compact-redesign`, from master after phases 16–17. Constraint (AGENTS.md rule 6): first-load JS <= 121.00 KiB gzip.
+
+## Specs
+
+- S1. «quiero que me des el rediseño de la app basate en esto [una captura de herdr personalizado] ... tiene controles
+  compactos, ademas mejor la distribucion en movile tambien» — the whole app, desktop and phone, in the compact language
+  of `design/hydro-compact` (rows ~26 px, 1 px lines, monospace chrome labels, same tokens as `ui/src/app.css`).
+- S2. «apruebo el diseño 1. el 06 necesito la ultima propuesta esta bien para pc» — desktop = artboard
+  `06-desktop-workspace-vscode.html`: compact left sidebar (Windows/WSL groups, branch at the right, agents block),
+  console and file tabs in ONE strip, breadcrumbs, framed centre, editor status bar.
+- S3. «tengo un cambio en la vista de pc quiero mantener la parte derecha tal cual donde puedas abrir archivos y se
+  abran como pestañas ademas de ver el diff y cosas de git y el arbol de archivos» — the right panel keeps today's
+  anatomy (Files / Changes / History / PRs; click opens a centre tab), restyled as artboard 07.
+- S4. «tambien quiero ver resiseñado el abrir y mldificsr archvioa debe ser como vscode» — open and edit like VS Code,
+  as artboards 06 and 08 (preview/pinned tabs, dirty dot, tab menu, gutter, find Ctrl+F, go to line Ctrl+G, status bar,
+  diff tabs without stage/commit, Markdown split, quick open Ctrl+P). The editor stays a `<textarea>` (no new dependency).
+- S5. «2. en la parte de abajo» — phone: artboard `03-mobile.html`, the project's bottom navigation
+  (Consoles · Agents · Review · Files · History), not the top agent switcher of 04.
+- S6. «3. no» — NO machine switcher on desktop.
+- S7. «4. dialogo estandae» — deleting from the tree confirms with the standard `ask()` dialog (not an inline row).
+- S8. «5. primeros 2mb» — a file over 2 MiB opens showing its first 2 MiB (read-only: saving a truncated text would
+  destroy the rest; the view says so); needs a capped read in the daemon.
+- S9. «6. si siempre editable y se guarda al guardar el boton de guaedar debe estar en mobile poraue ahi no hay ctrl s perp
+  igualmente siempre editable» — the editor is always editable (no Edit toggle) on desktop AND phone; Ctrl+S saves on
+  desktop; a visible Save button on the phone (no Ctrl+S there). Drafts and the "changed on disk" conflict stay.
+- S10. Quick open (Ctrl+P) is part of the approved design: needs a daemon endpoint listing a project's files.
+- S11. First-load JS stays <= 121.00 KiB gzip (about 0.1 KiB left now): refactor to lazy chunks first, all new UI lazy.
+
+## Tasks
+
+- [ ] T1 (S11) Free first-load budget: move the desktop drawer/sidebar and the phone home into lazy chunks without visual change. UI only. Measure before/after.
+- [ ] T2 (S8, S10) Daemon: capped read of a file over 2 MiB (read-only marker) and a project file list for quick open, test-first through the HTTP API, Sandbox rules, ignore rules. Risk item 2 (reads) → independent verify.
+- [ ] T3 (S1) Compact tokens and CSS restyle (density, 1 px lines, monospace chrome, state chips), no markup change.
+- [ ] T4 (S2, S3) Desktop shell per 06/07: sidebar groups, one tab strip with preview/pinned/dirty tabs and tab menu, breadcrumbs, right panel restyle.
+- [ ] T5 (S4, S7, S9) Editor: always editable, gutter, find, go to line, status bar, phone Save button, Markdown split, delete via ask(), large-file view (needs T2).
+- [ ] T6 (S5) Phone per 03: compact bars, bottom navigation, Needs-you card, key bar.
+- [ ] T7 (S10) Quick open Ctrl+P UI (needs T2).
+- [ ] T8 Docs/skills, full suite (`--no-fail-fast`), independent verify, beta wsl6 (exe + apk), merge.
+
+## Log
+
+- L1 (user, verbatim): «empecemos con la nueva tarea quiero que me des el rediseño de la app basate en esto
+  "C:\Users\Francisco Lopez\AppData\Roaming\hydro\attachments\ec776b83-a171-4bbb-bf91-f1b56d00b962\c91b1eae-1000627722.jpg"
+  es una version de herdr personalizada si te fijas tiene controlws compactos, ademas mejor la distribucion en movile tambien»
+- L2 (user, verbatim, after seeing the design through a Cloudflare tunnel): «tengo un cambio en la vista de pc quiero
+  mantener la parte derecha tal cual donde puedas abrir archivos y se abran como pestañas ademas de ver el diff y cosas de
+  git y el arbol de archivos, tambien quiero ver resiseñado el abrir y mldificsr archvioa debe ser como vscode»
+- L3 (user, verbatim, answering six questions): «apruebo el diseño 1. el 06 necesito la ultima propuesta esta bien para pc
+  2. en la parte de abajo 3. no 4. dialogo estandae 5. primeros 2mb 6. si siempre editable y se guarda al guardar el boton
+  de guaedar debe estar en mobile poraue ahi no hay ctrl s perp igualmente siempre editable»
+- L4 Design: `design/hydro-compact/` 01–08 (01/02 desktop alternatives and 04 phone alternative are NOT chosen; 06, 07, 08, 03
+  and 05 are the spec). Artboards were shown through a temporary Cloudflare quick tunnel serving a static gallery
+  (the live canvas does not work through it: its event stream is buffered); tunnel and server closed after approval.
+  Choices from the artboards' notes: new tokens `--merged`, `--merged-bg`, `--closed-bg`, `--row-on`, `--diff-fill`,
+  `--add-word`/`--del-word`, `--waiting-tint`, density tokens (`--row` 26, `--strip` 32, `--status` 24, `--p-top` 48,
+  `--p-nav` 56, `--p-row` 52, `--p-keys` 44); new lazy icons i-pin, i-dock, i-edit, i-trash, i-reload, i-download, i-copy,
+  i-reveal, i-lock, i-warn, i-binary, i-goto. Not in scope: Monaco/CodeMirror, minimap, IntelliSense, stage/commit buttons,
+  model/cost/subagent counts (Hydro has no such data), desktop machine switcher.

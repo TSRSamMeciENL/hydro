@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>Hydro compact · 05 System</title>
+<style>
+:root {
+  --primary: #9ecaff; --on-primary: #003258; --primary-container: #00497d; --on-primary-container: #d1e4ff;
+  --secondary-container: #3b4858; --on-secondary-container: #d7e3f8;
+  --surface: #111418; --surface-lowest: #0b0e12; --surface-low: #191c20; --surface-container: #1d2024;
+  --surface-high: #272a2f; --surface-highest: #32353a; --on-surface: #e1e2e8; --on-surface-variant: #c3c7cf;
+  --outline: #8d9199; --outline-variant: #43474e;
+  --working: #9ecaff; --waiting: #ffb951; --waiting-container: #4a3400; --on-waiting-container: #ffddb3;
+  --done: #7ddb9a; --done-container: #00391c; --error: #ffb4ab;
+  --add-bg: rgba(46, 160, 67, 0.16); --add-fg: #7ddb9a; --del-bg: rgba(248, 81, 73, 0.16); --del-fg: #ffb4ab;
+  --hover: rgba(225, 226, 232, 0.08); --pressed: rgba(225, 226, 232, 0.12);
+  --r-xs: 4px; --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 28px; --r-full: 999px;
+  --font: "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, Menlo, monospace;
+  /* proposed (new) */
+  --waiting-tint: rgba(255, 185, 81, 0.08);
+  --row: 26px; --strip: 32px; --status: 24px;
+  --p-top: 48px; --p-nav: 56px; --p-row: 52px; --p-row-dense: 36px; --p-keys: 44px;
+  --hair: 1px solid var(--outline-variant);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--surface); color: var(--on-surface); }
+body { width: 1440px; font: 13px/19px var(--font); }
+button { font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; border-radius: var(--r-xs); }
+button:hover { background: var(--hover); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: var(--r-xs); }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+svg.i { width: 14px; height: 14px; flex: none; }
+.mono { font-family: var(--mono); }
+.dim { color: var(--outline); }
+.v { color: var(--on-surface-variant); }
+
+header.top { padding: 32px 48px 20px; border-bottom: var(--hair); }
+header.top h1 { margin: 0 0 6px; font: 600 22px/28px var(--font); }
+header.top p { margin: 0; max-width: 1000px; color: var(--on-surface-variant); }
+main { padding: 0 48px 48px; }
+section { padding: 28px 0 8px; border-bottom: var(--hair); }
+h2 { margin: 0 0 4px; font: 700 12px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--on-surface); }
+h2 + p { margin: 0 0 16px; color: var(--on-surface-variant); max-width: 1040px; }
+h3 { margin: 18px 0 8px; font: 600 13px/18px var(--font); }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+th { text-align: left; font: 600 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--outline); padding: 6px 10px; border-bottom: var(--hair); }
+td { padding: 5px 10px; border-bottom: 1px solid var(--surface-container); vertical-align: middle; }
+td code, .k { font: 12px var(--mono); color: var(--primary); }
+.new { font: 600 10px/16px var(--font); padding: 0 6px; border-radius: var(--r-xs); background: var(--primary-container); color: var(--on-primary-container); margin-left: 6px; }
+.pass { color: var(--done); font: 600 12px var(--mono); }
+.warn { color: var(--waiting); font: 600 12px var(--mono); }
+.fail { color: var(--error); font: 600 12px var(--mono); }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+.cols3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+
+/* swatches */
+.sw { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.s { border: var(--hair); border-radius: var(--r-sm); overflow: hidden; }
+.s .c { height: 44px; }
+.s .l { padding: 6px 8px; font-size: 11.5px; line-height: 15px; }
+.s .l b { display: block; font: 600 11.5px var(--mono); }
+.s .l span { color: var(--on-surface-variant); }
+
+/* type */
+.ty { display: grid; grid-template-columns: 190px 1fr 280px; align-items: baseline; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--surface-container); }
+.ty .spec { font: 11px var(--mono); color: var(--outline); }
+
+/* density bars */
+.dens { display: grid; grid-template-columns: 220px 70px 70px 1fr; align-items: center; gap: 12px; padding: 4px 0; font-size: 12.5px; border-bottom: 1px solid var(--surface-container); }
+.dens .bar { height: 10px; border-radius: 2px; background: var(--secondary-container); }
+.dens .bar.was { background: var(--surface-highest); }
+
+/* components */
+.panel { border: var(--hair); border-radius: var(--r-sm); background: var(--surface-low); padding: 10px; }
+.cap { font: 11px var(--mono); color: var(--outline); margin: 8px 0 4px; letter-spacing: .04em; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.dot.working { background: var(--working); animation: pulse 1.4s ease-in-out infinite; }
+.dot.waiting { background: var(--waiting); }
+.dot.idle { border: 1.5px solid var(--outline); }
+.dot.starting { background: var(--outline); }
+.dot.done { background: var(--done); }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: var(--r-full); font: 500 11px var(--font); white-space: nowrap; }
+.chip.working { background: rgba(158, 202, 255, 0.14); color: var(--working); }
+.chip.waiting { background: var(--waiting-container); color: var(--on-waiting-container); }
+.chip.idle, .chip.starting { background: var(--surface-highest); color: var(--on-surface-variant); }
+.chip.done { background: var(--done-container); color: var(--done); }
+.st-t { font: 500 11px var(--font); }
+.st-t.working { color: var(--working); } .st-t.waiting { color: var(--waiting); } .st-t.idle, .st-t.starting { color: var(--on-surface-variant); } .st-t.done { color: var(--done); }
+.inl { display: inline-flex; align-items: center; gap: 5px; margin-right: 14px; }
+.wsl { font: 600 10px/14px var(--font); letter-spacing: .04em; padding: 0 4px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); }
+.av { width: 20px; height: 16px; display: inline-grid; place-items: center; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/1 var(--mono); }
+.av.on { background: var(--primary-container); color: var(--on-primary-container); }
+.av.l { width: 28px; height: 24px; font-size: 11px; }
+.proj { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: var(--row); padding: 0 8px; text-align: left; font-size: 12.5px; }
+.proj .nm { flex: 1; }
+.proj .br { font: 11px var(--mono); color: var(--outline); }
+.proj.hov { background: var(--hover); }
+.proj.hov .br, .proj.on .br { color: var(--on-surface-variant); }
+.proj.on { background: var(--surface-high); }
+.proj.on::before { content: ""; position: absolute; left: -6px; top: 4px; bottom: 4px; width: 2px; border-radius: 2px; background: var(--primary); }
+.proj.foc { outline: 2px solid var(--primary); outline-offset: -2px; }
+.ag { width: 16px; height: 16px; border-radius: 4px; flex: none; }
+.agent { display: grid; grid-template-columns: 16px 1fr auto; grid-template-rows: 16px 14px; column-gap: 8px; align-items: center; padding: 4px 8px; }
+.agent .a2 { grid-row: 1 / 3; }
+.agent b { font-weight: 500; font-size: 12.5px; }
+.agent .act { grid-column: 2 / 4; font-size: 11px; color: var(--outline); }
+.agent.wait { background: var(--waiting-tint); border-radius: var(--r-xs); }
+.agent.wait .act { color: var(--on-waiting-container); }
+.card { border: var(--hair); border-radius: var(--r-sm); background: var(--surface); padding: 0; }
+.card .hd { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px; }
+.card .hd .tt { font: 700 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.card .hd .g { flex: 1; }
+.card .hd .cnt { font: 11px var(--mono); color: var(--on-surface-variant); }
+.card .bd { padding: 0 10px 8px; }
+.line { display: flex; align-items: center; gap: 8px; height: 22px; font-size: 12px; }
+.line .g { flex: 1; }
+.plus { color: var(--add-fg); font: 11px var(--mono); } .minus { color: var(--del-fg); font: 11px var(--mono); }
+.stl { font: 600 11px var(--mono); width: 10px; text-align: center; }
+.stl.mod { color: var(--waiting); } .stl.add { color: var(--done); } .stl.del { color: var(--error); }
+.tabs { display: flex; height: var(--strip); border: var(--hair); border-radius: var(--r-xs); overflow: hidden; background: var(--surface-low); }
+.tab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-right: var(--hair); color: var(--on-surface-variant); font-size: 12px; }
+.tab.on { background: var(--surface); color: var(--on-surface); }
+.tab.on::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--primary); }
+.tab.sb::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
+.tab.sb.working::after { background: var(--working); } .tab.sb.waiting::after { background: var(--waiting); }
+.tab .sub { font: 11px var(--mono); color: var(--outline); }
+.status { display: flex; align-items: center; height: var(--status); padding: 0 10px; border: var(--hair); border-radius: var(--r-xs); background: var(--surface-lowest); font: 11.5px/1 var(--mono); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; }
+.status > span { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-left: var(--hair); height: 14px; }
+.status > span:first-child { padding-left: 0; border-left: 0; }
+.status .g { flex: 1; border: 0; }
+.banner { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 6px 0 10px; border-radius: var(--r-xs); background: var(--waiting-container); color: var(--on-waiting-container); font-size: 12px; }
+.banner .m { flex: 1; }
+.banner .open { height: 22px; padding: 0 10px; border-radius: var(--r-xs); background: var(--waiting); color: #2a1800; font-weight: 600; }
+.keys { display: flex; gap: 4px; padding: 4px; height: var(--p-keys); align-items: center; background: var(--surface-container); border: var(--hair); border-radius: var(--r-xs); width: max-content; }
+.keys button { min-width: 40px; height: 36px; padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-highest); font: 500 13px var(--mono); }
+.keys .kbd { background: var(--primary-container); color: var(--on-primary-container); }
+.nav { display: grid; grid-template-columns: repeat(5, 72px); height: var(--p-nav); background: var(--surface-low); border: var(--hair); border-radius: var(--r-xs); width: max-content; }
+.nav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font: 500 11px var(--font); color: var(--on-surface-variant); }
+.nav .pill { width: 48px; height: 26px; display: grid; place-items: center; border-radius: var(--r-full); }
+.nav .on { color: var(--on-surface); }
+.nav .on .pill { background: var(--secondary-container); color: var(--on-secondary-container); }
+.nav svg.i { width: 20px; height: 20px; }
+.sheet { width: 340px; background: var(--surface-low); border: var(--hair); border-radius: var(--r-xl) var(--r-xl) 0 0; padding: 8px 0; }
+.sheet .grab { width: 32px; height: 4px; border-radius: 2px; background: var(--outline); margin: 4px auto 8px; }
+.sheet h4 { margin: 0; padding: 0 20px 6px; font: 600 14px var(--font); }
+.opt { display: flex; align-items: center; gap: 14px; width: 100%; height: 48px; padding: 0 20px; font-size: 14px; text-align: left; border-radius: 0; }
+.opt.danger { color: var(--error); }
+.prow { display: flex; align-items: center; gap: 12px; width: 340px; min-height: var(--p-row); padding: 6px 12px 6px 16px; border: var(--hair); border-radius: var(--r-xs); background: var(--surface); }
+.prow .tx { flex: 1; display: flex; flex-direction: column; }
+.prow .tx b { font-weight: 500; font-size: 14px; }
+.prow .tx span { font-size: 12px; color: var(--outline); }
+.ico { display: grid; grid-template-columns: repeat(12, 1fr); gap: 8px; }
+.ico div { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px; border: var(--hair); border-radius: var(--r-sm); font: 10.5px/13px var(--mono); color: var(--on-surface-variant); text-align: center; }
+.ico div svg { width: 20px; height: 20px; color: var(--on-surface); }
+.ico div.nw { border-color: var(--primary); }
+.bud { display: flex; height: 22px; border-radius: var(--r-xs); overflow: hidden; border: 1px solid var(--outline); }
+.bud span { display: grid; place-items: center; font: 600 11px var(--mono); }
+.list { margin: 0; padding-left: 18px; color: var(--on-surface-variant); }
+.list li { margin: 3px 0; }
+.list b { color: var(--on-surface); font-weight: 600; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-hydro" viewBox="0 0 24 24"><path d="M8 2.5h1a.5.5 0 0 1 .5.5v1.5a.5.5 0 0 1-.5.5h-1a.5.5 0 0 1-.5-.5v-1.5a.5.5 0 0 1 .5-.5zm-3 6.5v-1a3.5 3.5 0 0 1 7 0v1h-7zm0-1.5h7a1 1 0 0 1 1 1v.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-.5a1 1 0 0 1 1-1zm1 2h5a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5zm-3.5 2.5h3a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-2a.5.5 0 0 1 .5-.5zm9 0h2a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1-.5-.5v-2a.5.5 0 0 1 .5-.5zm-6.5 7h7a1 1 0 0 1 1 1v.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-.5a1 1 0 0 1 1-1zm1.85-6.11l.98.61l-.98.61a.75.75 0 0 0 .8 1.28l2-1.25a.75.75 0 0 0 0-1.28l-2-1.25a.75.75 0 0 0-.8 1.28zm9.15-1.89a1 1 0 0 1 0-2h4a1 1 0 0 1 0 2zm0 3.5a1 1 0 0 1 0-2h6a1 1 0 0 1 0 2zm0 3.5a1 1 0 0 1 0-2h2a1 1 0 0 1 0 2z" fill="currentColor"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM7 10l3 2-3 2M12.5 15H17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-diff" viewBox="0 0 24 24"><path d="M12 3v8M8 7h8M8 18h8M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pr" viewBox="0 0 24 24"><path d="M6 4v16M6 4a2 2 0 1 0 0 .01M18 20a2 2 0 1 0 0-.01M18 18V9a3 3 0 0 0-3-3h-3M14 3l-2 3 2 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-files" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><path d="M7 7h10v10H7zM10 3v2M14 3v2M10 19v2M14 19v2M3 10h2M3 14h2M19 10h2M19 14h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-agent" viewBox="0 0 24 24"><path d="M8 9h8a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3zM12 5v4M12 5a1 1 0 1 0 0-.01M9.5 14h.01M14.5 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 6h.01M12 12h.01M12 18h.01" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM7 10h.01M11 10h.01M15 10h.01M7 14h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 4v10M6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9c0 5-6 4-11.5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-attach" viewBox="0 0 24 24"><path d="M20 11.5l-8.1 8.1a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-dock" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 14h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="a-claude" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#D97757"/><g stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13M7.4 7.4l9.2 9.2M16.6 7.4l-9.2 9.2"/></g></symbol>
+  <symbol id="a-codex" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#10A37F"/><path d="M12 5.5l5.7 3.3v6.4L12 18.5l-5.7-3.3V8.8z" stroke="#fff" fill="none" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2" fill="#fff"/></symbol>
+  <symbol id="a-pi" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#7C4DFF"/><path d="M6.5 8.5h11M9.6 8.5v8.2M14.4 8.5v6.6c0 .9.5 1.5 1.6 1.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
+</svg>
+
+<header class="top">
+  <h1>Hydro compact — system</h1>
+  <p>Same palette, fonts and components as the shipped "Material ligero" (<span class="k">ui/src/app.css</span>); what changes is <b>density</b> (row, strip and bar heights), <b>separation</b> (1 px hairlines and flat surfaces instead of pill rows and tonal blocks) and <b>chrome type</b> (a monospace stack for labels, counters and paths). Everything here is a token or a class; the boards 01–04 use nothing else.</p>
+</header>
+
+<main>
+  <!-- 1 colour -->
+  <section aria-labelledby="h-col">
+    <h2 id="h-col">1 · Colour roles (existing tokens)</h2>
+    <p>No new hues. The compact look comes from using the darker surfaces for chrome and drawing structure with <span class="k">--outline-variant</span> hairlines. One new token is proposed, an alias of a raw tint that already exists for the phone's waiting card.</p>
+    <div class="sw">
+      <div class="s"><div class="c" style="background:var(--surface-lowest)"></div><div class="l"><b>--surface-lowest</b><span>console frame, status line</span></div></div>
+      <div class="s"><div class="c" style="background:var(--surface)"></div><div class="l"><b>--surface</b><span>page, active tab, cards</span></div></div>
+      <div class="s"><div class="c" style="background:var(--surface-low)"></div><div class="l"><b>--surface-low</b><span>sidebar, title bar, dock, nav</span></div></div>
+      <div class="s"><div class="c" style="background:var(--surface-container)"></div><div class="l"><b>--surface-container</b><span>key bar, phone row dividers</span></div></div>
+      <div class="s"><div class="c" style="background:var(--surface-high)"></div><div class="l"><b>--surface-high</b><span>selected row (+2 px accent)</span></div></div>
+      <div class="s"><div class="c" style="background:var(--surface-highest)"></div><div class="l"><b>--surface-highest</b><span>avatar chip, WSL, idle chip, keys</span></div></div>
+      <div class="s"><div class="c" style="background:var(--outline-variant)"></div><div class="l"><b>--outline-variant</b><span>hairlines (decorative only)</span></div></div>
+      <div class="s"><div class="c" style="background:var(--outline)"></div><div class="l"><b>--outline</b><span>dim text, control borders</span></div></div>
+      <div class="s"><div class="c" style="background:var(--on-surface-variant)"></div><div class="l"><b>--on-surface-variant</b><span>secondary text, dim text on fills</span></div></div>
+      <div class="s"><div class="c" style="background:var(--primary)"></div><div class="l"><b>--primary</b><span>active accent bar, focus, links, sha</span></div></div>
+      <div class="s"><div class="c" style="background:var(--primary-container)"></div><div class="l"><b>--primary-container</b><span>active avatar, ⌨ key, FAB</span></div></div>
+      <div class="s"><div class="c" style="background:var(--secondary-container)"></div><div class="l"><b>--secondary-container</b><span>nav pill, segmented on</span></div></div>
+      <div class="s"><div class="c" style="background:var(--working)"></div><div class="l"><b>--working</b><span>Working dot/ring/chip</span></div></div>
+      <div class="s"><div class="c" style="background:var(--waiting)"></div><div class="l"><b>--waiting</b><span>Needs you dot, badge, Open</span></div></div>
+      <div class="s"><div class="c" style="background:var(--waiting-container)"></div><div class="l"><b>--waiting-container</b><span>banner, Needs-you chip</span></div></div>
+      <div class="s"><div class="c" style="background:var(--done)"></div><div class="l"><b>--done</b><span>online, done, hooks ✓, A</span></div></div>
+      <div class="s"><div class="c" style="background:var(--error)"></div><div class="l"><b>--error</b><span>D, delete, conflict</span></div></div>
+      <div class="s"><div class="c" style="background:var(--surface-low)"><div style="height:100%;background:var(--waiting-tint)"></div></div><div class="l"><b>--waiting-tint<span class="new">new</span></b><span>rgba(255,185,81,.08): waiting rows</span></div></div>
+    </div>
+
+    <h3>Contrast pairs used by the compact chrome (WCAG 2.1, computed from the token values)</h3>
+    <table>
+      <thead><tr><th>Foreground</th><th>Background</th><th>Ratio</th><th>Where / rule</th></tr></thead>
+      <tbody>
+        <tr><td><code>--outline</code> (dim branch, meta)</td><td><code>--surface-low</code> / <code>--surface</code> / <code>--surface-lowest</code></td><td><span class="pass">5.41 · 5.84 · 6.12</span></td><td>OK for 11–12 px text</td></tr>
+        <tr><td><code>--outline</code></td><td><code>--surface-high</code> (selected row)</td><td><span class="warn">4.55</span></td><td>Passes by a hair → on a selected row dim text switches to <code>--on-surface-variant</code> (8.50)</td></tr>
+        <tr><td><code>--outline</code></td><td><code>--hover</code> over <code>--surface-low</code></td><td><span class="fail">4.44</span></td><td>Fails → hovered rows switch dim text to <code>--on-surface-variant</code></td></tr>
+        <tr><td><code>--outline</code></td><td><code>--secondary-container</code></td><td><span class="fail">2.95</span></td><td>Never put dim text on the nav pill / segmented-on</td></tr>
+        <tr><td><code>--on-surface-variant</code></td><td><code>--surface-highest</code> (avatar, WSL, idle chip)</td><td><span class="pass">7.26</span></td><td>OK</td></tr>
+        <tr><td><code>--on-waiting-container</code></td><td><code>--waiting-container</code> · <code>--waiting-tint</code></td><td><span class="pass">9.11 · 10.24</span></td><td>Banner, Needs-you chip and rows</td></tr>
+        <tr><td><code>--working</code></td><td>working chip tint over <code>--surface-low</code></td><td><span class="pass">7.39</span></td><td>OK</td></tr>
+        <tr><td><code>--done</code> / <code>--waiting</code> / <code>--error</code></td><td><code>--surface-low</code></td><td><span class="pass">10.15 · 10.02 · 10.07</span></td><td>State text, git letters</td></tr>
+        <tr><td><code>--outline-variant</code> (hairline)</td><td><code>--surface-low</code></td><td><span class="fail">1.83</span></td><td>Decorative grouping only. Anything that must be seen as a control (input, prompt box, segmented, switch) uses <code>--outline</code> (5.41)</td></tr>
+        <tr><td><code>.dot.idle</code> today (<code>--outline-variant</code> fill)</td><td><code>--surface-low</code></td><td><span class="fail">1.83</span></td><td>Proposed: idle = hollow ring in <code>--outline</code> (5.41) — a shape cue, not just a colour; the "Idle" text stays</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 2 type -->
+  <section aria-labelledby="h-type">
+    <h2 id="h-type">2 · Type scale (system fonts only)</h2>
+    <p><span class="k">--font</span> for names and sentences, <span class="k">--mono</span> for chrome: section labels, counters, branches, paths, shas and the status line. Nothing below 10 px; 10 px only for the existing WSL badge and count badges.</p>
+    <div class="ty"><span class="spec">label-caps · mono 11/14 700 +.08em</span><span style="font:700 11px/14px var(--mono);letter-spacing:.08em;text-transform:uppercase">Agents · this computer</span><span class="dim">sidebar sections, card titles (new class)</span></div>
+    <div class="ty"><span class="spec">meta · mono 11/14 400</span><span style="font:11px/14px var(--mono);color:var(--outline)">feat/pair-qr · 7 files · 9e1f04a</span><span class="dim">branch, counters, shas, paths</span></div>
+    <div class="ty"><span class="spec">status · mono 11.5/14</span><span style="font:11.5px/14px var(--mono);color:var(--on-surface-variant)">⎇ feat/pair-qr ±7 │ Claude Code ● Working │ DESKTOP-PF › hydro-app</span><span class="dim">console status line</span></div>
+    <div class="ty"><span class="spec">row · font 12.5/16 400–500</span><span style="font-size:12.5px">hydro-app <span class="dim">· Claude Code</span></span><span class="dim">desktop rows, tabs (12)</span></div>
+    <div class="ty"><span class="spec">state · font 11/14 500</span><span><span class="st-t working">Working</span> · <span class="st-t waiting">Needs you</span> · <span class="st-t idle">Idle</span></span><span class="dim">= .label-s minus letter-spacing</span></div>
+    <div class="ty"><span class="spec">phone row · font 14/19 500 + 12/16</span><span><b style="font-weight:500;font-size:14px">notes-api</b> <span class="dim" style="font-size:12px">Run 3 pending migrations?</span></span><span class="dim">= .label-l + .label-m (existing)</span></div>
+    <div class="ty"><span class="spec">terminal · mono 12.5/18 · phone 11.5/16</span><span style="font:12.5px/18px var(--mono)">● Bash(npm test -w ui -- pairing)</span><span class="dim">xterm options, not CSS</span></div>
+  </section>
+
+  <!-- 3 density -->
+  <section aria-labelledby="h-den">
+    <h2 id="h-den">3 · Density scale</h2>
+    <p>Proposed density tokens (new, in <span class="k">:root</span>): they are what makes the UI compact, and they are CSS only. Bars: grey = today, blue = compact.</p>
+    <div class="cols">
+      <div>
+        <h3>Desktop</h3>
+        <div class="dens"><b>Title bar / tabs <span class="k">--strip</span></b><span class="dim">36 / 44 → 32</span><span></span><span><span class="bar was" style="display:block;width:144px"></span><span class="bar" style="display:block;width:128px;margin-top:2px"></span></span></div>
+        <div class="dens"><b>Project row <span class="k">--row</span></b><span class="dim">56 → 26</span><span></span><span><span class="bar was" style="display:block;width:224px"></span><span class="bar" style="display:block;width:104px;margin-top:2px"></span></span></div>
+        <div class="dens"><b>Agent row (2 lines)</b><span class="dim">48 → 40</span><span></span><span><span class="bar was" style="display:block;width:192px"></span><span class="bar" style="display:block;width:160px;margin-top:2px"></span></span></div>
+        <div class="dens"><b>Status line <span class="k">--status</span></b><span class="dim">— → 24</span><span></span><span><span class="bar" style="display:block;width:96px"></span></span></div>
+        <div class="dens"><b>Card header / card line</b><span class="dim">— → 26 / 22</span><span></span><span><span class="bar" style="display:block;width:104px"></span></span></div>
+        <div class="dens"><b>Dock tabs (02)</b><span class="dim">— → 28</span><span></span><span><span class="bar" style="display:block;width:112px"></span></span></div>
+        <div class="dens"><b>Waiting banner</b><span class="dim">≈48 → 30</span><span></span><span><span class="bar was" style="display:block;width:192px"></span><span class="bar" style="display:block;width:120px;margin-top:2px"></span></span></div>
+        <div class="dens"><b>Icons in chrome</b><span class="dim">18–24 → 14–16</span><span></span><span class="dim">agent icons 16, UI glyphs 14</span></div>
+        <div class="dens"><b>Paddings / gaps</b><span class="dim">8–16 → 6–10</span><span></span><span class="dim">4 px grid kept</span></div>
+      </div>
+      <div>
+        <h3>Phone (touch: primary targets ≥ 40 px)</h3>
+        <div class="dens"><b>Top bar <span class="k">--p-top</span></b><span class="dim">56 → 48</span><span></span><span class="dim">40 px back / menu buttons</span></div>
+        <div class="dens"><b>Bottom nav <span class="k">--p-nav</span></b><span class="dim">≈76 → 56</span><span></span><span class="dim">cells ≥ 72×56</span></div>
+        <div class="dens"><b>Row <span class="k">--p-row</span></b><span class="dim">≈64 → 52</span><span></span><span class="dim">full-width target</span></div>
+        <div class="dens"><b>Dense row <span class="k">--p-row-dense</span></b><span class="dim">→ 36</span><span></span><span class="dim">Files tree only; full-width; ⋮ is 40×36</span></div>
+        <div class="dens"><b>Key bar <span class="k">--p-keys</span></b><span class="dim">52 → 44</span><span></span><span class="dim">keys 40×36, 4 px gaps</span></div>
+        <div class="dens"><b>Console chips strip</b><span class="dim">44 → 44</span><span></span><span class="dim">30 px chip, 44 px hit row, state dot added</span></div>
+        <div class="dens"><b>Sheet option</b><span class="dim">64 → 48</span><span></span><span class="dim">one line + icon</span></div>
+        <div class="dens"><b>Switch hit area</b><span class="dim">36×20 → 56×44</span><span></span><span class="dim">visual 44×24</span></div>
+        <div class="dens"><b>Reply / Save / FAB</b><span class="dim">40 / 40 / 56</span><span></span><span class="dim">FAB 48 high, extended</span></div>
+      </div>
+    </div>
+    <h3>Radii and lines</h3>
+    <table>
+      <tbody>
+        <tr><td style="width:240px"><code>--r-xs</code> 4 px</td><td>rows, tabs, avatar chips, WSL badge, keys, banner button, status line</td></tr>
+        <tr><td><code>--r-sm</code> 8 px</td><td>console frame, cards, dock, flyout, phone keys</td></tr>
+        <tr><td><code>--r-md</code> 12 / <code>--r-xl</code> 28 px</td><td>phone "Needs you" card and tool tiles / bottom sheets (unchanged)</td></tr>
+        <tr><td><code>--r-full</code></td><td>state chips and nav pills only (pill = state or place, never a plain row)</td></tr>
+        <tr><td><code>--hair</code><span class="new">new</span> = <code>1px solid var(--outline-variant)</code></td><td>every structural edge: sidebar, title bar, frame, cards, tabs, dock. Replaces tonal blocks; no shadows except dialog, toast, tooltip/flyout and the phone FAB (existing values)</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 4 components -->
+  <section aria-labelledby="h-comp">
+    <h2 id="h-comp">4 · Components</h2>
+    <p>All states shown. Focus (2 px <span class="k">--primary</span> ring, inset) is never the same as selected (fill + 2 px left accent).</p>
+    <div class="cols3">
+      <div>
+        <div class="cap">project row · default / hover / selected / focus</div>
+        <div class="panel" style="padding:6px 6px 6px 12px">
+          <button class="proj"><span class="av">pd</span><span class="nm">perseo-docs</span><span class="br">docs/v2</span></button>
+          <button class="proj hov"><span class="av">bf</span><span class="nm">billing-flow</span><span class="br">fix/iva-rounding</span></button>
+          <button class="proj on"><span class="av on">ha</span><span class="nm">hydro-app</span><span class="dot working"></span><span class="br">feat/pair-qr</span></button>
+          <button class="proj foc"><span class="av">na</span><span class="nm">notes-api</span><span style="display:inline-flex;align-items:center;gap:3px;font:600 11px var(--mono);color:var(--waiting)"><span class="dot waiting"></span>1</span><span class="br">main</span></button>
+        </div>
+        <div class="cap">avatar chips · machine group label · WSL badge</div>
+        <div class="panel" style="display:flex;gap:10px;align-items:center">
+          <span class="av">ws</span><span class="av on">ha</span><span class="av l">na</span><span class="wsl">WSL</span>
+          <span style="font:700 11px var(--mono);letter-spacing:.06em;color:var(--on-surface-variant)">THIS COMPUTER</span>
+        </div>
+        <div class="cap">state: chip (phone, tabs) · dot + text (desktop rows)</div>
+        <div class="panel">
+          <span class="chip working"><span class="dot working"></span>Working</span>
+          <span class="chip waiting"><span class="dot waiting"></span>Needs you</span>
+          <span class="chip starting"><span class="dot starting"></span>Starting</span>
+          <span class="chip idle"><span class="dot idle"></span>Idle</span>
+          <span class="chip done"><span class="dot done"></span>Done</span>
+          <div style="margin-top:8px"><span class="inl"><span class="dot working"></span><span class="st-t working">Working</span></span><span class="inl"><span class="dot waiting"></span><span class="st-t waiting">Needs you</span></span><span class="inl"><span class="dot starting"></span><span class="st-t starting">Starting</span></span><span class="inl"><span class="dot idle"></span><span class="st-t idle">Idle</span></span></div>
+          <div class="dim" style="font-size:11.5px;margin-top:6px">Only Working pulses. "Needs you" only when the daemon says waiting.</div>
+        </div>
+      </div>
+      <div>
+        <div class="cap">agent row · normal / waiting</div>
+        <div class="panel" style="padding:6px">
+          <div class="agent"><svg class="ag a2"><use href="#a-claude"/></svg><b>Claude Code</b><span class="inl" style="margin:0"><span class="dot working"></span><span class="st-t working">Working</span></span><span class="act">Editing ui/src/lib/pairing.ts · 2m</span></div>
+          <div class="agent wait"><svg class="ag a2"><use href="#a-codex"/></svg><b>Codex</b><span class="inl" style="margin:0"><span class="dot waiting"></span><span class="st-t waiting">Needs you</span></span><span class="act">Run 3 pending migrations? · 1m</span></div>
+        </div>
+        <div class="cap">summary card (01 right column)</div>
+        <section class="card" aria-label="Changes card">
+          <div class="hd"><span class="tt">Changes</span><span class="g"></span><span class="cnt">7 files</span><svg class="i dim"><use href="#i-chev"/></svg></div>
+          <div class="bd">
+            <div class="line"><span class="plus">+214</span><span class="minus">−38</span></div>
+            <div class="line"><span class="stl mod">M</span><span class="g mono" style="font-size:11.5px">ui/src/lib/pairing.ts</span><span class="plus">+6</span><span class="minus">−2</span></div>
+            <div class="line"><span class="stl add">A</span><span class="g mono" style="font-size:11.5px">ui/tests/pairing.test.ts</span><span class="plus">+88</span><span class="minus">−0</span></div>
+          </div>
+        </section>
+        <div class="cap">waiting banner</div>
+        <div class="banner"><span class="dot waiting"></span><span class="m"><b>Needs you · Codex:</b> Run 3 pending migrations?</span><button class="open">Open</button></div>
+      </div>
+      <div>
+        <div class="cap">tabs · 01 (accent on top) / 02 (state underline + chip)</div>
+        <div class="tabs"><span class="tab on"><svg class="ag" style="width:14px;height:14px"><use href="#a-claude"/></svg>Claude Code <span class="sub">api-work</span></span><span class="tab">pwsh</span><span class="tab">bash <span class="wsl">WSL</span></span></div>
+        <div class="tabs" style="margin-top:6px"><span class="tab sb working on" style="background:var(--surface-lowest)"><svg class="ag" style="width:14px;height:14px"><use href="#a-claude"/></svg>Claude Code <span class="chip working" style="height:18px;font-size:11px">Working</span></span><span class="tab sb waiting"><svg class="ag" style="width:14px;height:14px"><use href="#a-codex"/></svg>Codex <span class="chip waiting" style="height:18px;font-size:11px">Needs you</span></span></div>
+        <div class="cap">status line</div>
+        <div class="status"><span><svg class="i" style="width:12px;height:12px"><use href="#i-branch"/></svg><span style="color:var(--on-surface)">feat/pair-qr</span><span style="color:var(--waiting)">±7</span></span><span>Claude Code <span class="dot working"></span><span class="st-t working">Working</span></span><span class="g"></span><span><span style="color:var(--done)">✓</span> hooks</span><span>DESKTOP-PF › <b style="color:var(--on-surface)">hydro-app</b></span></div>
+        <div class="cap">phone · key bar · bottom nav · row · sheet</div>
+        <div class="keys"><button class="kbd" aria-label="Keyboard"><svg class="i" style="width:18px;height:18px"><use href="#i-keyboard"/></svg></button><button>↑</button><button>↓</button><button>↵</button><button>Esc</button><button>^C</button></div>
+        <div class="nav" style="margin-top:8px"><button class="on"><span class="pill"><svg class="i"><use href="#i-terminal"/></svg></span>Consoles</button><button><span class="pill"><svg class="i"><use href="#i-agent"/></svg></span>Agents</button><button><span class="pill"><svg class="i"><use href="#i-diff"/></svg></span>Review</button><button><span class="pill"><svg class="i"><use href="#i-files"/></svg></span>Files</button><button><span class="pill"><svg class="i"><use href="#i-history"/></svg></span>History</button></div>
+        <div class="prow" style="margin-top:8px"><span class="av l">na</span><span class="tx"><b>notes-api</b><span>Run 3 pending migrations?</span></span><span class="chip waiting"><span class="dot waiting"></span>Needs you</span></div>
+        <div class="sheet" style="margin-top:8px"><div class="grab"></div><h4>lib</h4><button class="opt"><svg class="i" style="width:20px;height:20px"><use href="#i-edit"/></svg>Rename</button><button class="opt danger"><svg class="i" style="width:20px;height:20px"><use href="#i-trash"/></svg>Delete…</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4b states -->
+  <section aria-labelledby="h-st">
+    <h2 id="h-st">4b · Empty, loading, error and offline states (compact)</h2>
+    <p>Same texts as today; compact only changes their size. A card never shows 0 for something it could not load.</p>
+    <div class="cols3">
+      <div>
+        <div class="cap">sidebar · no projects / no agents</div>
+        <div class="panel" style="font-size:12px;color:var(--on-surface-variant)">
+          <div style="font:700 11px var(--mono);letter-spacing:.08em;color:var(--outline);margin-bottom:4px">PROJECTS</div>
+          <div>No projects yet. Open a project folder to start.</div>
+          <button style="margin-top:6px;height:26px;padding:0 10px;border:1px solid var(--outline);color:var(--primary)">Open project</button>
+          <div style="font:700 11px var(--mono);letter-spacing:.08em;color:var(--outline);margin:12px 0 4px">AGENTS</div>
+          <div>Agents you start in a Hydro console (gentle-shell, claude, codex…) show up here.</div>
+        </div>
+      </div>
+      <div>
+        <div class="cap">card · loading / error / not a git folder</div>
+        <section class="card" aria-label="Changes loading"><div class="hd"><span class="tt">Changes</span><span class="g"></span><span class="cnt">Loading…</span></div></section>
+        <section class="card" aria-label="Pull requests error" style="margin-top:6px"><div class="hd"><span class="tt">Pull requests</span><span class="g"></span><span class="cnt" style="color:var(--error)">unavailable</span></div><div class="bd" style="font-size:12px;color:var(--error)">The error the daemon returned, e.g. that gh is not signed in. <button style="color:var(--primary);padding:0 4px">Retry</button></div></section>
+        <section class="card" aria-label="History not git" style="margin-top:6px"><div class="hd"><span class="tt">History</span><span class="g"></span><span class="cnt">—</span></div><div class="bd" style="font-size:12px;color:var(--on-surface-variant)">Not a git folder.</div></section>
+      </div>
+      <div>
+        <div class="cap">phone · machine offline / revoked</div>
+        <div class="prow" style="opacity:1"><span class="av l" style="background:var(--surface-high)">bb</span><span class="tx"><b style="color:var(--on-surface-variant)">build-box</b><span>Ubuntu 24.04 · offline · agents unknown</span></span><span class="st-t idle" style="display:inline-flex;align-items:center;gap:5px"><span class="dot idle"></span>Offline</span></div>
+        <div class="prow" style="margin-top:6px"><span class="av l">lp</span><span class="tx"><b>LAPTOP-FL</b><span>Windows 11 · laptop-fl</span></span><span class="st-t" style="color:var(--error)">Key revoked</span></div>
+        <div class="cap">console · exited</div>
+        <div class="tabs"><span class="tab" style="text-decoration:line-through">pwsh</span><span class="tab on">bash <span class="wsl">WSL</span></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 icons -->
+  <section aria-labelledby="h-ico">
+    <h2 id="h-ico">5 · Icons — SVG sprite, reused</h2>
+    <p>Every glyph is an existing <span class="k">i-*</span> symbol (24 viewBox, 2 px round strokes, <span class="k">currentColor</span>), drawn at 14–16 px in desktop chrome and 18–20 px on the phone. Four new glyphs, all for lazy views, so they go in <span class="k">ui/public/sprite-lazy.svg</span> (0 bytes of first-load JS). Window controls stay TitleBar's own inline paths. Agent and file icons unchanged.</p>
+    <div class="ico">
+      <div><svg><use href="#i-hydro"/></svg>i-hydro</div><div><svg><use href="#i-terminal"/></svg>i-terminal</div><div><svg><use href="#i-agent"/></svg>i-agent</div><div><svg><use href="#i-cpu"/></svg>i-cpu</div><div><svg><use href="#i-tune"/></svg>i-tune</div><div><svg><use href="#i-add"/></svg>i-add</div><div><svg><use href="#i-close"/></svg>i-close</div><div><svg><use href="#i-more"/></svg>i-more</div><div><svg><use href="#i-chev"/></svg>i-chev</div><div><svg><use href="#i-back"/></svg>i-back</div><div><svg><use href="#i-home"/></svg>i-home</div><div><svg><use href="#i-bell"/></svg>i-bell</div>
+      <div><svg><use href="#i-diff"/></svg>i-diff</div><div><svg><use href="#i-pr"/></svg>i-pr</div><div><svg><use href="#i-history"/></svg>i-history</div><div><svg><use href="#i-files"/></svg>i-files</div><div><svg><use href="#i-keyboard"/></svg>i-keyboard</div><div><svg><use href="#i-branch"/></svg>i-branch<br>(lazy)</div><div><svg><use href="#i-search"/></svg>i-search<br>(lazy)</div><div><svg><use href="#i-upload"/></svg>i-upload<br>(lazy)</div><div><svg><use href="#i-attach"/></svg>i-attach<br>(lazy)</div>
+      <div class="nw"><svg><use href="#i-pin"/></svg>i-pin · new<br>rail pin (02)</div><div class="nw"><svg><use href="#i-dock"/></svg>i-dock · new<br>dock (02)</div><div class="nw"><svg><use href="#i-edit"/></svg>i-edit · new<br>Rename</div><div class="nw"><svg><use href="#i-trash"/></svg>i-trash · new<br>Delete</div>
+    </div>
+  </section>
+
+  <!-- 6 weight -->
+  <section aria-labelledby="h-w">
+    <h2 id="h-w">6 · First-load JS weight</h2>
+    <p>Budget <b>121.00 KiB gzip</b>, about <b>0.1 KiB left</b>. Component and <span class="k">app.css</span> styles are emitted as separate <span class="k">.css</span> files by the build, so <b>CSS is free</b> against this budget; markup in <span class="k">App.svelte</span> is not (it compiles to JS in the entry). Figures below are <b>estimates</b> to be checked with the canonical one-liner in <span class="k">hydro-architecture/references/build-and-test.md</span>.</p>
+    <div class="bud" aria-label="Budget bar"><span style="width:99.9%;background:var(--surface-highest);color:var(--on-surface-variant)">used ≈ 120.9 KiB</span><span style="width:.1%;background:var(--waiting)"></span></div>
+    <div class="cols" style="margin-top:16px">
+      <div>
+        <h3>CSS / token only — 0 KiB JS</h3>
+        <ul class="list">
+          <li><b>Density tokens</b> and their use: title bar 32, row heights, chip 22, key bar, phone top bar 48 / nav 56, sheet options 48, switch hit area.</li>
+          <li><b>Hairlines</b> replacing tonal blocks and pill rows; console framed with <span class="k">--hair</span> + <span class="k">--r-sm</span>.</li>
+          <li><b>Chrome type</b>: mono labels/counters/branches, smaller sizes.</li>
+          <li><b>Idle dot</b> as hollow ring; <b>selected</b> = fill + 2 px accent; dim text rule on hover/selected.</li>
+          <li>Tabs restyle (01 top accent, 02 state underline uses the existing <span class="k">.tab</span> + state class if the class is already set).</li>
+          <li>WSL badge (already CSS), <span class="k">--waiting-tint</span> rows.</li>
+          <li>New glyphs in <span class="k">sprite-lazy.svg</span>.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Markup / JS — must live in lazy chunks</h3>
+        <ul class="list">
+          <li><b>Sidebar</b> machine groups (Windows / WSL distro from <span class="k">Space.wsl</span>), avatar chip, branch at the right (the phone already fetches <span class="k">branches</span> per space). → move the drawer into a lazy <span class="k">Sidebar.svelte</span>.</li>
+          <li><b>Status line</b> (branch ±n from git status, agent state, <span class="k">activityLine</span>, <span class="k">hooks</span>, machine › project) → lazy <span class="k">ConsoleStatus.svelte</span>.</li>
+          <li><b>Summary cards</b> (01) → lazy <span class="k">SummaryCards.svelte</span> using the views' existing endpoints (status, diff counts, PR list, log, open file tabs).</li>
+          <li><b>Rail + flyout + bottom dock</b> (02) → lazy chunks; the dock reuses Changes/Files/History/Pulls as they are.</li>
+          <li><b>Phone</b>: home "Needs you" card, Windows/WSL grouping and chips strip → move phone home/projects into a lazy <span class="k">PhoneHome.svelte</span>; 04's switcher + tools sheet → lazy.</li>
+          <li>Estimate: new markup ≈ +1.5–2.5 KiB if inlined (over budget); moving the existing drawer + phone home out of the entry ≈ −2 to −4 KiB, so the net should be ≤ 0. <b>Must be measured</b> before merging, the same way as phase 16 L26.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7 mapping -->
+  <section aria-labelledby="h-map" style="border-bottom:0">
+    <h2 id="h-map">7 · Reference → Hydro data (no invented features)</h2>
+    <p>The herdr screenshot's right cards and status bar are drawn by the agent inside its terminal. Hydro only shows what its daemon knows; the rest stays inside the console where the agent prints it.</p>
+    <table>
+      <thead><tr><th>Reference element</th><th>Hydro equivalent</th><th>Source</th></tr></thead>
+      <tbody>
+        <tr><td>PROJECTS · THIS COMPUTER · WSL groups</td><td>This machine's spaces, grouped Windows / WSL distro; other machines in the phone's Machines (desktop switcher in 02 = open question)</td><td><span class="k">Space.cwd</span>, <span class="k">Space.wsl</span>, <span class="k">machines.ts</span></td></tr>
+        <tr><td>Space row: 2-letter chip, name, branch</td><td>Same; branch from git, "—" outside git</td><td><span class="k">GitStatus.branch</span> / branches</td></tr>
+        <tr><td>AGENTS · IN THIS WINDOW (Idle, WSL)</td><td>Agents of this machine grouped by project, state dot + text, activity, WSL badge</td><td><span class="k">AgentInfo.state/activity</span>, <span class="k">Console.wsl</span></td></tr>
+        <tr><td>Status bar: branch ±n</td><td>Branch + changed-file count</td><td>git status</td></tr>
+        <tr><td>Status bar: mode, model, ctx %, cost, usage</td><td><b>Not shown</b> — Hydro does not know them; replaced by agent, state, activity, hooks health, machine › project</td><td><span class="k">AgentInfo.hooks/source</span></td></tr>
+        <tr><td>Cards: TODOS, AGENTS n running (subagents)</td><td><b>No todos or subagent counts</b> in Hydro. AGENTS card = consoles of this project with an agent and their states</td><td><span class="k">Space.consoles[].agent</span></td></tr>
+        <tr><td>Card: CHANGES +n −n · n files</td><td>CHANGES: files from status, +/− from the diff the Changes view loads</td><td><span class="k">FileDiff.additions/deletions</span></td></tr>
+        <tr><td>Card: INTEGRATIONS</td><td>PULL REQUESTS (gh) and HISTORY (git log) — what Hydro integrates</td><td><span class="k">PullList</span>, <span class="k">CommitLog</span></td></tr>
+        <tr><td>—</td><td>FILES card: open center file tabs, "unsaved" from the editor's kept drafts</td><td><span class="k">hydro.centerFiles</span>, <span class="k">fileEdit.ts</span> drafts</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>
