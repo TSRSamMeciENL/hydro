@@ -135,6 +135,23 @@ pub enum DaemonEvent {
     Notify { console_id: Uuid, space_id: Uuid, kind: String, title: String, body: String },
     /// A client asked to open a console (`POST /api/consoles/{id}/focus`): the desktop app raises its window on it.
     Focus { console_id: Uuid, space_id: Uuid },
+    /// The consoles clients report viewing changed: the distinct ids any client views now, sorted.
+    Viewed { console_ids: Vec<Uuid> },
+}
+
+/// Text frames a client sends over `GET /api/events`. Anything else is ignored, and never ends the socket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum EventsMsg {
+    /// The console the page shows while its document is visible and focused; `None` when it is hidden, blurred or
+    /// shows no console. A socket that stops reporting is dropped when it closes.
+    Viewed { console_id: Option<Uuid> },
+}
+
+/// Answer to `GET /api/consoles/viewed`: the consoles clients are viewing, each id once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewedConsoles {
+    pub console_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
