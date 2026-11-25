@@ -24,7 +24,7 @@ push and PR are the user's decision. AGENTS.md critical rules apply (never touch
 
 ## Tasks
 
-- [ ] T1 (S1, S2) Focus route + `focus` event + desktop handler, test-first through HTTP/WS (`crates/hydrod/tests/`), desktop plan unit test. Risk: item 2 (new token-guarded route).
+- [x] T1 (S1, S2) Focus route + `focus` event + desktop handler, test-first through HTTP/WS (`crates/hydrod/tests/`), desktop plan unit test. Risk: item 2 (new token-guarded route). — 04bc9f6
 - [ ] T2 (S3, S4) Viewed reporting over the events socket, viewed set route + event, UI reporting (App.svelte + small lib module, ui/tests). Risk: item 4 (per-socket state, socket close).
 - [ ] T3 (S5) Docs; full suite; independent verify.
 
@@ -38,3 +38,16 @@ push and PR are the user's decision. AGENTS.md critical rules apply (never touch
   `crates/hydrod/src/api.rs:645-683` (forward-only today, no snapshot); UI active console client-only
   `ui/src/App.svelte:87-88,373-387`; `#console=` `App.svelte:580-586`; desktop `show_main`
   `apps/desktop/src-tauri/src/lib.rs:119-125`, events listener `lib.rs:191-220`, hash script `plan.rs:126-135`.
+- L4 (T1, 04bc9f6). Focus route, `focus` event, desktop handler. RED: `cargo test -p hydrod --test focus` → 3 tests,
+  3 failed on the missing route (`404` + `{"error":"not found"}` where `204` and `console not found` belong; 404 for a
+  request without a key). GREEN after `POST /api/consoles/{id}/focus` (behind `require_token`, owner or device key),
+  `DaemonEvent::Focus` and `Daemon::publish_focus`: 3 passed. The 204 carries no body, the frame is byte-exact
+  (`{"type":"focus","console_id":…,"space_id":…}`), an unknown or closed console streams nothing, and the audit
+  line is `console.focused` with `{console_id, space_id, title}` and the owner or device as actor. Desktop: the new
+  `plan::focus_script` test failed to compile (`cannot find function focus_script`, 2 errors) and passed after the
+  function existed (`listen` raises `show_main` and evals `location.hash='console=<id>'`); `agent`/`notify` keep their
+  bytes (`hydro-proto` 4 passed, `agent_and_notify_events_keep_their_wire_bytes` added). Caveat: the Tauri crate needs
+  Windows/GTK libraries this machine lacks (`pkg-config` missing), so `plan.rs` was compiled and tested alone (13
+  passed) rather than through `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml`. `cargo test -p hydrod
+  --test hooks` here: 15 passed, 24 failed — the same 24 tests fail at the base commit 39618bf (`6 subagents running`
+  from fake-agent process trees under WSL), not a regression.
