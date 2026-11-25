@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  focusAfterDelete,
   gitMark,
   gutterMarks,
   ignoredPaths,
@@ -8,8 +9,14 @@ import {
   indexStatus,
   isMarkdown,
   markdownMode,
+  moveCenterFiles,
+  movedPath,
+  movePaths,
+  nameRange,
   rowStatus,
+  treeKey,
   treeRows,
+  withDeleted,
 } from "../src/lib/explorer.ts";
 import { closeTab, openTab } from "../src/lib/tabs.ts";
 import type { ChangeKind, DiffLine, FileDiff, GitStatus, TreeEntry } from "../src/lib/api.ts";
@@ -137,4 +144,79 @@ test("Markdown opens as Preview on phones and as Code on desktop until a choice 
   assert.equal(markdownMode("code", true), "code");
   assert.equal(markdownMode("preview", false), "preview");
   assert.equal(markdownMode("junk", false), "code", "an unknown stored value is no choice");
+});
+
+// Tree actions (phase 18 T5): deleted-file rows, rename rewrites, the rename selection and the focus after a delete.
+
+test("a file git reports deleted shows as a D row in its open folder, sorted with the other files", () => {
+  const rows = withDeleted(treeRows(children, { "": true, ui: true }, "", new Set()), ["ui/Zed.ts", "ui/b.ts", "A.md"], children);
+  assert.deepEqual(paths(rows), ["0:crates", "0:node_modules", "0:ui", "1:ui/App.svelte", "1:ui/api.ts", "1:ui/b.ts", "1:ui/Zed.ts", "0:A.md", "0:README.md"]);
+  const ghost = rows.find((r) => r.entry.path === "ui/b.ts")!;
+  assert.deepEqual(ghost, { entry: { name: "b.ts", path: "ui/b.ts", dir: false, size: 0 }, depth: 1, ignored: false, expanded: false, deleted: true });
+  assert.deepEqual(rowStatus(ghost, indexStatus(status(["ui/b.ts", "deleted"]))), { tone: "del", letter: "D", dot: false });
+  assert.equal(rows.filter((r) => !r.deleted).length, 6, "listed rows are not marked deleted");
+});
+
+test("D rows never duplicate a listed row or each other, and stay out of collapsed, unloaded or missing folders", () => {
+  const base = treeRows(children, { "": true, crates: true }, "", new Set());
+  const rows = withDeleted(base, ["README.md", "x.ts", "x.ts", "ui/gone.ts", "crates/hydrod/old.rs", "old/dir/f.ts", "crates/new/f.rs"], children);
+  assert.deepEqual(rows.filter((r) => r.deleted).map((r) => r.entry.path), ["x.ts"], "README.md is listed; ui is collapsed; crates/hydrod collapsed; old/ and crates/new are not in the tree");
+  assert.equal(rows.filter((r) => r.entry.path === "README.md").length, 1);
+  const shown = treeRows(children, { "": true, ui: true }, "", new Set());
+  assert.equal(withDeleted(shown, ["ui/a.ts"], { "": children[""] }).filter((r) => r.deleted).length, 0, "a folder whose listing is not loaded gets none");
+  assert.equal(withDeleted(base, [], children), base, "no deleted files: the same rows");
+});
+
+test("with a filter a D row shows only when its name matches and its folder is on screen", () => {
+  const rows = withDeleted(treeRows(children, { "": true }, "api", new Set()), ["ui/api-old.ts", "ui/other.ts", "crates/hydrod/api2.rs"], children, "API");
+  assert.deepEqual(paths(rows), ["0:crates", "1:crates/hydrod", "2:crates/hydrod/api.rs", "2:crates/hydrod/api2.rs", "0:ui", "1:ui/api-old.ts", "1:ui/api.ts"]);
+});
+
+test("a rename moves the path itself and everything under a renamed folder, never a sibling sharing the prefix", () => {
+  assert.equal(movedPath("a", "a", "b"), "b");
+  assert.equal(movedPath("a/x.ts", "a", "b"), "b/x.ts");
+  assert.equal(movedPath("a/deep/y.ts", "a", "docs/b"), "docs/b/deep/y.ts");
+  assert.equal(movedPath("ab", "a", "b"), null, "ab is not inside a");
+  assert.equal(movedPath("ab/x.ts", "a", "b"), null);
+  assert.equal(movedPath("src/a", "a", "b"), null);
+  assert.equal(movedPath("other.ts", "a", "b"), null);
+  assert.deepEqual(movePaths(["ab.ts", "a.ts", "a.ts/x", "c.ts"], "a.ts", "z.ts"), ["ab.ts", "z.ts", "z.ts/x", "c.ts"]);
+  assert.deepEqual(movePaths(["b.ts", "a.ts"], "a.ts", "b.ts"), ["b.ts"], "a tab already on the new path is not doubled");
+});
+
+test("the centre's file tabs follow a rename: the list, the file on screen and the preview tab", () => {
+  const c = { files: ["ui/a.ts", "ui/ab.ts", "ui/lib/x.ts"], file: "ui/lib/x.ts", preview: "ui/a.ts" };
+  assert.deepEqual(moveCenterFiles(c, "ui/lib", "ui/core"), { files: ["ui/a.ts", "ui/ab.ts", "ui/core/x.ts"], file: "ui/core/x.ts", preview: "ui/a.ts" });
+  assert.deepEqual(moveCenterFiles(c, "ui/a.ts", "ui/b.ts"), { files: ["ui/b.ts", "ui/ab.ts", "ui/lib/x.ts"], file: "ui/lib/x.ts", preview: "ui/b.ts" });
+  assert.deepEqual(moveCenterFiles({ files: ["x"], file: null }, "x", "y"), { files: ["y"], file: null });
+  assert.equal(moveCenterFiles(c, "ui/a", "ui/q"), c, "nothing open moved: the same object");
+});
+
+test("a file's rename selects its name without the extension; folders and dotfiles select it all", () => {
+  assert.deepEqual(nameRange("notes.md", false), [0, 5]);
+  assert.deepEqual(nameRange("archive.tar.gz", false), [0, 11]);
+  assert.deepEqual(nameRange("Makefile", false), [0, 8]);
+  assert.deepEqual(nameRange(".gitignore", false), [0, 10]);
+  assert.deepEqual(nameRange("src.v2", true), [0, 6]);
+  assert.deepEqual(nameRange("", false), [0, 0]);
+});
+
+test("after a delete the focus goes to the next row below what went, else the one above, else nowhere", () => {
+  const rows = ["a", "a/x.ts", "a/y", "a/y/z.ts", "ab.ts", "c.ts"];
+  assert.equal(focusAfterDelete(rows, "a"), "ab.ts", "a folder takes its rows with it, not ab.ts");
+  assert.equal(focusAfterDelete(rows, "a/x.ts"), "a/y");
+  assert.equal(focusAfterDelete(rows, "c.ts"), "ab.ts");
+  assert.equal(focusAfterDelete(["a", "a/x.ts"], "a"), null);
+  assert.equal(focusAfterDelete(rows, "missing"), null);
+});
+
+test("tree keys: F2 renames, Delete deletes, Shift+F10 or the menu key opens the menu", () => {
+  const k = (key: string, shiftKey = false) => treeKey({ key, shiftKey, ctrlKey: false, altKey: false, metaKey: false });
+  assert.equal(k("F2"), "rename");
+  assert.equal(k("Delete"), "delete");
+  assert.equal(k("F10", true), "menu");
+  assert.equal(k("ContextMenu"), "menu");
+  assert.equal(k("F10"), null);
+  assert.equal(k("Enter"), null);
+  assert.equal(treeKey({ key: "Delete", shiftKey: false, ctrlKey: true, altKey: false, metaKey: false }), null, "a modified Delete is left alone");
 });

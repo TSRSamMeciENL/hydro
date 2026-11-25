@@ -95,6 +95,21 @@ function deliver() {
   for (const fn of listeners) fn(r);
 }
 
+/** A rename (`to` the new path) or a delete (`to` null) done in Files, for whoever holds tabs of those paths. */
+export interface Moved { space: string; from: string; to: string | null }
+
+const moves = new Set<(m: Moved) => void>();
+
+/** Files announces what moved; tabs open at that moment follow (nothing is replayed to later listeners). */
+export function announceMoved(m: Moved): void {
+  for (const fn of moves) fn(m);
+}
+
+export function onMoved(fn: (m: Moved) => void): () => void {
+  moves.add(fn);
+  return () => moves.delete(fn);
+}
+
 /** Roving focus over `count` tabs: arrows wrap around, Home and End jump; null for any other key. */
 export function rovingIndex(index: number, key: string, count: number): number | null {
   if (!count) return null;

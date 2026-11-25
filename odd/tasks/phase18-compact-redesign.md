@@ -151,3 +151,16 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   touch typing, Ctrl+W inside the desktop app, the `{:catch}` alerts, high-DPI, Android WebView. Suggestion: drop Viewer's
   "Discard changes?" guard for centre tabs (the dot and the draft cover it); unsaved dots are not restored after reload until
   the file is opened.
+- L14 (T5b, worker mww4tukq-e-dsg3) Tree actions in `Files.svelte` per 07/08 with the user's delete decision: inline New file / New folder /
+  Rename fields (Enter confirms, Escape and blur cancel, `validName` and the daemon's 409/400 shown under the field),
+  delete ALWAYS through the standard `ask()` (with the entry count of a folder), hover icons and a context menu
+  (right click, Shift+F10), F2 rename, Delete key, deleted-file rows (struck through, D, pure `withDeleted`), focus after
+  delete, a created file opens; rename keeps unsaved text attached (draft moved with its base mtime) and the phone chip
+  follows; a confirmed delete drops the drafts (exact JSON keys, `moveDrafts`/`dropDrafts`). RED seen (3 missing exports).
+  Fixed on the way: phone overflow (`minmax(0, 1fr)`), a second "Discard changes?" on a dirty phone tab. Tests +11
+  (explorer 20, fileEdit, tabStrip). NOT DONE (needs files of other tasks): desktop centre tabs do not follow a rename or
+  delete (stale tab; saving it → 409; the unmounting editor can write an orphan draft back after a delete): wire
+  `onMoved(m => …moveCenterFiles / close without guard)` in `TabStrip.svelte`, move `App`'s dirty keys, make Viewer/FileEditor
+  treat a moved path as the same document and skip the unmount draft write after a confirmed delete (task T4e). Clicking
+  a D row does nothing (no diff target yet). Not verified: Android WebView/keyboard, real long-press, Tauri, clipboard
+  over plain http, WSL spaces.

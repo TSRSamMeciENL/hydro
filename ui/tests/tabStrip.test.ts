@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Console } from "../src/lib/api.ts";
 import { unsavedMessage } from "../src/lib/fileEdit.ts";
 import type { CenterFiles } from "../src/lib/tabs.ts";
-import { absolutePath, askReveal, closeFiles, crumbParts, discardQuestion, fileTabTitle, filterRows, listRows, onReveal, revealSteps, rovingIndex, stripOrder } from "../src/lib/tabStrip.ts";
+import { absolutePath, askReveal, closeFiles, crumbParts, discardQuestion, fileTabTitle, filterRows, listRows, announceMoved, onMoved, onReveal, revealSteps, rovingIndex, stripOrder } from "../src/lib/tabStrip.ts";
 
 const con = (id: string, title: string, agent?: { label: string; state: "working" | "waiting" | "idle" }): Console => ({
   id,
@@ -107,4 +107,16 @@ test("a file tab's tooltip is its full path and says preview or unsaved", () => 
   assert.equal(fileTabTitle("ui/a.ts", false, false), "ui/a.ts");
   assert.equal(fileTabTitle("ui/a.ts", true, false), "ui/a.ts · preview: the next single click in Files replaces it; double-click or edit to keep it");
   assert.equal(fileTabTitle("ui/a.ts", false, true), "ui/a.ts · unsaved changes");
+});
+
+test("Files tells the tab owner what a rename or a delete moved; only listeners at that moment hear it", () => {
+  const heard: unknown[] = [];
+  announceMoved({ space: "s1", from: "early.ts", to: null });
+  const off = onMoved((m) => heard.push(m));
+  assert.deepEqual(heard, [], "nothing is replayed: tabs mounted later read the tree as it is");
+  announceMoved({ space: "s1", from: "ui/a.ts", to: "ui/b.ts" });
+  announceMoved({ space: "s1", from: "ui/old", to: null });
+  off();
+  announceMoved({ space: "s1", from: "x", to: "y" });
+  assert.deepEqual(heard, [{ space: "s1", from: "ui/a.ts", to: "ui/b.ts" }, { space: "s1", from: "ui/old", to: null }]);
 });

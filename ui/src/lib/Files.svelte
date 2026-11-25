@@ -3,12 +3,12 @@
   import { api, getPreferences, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
   import { Conflict, downloadClick, downloadUrl, formatSize, upload } from "./transfer";
   import { ask } from "./dialog";
-  import { ignoredPaths, indexStatus, rowStatus, treeRows } from "./explorer";
-  import { deleteMessage, joinPath, parentPath, unsavedMessage, validName } from "./fileEdit";
+  import { focusAfterDelete, ignoredPaths, indexStatus, movedPath, movePaths, nameRange, rowStatus, treeKey, treeRows, withDeleted } from "./explorer";
+  import { deleteMessage, dropDrafts, joinPath, moveDrafts, parentPath, unsavedMessage, validName, type DraftStorage } from "./fileEdit";
   import { countTree, fsOp } from "./fileOps";
   import { fileIcon } from "./fileIcons";
-  import { openFileRows, openFiles, type OpenFilesAction } from "./tabs";
-  import { onReveal, revealSteps, type Reveal } from "./tabStrip";
+  import { openFileRows, openFiles, type OpenFiles, type OpenFilesAction } from "./tabs";
+  import { absolutePath, announceMoved, onReveal, revealSteps, type Reveal } from "./tabStrip";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
   import Viewer from "./Viewer.svelte";
@@ -54,18 +54,22 @@
   let saved = $state<{ text: string; failed: boolean } | null>(null);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   let picker: HTMLInputElement;
-  /** New file / new folder / rename, each answered with one name in a small sheet. */
-  type Prompt =
+  /** New file / new folder / rename, typed in a field inside the tree (artboard 07): a new row under the folder, or
+   * the row's own name. Enter confirms, Escape or leaving the field cancels; nothing is created without Enter. */
+  type Edit =
     | { kind: "create" | "mkdir"; dir: string; value: string; error: string | null }
-    | { kind: "rename"; from: string; value: string; error: string | null };
-  /** The add menu (new file or folder) and the actions menu of one row. */
-  let add = $state<{ dir: string } | null>(null);
+    | { kind: "rename"; from: string; dir: boolean; value: string; error: string | null };
+  let edit = $state<Edit | null>(null);
+  /** A row's actions: a bottom sheet on touch (the ⋮ button, a long press), a menu at the pointer on desktop. */
   let actions = $state<TreeEntry | null>(null);
-  let prompt = $state<Prompt | null>(null);
+  let menu = $state<{ entry: TreeEntry; x: number; y: number } | null>(null);
+  let menuEl = $state<HTMLDivElement>();
 
   let git = $derived(indexStatus(status));
   let kinds = $derived(new Map<string, ChangeKind>((status?.files ?? []).map((f) => [f.path, f.kind])));
-  let rows = $derived(treeRows(children, expanded, filter, ignored));
+  /** Files git reports deleted: not on disk, so the listing misses them; they come back as struck-through D rows. */
+  let deleted = $derived((status?.files ?? []).filter((f) => f.kind === "deleted").map((f) => f.path));
+  let rows = $derived(withDeleted(treeRows(children, expanded, filter, ignored), deleted, children, filter));
   let openPaths = $derived(onopen ? (opened?.files ?? []) : tabs);
   let shownPath = $derived(onopen ? (opened?.file ?? null) : active);
 
@@ -205,10 +209,23 @@
 
   async function closeWithGuard(path: string) {
     if (path === active && editDirty && !(await ask(unsavedMessage(baseName(path))))) return;
-    // The user answered: the text goes with the tab, and so does the draft it was kept in.
-    if (path === active) viewer?.dropDraft();
-    editDirty = false;
-    apply({ type: "close", path });
+    await closeAnswered([path]);
+  }
+
+  /**
+   * Closes tabs whose text the user already answered for (a discard, a confirmed delete): the text goes, and so does
+   * the draft it was kept in. The viewer leaves before the next tab takes its place, so it never asks a second time.
+   */
+  async function closeAnswered(paths: string[]) {
+    let next: OpenFiles = { tabs, active, viewing, sheet };
+    for (const path of paths) next = openFiles(next, { type: "close", path });
+    if (active !== null && paths.includes(active)) {
+      viewer?.dropDraft();
+      editDirty = false;
+      active = null;
+      await tick();
+    }
+    ({ tabs, active, viewing, sheet } = next);
   }
 
   function copyPath(path: string) {
@@ -270,49 +287,146 @@
     loadStatus(space.id);
   }
 
-  function startNew(kind: "create" | "mkdir", dir: string) {
-    add = null;
+  /** `sessionStorage`, where the editor keeps unsaved text; null where the browser refuses it. */
+  function drafts(): DraftStorage | null {
+    try {
+      return sessionStorage;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Touch and phones get the bottom sheet for a row's actions; a mouse gets the menu at the pointer. */
+  const touchLayout = () => matchMedia("(max-width: 760px), (pointer: coarse)").matches;
+
+  function rowEl(path: string): HTMLElement | undefined {
+    return [...(tree?.querySelectorAll<HTMLElement>("button[data-path]") ?? [])].find((el) => el.dataset.path === path);
+  }
+
+  async function focusRow(path: string | null) {
+    await tick();
+    const row = path === null ? undefined : rowEl(path);
+    row?.scrollIntoView({ block: "nearest" });
+    row?.focus({ preventScroll: true });
+  }
+
+  /** A new file or folder in `dir`: the folder opens and a field appears as its first row. */
+  async function startNew(kind: "create" | "mkdir", dir: string) {
     actions = null;
-    prompt = { kind, dir, value: "", error: null };
+    menu = null;
+    currentDir = dir;
+    if (dir) {
+      expanded[dir] = true;
+      if (!children[dir]) await load(dir);
+    }
+    edit = { kind, dir, value: "", error: null };
   }
 
   function startRename(entry: TreeEntry) {
     actions = null;
-    prompt = { kind: "rename", from: entry.path, value: entry.name, error: null };
+    menu = null;
+    edit = { kind: "rename", from: entry.path, dir: entry.dir, value: entry.name, error: null };
+  }
+
+  /** Escape or leaving the field: nothing changes; Escape puts the focus back on the row the edit started from. */
+  function cancelEdit(refocus: boolean) {
+    const e = edit;
+    if (!e || busy) return;
+    edit = null;
+    if (refocus) void focusRow(e.kind === "rename" ? e.from : e.dir || null);
+  }
+
+  /** The field's own check as the name is typed (an empty name is only refused on Enter). */
+  function typed(value: string) {
+    if (!edit) return;
+    edit.value = value;
+    edit.error = value.trim() ? validName(value.trim()) : null;
+  }
+
+  /** Focuses the field once it is in the tree; a rename selects the name without its extension. */
+  function focusField(input: HTMLInputElement) {
+    untrack(() => {
+      input.focus({ preventScroll: true });
+      input.scrollIntoView({ block: "nearest" });
+      if (edit?.kind === "rename") input.setSelectionRange(...nameRange(edit.value, edit.dir));
+    });
+  }
+
+  function fieldKey(ev: KeyboardEvent) {
+    if (ev.key === "Enter") void submit();
+    else if (ev.key === "Escape") cancelEdit(true);
+    else return;
+    ev.preventDefault();
+    ev.stopPropagation();
   }
 
   async function submit() {
-    const p = prompt;
+    const p = edit;
     if (!p || busy) return;
     const name = p.value.trim();
     const bad = validName(name);
     if (bad) {
-      prompt = { ...p, error: bad };
+      p.error = bad;
       return;
     }
+    if (p.kind === "rename" && name === baseName(p.from)) return cancelEdit(true);
     busy = true;
     try {
       if (p.kind === "rename") {
         const to = joinPath(parentPath(p.from), name);
         await fsOp(call, space.id, { op: "rename", path: p.from, to });
-        prompt = null;
-        for (let i = 0; i < tabs.length; i++) if (tabs[i] === p.from) tabs[i] = to;
-        if (active === p.from) active = to;
+        busy = false;
+        edit = null;
+        await renamed(p.from, to);
         await reloadDir(parentPath(p.from));
+        void focusRow(to);
       } else {
-        await fsOp(call, space.id, { op: p.kind, path: joinPath(p.dir, name) });
-        prompt = null;
+        const path = joinPath(p.dir, name);
+        await fsOp(call, space.id, { op: p.kind, path });
+        busy = false;
+        edit = null;
         await reloadDir(p.dir);
+        void focusRow(path);
+        // As in VS Code, a new file opens to be written.
+        if (p.kind === "create") open({ name, path, dir: false, size: 0 }, true);
       }
     } catch (e) {
-      prompt = { ...p, error: (e as Error).message };
+      // The daemon's answer (an existing name is a 409, a refused one a 400) shows under the field, which stays.
+      if (edit === p) p.error = (e as Error).message;
     } finally {
       busy = false;
     }
   }
 
+  /**
+   * What follows a rename: unsaved text stays attached to the file (its draft moves to the new path), open tabs
+   * point at the new path, and folders that were open under a renamed folder stay open.
+   */
+  async function renamed(from: string, to: string) {
+    const store = drafts();
+    const held = active !== null ? movedPath(active, from, to) : null;
+    if (held !== null) {
+      // The editor writes its text into the draft as it unmounts; the new path then restores it, mtime and all.
+      active = null;
+      editDirty = false;
+      await tick();
+    }
+    if (store) moveDrafts(store, space.id, from, to);
+    tabs = movePaths(tabs, from, to);
+    if (held !== null) active = held;
+    // Desktop tabs live in the app shell: it hears the move (see tabStrip.ts `onMoved`).
+    announceMoved({ space: space.id, from, to });
+    const open: Record<string, boolean> = {};
+    for (const [dir, on] of Object.entries(expanded)) open[movedPath(dir, from, to) ?? dir] = on;
+    expanded = open;
+    for (const dir of Object.keys(children)) if (movedPath(dir, from, to) !== null) delete children[dir];
+    currentDir = movedPath(currentDir, from, to) ?? currentDir;
+    for (const dir of Object.keys(open)) if (open[dir] && movedPath(dir, to, to) !== null) void load(dir);
+  }
+
   async function remove(entry: TreeEntry) {
     actions = null;
+    menu = null;
     let entries: number | null = null;
     if (entry.dir) {
       try {
@@ -323,25 +437,85 @@
         return;
       }
     }
-    if (!(await ask(deleteMessage(entry.name, entries)))) return;
+    if (!(await ask(deleteMessage(entry.name, entries)))) {
+      void focusRow(entry.path);
+      return;
+    }
+    const next = focusAfterDelete(rows.filter((r) => !r.deleted).map((r) => r.entry.path), entry.path);
     busy = true;
     try {
       await fsOp(call, space.id, { op: "delete", path: entry.path, ...(entry.dir ? { recursive: true } : {}) });
-      // The deletion was already confirmed; its own confirmation does not cover unsaved text, but the file is gone.
-      if (entry.path === active) {
-        viewer?.dropDraft();
-        editDirty = false;
-      }
-      for (const path of [...tabs]) {
-        if (path === entry.path || path.startsWith(`${entry.path}/`)) close(path);
-      }
+      // The delete was confirmed: unsaved text of what it took goes with it, without a second question.
+      await closeAnswered(tabs.filter((path) => movedPath(path, entry.path, entry.path) !== null));
+      const store = drafts();
+      if (store) dropDrafts(store, space.id, entry.path);
+      announceMoved({ space: space.id, from: entry.path, to: null });
       await reloadDir(parentPath(entry.path));
+      void focusRow(next);
     } catch (e) {
       error = (e as Error).message;
     } finally {
       busy = false;
     }
   }
+
+  /** F2, Delete and Shift+F10 (or the menu key) on a row. */
+  function rowKey(ev: KeyboardEvent, entry: TreeEntry) {
+    const act = treeKey(ev);
+    if (!act) return;
+    ev.preventDefault();
+    if (act === "rename") startRename(entry);
+    else if (act === "delete") void remove(entry);
+    else openActions(entry, ev.currentTarget as HTMLElement);
+  }
+
+  /** The row's actions: the sheet on touch, else a menu at the pointer (or under the row from the keyboard). */
+  function openActions(entry: TreeEntry, el: HTMLElement, at?: MouseEvent) {
+    if (touchLayout()) {
+      actions = entry;
+      return;
+    }
+    const r = (el.closest(".rowline") ?? el).getBoundingClientRect();
+    menu = { entry, x: at ? at.clientX : r.left + 24, y: at ? at.clientY : r.bottom };
+    tick().then(() => menuEl?.querySelector<HTMLElement>("[role='menuitem']")?.focus());
+  }
+
+  /** Closes the menu or the sheet; the focus goes back to the row unless an action takes it elsewhere. */
+  function closeActions(refocus = true) {
+    const entry = menu?.entry ?? actions;
+    menu = null;
+    actions = null;
+    if (refocus && entry) void focusRow(entry.path);
+  }
+
+  function menuKeys(ev: KeyboardEvent) {
+    const items = [...(menuEl?.querySelectorAll<HTMLElement>("[role='menuitem']") ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (ev.key === "Escape") closeActions();
+    else if (ev.key === "Tab") closeActions(false);
+    else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") items[(i + (ev.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+    else if (ev.key === "Home" || ev.key === "End") items[ev.key === "Home" ? 0 : items.length - 1]?.focus();
+    else return;
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+
+  // Outside the menu a press closes it.
+  $effect(() => {
+    if (!menu) return;
+    const down = (ev: PointerEvent) => !menuEl?.contains(ev.target as Node) && closeActions(false);
+    addEventListener("pointerdown", down, true);
+    return () => removeEventListener("pointerdown", down, true);
+  });
+
+  /** The folder a row's New file / New folder goes into: the folder itself, or the file's folder. */
+  const folderOf = (entry: TreeEntry) => (entry.dir ? entry.path : parentPath(entry.path));
+
+  function copyText(text: string) {
+    closeActions();
+    navigator.clipboard?.writeText(text).catch(() => {});
+  }
+
 </script>
 
 <div class="files" class:solo={!!onopen} class:viewing={viewing && active !== null}>
@@ -349,7 +523,8 @@
     <div class="tools">
       <span class="label-s lb" title={currentDir || space.name}>EXPLORER</span>
       <span class="grow pn" title={space.name}>{space.name}</span>
-      <button class="icon-btn sm" title="New file or folder in /{currentDir}" aria-label="New file or folder" onclick={() => (add = { dir: currentDir })}><Icon name="i-add" size={16} /></button>
+      <button class="icon-btn sm" title="New file in /{currentDir}" aria-label="New file" onclick={() => startNew("create", currentDir)}><Icon name="i-file-add" size={16} /></button>
+      <button class="icon-btn sm" title="New folder in /{currentDir}" aria-label="New folder" onclick={() => startNew("mkdir", currentDir)}><Icon name="i-folder-add" size={16} /></button>
       <button class="icon-btn sm" title={busy ? "Uploading…" : `Upload to /${currentDir}`} aria-label="Upload files" disabled={busy} onclick={() => picker.click()}><Icon name="i-upload" size={16} /></button>
       <button class="icon-btn sm" title="Collapse all" aria-label="Collapse all" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
       <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Show ignored files" aria-label="Show ignored files" onclick={toggleIgnored}><Icon name="i-tune" size={16} /></button>
@@ -361,38 +536,64 @@
     </label>
     {#if error}<div class="error">{error}</div>{/if}
     <div class="tree" role="tree" aria-label="Files" bind:this={tree}>
+      {#if edit && edit.kind !== "rename" && edit.dir === ""}{@render field(0, edit.kind === "mkdir" ? "f-folder" : "f-file")}{/if}
       {#each rows as row (row.entry.path)}
         {@const e = row.entry}
         {@const st = rowStatus(row, git)}
-        <div class="rowline">
-          <button
-            class="row {st.tone ?? ''}"
-            class:open={openPaths.includes(e.path)}
-            class:active={e.path === shownPath}
-            class:revealed={e.path === revealed}
-            data-path={e.path}
-            role="treeitem"
-            aria-level={row.depth + 1}
-            aria-expanded={e.dir ? row.expanded : undefined}
-            aria-selected={e.path === shownPath}
-            style:padding-left="{8 + row.depth * 12}px"
-            title={e.path}
-            onclick={() => (e.dir ? toggle(e) : open(e))}
-            ondblclick={() => !e.dir && onopen && open(e, true)}
-          >
-            {#each { length: row.depth } as _, i}<span class="guide" style:left="{14 + i * 12}px"></span>{/each}
-            <span class="chev">{e.dir ? (row.expanded ? "▾" : "▸") : ""}</span>
-            <Icon name={fileIcon(e.path, e.dir)} size={16} />
-            <span class="name">{e.name}</span>
-            {#if st.tone === "ign" && ignored.has(e.path) && !ignored.has(parentPath(e.path))}<span class="ign-tag">ignored</span>{/if}
-            {#if st.dot}<span class="dotg {st.tone}" role="img" aria-label="has changes" title="Has changes"></span>
-            {:else if st.letter}<span class="g {st.tone}">{st.letter}</span>
-            {:else if compact && !e.dir}<span class="size">{formatSize(e.size)}</span>{/if}
-          </button>
-          <button class="icon-btn sm more" title="Actions for {e.name}" aria-label="Actions for {e.name}" onclick={() => (actions = e)}><Icon name="i-more" size={16} /></button>
-        </div>
+        {#if row.deleted}
+          <div class="rowline ghost" role="treeitem" aria-level={row.depth + 1} aria-selected="false" aria-disabled="true" aria-label="{e.name}, deleted" title="{e.path} · deleted in the working tree: not on disk (its diff is in Changes)">
+            <span class="row del" style:padding-left="{8 + row.depth * 12}px">
+              {#each { length: row.depth } as _, i}<span class="guide" style:left="{14 + i * 12}px"></span>{/each}
+              <span class="chev"></span>
+              <Icon name={fileIcon(e.path, false)} size={16} />
+              <span class="name">{e.name}</span>
+              <span class="g del" title="Deleted">D</span>
+            </span>
+          </div>
+        {:else if edit?.kind === "rename" && edit.from === e.path}
+          {@render field(row.depth, fileIcon(e.path, e.dir))}
+        {:else}
+          <div class="rowline">
+            <button
+              class="row {st.tone ?? ''}"
+              class:open={openPaths.includes(e.path)}
+              class:active={e.path === shownPath}
+              class:revealed={e.path === revealed}
+              data-path={e.path}
+              role="treeitem"
+              aria-level={row.depth + 1}
+              aria-expanded={e.dir ? row.expanded : undefined}
+              aria-selected={e.path === shownPath}
+              aria-haspopup="menu"
+              style:padding-left="{8 + row.depth * 12}px"
+              title={e.path}
+              onclick={() => (e.dir ? toggle(e) : open(e))}
+              ondblclick={() => !e.dir && onopen && open(e, true)}
+              onkeydown={(ev) => rowKey(ev, e)}
+              oncontextmenu={(ev) => {
+                ev.preventDefault();
+                openActions(e, ev.currentTarget, ev);
+              }}
+            >
+              {#each { length: row.depth } as _, i}<span class="guide" style:left="{14 + i * 12}px"></span>{/each}
+              <span class="chev">{e.dir ? (row.expanded ? "▾" : "▸") : ""}</span>
+              <Icon name={fileIcon(e.path, e.dir)} size={16} />
+              <span class="name">{e.name}</span>
+              {#if st.tone === "ign" && ignored.has(e.path) && !ignored.has(parentPath(e.path))}<span class="ign-tag">ignored</span>{/if}
+              {#if st.dot}<span class="dotg {st.tone}" role="img" aria-label="has changes" title="Has changes"></span>
+              {:else if st.letter}<span class="g {st.tone}">{st.letter}</span>
+              {:else if compact && !e.dir}<span class="size">{formatSize(e.size)}</span>{/if}
+            </button>
+            <span class="racts">
+              <button class="icon-btn sm hover" tabindex="-1" title="Rename (F2)" aria-label="Rename {e.name}" onclick={() => startRename(e)}><Icon name="i-edit" size={16} /></button>
+              <button class="icon-btn sm hover" tabindex="-1" title="Delete (Del)" aria-label="Delete {e.name}" onclick={() => remove(e)}><Icon name="i-trash" size={16} /></button>
+              <button class="icon-btn sm more" title="More (Shift+F10)" aria-label="Actions for {e.name}" aria-haspopup="menu" onclick={(ev) => openActions(e, ev.currentTarget)}><Icon name="i-more" size={16} /></button>
+            </span>
+          </div>
+        {/if}
+        {#if edit && edit.kind !== "rename" && edit.dir === e.path && e.dir && row.expanded}{@render field(row.depth + 1, edit.kind === "mkdir" ? "f-folder" : "f-file")}{/if}
       {:else}
-        <div class="empty">{filter.trim() ? "No loaded file matches." : "Empty folder."}</div>
+        {#if !edit}<div class="empty">{filter.trim() ? "No loaded file matches." : "Empty folder."}</div>{/if}
       {/each}
     </div>
     {#if showIgnored || status?.branch}
@@ -448,48 +649,82 @@
     {#if saved}<div class="saved" class:error={saved.failed} role="status">{saved.text}</div>{/if}
   </Sheet>
 {/if}
-{#if add}
-  <Sheet title="New in /{add.dir || space.name}" onclose={() => (add = null)}>
-    <button class="menu" onclick={() => startNew("create", add!.dir)}>New file</button>
-    <button class="menu" onclick={() => startNew("mkdir", add!.dir)}>New folder</button>
-  </Sheet>
-{/if}
-{#if actions}
-  <Sheet title={actions.name} onclose={() => (actions = null)}>
-    {#if actions.dir}
-      <button class="menu" onclick={() => startNew("create", actions!.path)}>New file in this folder</button>
-      <button class="menu" onclick={() => startNew("mkdir", actions!.path)}>New folder in this folder</button>
-    {/if}
-    <button class="menu" onclick={() => startRename(actions!)}>Rename</button>
-    <button class="menu danger" onclick={() => remove(actions!)}>Delete</button>
-  </Sheet>
-{/if}
-{#if prompt}
-  <Sheet
-    title={prompt.kind === "rename" ? "Rename" : prompt.kind === "mkdir" ? "New folder" : "New file"}
-    onclose={() => (prompt = null)}
-  >
-    <form
-      class="prompt"
-      onsubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
-      <input bind:value={prompt.value} aria-label="Name" placeholder="name.txt" autocomplete="off" spellcheck="false" />
-      {#if prompt.error}<p class="prompt-error" role="alert">{prompt.error}</p>{/if}
-      <div class="prompt-actions">
-        <button type="button" class="btn text" onclick={() => (prompt = null)}>Cancel</button>
-        <button type="submit" class="btn filled" disabled={busy}>{prompt.kind === "rename" ? "Rename" : "Create"}</button>
+{#snippet field(depth: number, icon: string)}
+  {#if edit}
+    {@const what = edit.kind === "rename" ? `New name for ${edit.from}` : edit.kind === "mkdir" ? `New folder in /${edit.dir}` : `New file in /${edit.dir}`}
+    {@const name = edit.value.trim() || "…"}
+    <div class="rowline editing">
+      <div class="row edit" role="treeitem" aria-level={depth + 1} aria-selected="false" style:padding-left="{8 + depth * 12}px">
+        {#each { length: depth } as _, i}<span class="guide" style:left="{14 + i * 12}px"></span>{/each}
+        <span class="chev"></span>
+        <Icon name={icon} size={16} />
+        <input
+          class="name-in"
+          value={edit.value}
+          aria-label={what}
+          aria-invalid={!!edit.error}
+          aria-describedby="tree-tip"
+          placeholder={edit.kind === "mkdir" ? "folder name" : "name.txt"}
+          enterkeyhint="done"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          readonly={busy}
+          {@attach focusField}
+          oninput={(ev) => typed(ev.currentTarget.value)}
+          onkeydown={fieldKey}
+          onblur={() => cancelEdit(false)}
+        />
       </div>
-    </form>
+    </div>
+    {#if edit.error}
+      <div class="tip err" id="tree-tip" role="alert" style:margin-left="{30 + depth * 12}px">{edit.error}</div>
+    {:else}
+      <div class="tip" id="tree-tip" style:margin-left="{30 + depth * 12}px">
+        Enter {edit.kind === "rename" ? "renames" : "creates"} <b>{edit.kind === "rename" ? `${baseName(edit.from)} → ${name}` : name}</b> · Esc cancels
+      </div>
+    {/if}
+  {/if}
+{/snippet}
+{#if actions}
+  {@const entry = actions}
+  <Sheet title={entry.name} onclose={() => closeActions()}>
+    <button class="menu" onclick={() => startNew("create", folderOf(entry))}>New file<span class="at">/{folderOf(entry)}</span></button>
+    <button class="menu" onclick={() => startNew("mkdir", folderOf(entry))}>New folder<span class="at">/{folderOf(entry)}</span></button>
+    <button class="menu" onclick={() => startRename(entry)}>Rename</button>
+    <button class="menu danger" onclick={() => remove(entry)}>Delete</button>
+    <button class="menu" onclick={() => copyText(absolutePath(space.cwd, entry.path))}>Copy path</button>
+    <button class="menu" onclick={() => copyText(entry.path)}>Copy relative path</button>
   </Sheet>
+{/if}
+{#if menu}
+  {@const entry = menu.entry}
+  <div
+    class="cmenu"
+    role="menu"
+    aria-label="Actions for {entry.name}"
+    tabindex="-1"
+    bind:this={menuEl}
+    onkeydown={menuKeys}
+    style:left="{Math.max(4, Math.min(menu.x, innerWidth - 244))}px"
+    style:top="{Math.max(4, Math.min(menu.y, innerHeight - 216))}px"
+  >
+    <button role="menuitem" tabindex="-1" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={16} />New file<span class="r">/{folderOf(entry)}</span></button>
+    <button role="menuitem" tabindex="-1" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={16} />New folder</button>
+    <div role="separator"></div>
+    <button role="menuitem" tabindex="-1" onclick={() => startRename(entry)}><Icon name="i-edit" size={16} />Rename<kbd>F2</kbd></button>
+    <button role="menuitem" tabindex="-1" class="danger" onclick={() => remove(entry)}><Icon name="i-trash" size={16} />Delete<kbd>Del</kbd></button>
+    <div role="separator"></div>
+    <button role="menuitem" tabindex="-1" title={absolutePath(space.cwd, entry.path)} onclick={() => copyText(absolutePath(space.cwd, entry.path))}>Copy path</button>
+    <button role="menuitem" tabindex="-1" onclick={() => copyText(entry.path)}>Copy relative path</button>
+  </div>
 {/if}
 
 <style>
-  .files { display: grid; grid-template-columns: minmax(220px, 290px) 1fr; height: 100%; min-height: 0; }
+  /* minmax(0, …): a long name never widens its column past the panel (it ends in an ellipsis instead). */
+  .files { display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr); height: 100%; min-height: 0; }
   .explorer { display: flex; flex-direction: column; min-height: 0; border-right: var(--hair); }
-  .solo { grid-template-columns: 1fr; }
+  .solo { grid-template-columns: minmax(0, 1fr); }
   .solo .explorer { border-right: 0; }
   /* Explorer head (artboard 07): label-caps title, the project in mono, then the tools; the filter under it. */
   .tools { display: flex; align-items: center; gap: 1px; height: 28px; padding: 0 4px 0 12px; color: var(--on-surface-variant); flex: none; min-width: 0; }
@@ -509,14 +744,34 @@
   .rowline:has(.row.open) { background: color-mix(in srgb, var(--primary) 6%, transparent); }
   .rowline:has(.row.active) { background: var(--row-on); }
   .row.revealed { outline: 1px solid var(--primary); outline-offset: -1px; }
-  /* One row's actions: hidden until the row is hovered or focused, always there on the phone. */
-  .rowline .more { display: none; width: 20px; height: 20px; }
-  .rowline:hover .more, .rowline:focus-within .more { display: inline-grid; }
+  /* One row's actions (artboard 07): rename, delete and more, shown while the row is hovered or focused; on touch
+     only the ⋮, always there. */
+  .racts { display: none; align-items: center; gap: 1px; flex: none; }
+  .rowline:hover .racts, .rowline:focus-within .racts { display: flex; }
+  .racts .icon-btn.sm { width: 20px; height: 20px; }
   .menu { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 20px; border-radius: 0; background: transparent; text-align: left; font-size: 14px; color: var(--on-surface); }
   .menu.danger { color: var(--error); }
-  .prompt { display: grid; gap: 10px; padding: 4px 20px 8px; }
-  .prompt-error { margin: 0; font-size: 12px; color: var(--error); }
-  .prompt-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .menu .at { margin-left: auto; max-width: 55%; font: 12px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A file git reports deleted: struck through with its D, not openable, no actions. */
+  .ghost .row { cursor: default; }
+  .ghost .row .name { text-decoration: line-through; }
+  /* The inline name field and the line under it: the hint, or the reason the name is refused. */
+  .rowline.editing { background: transparent; }
+  .row.edit .name-in { flex: 1; min-width: 0; height: 20px; padding: 0 4px; border: 1px solid var(--primary); border-radius: var(--r-xs); background: var(--surface-lowest); font-size: 12.5px; }
+  .row.edit .name-in[aria-invalid="true"] { border-color: var(--error); }
+  .tip { margin: 0 8px 2px 30px; padding: 3px 8px; border: 1px solid var(--outline); border-top: 0; border-radius: 0 0 var(--r-xs) var(--r-xs); background: var(--surface-high); font-size: 11.5px; line-height: 16px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  .tip b { font: 500 11.5px var(--mono); color: var(--on-surface); }
+  .tip.err { border-color: var(--error); color: var(--error); }
+  /* The menu at the pointer (as the tab menu, 08 state 15): 24 px rows on --surface-high, the key at the right. */
+  .cmenu { position: fixed; z-index: 45; min-width: 240px; max-width: min(320px, calc(100vw - 8px)); padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-xs); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+  .cmenu [role="menuitem"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; background: transparent; border-radius: var(--r-xs); text-align: left; font-size: 12px; font-weight: 400; color: var(--on-surface); white-space: nowrap; }
+  .cmenu [role="menuitem"] > :global(svg) { width: 14px; height: 14px; flex: none; color: var(--on-surface-variant); }
+  .cmenu [role="menuitem"]:hover, .cmenu [role="menuitem"]:focus-visible { background: var(--row-on); box-shadow: none; }
+  .cmenu [role="menuitem"].danger { color: var(--error); }
+  .cmenu kbd, .cmenu .r { margin-left: auto; font: 11px/14px var(--mono); color: var(--outline); }
+  .cmenu .r { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+  .cmenu [role="menuitem"]:hover :is(kbd, .r), .cmenu [role="menuitem"]:focus-visible :is(kbd, .r) { color: var(--on-surface-variant); }
+  .cmenu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--outline-variant); }
   /* Tree rows at --row (26 px; artboard 07 draws 22 px): 12 px per level, 1 px guides, a 2 px accent when selected. */
   .row { display: flex; align-items: center; gap: 5px; width: 100%; height: var(--row); padding: 0 4px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font-size: 12.5px; white-space: nowrap; color: var(--on-surface); }
   .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
@@ -563,10 +818,16 @@
     .filter input { font-size: 14px; }
     .row { height: 40px; gap: 7px; font-size: 13.5px; }
     .row :global(svg) { width: 16px; height: 16px; }
-    .rowline .more { display: inline-grid; width: 40px; height: 40px; }
+    .racts { display: flex; }
+    .racts .hover { display: none; }
+    .racts .icon-btn.sm { width: 40px; height: 40px; }
+    /* No ⋮ on a D row: its letter still lines up with the others. */
+    .rowline.ghost { padding-right: 44px; }
+    .row.edit .name-in { height: 32px; padding: 0 8px; font-size: 14px; }
+    .tip { font-size: 12.5px; line-height: 18px; padding: 5px 10px; }
   }
   @container (max-width: 760px) {
-    .files { grid-template-columns: 1fr; }
+    .files { grid-template-columns: minmax(0, 1fr); }
     .explorer { border-right: 0; }
     .editor { display: none; }
     .viewing .explorer { display: none; }

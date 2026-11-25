@@ -117,6 +117,59 @@ export function clearDraft(storage: DraftStorage, spaceId: string, path: string)
   storage.removeItem(draftKey(spaceId, path));
 }
 
+/** The space and path of a draft key, or null for any other key (another setting, an old-format draft). */
+function draftOf(key: string): [string, string] | null {
+  if (!key.startsWith(DRAFT_PREFIX)) return null;
+  try {
+    const pair: unknown = JSON.parse(key.slice(DRAFT_PREFIX.length));
+    return Array.isArray(pair) && pair.length === 2 && pair.every((p) => typeof p === "string") ? (pair as [string, string]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `path` itself or a path inside it (`a/x` is in `a`, `ab` is not): explorer's `movedPath` rule, kept here so this
+ * module has no runtime import. */
+const within = (path: string, base: string) => path === base || path.startsWith(`${base}/`);
+
+/** The drafts of `path` and of everything under it when it is a folder, as `[key, path]`. */
+function draftsUnder(storage: DraftStorage, spaceId: string, path: string): [string, string][] {
+  const found: [string, string][] = [];
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    const of = key === null ? null : draftOf(key);
+    if (of && of[0] === spaceId && within(of[1], path)) found.push([key!, of[1]]);
+  }
+  return found;
+}
+
+/**
+ * After a rename the unsaved text follows the file: each draft of `from` (or under it) is stored again under its new
+ * path, text and base mtime unchanged (a rename keeps the mtime, so the restore is not a conflict). Returns how many.
+ */
+export function moveDrafts(storage: DraftStorage, spaceId: string, from: string, to: string): number {
+  const found = draftsUnder(storage, spaceId, from);
+  for (const [key, path] of found) {
+    const value = storage.getItem(key);
+    if (value === null) continue;
+    try {
+      storage.setItem(draftKey(spaceId, `${to}${path.slice(from.length)}`), value);
+    } catch {
+      // A full storage keeps the draft where it was rather than losing it.
+      continue;
+    }
+    storage.removeItem(key);
+  }
+  return found.length;
+}
+
+/** After a confirmed delete the drafts of the file, or of everything in the folder, go with it. Returns how many. */
+export function dropDrafts(storage: DraftStorage, spaceId: string, path: string): number {
+  const found = draftsUnder(storage, spaceId, path);
+  for (const [key] of found) storage.removeItem(key);
+  return found.length;
+}
+
 /** Whether the file changed on disk after the draft was based on it, so restoring must not overwrite what is there. */
 export function draftIsStale(draft: Draft, modified?: number): boolean {
   return draft.modified === undefined || draft.modified !== modified;

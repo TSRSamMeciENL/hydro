@@ -1,6 +1,7 @@
 // The files explorer and viewer as plain data (design/hydro-material/06-desktop-files.html, 07-mobile-files.html):
 // git marks per row, the visible tree, changed-line gutter marks and indent guides.
 import type { ChangeKind, FileDiff, GitStatus, TreeEntry } from "./api";
+import type { CenterFiles } from "./tabs";
 
 /** mod: amber, new: green, del: red, conflict: red. */
 export type Tone = "mod" | "new" | "del" | "conflict";
@@ -44,7 +45,8 @@ export function ignoredPaths(all: TreeEntry[], visible: TreeEntry[]): string[] {
   return all.filter((e) => !shown.has(e.path)).map((e) => e.path);
 }
 
-export interface Row { entry: TreeEntry; depth: number; ignored: boolean; expanded: boolean }
+/** `deleted`: a file git reports deleted, shown struck through with its D (artboard 07); it is not on disk. */
+export interface Row { entry: TreeEntry; depth: number; ignored: boolean; expanded: boolean; deleted?: true }
 
 /**
  * The rows on screen, depth first. With a filter, only loaded entries whose name contains it (any case) and the
@@ -79,6 +81,89 @@ export function treeRows(
   };
   walk("", 0, false);
   return rows;
+}
+
+/** The daemon's listing order: folders first, then names ignoring case. */
+const byName = (a: string, b: string) => {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
+/**
+ * Adds a row for each `deleted` file (git status) whose folder is on screen: the root, or a folder row that is open
+ * and whose listing is loaded. A path the tree lists already is never added again; with a filter only matching
+ * names are. The rows are the same array when nothing is added.
+ */
+export function withDeleted(rows: Row[], deleted: Iterable<string>, children: Record<string, TreeEntry[] | undefined>, filter = ""): Row[] {
+  const q = filter.trim().toLowerCase();
+  const have = new Set(rows.map((r) => r.entry.path));
+  let out = rows;
+  for (const path of [...new Set(deleted)].sort(byName)) {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const dir = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    if (have.has(path) || !children[dir] || (q && !name.toLowerCase().includes(q))) continue;
+    const at = dir ? out.findIndex((r) => r.entry.path === dir) : -1;
+    if (dir && (at < 0 || !out[at].expanded)) continue;
+    const depth = dir ? out[at].depth + 1 : 0;
+    // Its folder's rows run until one is no deeper than the folder; it goes before the first file named after it.
+    let i = at + 1;
+    for (; i < out.length && out[i].depth >= depth; i++) {
+      const r = out[i];
+      if (r.depth === depth && !r.entry.dir && byName(r.entry.name, name) > 0) break;
+    }
+    const ghost: Row = { entry: { name, path, dir: false, size: 0 }, depth, ignored: false, expanded: false, deleted: true };
+    out = [...out.slice(0, i), ghost, ...out.slice(i)];
+    have.add(path);
+  }
+  return out;
+}
+
+/** Where `path` is after `from` was renamed to `to`: itself, or a path inside a renamed folder; null when untouched. */
+export function movedPath(path: string, from: string, to: string): string | null {
+  if (path === from) return to;
+  return path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}` : null;
+}
+
+/** A list of open paths after a rename, in the same order; a path already open at the new place is not doubled. */
+export function movePaths(paths: string[], from: string, to: string): string[] {
+  return [...new Set(paths.map((p) => movedPath(p, from, to) ?? p))];
+}
+
+/** The centre's file tabs after a rename (the list, the file on screen, the preview); the same object if none moved. */
+export function moveCenterFiles(c: CenterFiles, from: string, to: string): CenterFiles {
+  if (!c.files.some((p) => movedPath(p, from, to) !== null)) return c;
+  const files = movePaths(c.files, from, to);
+  const file = c.file === null ? null : (movedPath(c.file, from, to) ?? c.file);
+  const preview = c.preview && (movedPath(c.preview, from, to) ?? c.preview);
+  return preview && files.includes(preview) ? { files, file, preview } : { files, file };
+}
+
+/** The part of a name a rename selects: a file's name without its last extension; a folder or a dotfile, all. */
+export function nameRange(name: string, dir: boolean): [number, number] {
+  const dot = name.lastIndexOf(".");
+  return [0, dir || dot <= 0 ? name.length : dot];
+}
+
+/** The row to focus once `deleted` (and, for a folder, its rows) left the tree: the next one, else the one above. */
+export function focusAfterDelete(paths: string[], deleted: string): string | null {
+  const at = paths.indexOf(deleted);
+  if (at < 0) return null;
+  const next = paths.slice(at + 1).find((p) => movedPath(p, deleted, deleted) === null);
+  return next ?? paths[at - 1] ?? null;
+}
+
+export type TreeAction = "rename" | "delete" | "menu";
+
+type Keys = Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey">;
+
+/** A tree row's keys (as in VS Code): F2 renames, Delete deletes, Shift+F10 or the menu key opens its actions. */
+export function treeKey({ key, shiftKey, ctrlKey, altKey, metaKey }: Keys): TreeAction | null {
+  if (ctrlKey || altKey || metaKey) return null;
+  if (key === "F2" && !shiftKey) return "rename";
+  if (key === "Delete" && !shiftKey) return "delete";
+  if (key === "ContextMenu" || (key === "F10" && shiftKey)) return "menu";
+  return null;
 }
 
 export interface RowStatus { tone: Tone | "ign" | null; letter: string | null; dot: boolean }
