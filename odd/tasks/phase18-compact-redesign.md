@@ -226,3 +226,21 @@ Implements the approved design `design/hydro-compact/` (artboards 03, 06, 07, 08
   read-side sandbox advisory (`file/view`/download/`read_head` can read `.git` and a state dir inside a space) and `index.html`
   served without `cache-control`. `cargo test --workspace --no-fail-fast` at `b8745b6` with a fresh target dir (no
   `HYDRO_HOOKS_HOME`): 425 passed, 0 failed.
+- L20 (independent verify of `d884ec0`, two `gentle-ai-verify` runs from `git archive`, Risk item 6) DESKTOP (1440/900 px, scratch daemon + the merge base for
+  comparison): S2, S3, S4, S7, S8, S9, S10, S11 met; first-load measured 118.679 KiB; ui 408/408, check 0/0; editor
+  guarantees held (type then switch/reload/rename/delete, disk conflict and Keep mine, Latin-1/binary untouched,
+  3 MiB read-only head with the file's sha256 unchanged, CRLF file byte-exact, colour layer never differs from the
+  textarea incl. IME and a 200 000-char line, `<script>`/`<img onerror>` stay text, delete leaves `sessionStorage` empty);
+  Ctrl+P inside a console reaches the PTY as `^P`; chunk-failure shows an error + Reload. PHONE (390/360/412 px, two
+  daemons linked by the real pairing): S1, S5, S7, S8, S9, S11 met; no blockers. Advisories: A1 (old, also at the merge
+  base) Cancel on "Discard changes?" when closing/switching a dirty tab still closes/switches it while the editor keeps the
+  dirty file, so Ctrl+S saves a file the screen does not name (text not lost) → being fixed (worker mww980qc-m-abcg:
+  switching never asks, closing a dirty tab asks once in the strip, Cancel keeps it); A2 mixed line endings normalise to the
+  majority (LF on a tie): the phase 17 rule, test added; A3 `ResizeObserver loop` page errors while typing (worker
+  checks); A4 pasting 500 lines into a 282 KB file blocks ~3.8 s (a bare textarea ~3.3 s). Phone advisories: P1 phone.md says
+  the chip strip goes away while typing but the code keeps it; P2 small targets (console chips 28 px, header Needs-you chip
+  22 px, Changes/PRs and Working tree/Staged/Compare 30 px, editor "Back to files" 32 px, Code/Split/Preview 32 px, file
+  chip ✕ 24 px); P3 a Files chunk failure has no Reload button; P4 at 360 px a Markdown file name is cut to "READM" with no
+  ellipsis; P5 Files reopens on the tree after a tab switch (one tap restores the draft); P6 one unexplained renderer hang in a
+  long-lived automation tab. Not verified on either side: real Android WebView/Tauri/IME/long press/safe areas,
+  a real WSL distro, real agents in the sidebar, "N more need you", Markdown Split, Cmd+P, Ctrl+W.
