@@ -32,8 +32,14 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart"] }
+# Sealing a credential for the built-in-push tests, exactly as scripts/seal-fcm.mjs does.
+ring = "0.17"
 rand_core = { version = "0.6", features = ["getrandom"] }
 rsa = { version = "0.9", features = ["sha2"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tempfile = "3"
 tokio-tungstenite = "0.26"
+
+# DPAPI keeps the local push credential readable by this user only. No other Windows API is used.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
