@@ -13,6 +13,7 @@ pub mod service;
 mod console;
 mod cors;
 mod devices;
+mod dpapi;
 mod files;
 mod git;
 mod github;
@@ -24,6 +25,7 @@ mod procs;
 pub mod push;
 mod store;
 pub mod tailscale;
+pub mod updates;
 mod wsl;
 
 use std::collections::{HashMap, HashSet};
@@ -116,6 +118,12 @@ pub struct Config {
     pub tailscale: Arc<dyn tailscale::Cli>,
     /// Firebase's endpoints for push notifications ([`push::Google`] outside tests).
     pub push: Arc<dyn push::Transport>,
+    /// GitHub's API ([`updates::API`] outside tests).
+    pub github_api: String,
+    /// GitHub's web endpoints, where the user signs in ([`updates::WEB`] outside tests).
+    pub github_web: String,
+    /// Starts a downloaded update installer ([`updates::Process`] outside tests).
+    pub updates_launcher: Arc<dyn updates::Launcher>,
 }
 
 #[derive(Clone)]
@@ -189,6 +197,8 @@ struct Inner {
     hook_delay: Mutex<std::time::Duration>,
     /// Sends notifications to the devices' phones.
     push: push::Push,
+    /// GitHub sign-in, access and update state for this machine.
+    updates: updates::Updates,
 }
 
 /// A distro's process list for a console: what its probe last answered, and when.
@@ -221,6 +231,13 @@ impl Daemon {
         let audit = audit::Audit::new(&config.state_dir);
         let clock = Arc::new(clock::Clock::default());
         let push = push::Push::new(&config.state_dir, config.push, Arc::clone(&clock));
+        let updates = updates::Updates::new(
+            &config.state_dir,
+            &config.github_api,
+            &config.github_web,
+            config.updates_launcher,
+            Arc::clone(&clock),
+        );
         let daemon = Self {
             inner: Arc::new(Inner {
                 token,
@@ -261,11 +278,14 @@ impl Daemon {
                 hook_queues: Mutex::new(HashMap::new()),
                 hook_delay: Mutex::new(std::time::Duration::ZERO),
                 push,
+                updates,
             }),
         };
         // Logs whether pushing is set up.
         daemon.inner.push.account();
         tokio::spawn(push_worker(Arc::downgrade(&daemon.inner), daemon.inner.events.subscribe()));
+        // Asks GitHub for the update state at start when a token is on disk, and every six hours after.
+        tokio::spawn(updates_loop(Arc::downgrade(&daemon.inner)));
         // Whatever the previous run's consoles left alive is reported as orphaned.
         let d = daemon.clone();
         let orphans = tokio::task::spawn_blocking(move || {
@@ -1285,6 +1305,19 @@ async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Rec
         let Some(inner) = inner.upgrade() else { return };
         let daemon = Daemon { inner };
         daemon.push_notice(push::Notice { console_id, space_id, title, body }, &limit).await;
+    }
+}
+
+/// Asks GitHub for this machine's update state when a check is due ([`updates::CHECK_EVERY`], and at start when a
+/// token is on disk) and never touches the network while signed out.
+async fn updates_loop(inner: Weak<Inner>) {
+    loop {
+        tokio::time::sleep(procs::TICK).await;
+        let Some(inner) = inner.upgrade() else { return };
+        let daemon = Daemon { inner };
+        if daemon.inner.updates.check_due() {
+            daemon.inner.updates.check().await;
+        }
     }
 }
 

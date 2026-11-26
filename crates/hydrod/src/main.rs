@@ -338,6 +338,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         wsl_hooks: hydrod::hooks::wsl::Target::from_env(),
         tailscale: std::sync::Arc::new(hydrod::tailscale::System),
         push: std::sync::Arc::new(hydrod::push::Google::default()),
+        github_api: hydrod::updates::API.into(),
+        github_web: hydrod::updates::WEB.into(),
+        updates_launcher: std::sync::Arc::new(hydrod::updates::Process),
     })
     .await?;
 

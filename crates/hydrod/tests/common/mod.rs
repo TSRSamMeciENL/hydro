@@ -31,6 +31,19 @@ pub fn config(state_dir: &Path) -> Config {
         wsl_hooks: hydrod::hooks::wsl::Target::Off,
         tailscale: std::sync::Arc::new(NoTailscale),
         push: std::sync::Arc::new(NoGoogle),
+        // Tests never reach GitHub either: a test that signs in points these at a local fake.
+        github_api: hydrod::updates::API.into(),
+        github_web: hydrod::updates::WEB.into(),
+        updates_launcher: std::sync::Arc::new(NoLauncher),
+    }
+}
+
+/// Tests never run an installer: by default the download would fail before this is reached.
+pub struct NoLauncher;
+
+impl hydrod::updates::Launcher for NoLauncher {
+    fn launch(&self, installer: &std::path::Path) -> anyhow::Result<()> {
+        panic!("no test launches {} unless it asked for a recorder", installer.display())
     }
 }
 
@@ -68,6 +81,16 @@ pub fn default_shell() -> Vec<String> {
 
 pub async fn start(state_dir: &Path) -> TestServer {
     start_with(config(state_dir)).await
+}
+
+/// Lets the update state point at a local fake and records the installer it starts.
+pub fn config_with_updates(state_dir: &Path, github_api: &str, github_web: &str, launcher: std::sync::Arc<dyn hydrod::updates::Launcher>) -> Config {
+    Config {
+        github_api: github_api.into(),
+        github_web: github_web.into(),
+        updates_launcher: launcher,
+        ..config(state_dir)
+    }
 }
 
 /// Tests run against the same sideloaded ConPTY as the daemon when `npm run conpty` fetched it:
