@@ -2,6 +2,7 @@
 
 use std::path::Path as FsPath;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
@@ -12,6 +13,7 @@ use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{middleware, Json, Router};
+use bytes::Bytes;
 use hydro_proto::{
     ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Network, Orphan, PairRequest, Paired,
     PairingCode,
@@ -23,7 +25,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
 
-use crate::console::{Console, Event, Spawn};
+use crate::console::{Attach, Client, Console, Event, Spawn};
 use crate::store::SpaceRecord;
 use crate::{agents, attachments, audit, auth, browse, files, git, github, hooks, pairing, push, wsl, Daemon};
 
@@ -35,6 +37,12 @@ const PAIR_LIMIT: usize = 4096;
 const DEVICE_FIELD_MAX: usize = 64;
 /// The one body `PUT /api/preferences` accepts; anything else is rejected as a whole, leaving the stored value alone.
 const PREFERENCES_BODY: &str = "body must be {\"show_ignored\": true|false}";
+/// How long an attaching client has to send its size before its replay goes out anyway: a client that never sends one
+/// (an older client, a phone) still sees the scrollback.
+const REPLAY_GRACE: Duration = Duration::from_millis(200);
+/// How long the console has to print its answer to that size (a full-screen program repaints for its new grid) before
+/// the replay goes out without it. A console with nothing to say (a shell prompt) costs the client only this much.
+const REPAINT_GRACE: Duration = Duration::from_millis(100);
 
 pub struct ApiErr(pub StatusCode, pub String);
 
@@ -691,14 +699,82 @@ fn exit_frame(code: Option<u32>) -> Message {
     Message::Text(serde_json::to_string(&ServerMsg::Exit { code }).unwrap().into())
 }
 
+/// Reads what a client sends before its replay, for at most [`REPLAY_GRACE`]: its size, which the console takes before
+/// the scrollback goes out, so the replay is never painted for a grid another client (or the spawn) left behind (S2),
+/// and the output the console prints for it, so a program's repaint for this grid is replayed with it instead of
+/// arriving after a frame drawn for the old one. Sizes the console already had repaint nothing, so they wait for
+/// nothing. Returns false when the socket ended first.
+async fn collect_before_replay(
+    socket: &mut WebSocket,
+    client: &Arc<Client>,
+    attach: &mut Attach,
+    pending: &mut Vec<Bytes>,
+) -> bool {
+    let mut deadline = tokio::time::Instant::now() + REPLAY_GRACE;
+    // Whether the console took a size from this client and has yet to print its answer to it.
+    let mut resized = false;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => return true,
+            event = attach.events.recv() => match event {
+                Ok(Event::Output(chunk)) => {
+                    pending.push(chunk);
+                    // The console answered the new size; the rest of a repaint can follow the replay.
+                    if resized {
+                        return true;
+                    }
+                }
+                Ok(Event::Exit(code)) => {
+                    attach.exit = Some(code);
+                    return true;
+                }
+                // A slow client skips output it could not keep up with.
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return true,
+            },
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientMsg>(&text) {
+                    Ok(ClientMsg::Resize { cols, rows, in_use }) => match client.resize(cols, rows, in_use) {
+                        Ok(true) => {
+                            resized = true;
+                            deadline = tokio::time::Instant::now() + REPAINT_GRACE;
+                        }
+                        // The size was not this device's to apply, or the console had it already: no repaint to wait for.
+                        Ok(false) | Err(_) => return true,
+                    },
+                    Ok(ClientMsg::Input { data }) => {
+                        let client = Arc::clone(client);
+                        let _ = tokio::task::spawn_blocking(move || client.input(data.as_bytes())).await;
+                    }
+                    Err(_) => {}
+                },
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return false,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+}
+
 async fn stream_console(socket: &mut WebSocket, console: Arc<Console>) {
     // Leaves the console's sizes when the socket ends, however it ends.
     let client = Arc::new(console.join());
+    // Snapshot and subscription happen under one lock, so nothing the console prints meanwhile is lost or replayed
+    // twice: what arrives before the replay is sent with it, in order.
     let mut attach = console.attach();
+    let mut pending: Vec<Bytes> = Vec::new();
+    // A console that already exited takes no size: its replay goes out at once.
+    if attach.exit.is_none() && !collect_before_replay(socket, &client, &mut attach, &mut pending).await {
+        return;
+    }
     if !attach.scrollback.is_empty()
         && socket.send(Message::Binary(attach.scrollback.into())).await.is_err()
     {
         return;
+    }
+    for chunk in pending {
+        if socket.send(Message::Binary(chunk)).await.is_err() {
+            return;
+        }
     }
     let replayed = serde_json::to_string(&ServerMsg::Replayed).unwrap();
     if socket.send(Message::Text(replayed.into())).await.is_err() {

@@ -526,6 +526,79 @@ async fn a_device_that_opens_the_console_while_not_in_use_does_not_take_its_size
     assert_eq!(pty_size(&mut observer, 3).await, (150, 40), "the desktop in use");
 }
 
+/// A program that prints its terminal size whenever the terminal is resized, as a full-screen program repaints for its
+/// new grid. On Unix a shell polls `stty size`.
+#[cfg(unix)]
+fn size_on_resize_shell() -> Vec<String> {
+    let poll = "last=$(stty size); while :; do now=$(stty size); \
+                if ! test \"$now\" = \"$last\"; then echo \"$now\"; last=$now; fi; sleep 0.01; done";
+    vec!["/bin/sh".into(), "-c".into(), poll.into()]
+}
+
+/// The size a client sends as it attaches reaches the console before its replay, so the scrollback it paints is the one
+/// the program drew for the grid it shows, not the frame of the size another client (or the spawn) left (S2).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_clients_first_size_reaches_the_console_before_its_replay() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({ "command": size_on_resize_shell(), "cols": 80, "rows": 24 })).await;
+    // The program is watching its terminal size before anyone attaches.
+    settle().await;
+    let mut ws = connect(&srv, c.id).await;
+    // What the web UI and the desktop app send as their socket opens.
+    resize_in_use(&mut ws, 160, 45, true).await;
+    let mut replay = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let frame = tokio::time::timeout_at(deadline, ws.next())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for the replay; got {:?}", String::from_utf8_lossy(&replay)))
+            .expect("socket open")
+            .expect("frame");
+        match frame {
+            Message::Binary(b) => replay.extend_from_slice(&b),
+            Message::Text(t) => {
+                assert_eq!(serde_json::from_str::<ServerMsg>(&t).unwrap(), ServerMsg::Replayed);
+                break;
+            }
+            other => panic!("unexpected frame {other:?}"),
+        }
+    }
+    let replay = String::from_utf8_lossy(&replay).into_owned();
+    assert!(replay.contains("45 160"), "the console answered the client's size before its replay; replay was {replay:?}");
+}
+
+/// A client that never sends a size (an older client, a phone) still gets its replay after a short grace, and asking
+/// for no size keeps the console's own.
+#[tokio::test]
+async fn a_client_that_sends_no_size_still_gets_its_replay() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let c = create_console(&srv, space.id, json!({ "command": size_shell() })).await;
+    let mut ws = connect(&srv, c.id).await;
+    let started = std::time::Instant::now();
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("the replay comes to a client that sends no size")
+            .expect("socket open")
+            .expect("frame");
+        match frame {
+            Message::Binary(_) => {}
+            Message::Text(t) => {
+                assert_eq!(serde_json::from_str::<ServerMsg>(&t).unwrap(), ServerMsg::Replayed);
+                break;
+            }
+            other => panic!("unexpected frame {other:?}"),
+        }
+    }
+    assert!(started.elapsed() < Duration::from_secs(1), "the replay waited {:?}", started.elapsed());
+    assert_eq!(pty_size(&mut ws, 1).await, (80, 24), "a client that sent no size left the console's own");
+}
+
 /// A hidden or collapsed terminal (a minimized window, a layer with no size) sends sizes such as 2x1: they are never
 /// kept, applied, nor make a client the one in use.
 #[tokio::test]
