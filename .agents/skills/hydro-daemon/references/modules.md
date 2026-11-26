@@ -316,50 +316,64 @@ you rely on one.
 - Purpose: sign in to GitHub with the `hydro-updates` App, ask for access to the private `Hydro-APP/hydro`, and
   report/install newer releases (`odd/tasks/updates.md` S2-S4). `GET /api/updates` and the five owner-only actions
   live here; the wire types are `hydro_proto::UpdateStatus`/`UpdateAccess`/`UpdateSignIn`/`UpdateLatest`/`UpdateInstall`.
-- Constants (`:33-62`): `CLIENT_ID` `Iv23liHcgcRG4LbC0Goe` (public: it names the App, it is not a secret),
+- Constants (`:33-64`): `CLIENT_ID` `Iv23liHcgcRG4LbC0Goe` (public: it names the App, it is not a secret),
   `API`/`WEB` (production GitHub; tests point `Config` elsewhere), `REPO` `Hydro-APP/hydro`, `ACCESS_REPO`
   `Hydro-APP/access`, `APPROVED_LABEL` `aprobado`, `PROTECTED_FILE` `github-updates.dpapi`,
   `PLAIN_FILE` `github-updates.json`, `ASSET` `SHA256SUMS.txt`, `LIMIT` 300 MiB, `CHECK_EVERY` 6 h,
   `REFRESH_MARGIN` 5 min, `SLOW_DOWN` 5 s, `TIMEOUT` 30 s, `DOWNLOAD_TIMEOUT` 30 min, `OWNER_ONLY` `only the PC's
-  owner can do this`.
-- Sign-in (`start_sign_in` `:213`, `poll_flow` `:815`): `POST <web>/login/device/code` gives `device_code`,
+  owner can do this`, `REFUSED` `GitHub refused the token; sign in again`.
+- Sign-in (`start_sign_in` `:263`, `poll_flow` `:958`): `POST <web>/login/device/code` gives `device_code`,
   `user_code`, `verification_uri` (default `https://github.com/login/device`), `expires_in` (default 900 s) and
   `interval` (default 5 s, at least 1). One `Flow` at a time: a second `POST /api/updates/sign-in` while it runs
-  answers the same code and starts nothing. The poll loop waits the interval on the daemon's `Clock` (a test advances
-  it instead of sleeping), then posts `grant_type=urn:ietf:params:oauth:grant-type:device_code`:
-  `authorization_pending` keeps waiting, `slow_down` adds `SLOW_DOWN`, any other `error` (`access_denied`,
-  `expired_token`, …) ends the flow, a token answer signs in, clears the flow and runs a check. The flow also ends at
-  `expires_at` or when the daemon drops (its task holds a `Weak<Inner>`).
-- Tokens (`Tokens` `:83`, `token_path` `:689`, `read_tokens`/`write_tokens`): `access_token`, optional
+  answers the same code and starts nothing. A signed-in machine answers 409 `already signed in` and starts no flow
+  at all (`sign_in` `:1050`, checked before `start_sign_in`): the user pressing the button again right after a
+  sign-in used to get a second code and lose the session (S8, phase updates L12-L14). The poll loop waits the
+  interval on the daemon's `Clock` (a test advances it instead of sleeping), then posts
+  `grant_type=urn:ietf:params:oauth:grant-type:device_code`: `authorization_pending` keeps waiting, `slow_down` adds
+  `SLOW_DOWN`, any other `error` (`access_denied`, `expired_token`, …) ends the flow. A token answer signs the user
+  in and **runs the check before ending the flow** (`updates.check().await`, then `end_flow` `:1013`): the flow
+  leaves the status only once `account` (and its access, or the check's `error`) is there, so a client polling while
+  `sign_in` exists never sees a signed-in machine with neither. The flow also ends at `expires_at` or when the daemon
+  drops (its task holds a `Weak<Inner>`).
+- Tokens (`Tokens` `:98`, `token_path` `:829`, `read_tokens`/`write_tokens` `:840,867`): `access_token`, optional
   `refresh_token` and `expires_at` (seconds since the epoch) in `<state>/github-updates.dpapi` — DPAPI-sealed for
   this Windows user, a plain `github-updates.json` off Windows. Written through a `.tmp` file and a rename with
   `dpapi::write_private`; a failed read or write only logs. They are never logged, audited, printed or returned by a
   route. At start the token file decides `signed_in` (an `AtomicBool`, so `status()` never awaits the mutex).
-- Refresh (`access(force)` `:552`): a token within `REFRESH_MARGIN` of its expiry, or `force`d after GitHub answered
-  401 (every GET retries once that way, `:593`), is renewed with `grant_type=refresh_token`; a failed refresh signs
+- Refresh (`access(force)` `:671`): a token within `REFRESH_MARGIN` of its expiry, or `force`d after GitHub answered
+  401 (every GET retries once that way, `:729`), is renewed with `grant_type=refresh_token`; a failed refresh signs
   the user out and deletes the token file.
-- Check (`check` `:255`, one at a time through `checking`): `GET /user` → `account`; `GET /repos/Hydro-APP/hydro`
+- Refusal slot (`refusal` `:167`, `refuse`/`end_session` `:293,298`): a sign-out GitHub forced — a 401 from
+  `GET /repos/Hydro-APP/hydro` (`collect` `:342`) or a failed refresh — signs out through `refuse(error)` and keeps
+  the reason in `refusal`, which `status` (`:224`) reports as `error` **while signed out**. It is in memory only, so
+  a restart drops it; `store_tokens` (`:712`) clears it on the next sign-in or successful refresh, and the user's own
+  sign-out (`end_session(None)`) clears it too. So the signed-out view can say `GitHub refused the token; sign in
+  again` instead of looking like nothing happened (S8). Never a token.
+- Check (`check` `:321`, one at a time through `checking`): `GET /user` → `account`; `GET /repos/Hydro-APP/hydro`
   200 → `granted`, 404 → `read_request`, 401 → sign out; then, only when granted, `read_latest`. The result is an
-  in-memory `Report` (a restart asks GitHub again), plus `checked_at` and, on failure, `error`. `available` compares
-  three numbers (`parse_version`; the tag's leading `v` is dropped) and only counts while signed in.
-- Access (`read_request` `:310`): the newest issue in `ACCESS_REPO` by this login (`creator=…&state=all&sort=created&
+  in-memory `Report` (a restart asks GitHub again), plus `checked_at` and, on failure, `error`. Each failed check
+  logs exactly one `update check failed: <error>` warning (`:330`), in the check's own words and never a token; a
+  check that signs the user out leaves nothing of that report behind. `available` compares three numbers
+  (`parse_version`; the tag's leading `v` is dropped) and only counts while signed in.
+- Access (`read_request` `:380`): the newest issue in `ACCESS_REPO` by this login (`creator=…&state=all&sort=created&
   direction=desc&per_page=1`); open → `requested` + `request_url`, closed with `aprobado` → `invited` +
   `invitation_url`, else `none`. So the owner approves by labelling the issue, and accepting the GitHub invitation is
   what makes the repository readable (`granted`).
-- Request (`request_access` `:373`): only from `none`; opens an issue titled `Access request: <login>` whose body is a
+- Request (`request_access` `:455`): only from `none`; opens an issue titled `Access request: <login>` whose body is a
   fixed English text with hydrod's version and nothing about the machine; an open request or an invitation is
   answered as it is; signed out or granted → 409.
-- Install (`install` `:417`, `download_and_launch`): only when `available`; downloads `Hydro_<version>_x64-setup.exe`
+- Install (`begin_install` `:506`, `download_and_launch` `:522`): only when `available`; downloads
+  `Hydro_<version>_x64-setup.exe`
   and `SHA256SUMS.txt` into `<state>/updates/`, streaming into the file and hashing as it goes (`download_file`),
   refusing more than `LIMIT` by `Content-Length` or by total bytes; `verifying` → `sums_match` finds the name and the
   sha256 in `SHA256SUMS.txt` (as `sha256sum` writes it, `*` binary marker allowed); a mismatch deletes the file,
   leaves `install.state: failed` with `checksum did not match` and answers 502; else `launching` and `Launcher::launch`.
-- The redirect rule (`open_asset` `:518`): the download client follows no redirect itself (`Policy::none`), so each
+- The redirect rule (`open_asset` `:625`): the download client follows no redirect itself (`Policy::none`), so each
   hop is read by hand and the bearer token is kept only while `same_origin` holds — GitHub hands an asset to
   `objects.githubusercontent.com`, and that host must never see the user's token. At most 5 hops.
-- `Launcher` (`:65`): `launch(&Path)`. `Process` spawns the installer detached (it outlives hydrod); the tests' `Recorder`
+- `Launcher` (`:67`): `launch(&Path)`. `Process` spawns the installer detached (it outlives hydrod); the tests' `Recorder`
   keeps the path, and `NoLauncher` in `tests/common/mod.rs` panics, so no test ever runs an installer.
-- Handlers (`:886-955`) are thin: `owner_only`, then the `Updates` method, then `d.audit("updates.<action>", who.actor,
+- Handlers (`:1044-1121`) are thin: `owner_only`, then the `Updates` method, then `d.audit("updates.<action>", who.actor,
   who.ip, json!({}))`. A device key gets 403 `only the PC's owner can do this` on all five actions and a `status()`
   without `sign_in`.
 

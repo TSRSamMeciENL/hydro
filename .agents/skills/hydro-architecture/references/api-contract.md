@@ -154,18 +154,18 @@ Sign in to the `hydro-updates` GitHub App (device flow), ask for access to the p
 (an issue in `Hydro-APP/access` that the owner approves with the `aprobado` label) and install a newer release
 (`odd/tasks/updates.md` S2-S4). `GET /api/updates` answers the owner token and every paired device key. The five
 actions are owner only, and a device key gets 403 `only the PC's owner can do this` — deliberately not the shared
-403 `owner only` (`OWNER_ONLY`, `updates.rs:62`, checked in `owner_only` at `updates.rs:878`). Every `POST`/`DELETE`
+403 `owner only` (`OWNER_ONLY`, `updates.rs:62`, checked in `owner_only` at `updates.rs:1036`). Every `POST`/`DELETE`
 here answers the same `UpdateStatus` as `GET`, so one client rule renders all of them; a device key's status never
-carries `sign_in` (`Updates::status(owner)`, `updates.rs:181`).
+carries `sign_in` (`Updates::status(owner)`, `updates.rs:224`).
 
 | Method path | Auth | Request → response | Errors | Code |
 |---|---|---|---|---|
-| `GET /api/updates` | any | → `UpdateStatus` (below) | — | `api.rs:108`, `updates.rs:886` |
-| `POST /api/updates/sign-in` | owner | → `UpdateStatus` with `sign_in`; a second call while a flow runs answers the same code and starts nothing | 502 `GitHub answered <status> to the sign-in request`, `cannot reach GitHub: …` | `api.rs:109`, `updates.rs:213` |
-| `DELETE /api/updates/sign-in` | owner | → `UpdateStatus` signed out; deletes the token file and clears the flow, report and install state | — | `updates.rs:236` |
-| `POST /api/updates/check` | owner | → the status after asking GitHub now | — (a failed check is `error` with 200) | `updates.rs:255` |
-| `POST /api/updates/request` | owner | → `UpdateStatus` with `access: "requested"` and `request_url`; an open request or an invitation is answered as it is, without opening another | 409 `sign in first`, 409 `this account already has access`; 502 GitHub's failure | `updates.rs:373` |
-| `POST /api/updates/install` | owner | → **202** `UpdateStatus` (`install.state: "launching"`); downloads the installer, checks it and starts it | 409 `no update is available`; 502 the reason (`checksum did not match`, `the update is larger than 300 MiB`, `the latest release has no …`) with `install.state: "failed"` in the status | `updates.rs:417` |
+| `GET /api/updates` | any | → `UpdateStatus` (below) | — | `api.rs:108`, `updates.rs:1044` |
+| `POST /api/updates/sign-in` | owner | → `UpdateStatus` with `sign_in`; a second call while a flow runs answers the same code and starts nothing | 409 `already signed in` (signed in already: no flow starts, so the answer is a code nobody needs); 502 `GitHub answered <status> to the sign-in request`, `cannot reach GitHub: …` | `api.rs:109`, `updates.rs:263` |
+| `DELETE /api/updates/sign-in` | owner | → `UpdateStatus` signed out; deletes the token file and clears the flow, report and install state | — | `updates.rs:286` |
+| `POST /api/updates/check` | owner | → the status after asking GitHub now | — (a failed check is `error` with 200) | `updates.rs:321` |
+| `POST /api/updates/request` | owner | → `UpdateStatus` with `access: "requested"` and `request_url`; an open request or an invitation is answered as it is, without opening another | 409 `sign in first`, 409 `this account already has access`; 502 GitHub's failure | `updates.rs:455` |
+| `POST /api/updates/install` | owner | → **202** `UpdateStatus` (`install.state: "launching"`); downloads the installer, checks it and starts it | 409 `no update is available`; 502 the reason (`checksum did not match`, `the update is larger than 300 MiB`, `the latest release has no …`) with `install.state: "failed"` in the status | `updates.rs:506` |
 
 ```json
 {
@@ -185,30 +185,43 @@ carries `sign_in` (`Updates::status(owner)`, `updates.rs:181`).
 
 - Always present: `current` (hydrod's own `CARGO_PKG_VERSION`), `access` and `available`. Every other field is
   omitted when it is unknown or absent (`skip_serializing_if`, `hydro-proto/src/lib.rs:643`), so older clients keep
-  parsing. Signed out the answer is exactly `{"current": "<v>", "access": "unknown", "available": false}`.
+  parsing. Signed out the answer is `{"current": "<v>", "access": "unknown", "available": false}`, plus `error`
+  only in the case below.
 - `sign_in` exists only while a device flow runs, and only in the owner token's answer: a device key never sees the
-  code. `account` appears once a check read it; `access: "unknown"` means signed out or not checked yet.
+  code. `account` appears once a check read it; `access: "unknown"` means signed out, not checked yet, or a check
+  that could not read the access.
+- **Signed in, access unknown** (S8): `{"current": "<v>", "account": {"login": "octo"}, "access": "unknown",
+  "available": false, "checked_at": "<rfc3339>", "error": "<text>"}`. The account is there, so this is never the
+  signed-out view; `error` says what the check could not read (`GitHub answered 401 for …`, a network failure, …).
+  It is the shape right after a sign-in whose follow-up check failed. A check that failed before it could read
+  `/user` (no network) has no `account` either and so looks signed out with `error` set, while a sign-in still
+  answers 409 `already signed in`; the UI has no Sign out for that shape (open advisory, phase updates L7, L9).
+- **Signed out because GitHub refused the token** (S8): the status carries `error: "GitHub refused the token; sign in
+  again"` — or the refresh's own words, `cannot refresh the GitHub token: …` — while signed out, so the signed-out
+  view can say why. It stays until the next sign-in and is cleared by the user's own sign-out (`updates.rs:64`,
+  `:293`, `:298`). Never a token.
 - `request_url` only with `access: "requested"`, `invitation_url` only with `"invited"` (the web URL
   `<github web>/Hydro-APP/hydro/invitations`).
 - `latest` only with `access: "granted"`, from `GET /repos/Hydro-APP/hydro/releases/latest`; `version` is the tag
   without its `v`, `notes_url` the release page, `published_at` as GitHub says it, `apk_url` the
-  `browser_download_url` of the `hydro-<version>.apk` asset (absent when the release ships no APK, `updates.rs:359`).
+  `browser_download_url` of the `hydro-<version>.apk` asset (absent when the release ships no APK, `updates.rs:441`).
   A tag that is not `x.y.z` is reported as `error` and leaves `latest` out.
 - `available` = `latest.version` newer than `current`, compared as three numbers (never as text) and only while
   signed in with access.
 - `install` is the last attempt: `downloading` → `verifying` → `launching`, or `failed` with `error`; it stays after
   the installer started and is cleared by signing out.
 - `checked_at` and `error` are the last check: when it finished, and why it could not tell (network, GitHub status,
-  a failed refresh). Never a token or a code.
+  a failed refresh). Never a token or a code. hydrod logs one `update check failed: <error>` warning per failed check
+  (`updates.rs:330`).
 - When a check runs: at start when a token is on disk, every 6 hours (`CHECK_EVERY`, the `updates_loop` worker
   `lib.rs:1313`), right after a sign-in and on `POST /api/updates/check`. Signed out, hydrod never touches the
   network.
-- Access rule (`collect`, `updates.rs:272`): `GET /repos/Hydro-APP/hydro` 200 → `granted`; 404 → the user's newest
+- Access rule (`collect`, `updates.rs:342`): `GET /repos/Hydro-APP/hydro` 200 → `granted`; 404 → the user's newest
   issue in `Hydro-APP/access` (`creator=<login>&state=all&sort=created&direction=desc&per_page=1`): open →
   `requested`, closed with label `aprobado` → `invited`, none or closed otherwise → `none`. A 401 signs the user out.
-- Install (`updates.rs:417`): assets `Hydro_<version>_x64-setup.exe` and `SHA256SUMS.txt` into `<state>/updates/`,
+- Install (`updates.rs:522`): assets `Hydro_<version>_x64-setup.exe` and `SHA256SUMS.txt` into `<state>/updates/`,
   `Accept: application/octet-stream` and the user token on the first host only — a redirect to another host is
-  followed without it (`same_origin`, `updates.rs:806`); an asset over 300 MiB is refused; the sha256 must match its
+  followed without it (`same_origin`, `updates.rs:947`); an asset over 300 MiB is refused; the sha256 must match its
   line in `SHA256SUMS.txt`, else the file is deleted, `install.state: failed` and the route answers 502.
 - Audit events (owner actor, detail `{}`, never a token, account or path): `updates.sign_in`, `updates.sign_out`,
   `updates.request`, `updates.install`, one per successful call (a refused or failed action is not audited). A check

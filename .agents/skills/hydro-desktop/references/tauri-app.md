@@ -10,8 +10,8 @@ Tauri v2 app for Windows in `apps/desktop`: its own npm package and its own Carg
 | `apps/desktop/package.json` | scripts `sidecar`, `icons`, `tauri`; dev dep `@tauri-apps/cli` ^2.12.6 |
 | `apps/desktop/dist/index.html` | bundled start page: `#status` "Starting Hydro…", boot errors land here |
 | `src-tauri/src/main.rs` | `windows_subsystem = "windows"` in release (no console), calls `hydro_desktop_lib::run()` |
-| `src-tauri/src/lib.rs` | plugins, tray, window events, boot, autostart, events listener, quit |
-| `src-tauri/src/plan.rs` | side-effect-free decisions + 12 unit tests |
+| `src-tauri/src/lib.rs` | plugins, tray, window events, the one window (built in `setup`) and its new-window rule, boot, autostart, events listener, quit |
+| `src-tauri/src/plan.rs` | side-effect-free decisions (incl. `browser_url` for new-window links) + 13 unit tests |
 | `src-tauri/src/daemon.rs` | `Hydrod`: runs the sidecar (`CREATE_NO_WINDOW`, `daemon.rs:23-34`), reads `daemon.json` and `token`, `/api/health` probe |
 | `src-tauri/capabilities/window.json` | the only capability (`title-bar`) |
 | `src-tauri/tests/capabilities.rs` | pins the capability (2 tests) |
@@ -28,7 +28,9 @@ Gitignored: `node_modules/`, `src-tauri/target/`, `src-tauri/gen/`, `src-tauri/b
 
 - `productName` "Hydro", `version` 0.1.0, `identifier` `ec.perseo.hydro`, `build.frontendDist` `../dist`.
 - Window `main`: `url` index.html, 1280×820, min 360×480, `decorations:false`, `shadow:true`, `visible:false`
-  (shown by `show_main` unless `--minimized`, `lib.rs:35,49-51`). `security.csp` null.
+  (shown by `show_main` unless `--minimized`, `lib.rs:35,49-51`). `security.csp` null. The file still declares it,
+  but at runtime every `app.windows[].create` is set to `false` before the builder runs (`lib.rs:38-43`), so Tauri
+  creates no window of its own and `setup` calls `main_window` (`lib.rs:53-54`).
 - `bundle.targets` `["nsis"]`, `publisher` Perseo, `externalBin` `["binaries/hydrod"]`,
   `windows.nsis.installMode` `currentUser`.
 - `bundle.resources`: `../../../vendor/conpty/x64/conpty.dll` → `conpty.dll`, `…/OpenConsole.exe` →
@@ -41,6 +43,29 @@ Gitignored: `node_modules/`, `src-tauri/target/`, `src-tauri/gen/`, `src-tauri/b
 `src-tauri/target/release/`: `hydro-desktop.exe`, `hydrod.exe`, `conpty.dll`, `OpenConsole.exe`, `ui/dist/`.
 The UI dir is passed to hydrod only when `<resource dir>/ui/dist/index.html` exists, with the `\\?\` prefix stripped
 (`lib.rs:159`, `plan.rs:79-85`).
+
+## New-window links (S8)
+
+A link that asks for its own window (`target="_blank"` — the sign-in page, the request, the invitation, the release
+notes, the APK) opens in the system default browser instead of nowhere:
+
+- `main_window` (`lib.rs:89-100`) builds the app's one window with `WebviewWindowBuilder::from_config` and attaches
+  `on_new_window`. The handler always answers `NewWindowResponse::Deny`: no second Tauri window is ever created, and
+  the URL is only handed to `open_in_browser` when `plan::browser_url` accepts it.
+- `plan::browser_url` (`plan.rs:90-101`) is the rule: trimmed, parsed, and only `https://` with a host and no
+  username/password. Everything else is dropped — `http:`, `file:`, `javascript:`, `data:`, `ms-settings:`, a URL
+  with credentials, an empty or schemeless string. The normalized URL is what the browser gets. Tested in
+  `plan.rs:141-163` (3 accepted, 12 refused).
+- `open_in_browser` (`lib.rs:106-128`) calls `ShellExecuteW` (`shell32`, operation `open`, `SW_SHOWNORMAL`) on its own
+  thread. No crate, no `cmd.exe`, no command line: the shell only resolves an `https` URL, so it cannot be made to run
+  a local program or another protocol. Off Windows the handler is a no-op (`:130-131`).
+- Why the window is built in `setup`: only a builder carries `on_new_window`, and Tauri would otherwise create the
+  declared window first. Hence `create = false` at runtime and `main_window` in `setup`.
+- Only the desktop app has this: a browser opens `_blank` links itself, and the Android app has its own bridge
+  (hydro-mobile `references/android-app.md` §`hydroOpen`). The UI does not need to know: `ui/src/lib/updates.ts`
+  `openExternal` and the section's plain `target="_blank"` links work in all three.
+- Not yet observed in a real WebView2 build (phase updates L13): the rule and the URL filter are unit-tested, the
+  window and the browser launch are not.
 
 ## Capability and its tests
 
