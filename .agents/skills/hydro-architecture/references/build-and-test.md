@@ -123,9 +123,13 @@ cargo test --manifest-path src-tauri/Cargo.toml           # tests/capabilities.r
 
 - `.github/workflows/release.yml`, repo `Hydro-APP/hydro` (private). Runs only when started by hand: Actions → Release →
   Run workflow, or `gh workflow run release.yml [-f version=x.y.z]` (default `0.1.<run number>`).
-- Jobs: `test` (Windows; ui tests, check, first-load budget, `cargo test` skipping the four load-sensitive / hung-stop
-  tests by name) → `desktop` (Windows; NSIS with the sealed credential) and `android` (Ubuntu; signed APK) → `release`
-  (`v<version>` with the installer, the APK and `SHA256SUMS.txt`; the only job with `contents: write`).
+- Jobs: `test` (Windows; ui tests, check, first-load budget, ConPTY, `cargo test` skipping the four load-sensitive /
+  hung-stop tests by name), `desktop` (Windows; NSIS with the sealed credential) and `android` (Ubuntu; signed APK) run
+  in parallel; `release` waits for all three (`v<version>` with the installer, the APK and `SHA256SUMS.txt`; the only
+  job with `contents: write`). About 29 min sequential before the cache and parallel jobs.
+- Caches: `desktop` caches the dependencies of the root workspace and of `apps/desktop/src-tauri`; its step "Drop
+  hydrod from the build cache" deletes every `*hydrod*` output, `bundle` and `nsis` before rust-cache saves and fails
+  the job if any is left (hydrod there holds the sealed credential). `android` caches `apps/mobile/src-tauri`.
 - Repository secrets (names only, values never in logs): `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`,
   `ANDROID_KEY_ALIAS`, `GOOGLE_SERVICES_JSON_B64`, `FCM_SERVICE_ACCOUNT_B64` (restricted `hydro-push` account, role
   `roles/firebasecloudmessaging.admin`). Decoded only under `$RUNNER_TEMP`, removed with `if: always()`.
