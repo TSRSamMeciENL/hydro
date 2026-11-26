@@ -240,8 +240,9 @@
   function grab(e: PointerEvent, id: string) {
     moved = false;
     if (phone || renameId !== null || e.button !== 0) return;
+    // No pointer capture yet: capturing at the press makes the browser send the click (and the double-click) to this
+    // wrapper instead of the tab's button, so a plain click would no longer pick the console or start a rename.
     press = { id, x: e.clientX, y: e.clientY, pointerId: e.pointerId, el: e.currentTarget as HTMLElement };
-    press.el.setPointerCapture?.(e.pointerId);
   }
 
   /** The middles of the console tabs, in strip order: where a drag crosses a tab. */
@@ -254,8 +255,15 @@
 
   function dragging(e: PointerEvent) {
     if (!press || e.pointerId !== press.pointerId) return;
+    // Released outside the tab before any drag (nothing captured the pointer then): hovering back is not a drag.
+    if (!drag && (e.buttons & 1) === 0) {
+      press = null;
+      return;
+    }
     if (!drag && Math.abs(e.clientX - press.x) < DRAG_MIN && Math.abs(e.clientY - press.y) < DRAG_MIN) return;
     e.preventDefault();
+    // Only a real drag holds the pointer, so it keeps following the tab outside the strip.
+    if (!drag) press.el.setPointerCapture?.(e.pointerId);
     drag = { id: press.id, slot: dropIndex(consoleCenters(), e.clientX) };
   }
 
