@@ -351,13 +351,19 @@ impl Console {
     /// Resizes the terminal; returns whether it took a new size. A size the terminal already has changes nothing and
     /// makes no program repaint, so a client need not wait for one.
     pub fn resize(&self, cols: u16, rows: u16) -> anyhow::Result<bool> {
-        if self.size.lock().unwrap().replace((cols, rows)) == Some((cols, rows)) {
+        let previous = self.size.lock().unwrap().replace((cols, rows));
+        if previous == Some((cols, rows)) {
             return Ok(false);
         }
-        let master = self.master.lock().unwrap();
-        let Some(pty) = master.as_ref() else { return Ok(false) };
-        pty.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
-        Ok(true)
+        let applied = match self.master.lock().unwrap().as_ref() {
+            Some(pty) => pty.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map(|()| true),
+            None => Ok(false),
+        };
+        // A size the terminal did not take is not remembered, so the same size is tried again next time.
+        if !matches!(applied, Ok(true)) {
+            *self.size.lock().unwrap() = previous;
+        }
+        Ok(applied?)
     }
 
     pub fn kill(&self) {

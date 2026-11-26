@@ -56,3 +56,4 @@ Branch `fix/console-resize-on-attach` from upstream master (39618bf). Separate P
   420/420, `npm run check -w ui` 0 errors 0 warnings, `npm run build -w ui` ok, first-load **118.927** of 121.00 KiB.
   Not seen in a browser (no ego lite run): console switching and restore per space with the new sequencing, a real Pi
   repaint after attach, WSL/ConPTY attach timing.
+- L5 (independent verify, Risk item 4): S2, S3 met; S4 met for budget/deps, browser behaviours unverified. Ordering test 10/10, probes for no loss/dup across the hold, input during hold, disconnect and revoke during hold all green. Advisory fixed here: a size the PTY did not take (failed resize or no PTY) is no longer remembered, so the same size is retried (consoles 18/19, the one failure pre-existing on 671cd19).
