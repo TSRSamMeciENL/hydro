@@ -30,7 +30,7 @@
 
 <div class="banner" role="status">
   <AgentIcon kind={b.agent.kind} label={b.agent.label} size={24} />
-  <span class="msg" title={tip(b.agent, now, b.console.id)}><b>{waitingText(b.agent)}</b> · {b.active ? "it is waiting for your reply" : b.console.title}</span>
+  <span class="msg" title={tip(b.agent, now, b.console.id)}><b>{waitingText(b.agent)}</b> · {b.active ? "it is waiting for your reply" : b.console.name?.trim() || b.console.title}</span>
   {#if b.active}
     {#if wide}<button class="btn text sm" onclick={ondiff}>Show diff</button>{/if}
     <button class="btn filled sm reply" onclick={onreply}>Reply</button>

@@ -81,7 +81,7 @@
       {#if agent}
         <AgentIcon kind={agent.kind} label={agent.label} size={16} /><span class="t">{agent.label}</span><span class="dot {agent.state}"></span><span class="state {agent.state}">{agentLook(agent.state).label}</span>
       {:else}
-        <Icon name="i-terminal" size={16} /><span class="t">{con.title}</span>{#if con.exited}<span class="state">exited</span>{/if}
+        <Icon name="i-terminal" size={16} /><span class="t">{con.name?.trim() || con.title}</span>{#if con.exited}<span class="state">exited</span>{/if}
       {/if}
       {#if con.wsl}<span class="wsl" title="Runs in WSL {con.wsl}">WSL</span>{/if}
     </span>

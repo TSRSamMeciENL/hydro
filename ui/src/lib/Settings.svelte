@@ -138,7 +138,7 @@
         {@const h = hookHealth(a.agent, a.console.id, Date.now())}
         <div class="hook" title={hookTip(h)}>
           <AgentIcon kind={a.agent.kind} label={a.agent.label} size={18} />
-          <span class="grow">{a.agent.label} · {a.space.name} / {a.console.title}</span>
+          <span class="grow">{a.agent.label} · {a.space.name} / {a.console.name?.trim() || a.console.title}</span>
           <span class="hw" class:silent={h === "silent"}>{hookWords(h)}</span>
         </div>
       {:else}
@@ -158,7 +158,7 @@
         <span>If an agent stays "not reporting", restart it so it loads Hydro's hooks.</span>
         {#each agents as a (a.console.id)}
           {@const h = hookHealth(a.agent, a.console.id, Date.now())}
-          <span class="agent" class:silent={h === "silent"} title={hookTip(h)}><b>{a.agent.label}</b> · {a.space.name} / {a.console.title} — {hookWords(h)}</span>
+          <span class="agent" class:silent={h === "silent"} title={hookTip(h)}><b>{a.agent.label}</b> · {a.space.name} / {a.console.name?.trim() || a.console.title} — {hookWords(h)}</span>
         {:else}
           <span class="agent">No agents running.</span>
         {/each}

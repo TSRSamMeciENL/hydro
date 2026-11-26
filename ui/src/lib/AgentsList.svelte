@@ -44,7 +44,7 @@
         <button class="nav-item compact" onclick={() => onopen(g.machine.id, a.console.id)}>
           <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
           <span class="text">
-            <b>{a.agent.label} <span class="sub">{a.console.title}</span></b>
+            <b>{a.agent.label} <span class="sub">{a.console.name?.trim() || a.console.title}</span></b>
             <span>{a.agent.activity ? `${a.agent.activity.text}${ago ? ` · ${ago}` : ""}` : agentLook(a.agent.state).words}</span>
           </span>
           <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
