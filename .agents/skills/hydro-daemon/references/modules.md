@@ -288,7 +288,11 @@ you rely on one.
 
 ## push.rs
 
-- `SERVICE_ACCOUNT_FILE` `fcm-service-account.json` (re-read when its mtime or size changes). `MESSAGE_MAX` 4000
+- Credential order: `PROTECTED_FILE` `fcm-service-account.dpapi` (Windows DPAPI, CurrentUser), else the legacy plain
+  `SERVICE_ACCOUNT_FILE` `fcm-service-account.json` (migrated to `.dpapi` on first read: write, read back, compare,
+  delete; kept on any failure), else the built-in sealed credential (`cfg(hydro_fcm_sealed)`, decrypted in memory
+  only), else not configured. The local file is re-read when its mtime or size changes. `use_sealed_for_tests` is a
+  test seam, never reachable from the CLI or HTTP. `MESSAGE_MAX` 4000
   bytes. `TITLE_MAX` 200. `TOKEN_MAX` 4096. `CONCURRENCY` 4. `TIMEOUT` 15 s. Access tokens renew 60 s before
   expiry.
 - `Transport` trait (`:47`); `Google` uses reqwest with rustls. `ServiceAccount::parse` never quotes the file.

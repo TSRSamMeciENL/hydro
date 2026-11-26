@@ -53,7 +53,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/browse.rs` | `/api/fs/dirs` folder picker with suggested space name; roots = drives, then WSL distros. |
 | `src/wsl.rs` | WSL: `\\wsl.localhost\<distro>\…` → distro + Linux path, `/mnt/<drive>/…` paths, `wsl.exe -l -v` distros (UTF-16), `-l --running -q`, console commands, the process-wide stop and `CALL_TIMEOUT` for its own calls. |
 | `src/tailscale.rs` | Tailscale CLI (`status --json`, `up`), never installs it. |
-| `src/push.rs` | FCM HTTP v1 sender (RS256 JWT with ring, token cache), `hydrod push setup|status`. |
+| `src/push.rs` | FCM HTTP v1 sender (RS256 JWT with ring, token cache), `hydrod push setup|status`, DPAPI local credential, built-in sealed credential. |
 | `src/service.rs` | `daemon.json` run file, `hydrod.log`, tiny HTTP client, `x-hydrod-pid`, Windows Run-key autostart, UI dir lookup. |
 | `src/bind.rs` | Listen address: loopback 7420 default, `--tailscale`, `--bind`. |
 | `src/clock.rs` | Injectable clock for tests. |
@@ -128,5 +128,5 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 
 `--state-dir`, default `<data dir>/hydro` = `%APPDATA%\hydro` (`crates/hydrod/src/main.rs:217-222`). Files: `token`,
 `state.json` (spaces), `devices.json`, `audit.jsonl` (+`audit.1.jsonl`), `daemon.json` (run file), `hydrod.log`,
-`processes.json`, `fcm-service-account.json` (all in `crates/hydrod/src/`: `store.rs:9-10`, `devices.rs:13`,
+`processes.json`, `fcm-service-account.dpapi` (legacy `fcm-service-account.json`) (all in `crates/hydrod/src/`: `store.rs:9-10`, `devices.rs:13`,
 `audit.rs:19-20`, `service.rs:11-12`, `procs.rs:15`, `push.rs:22`).
