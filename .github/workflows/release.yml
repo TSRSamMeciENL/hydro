@@ -75,6 +75,11 @@ jobs:
         run: |
           node -e 'const fs=require("fs"),z=require("zlib"),p=require("path");const h=fs.readFileSync("ui/dist/index.html","utf8");let t=0;for(const m of h.matchAll(/(?:src|href)="\/?([^"]+\.js)"/g))t+=z.gzipSync(fs.readFileSync(p.join("ui/dist",m[1]))).length;const kib=t/1024;console.log("first-load KiB",kib.toFixed(3));if(kib>121)process.exit(1)'
 
+      # The console tests run against the ConPTY Hydro ships (crates/hydrod/build.rs copies it beside the test
+      # binaries), not the runner's built-in one, which repaints differently (first run: 2 console tests failed).
+      - name: Fetch ConPTY
+        run: npm run conpty
+
       # No HYDRO_HOOKS_HOME here: a throwaway runner wants the hooks installed like a user's PC does.
       # Skipped by name, nothing else: the two load-sensitive tests and the two WSL hung-install / hung-list stop tests.
       - name: cargo test
