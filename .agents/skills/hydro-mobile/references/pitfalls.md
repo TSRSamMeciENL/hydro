@@ -30,3 +30,7 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   offline machine's Projects screen says "No projects yet" under the error instead of only the error.
 - Not verified on a real phone: a long press (tests dispatch `contextmenu`), the IME/`visualViewport`/safe areas,
   Android WebView and its Chromium version (phase 18 L15, L17, L18).
+- Android's WebView has no multiple windows and no new-window handler: a `target="_blank"` link navigated Hydro's own
+  view to the other site, so "Download APK" showed GitHub's login page or 404 instead of the browser. Every off-site
+  https click now goes through `hydroOpen` (`ExternalLinks.kt`, `ui/src/lib/externalLinks.ts`), still unobserved on a
+  real phone (odd/tasks/updates.md S7, L13, L15, T8).

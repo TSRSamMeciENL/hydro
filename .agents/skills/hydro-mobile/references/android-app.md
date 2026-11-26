@@ -16,7 +16,8 @@ Tauri v2 Android app, package `ec.perseo.hydro`, minSdk 24, compile/targetSdk 37
 | `gen/android/app/build.gradle.kts` | Signing, cleartext placeholder, conditional Google Services plugin, `checkReleaseInputs` |
 | `gen/android/build.gradle.kts:7-10` | AGP 9.3.1, Kotlin 2.2.10, `com.google.gms:google-services` 4.6.0 |
 | `gen/android/app/src/main/AndroidManifest.xml` | Permissions, network security, FCM defaults, `adjustResize` |
-| `gen/android/app/src/main/java/ec/perseo/hydro/MainActivity.kt` | Edge-to-edge, WebView insets, no overscroll, `agents` channel |
+| `gen/android/app/src/main/java/ec/perseo/hydro/MainActivity.kt` | Edge-to-edge, WebView insets, no overscroll, `agents` channel, the `hydroFiles`/`hydroOpen` bridges |
+| `gen/android/app/src/main/java/ec/perseo/hydro/ExternalLinks.kt` | `hydroOpen`: opens a link that leaves Hydro in the system browser (§`hydroOpen`) |
 | `gen/android/app/src/main/res/xml/network_security_config.xml` | Cleartext policy |
 | `gen/android/app/src/main/res/drawable/ic_stat_hydro.xml` | Push status-bar icon |
 
@@ -52,7 +53,13 @@ Android 10+: MediaStore Downloads with `IS_PENDING`, name read back (MediaStore 
 
 The phone tells the user when a newer app exists (`odd/tasks/updates.md` S7, T4): it reads its **own** version and compares it with the release the paired PC reports. `core:app:allow-version` is what makes that read possible — `ui/src/lib/updates.ts` `appVersion(window)` calls `window.__TAURI_INTERNALS__.invoke("plugin:app|version")` and returns null in a browser or when the command is refused, so the notice simply stays away. It is read-only: no path, no privilege, nothing of the user's.
 
-"Download APK" is a plain `target="_blank"` link to the release asset's `browser_download_url` (`hydro-<version>.apk`, from `latest.apk_url` of `GET /api/updates`): Android opens it in the system browser and the WebView never sees the bytes, and nothing is proxied through the PC. `Hydro-APP/hydro` is private, so that browser must be signed in to GitHub with an invited account; without that session GitHub answers its 404 page, which the row's text warns about. A release without the APK asset has no `apk_url` and the link falls back to the release notes (`phoneDownload`).
+"Download APK" is a plain `target="_blank"` link to the release asset's `browser_download_url`
+(`hydro-<version>.apk`, from `latest.apk_url` of `GET /api/updates`). In the app the click goes through the `hydroOpen`
+bridge (§`hydroOpen`): `externalLinks.ts` stops the WebView and `ExternalLinks.kt` starts an `ACTION_VIEW` intent, so
+the **system browser** opens the URL, the WebView never sees the bytes, and nothing is proxied through the PC. In a
+plain browser the page opens it itself. `Hydro-APP/hydro` is private, so that browser must be signed in to GitHub with
+an invited account; without that session GitHub answers its 404 page, which the row's text warns about. A release
+without the APK asset has no `apk_url` and the link falls back to the release notes (`phoneDownload`).
 
 ## Manifest, insets, network
 
@@ -82,6 +89,33 @@ From `apps/mobile`:
 5. Capability test: `cargo test --manifest-path src-tauri/Cargo.toml`.
 
 `versionName`/`versionCode` come from the generated `tauri.properties` (`build.gradle.kts:43-44`; 0.1.0 → 1000).
+
+## `hydroOpen`: links that leave Hydro
+
+Android's WebView has no multiple windows and the app has no new-window handler, so a `target="_blank"` link used to
+navigate Hydro's own WebView to the other site — GitHub's login page or 404 for the new APK — and the system browser
+never saw it (`odd/tasks/updates.md` S7, L13, T8). Two pieces, no new dependency:
+
+- `MainActivity.addExternalLinks` (`MainActivity.kt:55-58`) registers
+  `WebViewCompat.addWebMessageListener(webView, "hydroOpen", setOf("http://tauri.localhost"), ExternalLinks(this))`
+  from `onWebViewCreate`, the same origin rule as `hydroFiles`: only the bundled UI's pages get the bridge, never a
+  page served by a paired hydrod. It is skipped when `WEB_MESSAGE_LISTENER` is unsupported (very old WebViews), and
+  the UI then installs nothing and a link keeps navigating in place.
+- `ExternalLinks.onPostMessage` (`ExternalLinks.kt:18-33`) accepts main-frame messages only, trims the URL and
+  refuses anything but `https://` with a host and no user info (`Uri.userInfo == null`); an accepted one becomes
+  `Intent(ACTION_VIEW, uri).addCategory(CATEGORY_BROWSABLE).addFlags(FLAG_ACTIVITY_NEW_TASK)`, started on the
+  activity; `ActivityNotFoundException` (no browser) is swallowed. Nothing is downloaded or installed by the app: the
+  bytes come from GitHub in the browser.
+- UI side, `ui/src/lib/externalLinks.ts`: `openBridge(window)` finds the injected `hydroOpen`; `externalUrl(href,
+  page)` is the rule (absolute, `https:`, another origin — the page's own links, `#hash` and relative hrefs stay put,
+  and `mailto:`/`http:`/`javascript:` are never opened); `externalClick` ignores modified clicks and other mouse
+  buttons; `watchExternalLinks(window)` installs one capturing `click` listener that `preventDefault`s and posts the
+  URL. It installs only when the bridge and Tauri's IPC are both there — the desktop app and a plain browser install
+  nothing — and is idempotent (`WeakSet`). `App.svelte:770` imports it lazily for the app only, so it costs no
+  first-load bytes.
+- A link inside a Hydro console, or one opened from a nested iframe that no click reaches, is not routed: only a real
+  click on an `<a href>` in the app's own page.
+- Not yet observed on a real phone (phase updates L15).
 
 ## Icons
 

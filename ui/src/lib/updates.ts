@@ -37,6 +37,12 @@ export interface UpdateStatus {
   current: string;
   /** The signed-in GitHub account; null when signed out. */
   account?: { login: string } | null;
+  /**
+   * Whether this machine holds a GitHub token, even when the last check could not read the account (S8, B1): the
+   * section keeps its signed-in view and its Sign out instead of offering a sign-in the daemon refuses with 409.
+   * Absent when false, and from daemons older than this field.
+   */
+  signed_in?: boolean;
   access: Access;
   /** `access: "requested"`: the open issue in `Hydro-APP/access`. */
   request_url?: string;
@@ -57,7 +63,7 @@ export interface UpdateStatus {
 export type Role = "owner" | "device";
 
 /** What the Updates section shows; `unsupported` renders nothing (a hydrod older than the updates routes answers 404). */
-export type UpdatesState = "unsupported" | "signed_out" | "signing_in" | "none" | "requested" | "invited" | "granted";
+export type UpdatesState = "unsupported" | "signed_out" | "signing_in" | "signed_in_unknown" | "none" | "requested" | "invited" | "granted";
 
 /** The primary button of a state. */
 export type UpdatesAction = "sign_in" | "request" | "check" | "install";
@@ -79,9 +85,14 @@ export interface UpdatesView {
   link: UpdatesLink | null;
   /** Whether the section offers Sign out: the owner is signed in, whatever the access state (S6). */
   canSignOut: boolean;
+  /** Why the last check failed, in the daemon's words; `signed_in_unknown` falls back to [`UNKNOWN_ACCESS`] (S8). */
+  error: string | null;
 }
 
-const NONE: UpdatesView = { state: "unsupported", readOnly: false, action: null, label: "", link: null, canSignOut: false };
+const NONE: UpdatesView = { state: "unsupported", readOnly: false, action: null, label: "", link: null, canSignOut: false, error: null };
+
+/** What the section says when signed in and the check could not tell the access (S8). */
+export const UNKNOWN_ACCESS = "Could not read your access on GitHub";
 
 /** x.y.z as numbers, so `0.1.10` is newer than `0.1.9`; a release tag's leading `v` is allowed and missing parts are zero. */
 function parts(v: string): number[] {
@@ -113,19 +124,42 @@ export function updatesView(status: UpdateStatus | null, role: Role): UpdatesVie
   if (!status) return { ...NONE, readOnly };
   const link = (label: string, url: string | undefined): UpdatesLink | null => (url ? { label, url } : null);
   // A device flow runs while the account is still signed out: it wins over everything else in the owner's section.
-  const state: UpdatesState = status.sign_in && !readOnly ? "signing_in" : status.access === "unknown" ? "signed_out" : status.access;
-  // Sign out is a state of its own: an approved account, one waiting for the approval, one without access and one
-  // still asking all hold a token the owner may throw away (S6).
-  const canSignOut = !readOnly && (state === "none" || state === "requested" || state === "invited" || state === "granted");
+  // Signed in with an access the check could not read is a state of its own: the machine holds a token (`signed_in`)
+  // and/or the account is there, so it is not the signed-out view and never offers Get updates, which the daemon
+  // answers with 409 `already signed in` (S8, B1).
+  const state: UpdatesState =
+    status.sign_in && !readOnly
+      ? "signing_in"
+      : status.access === "unknown"
+        ? status.account || status.signed_in
+          ? "signed_in_unknown"
+          : "signed_out"
+        : status.access;
+  // Sign out is a state of its own: an approved account, one waiting for the approval, one without access, one
+  // still asking and one whose access could not be read all hold a token the owner may throw away (S6, S8).
+  const canSignOut =
+    !readOnly && (state === "none" || state === "requested" || state === "invited" || state === "granted" || state === "signed_in_unknown");
+  // Every state that has one says why the last check failed; the unknown access also says what it could not do.
+  const error = state === "signed_in_unknown" ? (status.error ?? UNKNOWN_ACCESS) : (status.error ?? null);
   switch (state) {
     case "signing_in":
-      return { state, readOnly, action: null, label: "", link: link("Open GitHub", status.sign_in?.verification_uri), canSignOut };
+      return { state, readOnly, action: null, label: "", link: link("Open GitHub", status.sign_in?.verification_uri), canSignOut, error };
     case "signed_out":
-      return { state, readOnly, action: readOnly ? null : "sign_in", label: readOnly ? "" : "Get updates", link: null, canSignOut };
+      return { state, readOnly, action: readOnly ? null : "sign_in", label: readOnly ? "" : "Get updates", link: null, canSignOut, error };
+    case "signed_in_unknown":
+      return {
+        state,
+        readOnly,
+        action: readOnly ? null : "check",
+        label: readOnly ? "" : "Check again",
+        link: null,
+        canSignOut,
+        error,
+      };
     case "none":
-      return { state, readOnly, action: readOnly ? null : "request", label: readOnly ? "" : "Request access", link: null, canSignOut };
+      return { state, readOnly, action: readOnly ? null : "request", label: readOnly ? "" : "Request access", link: null, canSignOut, error };
     case "requested":
-      return { state, readOnly, action: null, label: "", link: readOnly ? null : link("View the request", status.request_url), canSignOut };
+      return { state, readOnly, action: null, label: "", link: readOnly ? null : link("View the request", status.request_url), canSignOut, error };
     case "invited":
       return {
         state,
@@ -134,13 +168,14 @@ export function updatesView(status: UpdateStatus | null, role: Role): UpdatesVie
         label: readOnly ? "" : "Check again",
         link: readOnly ? null : link("Accept the invitation", status.invitation_url),
         canSignOut,
+        error,
       };
     default:
-      if (readOnly) return { state: "granted", readOnly, action: null, label: "", link: null, canSignOut };
+      if (readOnly) return { state: "granted", readOnly, action: null, label: "", link: null, canSignOut, error };
       // An installable release takes the primary button; the notes page it links to stays reachable either way.
       return status.available && status.latest
-        ? { state: "granted", readOnly, action: "install", label: "Install", link: link("Release notes", status.latest.notes_url), canSignOut }
-        : { state: "granted", readOnly, action: "check", label: "Check now", link: null, canSignOut };
+        ? { state: "granted", readOnly, action: "install", label: "Install", link: link("Release notes", status.latest.notes_url), canSignOut, error }
+        : { state: "granted", readOnly, action: "check", label: "Check now", link: null, canSignOut, error };
   }
 }
 
@@ -247,11 +282,17 @@ export const POLL_MS = 3000;
 /** `launching` is the daemon's last state (the installer runs from then on), so it ends the polling. */
 const BUSY: InstallState[] = ["downloading", "verifying"];
 
-/** Whether another `GET /api/updates` is due in `POLL_MS`: a device code is being awaited, or the installer is on its way. */
-export function shouldPoll(status: UpdateStatus | null): boolean {
+/**
+ * Whether another `GET /api/updates` is due in `POLL_MS`: a device code is being awaited, the installer is on its way,
+ * or a sign-in the section started is not confirmed yet. The flow can leave the status while the check that follows
+ * it runs, so the wait ends with the account or with the check's reason, and never later than the code's expiry
+ * (`until`, ms since the epoch) (S8).
+ */
+export function shouldPoll(status: UpdateStatus | null, until: number | null = null, now: number = Date.now()): boolean {
   if (!status) return false;
   if (status.sign_in) return true;
-  return !!status.install && BUSY.includes(status.install.state);
+  if (status.install && BUSY.includes(status.install.state)) return true;
+  return until !== null && now < until && !status.account && !status.error;
 }
 
 /**

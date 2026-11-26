@@ -38,3 +38,7 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - Env dumps leaked a token twice (phase 10 L15, phase 12 L10).
 - Action Center toast clicks relaunch → single-instance handler only shows the window, not the
   console (`lib.rs:38,46-48`).
+- A `target="_blank"` link did nothing in the desktop app: WebView2 asks the webview host for a new window and drops
+  the navigation when nothing answers. The app now builds its one window in `setup` with `create = false` in the
+  config and answers `on_new_window` (https only → default browser, everything else denied); still unobserved in a
+  real WebView2 (phase updates L11, L13, T6).

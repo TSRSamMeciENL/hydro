@@ -66,9 +66,10 @@ T4).
   404 → no notice and no error.
 - The notice (`UpdateNotice.svelte` with `phone`, above the bottom nav, both sides inset) says "A new phone app
   (v<version>) is available", explains that the download asks GitHub to sign you in (the repository is private), and
-  offers **Download APK** — a link to `latest.apk_url` that the system browser opens, nothing through the PC — plus
-  "Not now". Unlike the PC's notice, "Not now" is only for this session: the phone does not store the dismissed
-  version and does not offer Install.
+  offers **Download APK** — a link to `latest.apk_url` that the **system browser** opens through the `hydroOpen`
+  bridge (hydro-mobile `references/android-app.md` §`hydroOpen`; the WebView itself never navigates to it), nothing
+  through the PC — plus "Not now". Unlike the PC's notice, "Not now" is only for this session: the phone does not
+  store the dismissed version and does not offer Install.
 - The same row appears in Settings while the app is older, so the link stays reachable after dismissing the notice.
   A release without an APK asset falls back to its notes page (`phoneDownload`).
 

@@ -572,8 +572,13 @@ async fn a_refused_sign_in_ends_the_flow_back_signed_out() {
             break;
         }
     }
+    // A3: the refusal is why the code stopped, and the status keeps it while signed out.
     let after = status(&srv).await;
-    assert_eq!(after, json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false }));
+    assert_eq!(
+        after,
+        json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false,
+            "error": "GitHub sign-in was cancelled" })
+    );
     assert!(!token_file(&dir).exists(), "no token is kept");
 }
 
@@ -756,12 +761,19 @@ async fn an_expiring_token_is_refreshed_before_use_and_a_failed_refresh_signs_ou
     let user = fake.calls_to("GET /user");
     assert_eq!(user.last().unwrap().auth.as_deref(), Some("Bearer gho_renewed"));
 
-    // A refresh GitHub refuses signs the user out and deletes the token file.
+    // A refresh GitHub refuses signs the user out, deletes the token file, and says why in the status.
     fake.answer("POST /login/oauth/access_token", Answer::json(json!({ "error": "invalid_grant" })));
     srv.daemon.advance_clock(Duration::from_secs(9 * 60 * 60));
     let after = check_now(&srv).await;
-    assert_eq!(after, json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false }));
+    let error = after["error"].as_str().unwrap_or_default().to_string();
+    assert!(error.starts_with("cannot refresh the GitHub token:"), "{after}");
+    assert_eq!(after["access"], "unknown");
+    assert_eq!(after["available"], false);
+    assert!(after.get("account").is_none(), "{after}");
     assert!(!token_file(&dir).exists(), "signing out deletes the token file");
+    // The reason outlives the check that failed: the user still reads it while signed out.
+    assert_eq!(status(&srv).await["error"], error.as_str());
+    assert!(!after.to_string().contains("gho_short"), "{after}");
 }
 
 #[tokio::test]
@@ -1093,9 +1105,311 @@ async fn a_401_whose_refresh_fails_signs_out() {
     fake.answer("POST /login/oauth/access_token", Answer::json(json!({ "error": "invalid_grant" })));
     fake.queue("GET /user", vec![Answer::status(401)]);
     let after = check_now(&srv).await;
-    assert_eq!(after, json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false }));
+    assert_eq!(after["access"], "unknown");
+    assert_eq!(after["available"], false);
+    let error = after["error"].as_str().unwrap_or_default().to_string();
+    assert!(error.starts_with("cannot refresh the GitHub token:"), "{after}");
     assert_eq!(fake.count("GET /user"), before + 1, "no retry after a failed refresh");
     assert!(!token_file(&dir).exists(), "signing out deletes the token file");
+    assert_eq!(status(&srv).await["error"], error.as_str(), "the reason stays while signed out");
+}
+
+/// S8: a check GitHub refuses the token on signs the user out and leaves the reason in the status, so the UI can say
+/// why, until the next sign-in or the user's own sign-out.
+#[tokio::test]
+async fn a_refused_token_leaves_its_reason_until_a_sign_in_or_a_sign_out() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    sign_in(&srv, &fake).await;
+    assert!(token_file(&dir).is_file());
+
+    let refused_status = json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false,
+        "error": "GitHub refused the token; sign in again" });
+    // GitHub refuses the token on the repository; the token the 401's refresh obtains is refused too.
+    fake.answer("POST /login/oauth/access_token", Answer::json(json!({ "access_token": "gho_other", "refresh_token": "ghr_2", "expires_in": 28800 })));
+    fake.queue("GET /repos/Hydro-APP/hydro", vec![Answer::status(401), Answer::status(401)]);
+    let refused = check_now(&srv).await;
+    assert_eq!(refused, refused_status);
+    assert!(!token_file(&dir).exists(), "the refused token is deleted");
+    assert!(!refused.to_string().contains(ACCESS_TOKEN) && !refused.to_string().contains("gho_other"), "{refused}");
+
+    // Signed out, no check reaches GitHub, so the reason stays as it is...
+    let calls = fake.calls().len();
+    assert_eq!(check_now(&srv).await, refused_status);
+    assert_eq!(fake.calls().len(), calls, "a signed-out check asks GitHub nothing");
+
+    // ...until a successful sign-in clears it.
+    fake.answer("GET /repos/Hydro-APP/hydro", Answer::json(json!({})));
+    sign_in(&srv, &fake).await;
+    let signed_in = status(&srv).await;
+    assert_eq!(signed_in["account"], json!({ "login": "octo" }));
+    assert!(signed_in.get("error").is_none(), "a sign-in clears the reason: {signed_in}");
+
+    // Refused again, and the user's own sign-out clears it.
+    fake.answer("POST /login/oauth/access_token", Answer::json(json!({ "access_token": "gho_other", "refresh_token": "ghr_2", "expires_in": 28800 })));
+    fake.queue("GET /repos/Hydro-APP/hydro", vec![Answer::status(401), Answer::status(401)]);
+    assert_eq!(check_now(&srv).await, refused_status);
+    let res = srv.delete("/api/updates/sign-in").send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false })
+    );
+    assert_eq!(status(&srv).await.get("error"), None, "the user's sign-out leaves no reason behind");
+}
+
+/// Every line this binary's `hydrod` logs, wherever it runs: a daemon check runs on its own task, not this test's
+/// thread. One subscriber for the whole run, so no callsite is ever reached without one.
+static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+
+struct LogSink;
+
+impl std::io::Write for LogSink {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        LOG.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn subscriber() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(|| LogSink).with_env_filter("hydrod=info").finish();
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    });
+}
+
+fn log_text() -> String {
+    String::from_utf8_lossy(&LOG.lock().unwrap()).into_owned()
+}
+
+/// S8: one warning line per failed check, with the reason and never a token.
+#[tokio::test]
+async fn a_failed_check_is_one_warning_line_with_its_reason_and_no_token() {
+    subscriber();
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    sign_in(&srv, &fake).await;
+
+    let why = "GitHub answered 503 for the account";
+    let line = format!("update check failed: {why}");
+    let before = log_text().matches(&line).count();
+    fake.answer("GET /user", Answer::status(503));
+    let failed = check_now(&srv).await;
+    assert_eq!(failed["error"], why);
+    let log = log_text();
+    assert_eq!(log.matches(&line).count(), before + 1, "one line per failed check: {log}");
+    assert!(!log.contains(ACCESS_TOKEN) && !log.contains(REFRESH_TOKEN), "a token is never logged: {log}");
+}
+
+/// S8: the status never loses the flow before it has the account, so the UI's polling cannot stop in the gap and
+/// leave the section on "Get updates" while the machine is signed in.
+#[tokio::test]
+async fn the_status_never_drops_the_flow_before_the_account_is_there() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    // A slow account read: the check that follows the sign-in is seen mid-flight.
+    fake.answer("GET /user", Answer::json(json!({ "login": "octo" })).delay(Duration::from_millis(500)));
+    fake.answer("GET /repos/Hydro-APP/hydro", Answer::json(json!({})));
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::status(404));
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+
+    fake.answer("POST /login/device/code", Answer::json(device_code_answer(1)));
+    fake.answer("POST /login/oauth/access_token", Answer::json(token_answer()));
+    let res = srv.post("/api/updates/sign-in").send().await.unwrap();
+    assert_eq!(res.status(), 200);
+
+    srv.daemon.advance_clock(Duration::from_secs(1));
+    let mut answers = 0;
+    for _ in 0..400 {
+        let now = status(&srv).await;
+        answers += 1;
+        assert!(
+            now.get("sign_in").is_some() || now.get("account").is_some(),
+            "signed in with neither the flow nor the account: {now}"
+        );
+        if now.get("sign_in").is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    let done = status(&srv).await;
+    assert_eq!(done["account"], json!({ "login": "octo" }), "the flow ends with the account in the status: {done}");
+    assert_eq!(done["access"], "granted");
+    assert!(answers > 1, "the status was read while the check ran");
+}
+
+/// S8: a second sign-in while the machine is already signed in starts no device flow (it would answer a new code and
+/// sign in again).
+#[tokio::test]
+async fn signing_in_while_already_signed_in_is_a_conflict_and_starts_no_flow() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    sign_in(&srv, &fake).await;
+    let codes = fake.count("POST /login/device/code");
+
+    let res = srv.post("/api/updates/sign-in").send().await.unwrap();
+    assert_eq!(res.status(), 409);
+    assert_eq!(res.json::<Value>().await.unwrap(), json!({ "error": "already signed in" }));
+    assert_eq!(fake.count("POST /login/device/code"), codes, "no second device flow starts");
+
+    // The signed-in state is untouched: no code, and the account it already had.
+    let now = status(&srv).await;
+    assert_eq!(now["account"], json!({ "login": "octo" }));
+    assert!(now.get("sign_in").is_none(), "{now}");
+    assert!(token_file(&dir).is_file());
+}
+
+/// B1 (S4, S8): signed in but the account read fails, the status still says the machine is signed in, so a client never
+/// falls back to "Get updates" over a machine the daemon answers with 409 `already signed in`.
+#[tokio::test]
+async fn a_signed_in_status_without_account_never_dead_ends_the_sign_in() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    sign_in(&srv, &fake).await;
+
+    // GitHub fails the account read: no account, but the machine is still signed in.
+    fake.answer("GET /user", Answer::status(503));
+    let failed = check_now(&srv).await;
+    assert_eq!(failed["error"], "GitHub answered 503 for the account");
+    assert_eq!(failed["signed_in"], true, "{failed}");
+    assert!(failed.get("account").is_none(), "{failed}");
+    assert_eq!(failed["access"], "unknown");
+    assert!(token_file(&dir).is_file(), "the token is still this machine's");
+    // A device key's client reads the same fact: a token is on this PC, so it is not the signed-out shape.
+    let (_, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    let res = srv.client().get(srv.url("/api/updates")).bearer_auth(&key).send().await.unwrap();
+    let device: Value = res.json().await.unwrap();
+    assert_eq!(device["signed_in"], true, "{device}");
+
+    // A sign-in while signed in is still refused, but signing out and signing in again works: no dead end.
+    let res = srv.post("/api/updates/sign-in").send().await.unwrap();
+    assert_eq!(res.status(), 409);
+    assert_eq!(srv.delete("/api/updates/sign-in").send().await.unwrap().status(), 200);
+    fake.answer("GET /user", Answer::json(json!({ "login": "octo" })));
+    sign_in(&srv, &fake).await;
+    let back = status(&srv).await;
+    assert_eq!(back["account"], json!({ "login": "octo" }), "{back}");
+    assert_eq!(back["signed_in"], true, "{back}");
+}
+
+/// B1 (S8): a token GitHub refuses on the account read with nothing to refresh with is refused, not retried forever: the
+/// user is signed out with the reason and can sign in again.
+#[tokio::test]
+async fn a_revoked_token_on_the_account_read_never_dead_ends_the_sign_in() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    sign_in_with(&srv, &fake, json!({ "access_token": "gho_no_expiry", "token_type": "bearer" })).await;
+    assert_eq!(status(&srv).await["access"], "granted");
+
+    // Revoked on GitHub, and an App token without an expiry has no refresh token to save it.
+    fake.answer("GET /user", Answer::status(401));
+    let revoked = check_now(&srv).await;
+    assert_eq!(
+        revoked,
+        json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false,
+            "error": "GitHub refused the token; sign in again" })
+    );
+    assert!(!token_file(&dir).exists(), "the refused token is deleted");
+    assert_eq!(status(&srv).await["error"], "GitHub refused the token; sign in again", "the reason stays while signed out");
+
+    // Signed out, a sign-in starts a new flow instead of being refused with 409.
+    fake.answer("GET /user", Answer::json(json!({ "login": "octo" })));
+    fake.answer("POST /login/device/code", Answer::json(device_code_answer(1)));
+    fake.answer("POST /login/oauth/access_token", Answer::json(json!({ "error": "authorization_pending" })));
+    let res = srv.post("/api/updates/sign-in").send().await.unwrap();
+    let code = res.status();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["sign_in"]["user_code"], "ABCD-1234", "{body}");
+    assert_eq!(body["access"], "unknown");
+}
+
+/// A1 (S4): the check that follows a sign-in ends only the flow it belongs to, so signing out and in again while it
+/// runs keeps the new code.
+#[tokio::test]
+async fn the_old_post_sign_in_check_never_ends_a_newer_flow() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    // A slow account read: the check that follows the first sign-in is still in flight when the user starts over.
+    fake.answer("GET /user", Answer::json(json!({ "login": "octo" })).delay(Duration::from_millis(700)));
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    fake.answer("POST /login/device/code", Answer::json(device_code_answer(1)));
+    fake.answer("POST /login/oauth/access_token", Answer::json(token_answer()));
+    assert_eq!(srv.post("/api/updates/sign-in").send().await.unwrap().status(), 200);
+    srv.daemon.advance_clock(Duration::from_secs(1));
+    for _ in 0..400 {
+        if fake.count("GET /user") >= 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(fake.count("GET /user"), 1, "the post-sign-in check is in flight: {:?}", fake.calls());
+
+    // The user signs out and starts again while that check still waits for GitHub.
+    assert_eq!(srv.delete("/api/updates/sign-in").send().await.unwrap().status(), 200);
+    fake.answer(
+        "POST /login/device/code",
+        Answer::json(json!({ "device_code": "device-code-2", "user_code": "WXYZ-9999",
+            "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 1 })),
+    );
+    fake.answer("POST /login/oauth/access_token", Answer::json(json!({ "error": "authorization_pending" })));
+    let res = srv.post("/api/updates/sign-in").send().await.unwrap();
+    let code = res.status();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["sign_in"]["user_code"], "WXYZ-9999", "{body}");
+
+    // The old check's answer arrives well after the new flow started: it must not end it.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let now = status(&srv).await;
+    assert_eq!(now["sign_in"]["user_code"], "WXYZ-9999", "the old check ended the newer flow: {now}");
+}
+
+/// A1 (S4): signing out while the check that follows a sign-in runs leaves the machine signed out, with no flow and no
+/// token, however late that check's answer arrives.
+#[tokio::test]
+async fn a_sign_out_during_the_post_sign_in_check_stays_signed_out() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    fake.answer("GET /user", Answer::json(json!({ "login": "octo" })).delay(Duration::from_millis(700)));
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    fake.answer("POST /login/device/code", Answer::json(device_code_answer(1)));
+    fake.answer("POST /login/oauth/access_token", Answer::json(token_answer()));
+    assert_eq!(srv.post("/api/updates/sign-in").send().await.unwrap().status(), 200);
+    srv.daemon.advance_clock(Duration::from_secs(1));
+    for _ in 0..400 {
+        if fake.count("GET /user") >= 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(fake.count("GET /user"), 1, "the post-sign-in check is in flight: {:?}", fake.calls());
+
+    assert_eq!(srv.delete("/api/updates/sign-in").send().await.unwrap().status(), 200);
+    // Long enough for the in-flight check to finish and try to write its report.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(
+        status(&srv).await,
+        json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false })
+    );
+    assert!(!token_file(&dir).exists(), "the sign-out is not undone");
+    assert_eq!(fake.count("POST /login/device/code"), 1, "no flow is started again");
 }
 
 #[tokio::test]
@@ -1254,11 +1568,73 @@ async fn a_device_flow_stops_on_expired_token() {
             break;
         }
     }
+    // The flow ends with GitHub's reason in the status, so the client says why the code stopped (A3).
+    let after = status(&srv).await;
     assert_eq!(
-        status(&srv).await,
-        json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false })
+        after,
+        json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false,
+            "error": "The sign-in code expired; sign in again" })
     );
     assert_eq!(fake.count("POST /login/oauth/access_token"), 1, "GitHub's answer ends the flow");
+    assert!(!token_file(&dir).exists());
+}
+
+/// A3 (S8): a device flow that stops on an error, or a poll that fails, leaves its reason in the status while signed
+/// out, cleared by the next sign-in or the user's own sign-out.
+#[tokio::test]
+async fn a_device_flow_that_ends_with_a_reason_leaves_it_in_the_status() {
+    for (answer, why) in [
+        (Answer::json(json!({ "error": "access_denied" })), "GitHub sign-in was cancelled"),
+        (Answer::json(json!({ "error": "expired_token" })), "The sign-in code expired; sign in again"),
+        (Answer::json(json!({ "error": "bad_verification_code" })), "GitHub sign-in failed: bad_verification_code"),
+        (Answer::text("not json").code(500), "GitHub sign-in failed: GitHub answered 500 to the sign-in"),
+    ] {
+        let (_tmp, dir) = common::tempdir();
+        let fake = Fake::start().await;
+        let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+        fake.answer("POST /login/device/code", Answer::json(device_code_answer(1)));
+        fake.answer("POST /login/oauth/access_token", answer);
+        assert_eq!(srv.post("/api/updates/sign-in").send().await.unwrap().status(), 200);
+        srv.daemon.advance_clock(Duration::from_secs(1));
+        for _ in 0..400 {
+            if status(&srv).await.get("sign_in").is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let after = status(&srv).await;
+        assert_eq!(after["error"], why, "{after}");
+        assert_eq!(after["access"], "unknown");
+        assert!(after.get("account").is_none() && after.get("sign_in").is_none(), "{after}");
+        assert!(!token_file(&dir).exists(), "a flow that ended signed nobody in");
+        // The user's own sign-out clears the reason.
+        assert_eq!(srv.delete("/api/updates/sign-in").send().await.unwrap().status(), 200);
+        assert_eq!(status(&srv).await.get("error"), None, "{why}");
+    }
+}
+
+/// A3 (S8): GitHub unreachable at the poll is a reason too, in the daemon's words, and never the token.
+#[tokio::test]
+async fn a_sign_in_poll_that_cannot_reach_github_says_so() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    fake.answer("POST /login/device/code", Answer::json(device_code_answer(1)));
+    assert_eq!(srv.post("/api/updates/sign-in").send().await.unwrap().status(), 200);
+
+    // GitHub goes away before the first poll.
+    drop(fake);
+    srv.daemon.advance_clock(Duration::from_secs(1));
+    for _ in 0..400 {
+        if status(&srv).await.get("sign_in").is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let after = status(&srv).await;
+    let why = after["error"].as_str().unwrap_or_default().to_string();
+    assert!(why.starts_with("GitHub sign-in failed: cannot reach GitHub"), "{after}");
+    assert_eq!(after["access"], "unknown");
     assert!(!token_file(&dir).exists());
 }
 

@@ -2,6 +2,9 @@
 //! `notify` events into native notifications. Quitting from the tray stops hydrod and its consoles. The window is
 //! frameless: hydrod's UI draws the title bar, with only the window commands of `capabilities/window.json`.
 //!
+//! A link that asks the webview for a new window (`target="_blank"`, `window.open`) never opens one: an `https://` URL
+//! goes to the system default browser and anything else is refused (odd/tasks/updates.md S8).
+//!
 //! Environment: `HYDRO_STATE_DIR` and `HYDRO_PORT` choose the daemon (default: hydrod's own data dir and 7420);
 //! `HYDRO_NO_AUTOSTART=1` leaves the login entries alone.
 
@@ -14,7 +17,8 @@ use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_notification::NotificationExt as _;
 
@@ -33,6 +37,12 @@ struct LastToast(Mutex<Option<String>>);
 
 pub fn run() {
     let minimized = std::env::args().any(|a| a == "--minimized");
+    // Tauri creates the windows declared in `tauri.conf.json` before the setup hook, and only a builder can carry the
+    // new-window handler: leave the declared window to `main_window`, which builds it from that same config.
+    let mut context = tauri::generate_context!();
+    for window in &mut context.config_mut().app.windows {
+        window.create = false;
+    }
     tauri::Builder::default()
         // First: a second launch only brings this one's window forward.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
@@ -41,6 +51,7 @@ pub fn run() {
         .manage(Quitting(AtomicBool::new(false)))
         .manage(LastToast(Mutex::new(None)))
         .setup(move |app| {
+            main_window(app)?;
             build_tray(app)?;
             let handle = app.handle().clone();
             // A click on a toast still on screen; one in the Action Center relaunches the app, which lands in the
@@ -64,7 +75,7 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to build the Hydro app")
         .run(|_app, event| {
             if let RunEvent::ExitRequested { api, code: None, .. } = event {
@@ -72,6 +83,52 @@ pub fn run() {
             }
         });
 }
+
+/// The app's one window, from `tauri.conf.json`'s `main`, plus the rule for new windows: an `https://` page opens in
+/// the system browser, everything else is dropped, and no second Tauri window is ever created for a link.
+fn main_window(app: &tauri::App) -> tauri::Result<()> {
+    let Some(config) = app.config().app.windows.first().cloned() else { return Ok(()) };
+    WebviewWindowBuilder::from_config(app.handle(), &config)?
+        .on_new_window(|url, _features| {
+            if let Some(url) = plan::browser_url(url.as_str()) {
+                std::thread::spawn(move || open_in_browser(&url));
+            }
+            NewWindowResponse::Deny
+        })
+        .build()?;
+    Ok(())
+}
+
+/// Opens `url` in the system default browser. `plan::browser_url` already reduced it to `https://`, with a host and no
+/// credentials, so the shell only ever resolves a web page: no file (`file:`), no program (`ShellExecute` runs the
+/// command named by a plain path), no `javascript:` or protocol handler of another app.
+#[cfg(windows)]
+fn open_in_browser(url: &str) {
+    // shell32 is linked by the Windows shell the app already runs on; `ShellExecuteW` invokes the default handler of
+    // the URL's `https` protocol. No crate and no command line to quote.
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut core::ffi::c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> *mut core::ffi::c_void;
+    }
+    const SW_SHOWNORMAL: i32 = 1;
+    let wide = |text: &str| text.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (operation, url) = (wide("open"), wide(url));
+    // The result is a pseudo HINSTANCE: only a value above 32 means the shell started the browser.
+    unsafe {
+        ShellExecuteW(std::ptr::null_mut(), operation.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
+    }
+}
+
+/// Hydro ships for Windows; elsewhere a new-window link stays closed.
+#[cfg(not(windows))]
+fn open_in_browser(_url: &str) {}
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show Hydro", true, None::<&str>)?;

@@ -30,6 +30,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     webView.overScrollMode = View.OVER_SCROLL_NEVER
     addDownloads(webView)
+    addExternalLinks(webView)
   }
 
   // `window.hydroFiles` saves downloads into Downloads (Downloads.kt). Only the bundled UI's origin gets it: a page
@@ -46,6 +47,14 @@ class MainActivity : TauriActivity() {
     downloads?.close()
     downloads = null
     super.onDestroy()
+  }
+
+  // `window.hydroOpen` opens a link that leaves Hydro in the system browser (ExternalLinks.kt), the same origin rule as
+  // hydroFiles: only the bundled UI gets it, never a page from a paired hydrod. Without WebMessageListener (very old
+  // WebViews) there is no bridge and the UI installs nothing, so a link keeps navigating in place as before.
+  private fun addExternalLinks(webView: WebView) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+    WebViewCompat.addWebMessageListener(webView, "hydroOpen", setOf(APP_ORIGIN), ExternalLinks(this))
   }
 
   // Edge to edge (enforced from Android 15) the soft keyboard no longer resizes the window, so it covered the line

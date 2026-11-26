@@ -17,6 +17,7 @@ import {
   POLL_MS,
   shouldNotify,
   shouldPoll,
+  UNKNOWN_ACCESS,
   updatesView,
   type ExternalAnchor,
   type ExternalDoc,
@@ -54,8 +55,79 @@ test("a daemon without the updates routes shows no Updates section at all", () =
 
 test("signed out: the owner signs in with GitHub, a device key's client only sees that the PC is signed out", () => {
   const out = status({ access: "unknown", account: null });
-  assert.deepEqual(updatesView(out, "owner"), { state: "signed_out", readOnly: false, action: "sign_in", label: "Get updates", link: null, canSignOut: false });
-  assert.deepEqual(updatesView(out, "device"), { state: "signed_out", readOnly: true, action: null, label: "", link: null, canSignOut: false });
+  assert.deepEqual(updatesView(out, "owner"), { state: "signed_out", readOnly: false, action: "sign_in", label: "Get updates", link: null, canSignOut: false, error: null });
+  assert.deepEqual(updatesView(out, "device"), { state: "signed_out", readOnly: true, action: null, label: "", link: null, canSignOut: false, error: null });
+});
+
+test("signed in but the check could not read the access: the account, the reason, Check again and Sign out, never Get updates", () => {
+  const why = "GitHub sent an unreadable list for Hydro-APP/access";
+  const unknown = status({ access: "unknown", account: { login: "octo" }, error: why });
+  assert.deepEqual(updatesView(unknown, "owner"), {
+    state: "signed_in_unknown",
+    readOnly: false,
+    action: "check",
+    label: "Check again",
+    link: null,
+    canSignOut: true,
+    error: why,
+  });
+
+  // A check that failed without saying why still tells the owner what happened, and still lets them start over.
+  const blind = updatesView(status({ access: "unknown", account: { login: "octo" } }), "owner");
+  assert.equal(blind.state, "signed_in_unknown");
+  assert.equal(blind.action, "check");
+  assert.equal(blind.label, "Check again");
+  assert.equal(blind.canSignOut, true);
+  assert.equal(blind.error, "Could not read your access on GitHub");
+  assert.notEqual(blind.action, "sign_in", "an account is signed in: Get updates would start a new code");
+
+  // A device key's client (the phone) only reads that state.
+  const device = updatesView(unknown, "device");
+  assert.equal(device.state, "signed_in_unknown");
+  assert.equal(device.readOnly, true);
+  assert.equal(device.action, null);
+  assert.equal(device.label, "");
+  assert.equal(device.link, null);
+  assert.equal(device.canSignOut, false);
+});
+
+test("signed in without an account is still not the signed-out view: it offers Sign out, never a second code", () => {
+  // B1: signed in but the account read failed (`/user` 5xx, offline, a revoked token answering 401). The status says
+  // so with `signed_in`, and the daemon refuses a sign-in while signed in with 409 `already signed in`, so "Get
+  // updates" here would be a dead end.
+  const blind = status({ access: "unknown", signed_in: true });
+  assert.deepEqual(updatesView(blind, "owner"), {
+    state: "signed_in_unknown",
+    readOnly: false,
+    action: "check",
+    label: "Check again",
+    link: null,
+    canSignOut: true,
+    error: UNKNOWN_ACCESS,
+  });
+  // The check's own reason wins over the fallback text.
+  assert.equal(updatesView(status({ access: "unknown", signed_in: true, error: "GitHub answered 503 for the account" }), "owner").error, "GitHub answered 503 for the account");
+  // Without the flag (an older daemon) only the account can tell: no account is the signed-out view.
+  assert.equal(updatesView(status({ access: "unknown", account: null }), "owner").state, "signed_out");
+  assert.equal(updatesView(status({ access: "unknown", signed_in: false, account: null }), "owner").state, "signed_out");
+  // A device key's client reads the same state and never signs that PC out.
+  const phone = updatesView(blind, "device");
+  assert.equal(phone.state, "signed_in_unknown");
+  assert.equal(phone.action, null);
+  assert.equal(phone.label, "");
+  assert.equal(phone.canSignOut, false);
+});
+
+test("the status's error reaches every view the section renders", () => {
+  const why = "GitHub answered 500 for Hydro-APP/hydro";
+  const withError = (over: Partial<UpdateStatus>) => updatesView(status({ error: why, ...over }), "owner");
+  assert.equal(withError({ access: "unknown", account: { login: "octo" } }).error, why, "signed in, access unknown");
+  assert.equal(withError({ access: "unknown", account: null }).error, why, "signed out");
+  for (const access of ["none", "requested", "invited", "granted"] as const) assert.equal(withError({ access }).error, why, access);
+  const signingIn = status({ access: "unknown", account: null, error: why, sign_in: { user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", expires_at: "x" } });
+  assert.equal(updatesView(signingIn, "owner").error, why, "signing in");
+  assert.equal(updatesView(status(), "owner").error, null, "no error, nothing to tell");
+  assert.equal(updatesView(null, "owner").error, null, "an older daemon");
 });
 
 test("while the device flow runs the section shows the code's page and offers nothing else", () => {
@@ -68,7 +140,7 @@ test("while the device flow runs the section shows the code's page and offers no
 });
 
 test("no access yet: Request access; requested: waiting, with the issue; invited: accept, then check again", () => {
-  assert.deepEqual(updatesView(status({ access: "none" }), "owner"), { state: "none", readOnly: false, action: "request", label: "Request access", link: null, canSignOut: true });
+  assert.deepEqual(updatesView(status({ access: "none" }), "owner"), { state: "none", readOnly: false, action: "request", label: "Request access", link: null, canSignOut: true, error: null });
 
   const requested = updatesView(status({ access: "requested", request_url: "https://github.com/Hydro-APP/access/issues/3" }), "owner");
   assert.equal(requested.state, "requested");
@@ -121,6 +193,7 @@ test("Sign out is offered in every state where the owner is signed in, and never
     assert.equal(updatesView(status({ access, invitation_url: "https://github.com/Hydro-APP/hydro/invitations" }), "owner").canSignOut, true, access);
   }
   assert.equal(updatesView(status({ access: "unknown", account: null }), "owner").canSignOut, false, "signed out: nothing to sign out of");
+  assert.equal(updatesView(status({ access: "unknown", account: { login: "octo" } }), "owner").canSignOut, true, "signed in, access unknown: the owner can still sign out");
   const signIn = status({ access: "unknown", account: null, sign_in: { user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", expires_at: "x" } });
   assert.equal(updatesView(signIn, "owner").canSignOut, false, "a device flow that has not finished is not a signed-in account");
   assert.equal(updatesView(status({ access: "granted" }), "device").canSignOut, false, "the phone never signs the PC out");
@@ -211,6 +284,27 @@ test("the section polls every 3 s while signing in or installing, and stops othe
   assert.equal(shouldPoll(status({ install: { state: "failed", error: "the checksum did not match" } })), false);
   assert.equal(shouldPoll(status()), false);
   assert.equal(shouldPoll(null), false);
+});
+
+test("a sign-in the section started keeps asking until the account or the error arrives, and only until the code expires", () => {
+  const until = 1_000_000;
+  const signedOut = status({ access: "unknown", account: null });
+  // The flow's answer is in, but the check that follows has not answered yet: the section must not stop here (S8).
+  assert.equal(shouldPoll(signedOut, until, until - 1), true);
+  assert.equal(shouldPoll(signedOut, until, until), false, "the code expired: stop asking");
+  assert.equal(shouldPoll(signedOut, null, until - 1), false, "no sign-in was started here: nothing to wait for");
+  assert.equal(shouldPoll(status({ access: "granted", account: { login: "octo" } }), until, until - 1), false, "the account arrived");
+  assert.equal(
+    shouldPoll(status({ access: "unknown", account: { login: "octo" }, error: "GitHub sent an unreadable list for Hydro-APP/access" }), until, until - 1),
+    false,
+    "the check answered, with a reason",
+  );
+  assert.equal(
+    shouldPoll(status({ access: "unknown", account: null, error: "GitHub answered 500 for the account" }), until, until - 1),
+    false,
+    "the check failed: the user is told instead of waiting",
+  );
+  assert.equal(shouldPoll(status({ access: "granted", account: { login: "octo" }, install: { state: "downloading" } }), null, until - 1), true, "an install still polls");
 });
 
 test("the phone downloads the APK asset directly, and falls back to the release notes when the release has none", () => {

@@ -649,6 +649,11 @@ pub struct UpdateStatus {
     /// Whether this account may receive updates. `unknown` while signed out.
     #[serde(default)]
     pub access: UpdateAccess,
+    /// Whether this machine holds a GitHub token, even when the last check could not read the account (S8, B1): the
+    /// client keeps its signed-in view and its Sign out instead of offering a sign-in the daemon refuses with 409.
+    /// Omitted when false, so a signed-out status is what it always was and older clients keep parsing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed_in: bool,
     /// The open access request's issue; present while `access` is `requested`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_url: Option<String>,
@@ -837,6 +842,7 @@ mod tests {
             current: "0.1.2".into(),
             account: None,
             access: UpdateAccess::Unknown,
+            signed_in: false,
             request_url: None,
             invitation_url: None,
             sign_in: None,
@@ -847,6 +853,14 @@ mod tests {
             error: None,
         });
         assert_eq!(serde_json::to_value(&bare).unwrap(), serde_json::json!({ "current": "0.1.2", "access": "unknown", "available": false }));
+
+        // B1 (S8): a signed-in machine says so even when the check could not read the account, and a signed-out one
+        // omits it, so the wire stays what older clients know.
+        let signed_in = UpdateStatus { signed_in: true, ..bare.clone() };
+        assert_eq!(
+            serde_json::to_value(&signed_in).unwrap(),
+            serde_json::json!({ "current": "0.1.2", "access": "unknown", "available": false, "signed_in": true })
+        );
 
         // A daemon from before `apk_url` parses, and a release without an Android app omits it.
         let old = r#"{"version":"0.1.3","published_at":"2026-01-02T03:04:05Z","notes_url":"https://github.com/Hydro-APP/hydro/releases/tag/v0.1.3"}"#;

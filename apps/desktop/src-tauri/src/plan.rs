@@ -84,6 +84,20 @@ pub fn plain_path(path: &Path) -> PathBuf {
     }
 }
 
+/// The URL a new-window request may hand to the system browser: only `https://` with a host and no credentials, so a
+/// page can never make the app open a local file or program (`file:`), a script (`javascript:`), an embedded document
+/// (`data:`) or a Windows setting (`ms-settings:`). The normalized URL is what the browser gets.
+pub fn browser_url(raw: &str) -> Option<String> {
+    let url = tauri::Url::parse(raw.trim()).ok()?;
+    if url.scheme() != "https" || url.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    Some(url.to_string())
+}
+
 /// Wait before reconnecting to `/api/events` after `failures` failed attempts in a row.
 pub fn backoff(failures: u32) -> Duration {
     Duration::from_secs(1u64.checked_shl(failures).filter(|s| *s < 30).unwrap_or(30))
@@ -122,6 +136,29 @@ pub fn focus_console_script(console_id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_window_links_open_in_the_browser_only_when_https() {
+        assert_eq!(browser_url("https://github.com/login/device"), Some("https://github.com/login/device".into()));
+        assert_eq!(browser_url("  https://github.com/Hydro-APP/hydro/invitations "), Some("https://github.com/Hydro-APP/hydro/invitations".into()));
+        assert_eq!(browser_url("HTTPS://GitHub.com/login/device"), Some("https://github.com/login/device".into()));
+        for refused in [
+            "http://github.com/login/device",
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "data:text/html,<h1>x</h1>",
+            "ms-settings:privacy",
+            "https://user:pass@github.com/login/device",
+            "https://user@github.com/login/device",
+            "https://",
+            "",
+            "   ",
+            "github.com/login/device",
+            "not a url",
+        ] {
+            assert_eq!(browser_url(refused), None, "{refused:?} must not reach the browser");
+        }
+    }
 
     #[test]
     fn notification_clicks_open_their_console_by_hash() {
