@@ -174,10 +174,11 @@
         {#if view.action}<button class="btn filled sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Opening GitHub…" : view.label}</button>{/if}
       </div>
     {:else if view.state === "signed_in_unknown"}
-      <!-- Signed in, but the check could not read the access: the account is there, so no "Get updates" (S8). -->
+      <!-- Signed in, but the check could not read the access: the machine holds a token (the account may still be
+           unknown), so no "Get updates", which the daemon refuses with 409 (S8, B1). -->
       <div class="urow">
         <span class="utext">
-          <b>Signed in as {login ?? "GitHub"}</b>
+          <b>{login ? `Signed in as ${login}` : "Signed in to GitHub"}</b>
           <span>{view.readOnly ? "Could not read this PC's access on GitHub" : "Hydro could not tell whether this account has access. Check again, or sign out and start over."}</span>
         </span>
         {#if view.action}<button class="btn outlined sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Checking…" : view.label}</button>{/if}

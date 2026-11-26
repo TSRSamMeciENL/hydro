@@ -156,7 +156,7 @@ Sign in to the `hydro-updates` GitHub App (device flow), ask for access to the p
 actions are owner only, and a device key gets 403 `only the PC's owner can do this` — deliberately not the shared
 403 `owner only` (`OWNER_ONLY`, `updates.rs:62`, checked in `owner_only` at `updates.rs:1036`). Every `POST`/`DELETE`
 here answers the same `UpdateStatus` as `GET`, so one client rule renders all of them; a device key's status never
-carries `sign_in` (`Updates::status(owner)`, `updates.rs:224`).
+carries `sign_in` (`Updates::status(owner)`, `updates.rs:225`).
 
 | Method path | Auth | Request → response | Errors | Code |
 |---|---|---|---|---|
@@ -171,6 +171,7 @@ carries `sign_in` (`Updates::status(owner)`, `updates.rs:224`).
 {
   "current": "0.1.2",
   "account": { "login": "octo" },
+  "signed_in": true,
   "access": "unknown | none | requested | invited | granted",
   "request_url": "https://github.com/Hydro-APP/access/issues/3",
   "invitation_url": "https://github.com/Hydro-APP/hydro/invitations",
@@ -187,41 +188,55 @@ carries `sign_in` (`Updates::status(owner)`, `updates.rs:224`).
   omitted when it is unknown or absent (`skip_serializing_if`, `hydro-proto/src/lib.rs:643`), so older clients keep
   parsing. Signed out the answer is `{"current": "<v>", "access": "unknown", "available": false}`, plus `error`
   only in the case below.
+- `signed_in: true` while this machine holds a GitHub token, omitted when it does not (`std::ops::Not::not`). It is
+  the field that says a sign-in happened even when no check could read the account (B1): a client keeps its
+  signed-in view and its Sign out, because `POST /api/updates/sign-in` answers 409 `already signed in` here. Device
+  keys get it too (it is about this PC, not a secret); a signed-out status is byte for byte what it always was.
 - `sign_in` exists only while a device flow runs, and only in the owner token's answer: a device key never sees the
   code. `account` appears once a check read it; `access: "unknown"` means signed out, not checked yet, or a check
   that could not read the access.
-- **Signed in, access unknown** (S8): `{"current": "<v>", "account": {"login": "octo"}, "access": "unknown",
-  "available": false, "checked_at": "<rfc3339>", "error": "<text>"}`. The account is there, so this is never the
-  signed-out view; `error` says what the check could not read (`GitHub answered 401 for …`, a network failure, …).
-  It is the shape right after a sign-in whose follow-up check failed. A check that failed before it could read
-  `/user` (no network) has no `account` either and so looks signed out with `error` set, while a sign-in still
-  answers 409 `already signed in`; the UI has no Sign out for that shape (open advisory, phase updates L7, L9).
+- **Signed in, access unknown** (S8, B1): `{"current": "<v>", "signed_in": true, "access": "unknown",
+  "available": false, "checked_at": "<rfc3339>", "error": "<text>"}` — with `account` as soon as a check read it.
+  The token is there, so this is never the signed-out view; `error` says what the check could not read (`GitHub
+  answered 503 for the account`, a network failure, …). It is the shape right after a sign-in whose follow-up check
+  failed, and the shape of a machine whose `/user` read keeps failing: the client shows "Signed in as <login>" (or
+  "Signed in to GitHub" without the account), the error, Check again and Sign out, never Get updates.
 - **Signed out because GitHub refused the token** (S8): the status carries `error: "GitHub refused the token; sign in
   again"` — or the refresh's own words, `cannot refresh the GitHub token: …` — while signed out, so the signed-out
   view can say why. It stays until the next sign-in and is cleared by the user's own sign-out (`updates.rs:64`,
-  `:293`, `:298`). Never a token.
+  `:297`, `:302`). Never a token.
+- **A device flow that stopped** (S8, A3): whichever way it ends without a token — `access_denied`, `expired_token`,
+  another GitHub error, a poll that cannot reach GitHub or an answer nobody can read — the status keeps the reason
+  in `error` while signed out, so the client never just shows the code vanish: `GitHub sign-in was cancelled`,
+  `The sign-in code expired; sign in again`, `GitHub sign-in failed: <error code>` or `GitHub sign-in failed: <why>`.
+  Cleared by the next sign-in and by the user's own sign-out (`sign_in_reason`, `Updates::leave_reason`,
+  `updates.rs:834`, `:807`). A flow that simply runs out of time on the daemon's own clock leaves no reason.
 - `request_url` only with `access: "requested"`, `invitation_url` only with `"invited"` (the web URL
   `<github web>/Hydro-APP/hydro/invitations`).
 - `latest` only with `access: "granted"`, from `GET /repos/Hydro-APP/hydro/releases/latest`; `version` is the tag
   without its `v`, `notes_url` the release page, `published_at` as GitHub says it, `apk_url` the
-  `browser_download_url` of the `hydro-<version>.apk` asset (absent when the release ships no APK, `updates.rs:441`).
+  `browser_download_url` of the `hydro-<version>.apk` asset (absent when the release ships no APK, `updates.rs:451`).
   A tag that is not `x.y.z` is reported as `error` and leaves `latest` out.
 - `available` = `latest.version` newer than `current`, compared as three numbers (never as text) and only while
   signed in with access.
 - `install` is the last attempt: `downloading` → `verifying` → `launching`, or `failed` with `error`; it stays after
   the installer started and is cleared by signing out.
 - `checked_at` and `error` are the last check: when it finished, and why it could not tell (network, GitHub status,
-  a failed refresh). Never a token or a code. hydrod logs one `update check failed: <error>` warning per failed check
-  (`updates.rs:330`).
+  a failed refresh) — or, while signed out, why the last device flow stopped (above). Never a token or a code.
+  hydrod logs one `update check failed: <error>` warning per failed check (`updates.rs:334`).
 - When a check runs: at start when a token is on disk, every 6 hours (`CHECK_EVERY`, the `updates_loop` worker
   `lib.rs:1313`), right after a sign-in and on `POST /api/updates/check`. Signed out, hydrod never touches the
   network.
-- Access rule (`collect`, `updates.rs:342`): `GET /repos/Hydro-APP/hydro` 200 → `granted`; 404 → the user's newest
+- Access rule (`collect`, `updates.rs:346`): `GET /repos/Hydro-APP/hydro` 200 → `granted`; 404 → the user's newest
   issue in `Hydro-APP/access` (`creator=<login>&state=all&sort=created&direction=desc&per_page=1`): open →
   `requested`, closed with label `aprobado` → `invited`, none or closed otherwise → `none`. A 401 signs the user out.
-- Install (`updates.rs:522`): assets `Hydro_<version>_x64-setup.exe` and `SHA256SUMS.txt` into `<state>/updates/`,
+  The same holds for the account read: a 401 on `GET /user` — after the one refresh-and-retry, so also for a token
+  GitHub issued without an expiry — signs the user out with `error: "GitHub refused the token; sign in again"`
+  instead of keeping a token every call refuses (`collect`, `updates.rs:351`). A 5xx or a network failure there is
+  only `error`, never a sign-out.
+- Install (`updates.rs:532`): assets `Hydro_<version>_x64-setup.exe` and `SHA256SUMS.txt` into `<state>/updates/`,
   `Accept: application/octet-stream` and the user token on the first host only — a redirect to another host is
-  followed without it (`same_origin`, `updates.rs:947`); an asset over 300 MiB is refused; the sha256 must match its
+  followed without it (`same_origin`, `updates.rs:979`); an asset over 300 MiB is refused; the sha256 must match its
   line in `SHA256SUMS.txt`, else the file is deleted, `install.state: failed` and the route answers 502.
 - Audit events (owner actor, detail `{}`, never a token, account or path): `updates.sign_in`, `updates.sign_out`,
   `updates.request`, `updates.install`, one per successful call (a refused or failed action is not audited). A check

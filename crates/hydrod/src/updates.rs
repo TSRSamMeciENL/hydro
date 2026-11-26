@@ -162,9 +162,10 @@ pub struct Updates {
     /// Bumped by every sign-out: a poll or a refresh whose answer was already in flight when the user signed out is
     /// discarded instead of signing them back in.
     generation: AtomicU64,
-    /// Why the last sign-out happened without the user asking (GitHub refused the token): the status shows it while
-    /// signed out, until the next sign-in or the user's own sign-out. Never a token.
-    refusal: Mutex<Option<String>>,
+    /// Why the machine is signed out without the user asking (GitHub refused the token, or a sign-in that ended with
+    /// GitHub's reason): the status shows it while signed out, until the next sign-in or the user's own sign-out.
+    /// Never a token.
+    reason: Mutex<Option<String>>,
     /// One token refresh at a time, so two calls never spend the refresh token twice: the second waits and uses the
     /// token the first obtained.
     refreshing: tokio::sync::Mutex<()>,
@@ -199,7 +200,7 @@ impl Updates {
             tokens: tokio::sync::Mutex::new(tokens),
             signed_in: AtomicBool::new(signed_in),
             generation: AtomicU64::new(0),
-            refusal: Mutex::new(None),
+            reason: Mutex::new(None),
             refreshing: tokio::sync::Mutex::new(()),
             flow: Mutex::new(None),
             checking: tokio::sync::Mutex::new(()),
@@ -226,9 +227,9 @@ impl Updates {
         let report = if signed_in {
             self.report.lock().unwrap().clone()
         } else {
-            // Signed out by a refused token: the reason is still what the user needs to read (S8).
+            // Signed out without the user asking: the reason is still what they need to read (S8).
             let mut report = Report::default();
-            report.error = self.refusal.lock().unwrap().clone();
+            report.error = self.reason.lock().unwrap().clone();
             report
         };
         let sign_in = owner.then(|| self.flow.lock().unwrap().as_ref().map(sign_in_view)).flatten();
@@ -236,6 +237,9 @@ impl Updates {
             current: env!("CARGO_PKG_VERSION").into(),
             account: report.account,
             access: report.access,
+            // A token is on this machine even when the check could not read the account: a client keeps its
+            // signed-in view (and its Sign out) instead of offering a sign-in the daemon refuses (S8, B1).
+            signed_in,
             request_url: report.request_url,
             invitation_url: report.invitation_url,
             sign_in,
@@ -303,7 +307,7 @@ impl Updates {
             *tokens = None;
             self.signed_in.store(false, Ordering::SeqCst);
             // Under that same lock, so a sign-in that followed is never told it was refused.
-            *self.refusal.lock().unwrap() = error;
+            *self.reason.lock().unwrap() = error;
         }
         *self.flow.lock().unwrap() = None;
         *self.report.lock().unwrap() = Report::default();
@@ -344,6 +348,12 @@ impl Updates {
             Ok(answer) => answer,
             Err(e) => return Some(e),
         };
+        if status == 401 {
+            // GitHub refuses the token on the account read: refused here too, with or without a refresh token, so the
+            // user signs in again instead of staying signed in with a check that never works (S8, B1).
+            self.refuse(REFUSED.into()).await;
+            return Some(REFUSED.into());
+        }
         if status != 200 {
             return Some(format!("GitHub answered {status} for the account"));
         }
@@ -720,8 +730,8 @@ impl Updates {
         }
         *slot = Some(tokens);
         self.signed_in.store(true, Ordering::SeqCst);
-        // A successful sign-in (or refresh) is not followed by a refused-token reason any more.
-        *self.refusal.lock().unwrap() = None;
+        // A successful sign-in (or refresh) is not followed by a refused-token or a stopped-flow reason any more.
+        *self.reason.lock().unwrap() = None;
         true
     }
 
@@ -775,20 +785,30 @@ impl Updates {
         let (status, body) = self.token_call(&url, &form).await?;
         if let Some(tokens) = parse_tokens(&body, unix(self.clock.wall())) {
             if !self.store_tokens(tokens, generation).await {
-                return Ok(Poll::Ended);
+                return Ok(Poll::Discarded);
             }
             return Ok(Poll::SignedIn);
         }
         match body["error"].as_str() {
             Some("authorization_pending") => Ok(Poll::Pending),
             Some("slow_down") => Ok(Poll::SlowDown),
-            // The user refused, the code expired, or GitHub gave another error: the flow is over either way.
+            // The user refused, the code expired, or GitHub gave another error: the flow is over either way, and the
+            // status keeps why, so a client never just shows the code vanish (S8, A3).
             Some(error) => {
                 tracing::info!("GitHub sign-in ended: {error}");
-                Ok(Poll::Ended)
+                Ok(Poll::Ended(sign_in_reason(error)))
             }
             None => Err(format!("GitHub answered {status} to the sign-in")),
         }
+    }
+
+    /// Keeps why this machine is signed out without the user asking, for the status to show while signed out (S8, A3).
+    /// Never a token.
+    fn leave_reason(&self, why: String) {
+        if self.signed_in() {
+            return;
+        }
+        *self.reason.lock().unwrap() = Some(why);
     }
 }
 
@@ -796,7 +816,10 @@ enum Poll {
     Pending,
     SlowDown,
     SignedIn,
-    Ended,
+    /// Over, with the reason the status keeps while signed out.
+    Ended(String),
+    /// The user signed out while the poll was in flight: its token is dropped, and nothing is left to tell.
+    Discarded,
 }
 
 fn sign_in_view(flow: &Flow) -> UpdateSignIn {
@@ -804,6 +827,15 @@ fn sign_in_view(flow: &Flow) -> UpdateSignIn {
         user_code: flow.user_code.clone(),
         verification_uri: flow.verification_uri.clone(),
         expires_at: crate::rfc3339(flow.expires_at),
+    }
+}
+
+/// Why a device flow ended without signing in, in the status's words (S8, A3): the user reads what stopped the code.
+fn sign_in_reason(error: &str) -> String {
+    match error {
+        "access_denied" => "GitHub sign-in was cancelled".into(),
+        "expired_token" => "The sign-in code expired; sign in again".into(),
+        other => format!("GitHub sign-in failed: {other}"),
     }
 }
 
@@ -966,7 +998,7 @@ async fn poll_flow(inner: Weak<crate::Inner>) {
         };
         if clock.wall() >= expires_at {
             if let Some(inner) = inner.upgrade() {
-                end_flow(&inner);
+                end_flow(&inner, &device_code);
             }
             return;
         }
@@ -994,24 +1026,35 @@ async fn poll_flow(inner: Weak<crate::Inner>) {
                 // check's error) is there, so a client polling the status never sees a signed-in machine with
                 // neither (S8).
                 updates.check().await;
-                end_flow(&inner);
+                end_flow(&inner, &device_code);
                 return;
             }
-            Ok(Poll::Ended) => {
-                end_flow(&inner);
+            Ok(Poll::Ended(why)) => {
+                updates.leave_reason(why);
+                end_flow(&inner, &device_code);
+                return;
+            }
+            Ok(Poll::Discarded) => {
+                end_flow(&inner, &device_code);
                 return;
             }
             Err(e) => {
                 tracing::warn!("GitHub sign-in stopped: {e}");
-                end_flow(&inner);
+                updates.leave_reason(format!("GitHub sign-in failed: {e}"));
+                end_flow(&inner, &device_code);
                 return;
             }
         }
     }
 }
 
-fn end_flow(inner: &Arc<crate::Inner>) {
-    *inner.updates.flow.lock().unwrap() = None;
+/// Ends the flow `device_code` started, and no other: a sign-out and a new sign-in while the check that follows a
+/// sign-in runs keep the newer flow (A1).
+fn end_flow(inner: &Arc<crate::Inner>, device_code: &str) {
+    let mut flow = inner.updates.flow.lock().unwrap();
+    if flow.as_ref().is_some_and(|f| f.device_code == device_code) {
+        *flow = None;
+    }
 }
 
 /// Downloads, verifies and starts an install the request already accepted: the failures land in the status

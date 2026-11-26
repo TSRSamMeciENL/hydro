@@ -37,6 +37,12 @@ export interface UpdateStatus {
   current: string;
   /** The signed-in GitHub account; null when signed out. */
   account?: { login: string } | null;
+  /**
+   * Whether this machine holds a GitHub token, even when the last check could not read the account (S8, B1): the
+   * section keeps its signed-in view and its Sign out instead of offering a sign-in the daemon refuses with 409.
+   * Absent when false, and from daemons older than this field.
+   */
+  signed_in?: boolean;
   access: Access;
   /** `access: "requested"`: the open issue in `Hydro-APP/access`. */
   request_url?: string;
@@ -118,13 +124,14 @@ export function updatesView(status: UpdateStatus | null, role: Role): UpdatesVie
   if (!status) return { ...NONE, readOnly };
   const link = (label: string, url: string | undefined): UpdatesLink | null => (url ? { label, url } : null);
   // A device flow runs while the account is still signed out: it wins over everything else in the owner's section.
-  // Signed in with an access the check could not read is a state of its own: the account is there, so it is not the
-  // signed-out view and never offers Get updates (S8).
+  // Signed in with an access the check could not read is a state of its own: the machine holds a token (`signed_in`)
+  // and/or the account is there, so it is not the signed-out view and never offers Get updates, which the daemon
+  // answers with 409 `already signed in` (S8, B1).
   const state: UpdatesState =
     status.sign_in && !readOnly
       ? "signing_in"
       : status.access === "unknown"
-        ? status.account
+        ? status.account || status.signed_in
           ? "signed_in_unknown"
           : "signed_out"
         : status.access;

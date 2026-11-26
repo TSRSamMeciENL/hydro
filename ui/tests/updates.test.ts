@@ -17,6 +17,7 @@ import {
   POLL_MS,
   shouldNotify,
   shouldPoll,
+  UNKNOWN_ACCESS,
   updatesView,
   type ExternalAnchor,
   type ExternalDoc,
@@ -88,6 +89,33 @@ test("signed in but the check could not read the access: the account, the reason
   assert.equal(device.label, "");
   assert.equal(device.link, null);
   assert.equal(device.canSignOut, false);
+});
+
+test("signed in without an account is still not the signed-out view: it offers Sign out, never a second code", () => {
+  // B1: signed in but the account read failed (`/user` 5xx, offline, a revoked token answering 401). The status says
+  // so with `signed_in`, and the daemon refuses a sign-in while signed in with 409 `already signed in`, so "Get
+  // updates" here would be a dead end.
+  const blind = status({ access: "unknown", signed_in: true });
+  assert.deepEqual(updatesView(blind, "owner"), {
+    state: "signed_in_unknown",
+    readOnly: false,
+    action: "check",
+    label: "Check again",
+    link: null,
+    canSignOut: true,
+    error: UNKNOWN_ACCESS,
+  });
+  // The check's own reason wins over the fallback text.
+  assert.equal(updatesView(status({ access: "unknown", signed_in: true, error: "GitHub answered 503 for the account" }), "owner").error, "GitHub answered 503 for the account");
+  // Without the flag (an older daemon) only the account can tell: no account is the signed-out view.
+  assert.equal(updatesView(status({ access: "unknown", account: null }), "owner").state, "signed_out");
+  assert.equal(updatesView(status({ access: "unknown", signed_in: false, account: null }), "owner").state, "signed_out");
+  // A device key's client reads the same state and never signs that PC out.
+  const phone = updatesView(blind, "device");
+  assert.equal(phone.state, "signed_in_unknown");
+  assert.equal(phone.action, null);
+  assert.equal(phone.label, "");
+  assert.equal(phone.canSignOut, false);
 });
 
 test("the status's error reaches every view the section renders", () => {
