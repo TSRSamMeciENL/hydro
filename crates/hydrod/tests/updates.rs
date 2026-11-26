@@ -1283,3 +1283,27 @@ async fn a_failing_request_lookup_never_opens_an_issue() {
     assert_eq!(code, 502, "{body}");
     assert!(body["error"].as_str().unwrap().contains("500"), "{body}");
 }
+
+/// S4: a list GitHub sends but nobody can read (a proxy page, a JSON object) is a failed read too, so no request opens.
+#[tokio::test]
+async fn an_unreadable_request_list_never_opens_an_issue() {
+    for list in [Answer::json(json!({ "message": "oops" })), Answer::text("<html>proxy</html>")] {
+        let (_tmp, dir) = common::tempdir();
+        let fake = Fake::start().await;
+        signed_in_routes(&fake);
+        let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+        sign_in(&srv, &fake).await;
+        fake.answer("GET /repos/Hydro-APP/hydro", Answer::status(404));
+        fake.answer("GET /repos/Hydro-APP/access/issues", list);
+        fake.answer(
+            "POST /repos/Hydro-APP/access/issues",
+            Answer::json(json!({ "number": 4, "html_url": "https://github.com/Hydro-APP/access/issues/4" })).code(201),
+        );
+        let res = srv.post("/api/updates/request").send().await.unwrap();
+        let code = res.status();
+        let body: Value = res.json().await.unwrap();
+        assert_eq!(fake.count("POST /repos/Hydro-APP/access/issues"), 0, "{code} {body}");
+        assert_eq!(code, 502, "{body}");
+        assert!(body["error"].as_str().unwrap().contains("Hydro-APP/access"), "{body}");
+    }
+}
