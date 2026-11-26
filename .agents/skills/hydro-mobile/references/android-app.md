@@ -24,7 +24,7 @@ Tauri v2 Android app, package `ec.perseo.hydro`, minSdk 24, compile/targetSdk 37
 
 ## Capability and IPC
 
-`capabilities/mobile.json:5-21`: windows `["main"]`, platforms `["android"]`, `local: true`, 12 permissions — scanner `allow-scan`, `allow-cancel`, `allow-check-permissions`, `allow-request-permissions`; notifications `allow-is-permission-granted`, `allow-request-permission`, `allow-register-for-push-notifications`, `allow-unregister-for-push-notifications`, `allow-register-listener`, `allow-remove-listener`, `allow-set-click-listener-active`, `allow-notify`. Pages from a paired hydrod get no IPC (`capabilities.rs:37-43`). Adding a command means editing both files.
+`capabilities/mobile.json:5-22`: windows `["main"]`, platforms `["android"]`, `local: true`, 13 permissions — scanner `allow-scan`, `allow-cancel`, `allow-check-permissions`, `allow-request-permissions`; notifications `allow-is-permission-granted`, `allow-request-permission`, `allow-register-for-push-notifications`, `allow-unregister-for-push-notifications`, `allow-register-listener`, `allow-remove-listener`, `allow-set-click-listener-active`, `allow-notify`, and Tauri's own `core:app:allow-version` (read-only: it lets the UI read the app's own version, see §App version and the APK download). Pages from a paired hydrod get no IPC (`capabilities.rs:37-43`). Adding a command means editing both files, and `tests/capabilities.rs` pins the exact list (`the_local_ui_gets_only_the_scanner_push_and_version_commands`).
 
 The UI uses Tauri's injected `window.__TAURI_INTERNALS__` directly — no npm plugin packages (`native.ts:1-2`, `events.ts:139-143`).
 
@@ -47,6 +47,12 @@ Downloads (`Downloads.kt`, `ui/src/lib/saveFile.ts`): Android's WebView drops `b
 `chunk {id,data:base64 512 KiB}` → `end {id}` (each waits for `{id,ok}`), `abort {id}`; `end` answers `{name,folder}`.
 Android 10+: MediaStore Downloads with `IS_PENDING`, name read back (MediaStore renames duplicates); 7–9: app folder
 `Android/data/ec.perseo.hydro/files/Download`, no permission. Without the feature the old link path runs (no-op).
+
+## App version and the APK download
+
+The phone tells the user when a newer app exists (`odd/tasks/updates.md` S7, T4): it reads its **own** version and compares it with the release the paired PC reports. `core:app:allow-version` is what makes that read possible — `ui/src/lib/updates.ts` `appVersion(window)` calls `window.__TAURI_INTERNALS__.invoke("plugin:app|version")` and returns null in a browser or when the command is refused, so the notice simply stays away. It is read-only: no path, no privilege, nothing of the user's.
+
+"Download APK" is a plain `target="_blank"` link to the release asset's `browser_download_url` (`hydro-<version>.apk`, from `latest.apk_url` of `GET /api/updates`): Android opens it in the system browser and the WebView never sees the bytes, and nothing is proxied through the PC. `Hydro-APP/hydro` is private, so that browser must be signed in to GitHub with an invited account; without that session GitHub answers its 404 page, which the row's text warns about. A release without the APK asset has no `apk_url` and the link falls back to the release notes (`phoneDownload`).
 
 ## Manifest, insets, network
 

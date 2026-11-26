@@ -50,7 +50,27 @@ branch of `App.svelte`, and the plain modules `mobile.ts`, `sidebar.ts`, `machin
   branch, state chips, and `--waiting-tint` when an agent waits. The New project FAB is 48 px.
 - Settings (a page, `phone` prop): a "This browser" or "This phone" label, then the machine whose files are shown;
   "Ignored files" says `· saved on <machine>` because the preference belongs to that machine; Agent hooks list the
-  serving machine's agents and say if one is "not reporting". Side-panel widths are desktop-only.
+  serving machine's agents and say if one is "not reporting". Side-panel widths are desktop-only. Last, an
+  **Updates** block (`UpdatesSection.svelte` with `phone`) shows that machine's update state read-only — not signed
+  in, access requested, approved, current and latest version — and offers no sign-in, request or install: those are
+  the PC's owner's (S7).
+
+## Updates on the phone
+
+The phone only learns about a newer **app**; a newer Hydro on the PC is the PC's business (`odd/tasks/updates.md` S7,
+T4).
+
+- `App.svelte` reads `GET /api/updates` once, on the machine Settings is in scope for (the open one, else the last
+  used, else the only paired machine), and compares `latest.version` with the phone app's own version read through
+  Tauri (`updates.ts` `appVersion`, `phoneUpdate`). No newer version, an unreachable machine or an older hydrod's
+  404 → no notice and no error.
+- The notice (`UpdateNotice.svelte` with `phone`, above the bottom nav, both sides inset) says "A new phone app
+  (v<version>) is available", explains that the download asks GitHub to sign you in (the repository is private), and
+  offers **Download APK** — a link to `latest.apk_url` that the system browser opens, nothing through the PC — plus
+  "Not now". Unlike the PC's notice, "Not now" is only for this session: the phone does not store the dismissed
+  version and does not offer Install.
+- The same row appears in Settings while the app is older, so the link stays reachable after dismissing the notice.
+  A release without an APK asset falls back to its notes page (`phoneDownload`).
 
 ## Files screen
 

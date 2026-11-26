@@ -1,0 +1,270 @@
+// In-app updates (odd/tasks/updates.md S3, S4, S6, S7): the PC's status as `GET /api/updates` sends it, and the rules the
+// UI takes from it — which section state and action Settings offers, whether the start notice or the phone's app notice
+// shows, how often to ask again, and the dismissed version. Pure: the components only wire it up.
+
+/** `access` of S3: what `Hydro-APP/hydro` answers for the signed-in account, from its newest request in `Hydro-APP/access`. */
+export type Access = "unknown" | "none" | "requested" | "invited" | "granted";
+
+/** The GitHub device flow while it runs; the owner token's status only, devices never see the code. */
+export interface UpdateSignIn {
+  user_code: string;
+  verification_uri: string;
+  /** RFC 3339. */
+  expires_at: string;
+}
+
+/** The newest release of `Hydro-APP/hydro`, present only with `access: "granted"`. */
+export interface UpdateLatest {
+  version: string;
+  /** RFC 3339. */
+  published_at?: string;
+  notes_url?: string;
+  /** The release asset's direct download URL for `hydro-<version>.apk`; absent when that release has no APK (S7, T4). */
+  apk_url?: string;
+}
+
+export type InstallState = "downloading" | "verifying" | "launching" | "failed";
+
+/** The installer download an install is running (S4); `error` says why it failed. */
+export interface UpdateInstall {
+  state: InstallState;
+  error?: string;
+}
+
+/** `GET /api/updates` (S3): every field but `current`, `access` and `available` is omitted when unknown or absent. */
+export interface UpdateStatus {
+  /** hydrod's own version. */
+  current: string;
+  /** The signed-in GitHub account; null when signed out. */
+  account?: { login: string } | null;
+  access: Access;
+  /** `access: "requested"`: the open issue in `Hydro-APP/access`. */
+  request_url?: string;
+  /** `access: "invited"`: where the invitation is accepted. */
+  invitation_url?: string;
+  sign_in?: UpdateSignIn;
+  latest?: UpdateLatest;
+  /** The newest release is newer than `current`. */
+  available: boolean;
+  install?: UpdateInstall;
+  /** RFC 3339: when the last check ran. */
+  checked_at?: string;
+  /** Why the last check failed, in the daemon's words. */
+  error?: string;
+}
+
+/** Who is looking: the PC's owner token, or a device key (the phone). */
+export type Role = "owner" | "device";
+
+/** What the Updates section shows; `unsupported` renders nothing (a hydrod older than the updates routes answers 404). */
+export type UpdatesState = "unsupported" | "signed_out" | "signing_in" | "none" | "requested" | "invited" | "granted";
+
+/** The primary button of a state. */
+export type UpdatesAction = "sign_in" | "request" | "check" | "install";
+
+/** A page the state opens outside Hydro (the device flow, the request, the invitation, the release notes). */
+export interface UpdatesLink {
+  label: string;
+  url: string;
+}
+
+export interface UpdatesView {
+  state: UpdatesState;
+  /** A device key's client (the phone) never signs in, requests access or installs: it only shows the PC's state. */
+  readOnly: boolean;
+  /** The one primary action, null when the state has none or the client is read-only. */
+  action: UpdatesAction | null;
+  /** The primary action's label; empty when there is no action. */
+  label: string;
+  link: UpdatesLink | null;
+  /** Whether the section offers Sign out: the owner is signed in, whatever the access state (S6). */
+  canSignOut: boolean;
+}
+
+const NONE: UpdatesView = { state: "unsupported", readOnly: false, action: null, label: "", link: null, canSignOut: false };
+
+/** x.y.z as numbers, so `0.1.10` is newer than `0.1.9`; a release tag's leading `v` is allowed and missing parts are zero. */
+function parts(v: string): number[] {
+  return v
+    .trim()
+    .replace(/^[vV]/, "")
+    .split(".")
+    .map((p) => {
+      const n = Number.parseInt(p, 10);
+      return Number.isFinite(n) ? n : 0;
+    });
+}
+
+/** -1 when `a` is older, 0 when the same, 1 when newer (S3's release compare). */
+export function compareVersions(a: string, b: string): number {
+  const pa = parts(a);
+  const pb = parts(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] ?? 0;
+    const y = pb[i] ?? 0;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/** What Settings' Updates section renders for this status and role (S6, and S7's read-only phone state). */
+export function updatesView(status: UpdateStatus | null, role: Role): UpdatesView {
+  const readOnly = role === "device";
+  if (!status) return { ...NONE, readOnly };
+  const link = (label: string, url: string | undefined): UpdatesLink | null => (url ? { label, url } : null);
+  // A device flow runs while the account is still signed out: it wins over everything else in the owner's section.
+  const state: UpdatesState = status.sign_in && !readOnly ? "signing_in" : status.access === "unknown" ? "signed_out" : status.access;
+  // Sign out is a state of its own: an approved account, one waiting for the approval, one without access and one
+  // still asking all hold a token the owner may throw away (S6).
+  const canSignOut = !readOnly && (state === "none" || state === "requested" || state === "invited" || state === "granted");
+  switch (state) {
+    case "signing_in":
+      return { state, readOnly, action: null, label: "", link: link("Open GitHub", status.sign_in?.verification_uri), canSignOut };
+    case "signed_out":
+      return { state, readOnly, action: readOnly ? null : "sign_in", label: readOnly ? "" : "Get updates", link: null, canSignOut };
+    case "none":
+      return { state, readOnly, action: readOnly ? null : "request", label: readOnly ? "" : "Request access", link: null, canSignOut };
+    case "requested":
+      return { state, readOnly, action: null, label: "", link: readOnly ? null : link("View the request", status.request_url), canSignOut };
+    case "invited":
+      return {
+        state,
+        readOnly,
+        action: readOnly ? null : "check",
+        label: readOnly ? "" : "Check again",
+        link: readOnly ? null : link("Accept the invitation", status.invitation_url),
+        canSignOut,
+      };
+    default:
+      if (readOnly) return { state: "granted", readOnly, action: null, label: "", link: null, canSignOut };
+      // An installable release takes the primary button; the notes page it links to stays reachable either way.
+      return status.available && status.latest
+        ? { state: "granted", readOnly, action: "install", label: "Install", link: link("Release notes", status.latest.notes_url), canSignOut }
+        : { state: "granted", readOnly, action: "check", label: "Check now", link: null, canSignOut };
+  }
+}
+
+/** How the installer's progress reads, state by state (S4). */
+export function installWords(state: InstallState): string {
+  return state === "downloading"
+    ? "Downloading the installer…"
+    : state === "verifying"
+      ? "Checking the installer…"
+      : state === "launching"
+        ? "Launching the installer…"
+        : "The install failed";
+}
+
+/** What the section and the start notice say while an install runs, or once it failed: null while none does (S4, S6). */
+export function installText(install: InstallState | UpdateInstall | null | undefined): { title: string; detail: string; failed: boolean } | null {
+  if (!install) return null;
+  const state = typeof install === "string" ? install : install.state;
+  const error = typeof install === "string" ? undefined : install.error;
+  const failed = state === "failed";
+  return { title: failed ? "Install failed" : "Installing", detail: failed ? error || installWords(state) : installWords(state), failed };
+}
+
+/** The little of a document `openExternal` uses, so a test can hand it a fake. */
+export interface ExternalAnchor {
+  href: string;
+  target: string;
+  rel: string;
+  click(): void;
+  remove(): void;
+}
+
+export interface ExternalDoc {
+  createElement(tag: "a"): ExternalAnchor;
+  body: { appendChild(node: ExternalAnchor): void };
+}
+
+/**
+ * Opens a page outside Hydro without a click, the way the section's own links open (`target="_blank"`,
+ * `rel="noopener noreferrer"`): the device flow's page must reach GitHub as soon as the sign-in starts (S6). A refused
+ * open is `false`, not a crash: the section still shows the same URL as a link.
+ */
+export function openExternal(url: string, doc: ExternalDoc = document as unknown as ExternalDoc): boolean {
+  if (!url) return false;
+  try {
+    const a = doc.createElement("a");
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    doc.body.appendChild(a);
+    a.click();
+    a.remove();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the start notice tells about a release that was not dismissed yet (S6: "Not now" hides it for that version). */
+export function shouldNotify(status: UpdateStatus | null, dismissed: string | null): boolean {
+  if (!status?.available || !status.latest) return false;
+  return status.latest.version !== dismissed;
+}
+
+/** Whether the phone app itself is older than the release the PC sees (S7). */
+export function phoneUpdate(status: UpdateStatus | null, appVersion: string | null): boolean {
+  const latest = status?.latest?.version;
+  if (!latest || !appVersion) return false;
+  return compareVersions(latest, appVersion) > 0;
+}
+
+/**
+ * What the phone opens to get the new app (S7, T4): the release's APK asset in the system browser, so nothing is
+ * proxied through the PC; a release without that asset (or with an empty URL) falls back to its notes page.
+ */
+export function phoneDownload(latest: Pick<UpdateLatest, "apk_url" | "notes_url"> | null | undefined): UpdatesLink | null {
+  if (!latest) return null;
+  if (latest.apk_url) return { label: "Download APK", url: latest.apk_url };
+  if (latest.notes_url) return { label: "Release notes", url: latest.notes_url };
+  return null;
+}
+
+/** The localStorage key holding the version "Not now" dismissed. */
+export const DISMISSED_KEY = "hydro.updateDismissed";
+
+export function dismissedVersion(store: Pick<Storage, "getItem">): string | null {
+  try {
+    return store.getItem(DISMISSED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** "Not now": this version's notice stays hidden (a newer release tells again). */
+export function dismissUpdate(store: Pick<Storage, "getItem" | "setItem">, version: string): void {
+  try {
+    store.setItem(DISMISSED_KEY, version);
+  } catch {}
+}
+
+/** How often the section asks again while a device flow or an install is under way, and never otherwise (S6). */
+export const POLL_MS = 3000;
+
+/** `launching` is the daemon's last state (the installer runs from then on), so it ends the polling. */
+const BUSY: InstallState[] = ["downloading", "verifying"];
+
+/** Whether another `GET /api/updates` is due in `POLL_MS`: a device code is being awaited, or the installer is on its way. */
+export function shouldPoll(status: UpdateStatus | null): boolean {
+  if (!status) return false;
+  if (status.sign_in) return true;
+  return !!status.install && BUSY.includes(status.install.state);
+}
+
+/**
+ * The app's own version (its `tauri.conf.json`), through Tauri's app module with the IPC it already injects: null in a
+ * browser, and null when the app's capability does not grant that command, so the phone notice simply stays away.
+ */
+export async function appVersion(w: unknown): Promise<string | null> {
+  const invoke = (w as { __TAURI_INTERNALS__?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } } | null)?.__TAURI_INTERNALS__?.invoke;
+  if (typeof invoke !== "function") return null;
+  try {
+    const v = await invoke("plugin:app|version");
+    return typeof v === "string" && v ? v : null;
+  } catch {
+    return null;
+  }
+}

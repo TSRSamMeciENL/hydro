@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use crate::console::{Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{agents, attachments, audit, auth, browse, files, git, github, hooks, pairing, push, wsl, Daemon};
+use crate::{agents, attachments, audit, auth, browse, files, git, github, hooks, pairing, push, updates, wsl, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -66,7 +66,7 @@ impl IntoResponse for ApiErr {
     }
 }
 
-type ApiResult<T> = Result<T, ApiErr>;
+pub(crate) type ApiResult<T> = Result<T, ApiErr>;
 
 pub fn router(daemon: Daemon) -> Router {
     let api = Router::new()
@@ -105,6 +105,11 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/preferences", get(get_preferences).put(set_preferences))
         .route("/network", get(network))
         .route("/network/tailscale", post(enable_tailscale))
+        .route("/updates", get(updates::status))
+        .route("/updates/sign-in", post(updates::sign_in).delete(updates::sign_out))
+        .route("/updates/check", post(updates::check))
+        .route("/updates/request", post(updates::request))
+        .route("/updates/install", post(updates::install))
         .route("/events", get(events_ws))
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/pair", post(pair).layer(DefaultBodyLimit::max(PAIR_LIMIT)))

@@ -442,7 +442,7 @@ pub fn setup(state_dir: &Path, source: &Path) -> anyhow::Result<(String, PathBuf
     #[cfg(not(windows))]
     let (path, saved) = (state_dir.join(SERVICE_ACCOUNT_FILE), bytes);
     let tmp = path.with_extension("tmp");
-    write_private(&tmp, &saved).with_context(|| format!("writing {}", tmp.display()))?;
+    crate::dpapi::write_private(&tmp, &saved).with_context(|| format!("writing {}", tmp.display()))?;
     std::fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
     // A legacy plain file is superseded by this one: the key never stays readable on disk.
     #[cfg(windows)]
@@ -465,7 +465,7 @@ fn adopt(state_dir: &Path, plain_path: &Path, plain: &[u8]) {
     let tmp = path.with_extension("dpapi.tmp");
     let migrated = (|| -> anyhow::Result<()> {
         let sealed = protect(plain)?;
-        write_private(&tmp, &sealed).with_context(|| format!("writing {}", tmp.display()))?;
+        crate::dpapi::write_private(&tmp, &sealed).with_context(|| format!("writing {}", tmp.display()))?;
         let back = std::fs::read(&tmp).with_context(|| format!("reading back {}", tmp.display()))?;
         anyhow::ensure!(unprotect(&back)? == plain, "the protected copy does not read back");
         std::fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
@@ -509,20 +509,6 @@ fn retire_plain(state_dir: &Path, protected_plain: &[u8]) {
 #[cfg(not(windows))]
 fn retire_plain(_state_dir: &Path, _protected_plain: &[u8]) {}
 
-#[cfg(unix)]
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    file.write_all(bytes)
-}
-
-/// On Windows the state dir is in the user's own profile, which other users cannot read.
-#[cfg(not(unix))]
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, bytes)
-}
 
 /// What `hydrod push status` reports.
 pub struct Status {
@@ -634,48 +620,22 @@ fn open_sealed(key: &[u8], sealed: &[u8]) -> anyhow::Result<ServiceAccount> {
     Ok(account)
 }
 
-/// DPAPI with the current user's key and no prompt (`CRYPTPROTECT_UI_FORBIDDEN`).
+/// Protects a credential with DPAPI, keeping the messages `hydrod push` reports.
 #[cfg(windows)]
 fn protect(plain: &[u8]) -> anyhow::Result<Vec<u8>> {
-    dpapi(plain, true)
+    crate::dpapi::protect(plain)
 }
 
 #[cfg(windows)]
 fn unprotect(sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
-    dpapi(sealed, false)
+    use anyhow::Context;
+    crate::dpapi::unprotect(sealed).context("DPAPI cannot unprotect the service account")
 }
 
 /// Only a Windows build writes [`PROTECTED_FILE`], so only Windows reads one.
 #[cfg(not(windows))]
 fn unprotect(_sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
     anyhow::bail!("{} is a Windows-only credential file", PROTECTED_FILE)
-}
-
-#[cfg(windows)]
-fn dpapi(input: &[u8], encrypt: bool) -> anyhow::Result<Vec<u8>> {
-    use windows_sys::Win32::Foundation::LocalFree;
-    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN};
-    let len = u32::try_from(input.len()).context("the service account file is too big")?;
-    let from = CRYPT_INTEGER_BLOB { cbData: len, pbData: input.as_ptr() as *mut u8 };
-    let mut to = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: `from` borrows `input` for the length of the call; DPAPI allocates `to.pbData`, freed with LocalFree
-    // below. Every optional argument is null, and the current user's key is used without a prompt.
-    let ok = unsafe {
-        if encrypt {
-            CryptProtectData(&from, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut to)
-        } else {
-            CryptUnprotectData(&from, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut to)
-        }
-    };
-    if ok == 0 {
-        let why = if encrypt { "DPAPI cannot protect the service account" } else { "DPAPI cannot unprotect the service account" };
-        return Err(anyhow::Error::new(std::io::Error::last_os_error())).context(why);
-    }
-    // SAFETY: DPAPI just allocated `to.cbData` readable bytes at `to.pbData`.
-    let bytes = unsafe { std::slice::from_raw_parts(to.pbData, to.cbData as usize) }.to_vec();
-    // SAFETY: the block is DPAPI's, freed exactly once here.
-    unsafe { LocalFree(to.pbData as *mut core::ffi::c_void) };
-    Ok(bytes)
 }
 
 #[cfg(test)]

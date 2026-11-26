@@ -637,6 +637,111 @@ pub struct Paired {
     pub machine: Machine,
 }
 
+/// This machine's update state (`GET /api/updates` and every `POST /api/updates/*` answer). Fields that are unknown
+/// or absent are omitted, so older clients keep parsing and a new field is additive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateStatus {
+    /// hydrod's own version.
+    pub current: String,
+    /// The GitHub account signed in to this machine; absent while signed out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<UpdateAccount>,
+    /// Whether this account may receive updates. `unknown` while signed out.
+    #[serde(default)]
+    pub access: UpdateAccess,
+    /// The open access request's issue; present while `access` is `requested`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_url: Option<String>,
+    /// Where the invitation is accepted; present while `access` is `invited`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation_url: Option<String>,
+    /// The running device flow. Only the owner's clients ever see it: a device key never gets the code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<UpdateSignIn>,
+    /// The newest release, once an account with access is signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<UpdateLatest>,
+    /// A newer release than `current` exists.
+    pub available: bool,
+    /// The last install attempt, while it runs or after it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<UpdateInstall>,
+    /// RFC 3339 UTC: when the update state was last read from GitHub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<String>,
+    /// Why the last check could not tell: a network or GitHub failure. Never a token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The GitHub account signed in on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAccount {
+    pub login: String,
+}
+
+/// Whether this GitHub account can receive Hydro updates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateAccess {
+    /// Signed out, or not known yet.
+    #[default]
+    Unknown,
+    /// No access and no request.
+    None,
+    /// A request issue is open.
+    Requested,
+    /// The request was approved: an invitation is waiting.
+    Invited,
+    /// The account is a member of the repository.
+    Granted,
+}
+
+/// A GitHub App device-flow sign-in in progress: the code the user types on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateSignIn {
+    /// e.g. `ABCD-1234`.
+    pub user_code: String,
+    /// Where the user types it, e.g. `https://github.com/login/device`.
+    pub verification_uri: String,
+    /// RFC 3339 UTC: after this the code is useless and a new sign-in is needed.
+    pub expires_at: String,
+}
+
+/// The newest Hydro release, as GitHub lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateLatest {
+    /// `x.y.z`, without the tag's leading `v`.
+    pub version: String,
+    pub published_at: String,
+    /// The release page.
+    pub notes_url: String,
+    /// The Android app of this release: the `browser_download_url` of the `hydro-<version>.apk` asset, which the
+    /// phone opens in its browser (the repository is private, so nothing is proxied through the PC). Absent when the
+    /// release has no such asset, and from daemons older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apk_url: Option<String>,
+}
+
+/// The last install attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateInstall {
+    pub state: UpdateInstallState,
+    /// Why it failed; absent while it runs and after it succeeded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// What an install is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateInstallState {
+    Downloading,
+    Verifying,
+    Launching,
+    Failed,
+}
+
 /// One security-relevant action: a line of `<state>/audit.jsonl`, and an item of `GET /api/audit` (owner only).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuditEvent {
@@ -722,6 +827,40 @@ mod tests {
         let listing: DirListing = serde_json::from_str(listing).unwrap();
         assert_eq!(listing.named_roots, None);
         assert!(serde_json::to_value(&listing).unwrap().get("named_roots").is_none());
+    }
+
+    #[test]
+    fn an_update_status_omits_what_it_does_not_know_and_keeps_apk_url_optional() {
+        let bare: UpdateStatus =
+            serde_json::from_str(r#"{"current":"0.1.2","access":"unknown","available":false}"#).unwrap();
+        assert_eq!(bare, UpdateStatus {
+            current: "0.1.2".into(),
+            account: None,
+            access: UpdateAccess::Unknown,
+            request_url: None,
+            invitation_url: None,
+            sign_in: None,
+            latest: None,
+            available: false,
+            install: None,
+            checked_at: None,
+            error: None,
+        });
+        assert_eq!(serde_json::to_value(&bare).unwrap(), serde_json::json!({ "current": "0.1.2", "access": "unknown", "available": false }));
+
+        // A daemon from before `apk_url` parses, and a release without an Android app omits it.
+        let old = r#"{"version":"0.1.3","published_at":"2026-01-02T03:04:05Z","notes_url":"https://github.com/Hydro-APP/hydro/releases/tag/v0.1.3"}"#;
+        let latest: UpdateLatest = serde_json::from_str(old).unwrap();
+        assert_eq!(latest.apk_url, None);
+        assert!(serde_json::to_value(&latest).unwrap().get("apk_url").is_none());
+        let with_apk = UpdateLatest { apk_url: Some("https://example.invalid/hydro-0.1.3.apk".into()), ..latest };
+        assert_eq!(
+            serde_json::to_value(&with_apk).unwrap()["apk_url"],
+            "https://example.invalid/hydro-0.1.3.apk"
+        );
+        let install: UpdateInstall = serde_json::from_str(r#"{"state":"launching"}"#).unwrap();
+        assert_eq!((install.state, install.error.clone()), (UpdateInstallState::Launching, None));
+        assert!(serde_json::to_value(&install).unwrap().get("error").is_none());
     }
 
     #[test]

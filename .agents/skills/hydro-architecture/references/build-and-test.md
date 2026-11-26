@@ -123,15 +123,43 @@ cargo test --manifest-path src-tauri/Cargo.toml           # tests/capabilities.r
 
 - `.github/workflows/release.yml`, repo `Hydro-APP/hydro` (private). Runs only when started by hand: Actions → Release →
   Run workflow, or `gh workflow run release.yml [-f version=x.y.z]` (default `0.1.<run number>`).
-- Jobs: `test` (Windows; ui tests, check, first-load budget, `cargo test` skipping the four load-sensitive / hung-stop
-  tests by name) → `desktop` (Windows; NSIS with the sealed credential) and `android` (Ubuntu; signed APK) → `release`
-  (`v<version>` with the installer, the APK and `SHA256SUMS.txt`; the only job with `contents: write`).
+- Jobs: `test` (Windows; ui tests, check, first-load budget, ConPTY, `cargo test` skipping the four load-sensitive /
+  hung-stop tests by name), `desktop` (Windows; NSIS with the sealed credential) and `android` (Ubuntu; signed APK) run
+  in parallel; `release` waits for all three (`v<version>` with the installer, the APK and `SHA256SUMS.txt`; the only
+  job with `contents: write`). About 29 min sequential before the cache and parallel jobs.
+- Caches: `desktop` caches the dependencies of the root workspace and of `apps/desktop/src-tauri`; its step "Drop
+  hydrod from the build cache" deletes every `*hydrod*` output, `bundle` and `nsis` before rust-cache saves and fails
+  the job if any is left (hydrod there holds the sealed credential). `android` caches `apps/mobile/src-tauri`.
 - Repository secrets (names only, values never in logs): `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`,
   `ANDROID_KEY_ALIAS`, `GOOGLE_SERVICES_JSON_B64`, `FCM_SERVICE_ACCOUNT_B64` (restricted `hydro-push` account, role
   `roles/firebasecloudmessaging.admin`). Decoded only under `$RUNNER_TEMP`, removed with `if: always()`.
 - `node scripts/release-version.mjs <x.y.z>` sets the version in both `tauri.conf.json`, both app `Cargo.toml` and the
   workspace `Cargo.toml`; CI only, never committed.
 - A workflow started by hand must be on `master` to run.
+
+### In-app updates: the GitHub App, the access repo and approvals
+
+The user signs in to GitHub from Hydro with the `hydro-updates` App's device flow (no `gh` on the user's PC,
+`odd/tasks/updates.md` S2). The App belongs to the `Hydro-APP` org; its client id `Iv23liHcgcRG4LbC0Goe` is public and
+lives in the code (`updates::CLIENT_ID`, `crates/hydrod/src/updates.rs:33`). Its permissions are administration write,
+contents read, issues write and metadata read, and it is installed on the org with a repository selection (an App
+token is needed to read or change that selection).
+
+- `Hydro-APP/hydro` stays private: only accounts the org invited can read its releases.
+- `Hydro-APP/access` is **public**: it holds the access requests (one issue per user) and the approval workflow
+  `.github/workflows/approve.yml`. The label `aprobado` is the approval.
+- The workflow runs on `issues: labeled` and nothing else. When the label is `aprobado` it mints an installation token
+  of the App with `actions/create-github-app-token@v3` (the public client id plus the repository secret
+  `APP_PRIVATE_KEY`; v3 takes the client id, so `APP_ID` is kept but unused), scope repo `hydro`, adds the issue's
+  author to `Hydro-APP/hydro` with permission `pull`, comments that the invitation was sent with the link
+  `https://github.com/Hydro-APP/hydro/invitations`, and closes the issue. The author login is validated
+  (`^[A-Za-z0-9-]{1,39}$`) and passed through the environment, never interpolated into a script.
+- **How an owner approves**: GitHub → `Hydro-APP/access` → the request issue → add the label `aprobado`. Hydro then
+  reports `access: "invited"` with the invitation link; after the user accepts it, `GET /repos/Hydro-APP/hydro`
+  answers 200 and the status becomes `granted` (releases appear). Rejecting is closing the issue without the label:
+  the status goes back to `none`.
+- `APP_PRIVATE_KEY` is a repository secret of `Hydro-APP/access`: never print, copy or commit it, and do not run the
+  workflow to "try it".
 
 ## Icons
 

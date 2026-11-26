@@ -111,6 +111,29 @@ Always live: no Edit toggle on desktop or phone (phase 18 S9); the `<textarea>` 
   The first colouring of a new language costs 50-300 ms while the file opens (V8 compiling Shiki's regexes in one
   tokenize call): accepted by the parent (phase 18 L17), no long task while typing or scrolling.
 
+## Settings, the Updates section and the start notice (`Settings.svelte`, `UpdatesSection.svelte`, `UpdateNotice.svelte`, `updates.ts`)
+
+The desktop app behaves like the browser window it wraps here; nothing in it is Tauri-only (`odd/tasks/updates.md`
+S6). The drawer foot opens Settings, whose sheet has the sections General / Updates / Devices as a 30 px subtab strip
+— owner token only: a device key's client in a desktop window gets General alone, while the phone layout shows the
+paired PC's update state read-only instead.
+
+- Updates is owner-only and its own lazy chunk (`{#await}` in `Settings.svelte`, `{:catch}` shows the error): it is
+  imported the first time the tab is opened, so it never counts against the first-load budget.
+- One `GET /api/updates` drives it (`updates.ts` `updatesView(status, role)`): signed out → "Get updates"; a running
+  device flow shows the code with a Copy button and an "Open GitHub" link (the section polls every 3 s — `POLL_MS` —
+  only while `sign_in` or an install is under way); `none` → "Request access"; `requested` → "Waiting for approval"
+  with the request link; `invited` → "Accept the invitation" plus "Check again"; `granted` → current and latest
+  version, "Check now" (or "Install" while `available`) and "Sign out". `install.state` reads back as
+  Downloading/Checking/Launching, or the daemon's failure text.
+- The start notice (`App.svelte` fetches it once, then the lazy `UpdateNotice.svelte`) sits bottom-right, 16 px from
+  the edges: "Hydro <version> is available", a release-notes link, "Install" (POSTS `/api/updates/install`; the
+  progress stays in Settings) and "Not now", which stores the version in `localStorage` key `hydro.updateDismissed`
+  (`DISMISSED_KEY`) so only a newer release tells again. It shows in the browser on the PC too, never for a device
+  key's client.
+- Anything the daemon does not answer (an older hydrod's 404, an unreachable machine) leaves both pieces silent: no
+  notice and no error.
+
 ## Not done here (decisions and open items)
 
 The waiting banner still sits above the frame (01 draws it inside, under the status line). Diffs stay in the right

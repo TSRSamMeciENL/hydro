@@ -1,0 +1,247 @@
+<script lang="ts">
+  // Settings' Updates section (odd/tasks/updates.md S6, and S7's read-only phone state): sign in with GitHub, ask for
+  // access, wait for the approval, then see the versions and install. A lazy chunk: Settings mounts it with `{#await}`.
+  import { untrack } from "svelte";
+  import { api, errorMessage, HttpError } from "./api";
+  import { appVersion, installText, openExternal, phoneDownload, phoneUpdate, POLL_MS, shouldPoll, updatesView, type Role, type UpdateStatus, type UpdatesAction } from "./updates";
+  import Icon from "./Icon.svelte";
+
+  let {
+    token,
+    role,
+    phone = false,
+  }: {
+    token: string;
+    /** The PC's owner token (sign in, request, install) or a device key: read-only, it shows that PC's state. */
+    role: Role;
+    /** The phone's Settings page instead of the desktop sheet. */
+    phone?: boolean;
+  } = $props();
+
+  let status = $state<UpdateStatus | null>(null);
+  /** An older hydrod has no updates routes (404): the section shows nothing. */
+  let unsupported = $state(false);
+  let busy = $state<UpdatesAction | "sign_out" | null>(null);
+  let failure = $state<string | null>(null);
+  let copied = $state(false);
+  let view = $derived(updatesView(unsupported ? null : status, role));
+  let login = $derived(status?.account?.login ?? null);
+  let latest = $derived(status?.latest ?? null);
+  /** The phone's own app version (its capability grants Tauri's app module), read once; null in a browser. */
+  let ownVersion = $state<string | null>(null);
+  let appUpdate = $derived(phone && phoneUpdate(status, ownVersion) ? (latest?.version ?? null) : null);
+  let appDownload = $derived(appUpdate ? phoneDownload(latest) : null);
+
+  $effect(() => {
+    if (!phone) return;
+    untrack(() => appVersion(window).then((v) => (ownVersion = v), () => {}));
+  });
+
+  async function load() {
+    try {
+      status = await api<UpdateStatus>(token, "GET", "/updates");
+      unsupported = false;
+      failure = null;
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) unsupported = true;
+      else failure = errorMessage(e);
+    }
+  }
+
+  $effect(() => {
+    void token;
+    untrack(() => load());
+  });
+
+  // A device flow or an install runs on the daemon: ask again every 3 s until it ends. Any other state stops polling.
+  $effect(() => {
+    if (!shouldPoll(status)) return;
+    const timer = setTimeout(() => untrack(() => load()), POLL_MS);
+    return () => clearTimeout(timer);
+  });
+
+  /** The device flow's page opened once for this code; the link stays for a second visit (S6). */
+  let opened = $state<string | null>(null);
+  $effect(() => {
+    const signIn = status?.sign_in;
+    if (view.state !== "signing_in" || !signIn || opened === signIn.user_code) return;
+    opened = signIn.user_code;
+    untrack(() => openExternal(signIn.verification_uri));
+  });
+
+  let install = $derived(installText(status?.install));
+
+  const PATHS: Record<UpdatesAction, string> = {
+    sign_in: "/updates/sign-in",
+    request: "/updates/request",
+    check: "/updates/check",
+    install: "/updates/install",
+  };
+
+  async function run(action: UpdatesAction) {
+    busy = action;
+    failure = null;
+    try {
+      if (action === "install") {
+        // 202: the download and the installer run on the daemon; the following reads show its progress.
+        await api(token, "POST", PATHS.install);
+        await load();
+      } else {
+        status = await api<UpdateStatus>(token, "POST", PATHS[action]);
+      }
+    } catch (e) {
+      failure = errorMessage(e);
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function signOut() {
+    busy = "sign_out";
+    failure = null;
+    try {
+      await api(token, "DELETE", "/updates/sign-in");
+      await load();
+    } catch (e) {
+      failure = errorMessage(e);
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function copy(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+    } catch {
+      failure = "Could not copy the code: select it and copy it by hand.";
+    }
+  }
+
+  /** Sign out, offered beside every state that holds a token (S6: it is not only for the approved account). */
+  const signOutLabel = () => (busy === "sign_out" ? "Signing out…" : "Sign out");
+
+  /** How a device key's client words the PC's state: it never acts on it, it only reports it (S7). */
+  const accessWords = (s: UpdateStatus | null): string =>
+    !s || s.access === "unknown"
+      ? "Not signed in on the PC"
+      : s.access === "none"
+        ? "No access to updates on the PC"
+        : s.access === "requested"
+          ? "Access requested on the PC, waiting for approval"
+          : s.access === "invited"
+            ? "Approved on the PC: accept the invitation there"
+            : "Approved";
+</script>
+
+{#if view.state !== "unsupported"}
+  {#if phone}<div class="lbl">Updates</div>{/if}
+  <div class="up" class:phone>
+    {#if view.state === "signing_in" && status?.sign_in}
+      {@const signIn = status.sign_in}
+      <div class="urow">
+        <span class="utext"><b>Sign in to GitHub</b><span>Enter this code at GitHub to let Hydro read its releases.</span></span>
+      </div>
+      <div class="urow">
+        <code class="code" aria-label="Sign-in code">{signIn.user_code}</code>
+        <button class="btn outlined sm" onclick={() => copy(signIn.user_code)}>{#if copied}<Icon name="i-check" size={16} /> Copied{:else}Copy{/if}</button>
+        {#if view.link}
+          <a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>
+        {/if}
+      </div>
+    {:else if view.state === "signed_out"}
+      <div class="urow">
+        <span class="utext">
+          <b>{view.readOnly ? "Updates" : "Get updates"}</b>
+          <span>{view.readOnly ? accessWords(status) : "Hydro is a private repository: sign in with GitHub to see its releases."}</span>
+        </span>
+        {#if view.action}<button class="btn filled sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Opening GitHub…" : view.label}</button>{/if}
+      </div>
+    {:else if view.state === "none"}
+      <div class="urow">
+        <span class="utext">
+          <b>Access</b>
+          <span>{view.readOnly ? accessWords(status) : "Your GitHub account is not in the repository yet. Ask for access: the owner approves it on GitHub."}</span>
+        </span>
+        {#if view.action}<button class="btn filled sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Requesting…" : view.label}</button>{/if}
+        {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
+      </div>
+    {:else if view.state === "requested"}
+      <div class="urow">
+        <span class="utext"><b>Waiting for approval</b><span>{view.readOnly ? accessWords(status) : "The request is open; the owner approves it on GitHub."}</span></span>
+        {#if view.link}<a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>{/if}
+        {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
+      </div>
+    {:else if view.state === "invited"}
+      <div class="urow">
+        <span class="utext"><b>Approved</b><span>{view.readOnly ? accessWords(status) : "Accept the invitation on GitHub, then check again."}</span></span>
+        {#if view.link}<a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>{/if}
+        {#if view.action}<button class="btn outlined sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Checking…" : view.label}</button>{/if}
+        {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
+      </div>
+    {:else if view.state === "granted"}
+      <div class="urow">
+        <span class="utext">
+          <b>{login ?? "Signed in"}</b>
+          <span>{view.readOnly ? "Updates are managed on the PC" : "Receives Hydro's releases from GitHub"}</span>
+        </span>
+        {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
+      </div>
+      <div class="urow">
+        <span class="utext"><b>Current version</b><span>{status?.current ?? "—"}</span></span>
+      </div>
+      <div class="urow">
+        <span class="utext">
+          <b>Latest version</b>
+          <span>{latest ? latest.version : "None published yet"}{status?.error ? ` — ${status.error}` : ""}</span>
+        </span>
+        {#if view.link}<a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>{/if}
+        {#if view.action && view.action !== "install"}<button class="btn outlined sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Checking…" : view.label}</button>{/if}
+      </div>
+      {#if status?.available && latest}
+        <div class="urow">
+          <span class="utext"><b>Hydro {latest.version} is available</b><span>Hydro keeps working as it is until you install it.</span></span>
+          {#if view.action === "install"}
+            <button class="btn filled sm" disabled={busy !== null} onclick={() => run("install")}>{busy === "install" ? "Starting…" : view.label}</button>
+          {/if}
+        </div>
+      {/if}
+      {#if install}
+        <div class="urow">
+          <span class="utext">
+            <b>{install.title}</b>
+            <span class:failed={install.failed}>{install.detail}</span>
+          </span>
+        </div>
+      {/if}
+    {/if}
+    {#if appUpdate && appDownload}
+      <!-- The phone app itself is older than the release the PC sees: the same link the notice offers (S7, T4). -->
+      <div class="urow">
+        <span class="utext">
+          <b>A new phone app (v{appUpdate}) is available</b>
+          <span>The download opens in your browser and asks GitHub to sign you in (the repository is private).</span>
+        </span>
+        <a class="btn filled sm" href={appDownload.url} target="_blank" rel="noopener noreferrer">{appDownload.label}</a>
+      </div>
+    {/if}
+    {#if failure}<div class="failure" role="alert">{failure}</div>{/if}
+  </div>
+{/if}
+
+<style>
+  .up { display: flex; flex-direction: column; }
+  .urow { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: var(--hair); }
+  .up.phone .urow { padding: 12px 16px; border-bottom: 1px solid var(--surface-container); }
+  .utext { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .utext b { font-weight: 500; overflow-wrap: anywhere; }
+  .up.phone .utext b { font-size: 14px; line-height: 19px; }
+  .utext span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
+  .utext span.failed { color: var(--error); }
+  .code { font: 600 15px/20px var(--mono); letter-spacing: 0.12em; color: var(--primary); padding: 4px 8px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); }
+  .failure { padding: 10px 4px; font-size: 12px; line-height: 16px; color: var(--error); overflow-wrap: anywhere; }
+  .up.phone .failure { padding: 10px 16px; }
+  /* Phone: the section title, as Settings' other sections (label-caps in the monospace stack). */
+  .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
+</style>

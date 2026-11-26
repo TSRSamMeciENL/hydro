@@ -2,14 +2,16 @@
 
 ## Layout
 
-- Unit tests sit in `#[cfg(test)]` modules next to the code (23 files in `src/`): `activity.rs`, `agents.rs`,
+- Unit tests sit in `#[cfg(test)]` modules next to the code (25 files in `src/`): `activity.rs`, `agents.rs`,
   `attachments.rs`, `audit.rs`, `auth.rs`, `bind.rs`, `browse.rs`, `console.rs` (`Scrollback`), `devices.rs`,
-  `files.rs`, `git.rs`, `github.rs`, `hooks.rs`, `hooks/install.rs`, `lib.rs`, `main.rs`, `modes.rs`, `pairing.rs`,
-  `procs.rs`, `push.rs`, `service.rs`, `tailscale.rs`, `wsl.rs` (path translation, `wsl.exe` output parsing).
+  `files.rs`, `git.rs`, `github.rs`, `hooks.rs`, `hooks/install.rs`, `hooks/wsl.rs`, `lib.rs`, `main.rs`, `modes.rs`,
+  `pairing.rs`, `procs.rs`, `push.rs`, `service.rs`, `tailscale.rs`, `updates.rs` (version parsing, `SHA256SUMS.txt`
+  lines, the redirect rule, asset names), `wsl.rs` (path translation, `wsl.exe` output parsing). `dpapi.rs` has none:
+  it needs a real Windows user key.
 - Integration tests use the public HTTP/WS API. There is one file per area in `crates/hydrod/tests/`: `agents`,
   `audit`, `browse`, `consoles`, `devices`, `files`, `files_list` (quick open), `files_write`, `git`, `github`, `hooks`, `hooks_install`,
   `machine` (CORS and `/api/machine`), `network`, `pairing`, `preferences`, `processes`, `push`, `service`, `spaces`,
-  `static_ui`, `wsl`, `wsl_hooks`, `wsl_paths`.
+  `static_ui`, `updates`, `wsl`, `wsl_hooks`, `wsl_paths`.
 - The Pi extension has its own tests: `node --test crates/hydrod/assets/pi-hooks.test.mjs` (pass the file:
   the directory form `node --test crates/hydrod/assets` fails under Node 24).
 - Commands:
@@ -87,6 +89,22 @@
   `/tmp/hydro-test-<uuid>` in the default distro, removed on drop.
 - **gh**: `tests/fixtures/fake-gh.mjs` reads `responses.json` and appends every call to `calls.jsonl`. Tests never
   post to real GitHub (phase 4 L3).
+- **GitHub updates** (`tests/updates.rs`): `Fake` is a local HTTP/1.1 server (`127.0.0.1:0`, one connection per
+  request, `connection: close`) that records every call — method, path, query, `authorization`, `accept`, body — and
+  answers by `"METHOD /path"` from `routes`, or from a `queue` consumed in order first (a device flow needs
+  pending → slow_down → token). `answer`/`queue`/`calls`/`calls_to`/`count` are the API. A **second `Fake`** stands in
+  for the host a release asset redirects to, so a test proves the user's token stays on the first host; an
+  `oversized_asset` server announces a 400 MiB `Content-Length` and no body, for the size cap. `Recorder` implements
+  `updates::Launcher` and keeps
+  the paths it was asked to start (nothing is ever executed); `config_with_updates(state, api, web, launcher)`
+  (`tests/common/mod.rs:87`) points `Config::github_api`/`github_web` at the fake and installs that launcher, and the
+  default `NoLauncher` panics if an install ever reaches it. `sign_in` drives the device flow by advancing the
+  daemon's clock past each interval instead of sleeping, then waits for the check that follows it. Covered:
+  signed-out status and the 403 on every owner action for a device key; the code shown to the owner and never to a
+  device; pending/slow_down/refusal; the token file not holding plain bytes; refresh before use and after a 401;
+  access states; the request issue's exact title and body (never the machine name); install with checksum, redirect,
+  deleted mismatch, size cap; sign-out; the start and six-hour checks; and one audit event per action with no value
+  in it.
 - **Logs**: `tests/hooks.rs:584` `logged(f)` captures `hydrod=info` tracing, for example to assert the "dropped"
   reason lines and that no payload or secret is logged.
 - **A second client IP**: lockout tests lock `127.0.0.1`. Read the audit log through a client bound to
@@ -133,8 +151,11 @@
 - On Windows a running `target/debug/hydrod.exe` (a dev daemon, a hung test) locks the binary, and `cargo test`
   then fails to relink. Set `CARGO_TARGET_DIR` to an absolute scratch path outside the repo
   (agent-skills L5). Use an absolute path: tests resolve the binary through `CARGO_BIN_EXE_hydrod`, and
-  `build.rs` copies the ConPTY next to `<target>/<profile>`. Name the directory in your report so it can be
-  removed.
+  `build.rs` copies the ConPTY next to `<target>/<profile>`.
+- Give it in **Windows form** (`CARGO_TARGET_DIR=C:\hydro-target`, not `/c/hydro-target`): `tests/hooks_install.rs`
+  (and `tests/hooks.rs`) write the daemon's own path into the agents' hook commands
+  (`"<exe>" hook codex`, `hooks/install.rs:318`), and a Git-Bash path in that command is not something Windows can run
+  later. Name the directory in your report so it can be removed.
 
 ## Load-sensitive tests
 

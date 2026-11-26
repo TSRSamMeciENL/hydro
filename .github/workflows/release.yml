@@ -90,9 +90,9 @@ jobs:
           --skip a_daemon_stops_in_seconds_when_the_distro_list_hangs_and_leaves_no_wsl_exe_behind
           --skip a_daemon_leaves_no_wsl_exe_behind_when_it_stops_during_a_hung_install
 
+  # Runs beside the tests, not after them: the release job waits for all three, so a failing test still publishes nothing.
   desktop:
     name: Desktop installer
-    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,12 +108,16 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # Build output is never cached in this job: it compiles hydrod with the sealed push credential embedded, and a
-      # cache save would publish that binary (credential included) to the cache every job can read. Restoring is
-      # fine, saving is not.
+      # Caches the dependencies of hydrod (root workspace) and of the desktop app (its own workspace). hydrod is built
+      # here with the sealed push credential embedded, so "Drop hydrod from the build cache" below deletes every hydrod
+      # output (and the sidecar copies Tauri makes) before the cache is saved, and fails the job if any remains.
+      # rust-cache saves only when the job succeeds.
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: false
+          shared-key: desktop
+          workspaces: |
+            . -> target
+            apps/desktop/src-tauri -> target
 
       - run: npm ci
 
@@ -189,6 +193,22 @@ jobs:
           Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP "fcm-service-account.json")
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP "fcm-sealed")
 
+      # Everything hydrod built (binary, deps, build-script OUT_DIR holding fcm.key/fcm.sealed, fingerprints) and every
+      # copy Tauri made of it (sidecar, NSIS staging, bundle) goes before rust-cache saves; the job fails if any is left.
+      - name: Drop hydrod from the build cache
+        if: always()
+        shell: pwsh
+        run: |
+          $roots = @("target/release", "apps/desktop/src-tauri/target/release") | Where-Object { Test-Path $_ }
+          foreach ($r in $roots) {
+            foreach ($d in @("bundle", "nsis")) { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $r $d) }
+            Get-ChildItem -Path $r -Recurse -Force -Filter "*hydrod*" -ErrorAction SilentlyContinue |
+              Sort-Object { $_.FullName.Length } -Descending |
+              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          $left = $roots | ForEach-Object { Get-ChildItem -Path $_ -Recurse -Force -Filter "*hydrod*" -ErrorAction SilentlyContinue }
+          if ($left) { throw "hydrod outputs are still in the build cache dirs: $($left.Count) entries" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: desktop
@@ -198,7 +218,6 @@ jobs:
 
   android:
     name: Android APK
-    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -221,7 +240,11 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      # The app is its own workspace (apps/mobile/src-tauri); no secret is compiled into its Rust code (Firebase goes
+      # into the APK's resources, the signing key never reaches cargo).
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/mobile/src-tauri -> target
 
       - run: npm ci
 
@@ -306,7 +329,7 @@ jobs:
 
   release:
     name: GitHub release
-    needs: [desktop, android]
+    needs: [test, desktop, android]
     runs-on: ubuntu-latest
     # The only job that may write to the repository (it creates the release and its tag).
     permissions:
