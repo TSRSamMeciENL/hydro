@@ -137,6 +137,30 @@ cargo test --manifest-path src-tauri/Cargo.toml           # tests/capabilities.r
   workspace `Cargo.toml`; CI only, never committed.
 - A workflow started by hand must be on `master` to run.
 
+### In-app updates: the GitHub App, the access repo and approvals
+
+The user signs in to GitHub from Hydro with the `hydro-updates` App's device flow (no `gh` on the user's PC,
+`odd/tasks/updates.md` S2). The App belongs to the `Hydro-APP` org; its client id `Iv23liHcgcRG4LbC0Goe` is public and
+lives in the code (`updates::CLIENT_ID`, `crates/hydrod/src/updates.rs:33`). Its permissions are administration write,
+contents read, issues write and metadata read, and it is installed on the org with a repository selection (an App
+token is needed to read or change that selection).
+
+- `Hydro-APP/hydro` stays private: only accounts the org invited can read its releases.
+- `Hydro-APP/access` is **public**: it holds the access requests (one issue per user) and the approval workflow
+  `.github/workflows/approve.yml`. The label `aprobado` is the approval.
+- The workflow runs on `issues: labeled` and nothing else. When the label is `aprobado` it mints an installation token
+  of the App with `actions/create-github-app-token@v3` (the public client id plus the repository secret
+  `APP_PRIVATE_KEY`; v3 takes the client id, so `APP_ID` is kept but unused), scope repo `hydro`, adds the issue's
+  author to `Hydro-APP/hydro` with permission `pull`, comments that the invitation was sent with the link
+  `https://github.com/Hydro-APP/hydro/invitations`, and closes the issue. The author login is validated
+  (`^[A-Za-z0-9-]{1,39}$`) and passed through the environment, never interpolated into a script.
+- **How an owner approves**: GitHub → `Hydro-APP/access` → the request issue → add the label `aprobado`. Hydro then
+  reports `access: "invited"` with the invitation link; after the user accepts it, `GET /repos/Hydro-APP/hydro`
+  answers 200 and the status becomes `granted` (releases appear). Rejecting is closing the issue without the label:
+  the status goes back to `none`.
+- `APP_PRIVATE_KEY` is a repository secret of `Hydro-APP/access`: never print, copy or commit it, and do not run the
+  workflow to "try it".
+
 ## Icons
 
 ```sh

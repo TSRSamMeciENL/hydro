@@ -19,7 +19,7 @@ S3. Status, `GET /api/updates` (owner token and device keys):
   "request_url": "https://github.com/Hydro-APP/access/issues/3",
   "invitation_url": "https://github.com/Hydro-APP/hydro/invitations",
   "sign_in": { "user_code": "ABCD-1234", "verification_uri": "https://github.com/login/device", "expires_at": "<rfc3339>" },
-  "latest": { "version": "0.1.3", "published_at": "<rfc3339>", "notes_url": "https://github.com/Hydro-APP/hydro/releases/tag/v0.1.3" },
+  "latest": { "version": "0.1.3", "published_at": "<rfc3339>", "notes_url": "https://github.com/Hydro-APP/hydro/releases/tag/v0.1.3", "apk_url": "https://github.com/Hydro-APP/hydro/releases/download/v0.1.3/hydro-0.1.3.apk" },
   "available": true,
   "install": { "state": "downloading | verifying | launching | failed", "error": "text" },
   "checked_at": "<rfc3339>",
@@ -36,7 +36,7 @@ S4. Owner-only routes (device keys get 403 `{"error":"only the PC's owner can do
 - `POST /api/updates/install` → only when `available`: downloads `Hydro_<version>_x64-setup.exe` and `SHA256SUMS.txt` from the latest release assets (`Accept: application/octet-stream`, user token) into `<state>/updates/`, refuses assets over 300 MiB, checks the installer's sha256 against its line in `SHA256SUMS.txt`, deletes it on mismatch (`install.state: failed`, error says the checksum did not match), then starts the installer detached and answers 202. The Authorization header is never sent to the host a download redirects to (GitHub redirects assets to another host).
 - Errors are specific `{"error": "..."}` (network, GitHub status, no access), never the token.
 
-S5. Approval (repo `Hydro-APP/access`, workflow `.github/workflows/approve.yml`): on `issues: labeled` with label `aprobado`, mint an installation token of the App (secrets `APP_ID`, `APP_PRIVATE_KEY`, scope repo `hydro`), add the issue's author to `Hydro-APP/hydro` with permission `pull`, comment that the invitation was sent (link to `https://github.com/Hydro-APP/hydro/invitations`) and close the issue. The author login is validated (`^[A-Za-z0-9-]{1,39}$`) and passed through env. Nothing else triggers it.
+S5. Approval (repo `Hydro-APP/access`, workflow `.github/workflows/approve.yml`): on `issues: labeled` with label `aprobado`, mint an installation token of the App (`actions/create-github-app-token@v3` with the public client id and the secret `APP_PRIVATE_KEY`, scope repo `hydro`; `APP_ID` is unused since v3 takes the client id), add the issue's author to `Hydro-APP/hydro` with permission `pull`, comment that the invitation was sent (link to `https://github.com/Hydro-APP/hydro/invitations`) and close the issue. The author login is validated (`^[A-Za-z0-9-]{1,39}$`) and passed through env. Nothing else triggers it.
 
 S6. Desktop UI. Settings gets an "Updates" section (lazy chunk, `{:catch}`):
 - signed out: "Get updates" → sign-in; shows the code (copy button) and opens `verification_uri`; polls the status every 3 s while `sign_in` exists.
@@ -44,17 +44,20 @@ S6. Desktop UI. Settings gets an "Updates" section (lazy chunk, `{:catch}`):
 - `available`: "Hydro <latest> is available" with "Install" and link to the notes; install progress from `install.state`.
 - A notice at app start when `available` (desktop and browser on the PC): "Hydro <version> is available" with "Install" and "Not now"; "Not now" hides it for that version (localStorage key `hydro.updateDismissed` = version). Never shown to device keys' clients other than the phone flow in S7.
 
-S7. Phone. Settings shows the paired PC's update state read-only (signed in or not, access, latest). When `latest.version` is newer than the phone app's own version: notice "A new phone app (v<version>) is available" with "Download" and "Not now". Download + install on Android is T4 (decided separately).
+S7. Phone. User: "Para movil informa uqe hay nueva version y le da el link para bajar directamente el APK". Settings shows the paired PC's update state read-only (signed in or not, access, latest). When `latest.version` is newer than the phone app's own version: notice "A new phone app (v<version>) is available" with "Download APK" (opens `latest.apk_url`, the release asset's `browser_download_url` for `hydro-<version>.apk`, in the system browser) and "Not now". `apk_url` is omitted when the release has no such asset. The repo is private, so the download asks the person to be signed in to GitHub in that browser; nothing is proxied through the PC.
 
 ## Tasks
 
 - T1 (S2–S4) hydrod updates module and API. Route: worker A. Commit: —
 - T2 (S5) approval workflow in `Hydro-APP/access`. Route: parent inline. Commit: —
 - T3 (S6, S7 notice) UI: Settings section, start notice, phone read-only state. Route: worker B. Commit: —
-- T4 (S7) phone APK download through the PC and Android installer. Route: after T1–T3, decided with the user. Commit: —
+- T4 (S7) phone "Download APK" link from `latest.apk_url`. Route: UI worker follow-up; `apk_url` added by the daemon worker. Commit: —
 - T5 docs/skills, independent verify (Risk items 2, 5), release. Route: parent + gentle-ai-verify. Commit: —
 
 ## Log
 
 L1. User: "Ya actualice, pero no me sale nada en la interfaz para ver si hay actrualizaciones, o para ver si puedo pedir para recibir actualizaciones" — delivery 2 was not built yet.
 L2. GitHub App `hydro-updates` (owner Hydro-APP, client id `Iv23liHcgcRG4LbC0Goe`) checked with `gh api apps/hydro-updates`: permissions administration write, contents read, issues write, metadata read. Repo `Hydro-APP/access` created by the user with label `aprobado` and secrets `APP_ID`, `APP_PRIVATE_KEY`. The App had 0 installations in the org when work started (needed for testing, not for coding).
+L3. T2: `approve.yml` and a README written in a temp clone of `Hydro-APP/access`, commit `44b8d9b` (YAML valid). The push was refused by the delivery guard: receipt-driven development is on in that clone (it is off in proyect-hydro) and asks for a native review; not bypassed. The user pushes it.
+L4. User pushed it ("ya termine y ejecute eso"): `Hydro-APP/access` HEAD `44b8d9b`, workflow "Approve access" active. The App is now installed in the org (`hydro-updates`, repository selection "selected"); which repos were selected cannot be read with the user's gh token (needs an App token). T3 UI done by worker (429/429, check 0/0, first-load 119.216 KiB); it asked for `core:app:allow-version` in the Android capability so the phone can read its own version — approved, minimal read-only permission.
+L5. User: "Para movil informa uqe hay nueva version y le da el link para bajar directamente el APK". T4 is a direct link to the APK asset (no download through the PC, no Android installer code).

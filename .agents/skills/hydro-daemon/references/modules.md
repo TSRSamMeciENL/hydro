@@ -16,6 +16,7 @@ you rely on one.
 | Process tree, kill, ancestors | `src/procs.rs:45,145,177` |
 | Auth, devices, pairing, lockout | `src/auth.rs:63`, `src/devices.rs:163`, `src/pairing.rs:26`, `src/limit.rs:8-10` |
 | Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/tailscale.rs:22` |
+| Updates (GitHub sign-in, access, check, install), DPAPI | `src/updates.rs:33-55,213,255,417`, `src/dpapi.rs:8` |
 | WSL paths, distros, console commands | `src/wsl.rs:21,42,82,250` |
 | Hooks in a distro, the probe, the stop flag | `src/hooks/wsl.rs` |
 | Wire types | `crates/hydro-proto/src/lib.rs` (`AgentState:56`, `DaemonEvent:120`, `ClientMsg:169`) |
@@ -29,14 +30,19 @@ you rely on one.
 - Key items:
   - `Config` (`:94`): `state_dir`, `ui_dir`, `default_shell`, `gh_command`, `wsl_command` (`wsl.exe`; tests pass
     a fake), `wsl_hooks: hooks::wsl::Target` (where a WSL console start installs; tests pass `Off`),
-    `tailscale: Arc<dyn tailscale::Cli>`, `push: Arc<dyn push::Transport>`.
+    `tailscale: Arc<dyn tailscale::Cli>`, `push: Arc<dyn push::Transport>`, `github_api` and `github_web`
+    (`updates::API`/`updates::WEB` in production, a local fake in tests) and `updates_launcher:
+    Arc<dyn updates::Launcher>` (`updates::Process` in production).
   - `Daemon::open` (`:154`).
   - `Found` (`:64`): main agent `kind`, `pid`, `chain`, `since`, `subagents`, `subagents_since`.
   - `agent_of` (`:216`), `publish_agent` (`:242`), `queue_hook` (`:265`), `apply_hook` (`:287`), `notify`
     (`:392`), `tick` (`:424`), `kill_console_tree` (`:526`), `shutdown` (`:544`).
   - `enable_tailscale` (`:772`), `hook_url` (`:819`), `local_client` (`:827`), `enable_tailscale_on_start`
     (`:833`), `install_hooks` (`:851`).
-  - Workers: `monitor_loop` (`:897`), `push_worker` (`:918`), `hook_worker` (`:938`).
+  - Workers: `monitor_loop` (`:897`), `push_worker` (`:918`), `hook_worker` (`:938`), `updates_loop` (`:1313`).
+    `updates_loop` wakes every `procs::TICK`, asks `inner.updates.check_due()` (signed in, and no check yet in this run
+    or the last one 6 hours ago) and then `check()`, so a signed-in daemon checks at start and every 6 hours and a
+    signed-out one never touches the network.
 - Constants: `SETTLE` = 3 s (`:46`); `HOOK_REPLY` = 1500 ms (`:50`); `WSL_POLL` = 3 s (`:53`), `WSL_POLL_TIMEOUT`
   = 10 s (`:55`), `RUNNING_TTL` = 30 s (`:57`), `DISTROS_TTL` = 30 s (`:60`); events broadcast capacity 256.
 - WSL (slices A-C):
@@ -81,14 +87,15 @@ you rely on one.
 
 - `router` (`:68`). Routes inside the `auth::require_token` layer (`:103`): spaces, consoles, files, git, github,
   processes, `fs/dirs`, `wsl/distros`, shutdown, devices, `devices/self/push`, audit, orphans, machine, preferences,
-  events. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` (`hooks::BODY_LIMIT`) and `/health`
+  updates, events. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` (`hooks::BODY_LIMIT`) and `/health`
   (header `x-hydrod-pid`). The fallback is a JSON 404 `not found`. `cors::cors` wraps all of `/api`. The UI is
   served from `ui_dir` with an SPA fallback.
 - Constants: `UPLOAD_LIMIT` 1 GiB, `PAIR_LIMIT` 4096, `DEVICE_FIELD_MAX` 64 characters.
 - `ApiErr(StatusCode, String)` renders as `{"error": …}`. `ApiErr::internal` logs the error and returns
   `internal error`, so use it only for real internal failures.
 - Owner-only routes take `auth::Owner`: shutdown, devices list/rename/revoke, pairing, audit, network. A device
-  gets 403 `owner only`.
+  gets 403 `owner only`. The updates actions are the exception: they have handlers of their own and answer a device
+  key 403 `only the PC's owner can do this` (`updates::owner_only`).
 - `agent_hook` (`:561`) reads `x-hydro-linux` first, then checks, in order: non-local → 403 `hooks are local only`.
   Then secret and console: a correct secret passes even a locked IP; otherwise a locked IP gets 429, a missing
   secret 401, and a wrong secret 401 (audited `auth.failed` with the path only, and counted). Then unknown agent →
@@ -304,6 +311,68 @@ you rely on one.
 - `setup` copies the file through a temp file and a rename (mode 0600 on Unix; plain write on Windows, inside the
   user's profile) and audits `push.configured`. `status` never shows secrets.
 
+## updates.rs — in-app updates
+
+- Purpose: sign in to GitHub with the `hydro-updates` App, ask for access to the private `Hydro-APP/hydro`, and
+  report/install newer releases (`odd/tasks/updates.md` S2-S4). `GET /api/updates` and the five owner-only actions
+  live here; the wire types are `hydro_proto::UpdateStatus`/`UpdateAccess`/`UpdateSignIn`/`UpdateLatest`/`UpdateInstall`.
+- Constants (`:33-62`): `CLIENT_ID` `Iv23liHcgcRG4LbC0Goe` (public: it names the App, it is not a secret),
+  `API`/`WEB` (production GitHub; tests point `Config` elsewhere), `REPO` `Hydro-APP/hydro`, `ACCESS_REPO`
+  `Hydro-APP/access`, `APPROVED_LABEL` `aprobado`, `PROTECTED_FILE` `github-updates.dpapi`,
+  `PLAIN_FILE` `github-updates.json`, `ASSET` `SHA256SUMS.txt`, `LIMIT` 300 MiB, `CHECK_EVERY` 6 h,
+  `REFRESH_MARGIN` 5 min, `SLOW_DOWN` 5 s, `TIMEOUT` 30 s, `DOWNLOAD_TIMEOUT` 30 min, `OWNER_ONLY` `only the PC's
+  owner can do this`.
+- Sign-in (`start_sign_in` `:213`, `poll_flow` `:815`): `POST <web>/login/device/code` gives `device_code`,
+  `user_code`, `verification_uri` (default `https://github.com/login/device`), `expires_in` (default 900 s) and
+  `interval` (default 5 s, at least 1). One `Flow` at a time: a second `POST /api/updates/sign-in` while it runs
+  answers the same code and starts nothing. The poll loop waits the interval on the daemon's `Clock` (a test advances
+  it instead of sleeping), then posts `grant_type=urn:ietf:params:oauth:grant-type:device_code`:
+  `authorization_pending` keeps waiting, `slow_down` adds `SLOW_DOWN`, any other `error` (`access_denied`,
+  `expired_token`, …) ends the flow, a token answer signs in, clears the flow and runs a check. The flow also ends at
+  `expires_at` or when the daemon drops (its task holds a `Weak<Inner>`).
+- Tokens (`Tokens` `:83`, `token_path` `:689`, `read_tokens`/`write_tokens`): `access_token`, optional
+  `refresh_token` and `expires_at` (seconds since the epoch) in `<state>/github-updates.dpapi` — DPAPI-sealed for
+  this Windows user, a plain `github-updates.json` off Windows. Written through a `.tmp` file and a rename with
+  `dpapi::write_private`; a failed read or write only logs. They are never logged, audited, printed or returned by a
+  route. At start the token file decides `signed_in` (an `AtomicBool`, so `status()` never awaits the mutex).
+- Refresh (`access(force)` `:552`): a token within `REFRESH_MARGIN` of its expiry, or `force`d after GitHub answered
+  401 (every GET retries once that way, `:593`), is renewed with `grant_type=refresh_token`; a failed refresh signs
+  the user out and deletes the token file.
+- Check (`check` `:255`, one at a time through `checking`): `GET /user` → `account`; `GET /repos/Hydro-APP/hydro`
+  200 → `granted`, 404 → `read_request`, 401 → sign out; then, only when granted, `read_latest`. The result is an
+  in-memory `Report` (a restart asks GitHub again), plus `checked_at` and, on failure, `error`. `available` compares
+  three numbers (`parse_version`; the tag's leading `v` is dropped) and only counts while signed in.
+- Access (`read_request` `:310`): the newest issue in `ACCESS_REPO` by this login (`creator=…&state=all&sort=created&
+  direction=desc&per_page=1`); open → `requested` + `request_url`, closed with `aprobado` → `invited` +
+  `invitation_url`, else `none`. So the owner approves by labelling the issue, and accepting the GitHub invitation is
+  what makes the repository readable (`granted`).
+- Request (`request_access` `:373`): only from `none`; opens an issue titled `Access request: <login>` whose body is a
+  fixed English text with hydrod's version and nothing about the machine; an open request or an invitation is
+  answered as it is; signed out or granted → 409.
+- Install (`install` `:417`, `download_and_launch`): only when `available`; downloads `Hydro_<version>_x64-setup.exe`
+  and `SHA256SUMS.txt` into `<state>/updates/`, streaming into the file and hashing as it goes (`download_file`),
+  refusing more than `LIMIT` by `Content-Length` or by total bytes; `verifying` → `sums_match` finds the name and the
+  sha256 in `SHA256SUMS.txt` (as `sha256sum` writes it, `*` binary marker allowed); a mismatch deletes the file,
+  leaves `install.state: failed` with `checksum did not match` and answers 502; else `launching` and `Launcher::launch`.
+- The redirect rule (`open_asset` `:518`): the download client follows no redirect itself (`Policy::none`), so each
+  hop is read by hand and the bearer token is kept only while `same_origin` holds — GitHub hands an asset to
+  `objects.githubusercontent.com`, and that host must never see the user's token. At most 5 hops.
+- `Launcher` (`:65`): `launch(&Path)`. `Process` spawns the installer detached (it outlives hydrod); the tests' `Recorder`
+  keeps the path, and `NoLauncher` in `tests/common/mod.rs` panics, so no test ever runs an installer.
+- Handlers (`:886-955`) are thin: `owner_only`, then the `Updates` method, then `d.audit("updates.<action>", who.actor,
+  who.ip, json!({}))`. A device key gets 403 `only the PC's owner can do this` on all five actions and a `status()`
+  without `sign_in`.
+
+## dpapi.rs — secrets on disk
+
+- `protect`/`unprotect` (`:8,14`, Windows only): `CryptProtectData`/`CryptUnprotectData` with the current user's key
+  and `CRYPTPROTECT_UI_FORBIDDEN`, the block freed with `LocalFree`; the error carries Windows' code, never the
+  input. So a copy of the file, or another user of the PC, cannot read it.
+- `write_private` (`:50,60`): mode 0600 on Unix, a plain write on Windows (the state dir is in the user's own
+  profile). Callers write a `.tmp` and rename.
+- Used by `push.rs` (`fcm-service-account.dpapi`) and `updates.rs` (`github-updates.dpapi`); off Windows both keep the
+  plain file the platform offers. Nothing here logs or prints the bytes.
+
 ## tailscale.rs
 
 - `Cli` trait (`:22`): `status() -> Status::{NotInstalled, Stopped, Running{ip, dns_name}}` and
@@ -472,4 +541,9 @@ you rely on one.
   Option<bool>`, `Attachment.wsl_path`, `ConsoleProcess.linux_processes: Option<Vec<String>>` (`:402`, names of a
   console's processes inside its distro, omitted when empty), `DirListing.named_roots: Option<Vec<Root{name, path}>>`, `WslDistro{name,
   default}`; all `skip_serializing_if = "Option::is_none"` (`:640` pins the old shapes).
+- Updates (`:640-748`): `UpdateStatus` (every field but `current`, `access` and `available` omitted when absent; pinned
+  by `an_update_status_omits_what_it_does_not_know_and_keeps_apk_url_optional`, `:833`), `UpdateAccount{login}`,
+  `UpdateAccess` `unknown|none|requested|invited|granted`, `UpdateSignIn{user_code, verification_uri, expires_at}`,
+  `UpdateLatest{version, published_at, notes_url, apk_url?}`, `UpdateInstall{state, error?}` with `UpdateInstallState`
+  `downloading|verifying|launching|failed`.
 - Add new fields with `#[serde(default)]` so older clients and daemons keep parsing.
