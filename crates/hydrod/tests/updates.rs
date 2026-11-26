@@ -1261,3 +1261,25 @@ async fn a_device_flow_stops_on_expired_token() {
     assert_eq!(fake.count("POST /login/oauth/access_token"), 1, "GitHub's answer ends the flow");
     assert!(!token_file(&dir).exists());
 }
+
+/// S4: when GitHub cannot list the user's requests, nobody can tell whether one is open, so none is opened.
+#[tokio::test]
+async fn a_failing_request_lookup_never_opens_an_issue() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    sign_in(&srv, &fake).await;
+    fake.answer("GET /repos/Hydro-APP/hydro", Answer::status(404));
+    fake.answer("GET /repos/Hydro-APP/access/issues", Answer::status(500));
+    fake.answer(
+        "POST /repos/Hydro-APP/access/issues",
+        Answer::json(json!({ "number": 4, "html_url": "https://github.com/Hydro-APP/access/issues/4" })).code(201),
+    );
+    let res = srv.post("/api/updates/request").send().await.unwrap();
+    let code = res.status();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(fake.count("POST /repos/Hydro-APP/access/issues"), 0, "{code} {body}");
+    assert_eq!(code, 502, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("500"), "{body}");
+}

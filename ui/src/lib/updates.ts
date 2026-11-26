@@ -244,7 +244,8 @@ export function dismissUpdate(store: Pick<Storage, "getItem" | "setItem">, versi
 /** How often the section asks again while a device flow or an install is under way, and never otherwise (S6). */
 export const POLL_MS = 3000;
 
-const BUSY: InstallState[] = ["downloading", "verifying", "launching"];
+/** `launching` is the daemon's last state (the installer runs from then on), so it ends the polling. */
+const BUSY: InstallState[] = ["downloading", "verifying"];
 
 /** Whether another `GET /api/updates` is due in `POLL_MS`: a device code is being awaited, or the installer is on its way. */
 export function shouldPoll(status: UpdateStatus | null): boolean {

@@ -348,8 +348,9 @@ impl Updates {
     /// The user's newest access request in [`ACCESS_REPO`]: open means requested, closed with [`APPROVED_LABEL`]
     /// means an invitation is waiting.
     async fn read_request(&self, report: &mut Report, login: &str) -> Option<String> {
-        // No access and no request *is* a state of its own: `none` unless the issue says otherwise.
-        report.access = UpdateAccess::None;
+        // Unknown until GitHub lists the requests: a failed read must never pass for "no request", or asking for
+        // access would open a second one.
+        report.access = UpdateAccess::Unknown;
         let url = format!("{}/repos/{ACCESS_REPO}/issues?creator={login}&state=all&sort=created&direction=desc&per_page=1", self.api);
         let (status, body) = match self.get_json(&url).await {
             Ok(answer) => answer,
@@ -358,6 +359,8 @@ impl Updates {
         if status != 200 {
             return Some(format!("GitHub answered {status} for {ACCESS_REPO}"));
         }
+        // No access and no request *is* a state of its own: `none` unless the issue says otherwise.
+        report.access = UpdateAccess::None;
         let issue = body.as_array().and_then(|issues| issues.first())?;
         if issue["state"].as_str() == Some("open") {
             report.access = UpdateAccess::Requested;

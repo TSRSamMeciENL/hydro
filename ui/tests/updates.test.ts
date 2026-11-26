@@ -205,7 +205,9 @@ test("an external page opens by itself the way the section's links open: a new t
 test("the section polls every 3 s while signing in or installing, and stops otherwise", () => {
   assert.equal(POLL_MS, 3000);
   assert.equal(shouldPoll(status({ access: "unknown", sign_in: { user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", expires_at: "x" } })), true);
-  for (const state of ["downloading", "verifying", "launching"] as const) assert.equal(shouldPoll(status({ install: { state } })), true, state);
+  for (const state of ["downloading", "verifying"] as const) assert.equal(shouldPoll(status({ install: { state } })), true, state);
+  // Launching is the last thing the daemon does: the installer is running, so asking again only repeats it.
+  assert.equal(shouldPoll(status({ install: { state: "launching" } })), false);
   assert.equal(shouldPoll(status({ install: { state: "failed", error: "the checksum did not match" } })), false);
   assert.equal(shouldPoll(status()), false);
   assert.equal(shouldPoll(null), false);
