@@ -53,7 +53,7 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 | `POST /api/spaces/{id}/consoles` | `{title?, command?: string[], cols?, rows?, wsl?: bool}` (default shell, 80×24) → 201 `Console` `{id, space_id, title, exited, pid, agent, wsl?}` | 404 `space not found`; 400 `command must not be empty`; 400 `WSL is not installed on this machine`; 400 `failed to start console: <e>` | `api.rs:222-270` |
 | `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:272-280` |
 | `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:527-547` |
-| `POST /api/consoles/{id}/focus` | → 204 (empty); audits `console.focused` `{console_id, space_id, title}` and broadcasts a `focus` event (the desktop app raises its window and opens that console); for outside apps such as Notch (phase 19) | 404 `console not found`; 401 `unauthorized` | `api.rs` |
+| `POST /api/consoles/{id}/focus` | → 204 (empty); audits `console.focused` `{console_id, space_id, title}` and broadcasts a `focus` event (the desktop app raises its window and opens that console); for outside apps (phase 19; public guide `docs/integrations.md`) | 404 `console not found`; 401 `unauthorized` | `api.rs` |
 | `GET /api/consoles/viewed` | → `{console_ids: string[]}`: distinct consoles a UI client shows right now while visible and focused (UUID-sorted, may be `[]`) | 401 `unauthorized` | `api.rs` |
 
 `Console.agent` = `AgentInfo` `{kind, label, pid, state, activity?: {text, since}, source: "hook"|"terminal",
