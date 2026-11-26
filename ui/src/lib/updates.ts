@@ -77,9 +77,11 @@ export interface UpdatesView {
   /** The primary action's label; empty when there is no action. */
   label: string;
   link: UpdatesLink | null;
+  /** Whether the section offers Sign out: the owner is signed in, whatever the access state (S6). */
+  canSignOut: boolean;
 }
 
-const NONE: UpdatesView = { state: "unsupported", readOnly: false, action: null, label: "", link: null };
+const NONE: UpdatesView = { state: "unsupported", readOnly: false, action: null, label: "", link: null, canSignOut: false };
 
 /** x.y.z as numbers, so `0.1.10` is newer than `0.1.9`; a release tag's leading `v` is allowed and missing parts are zero. */
 function parts(v: string): number[] {
@@ -112,15 +114,18 @@ export function updatesView(status: UpdateStatus | null, role: Role): UpdatesVie
   const link = (label: string, url: string | undefined): UpdatesLink | null => (url ? { label, url } : null);
   // A device flow runs while the account is still signed out: it wins over everything else in the owner's section.
   const state: UpdatesState = status.sign_in && !readOnly ? "signing_in" : status.access === "unknown" ? "signed_out" : status.access;
+  // Sign out is a state of its own: an approved account, one waiting for the approval, one without access and one
+  // still asking all hold a token the owner may throw away (S6).
+  const canSignOut = !readOnly && (state === "none" || state === "requested" || state === "invited" || state === "granted");
   switch (state) {
     case "signing_in":
-      return { state, readOnly, action: null, label: "", link: link("Open GitHub", status.sign_in?.verification_uri) };
+      return { state, readOnly, action: null, label: "", link: link("Open GitHub", status.sign_in?.verification_uri), canSignOut };
     case "signed_out":
-      return { state, readOnly, action: readOnly ? null : "sign_in", label: readOnly ? "" : "Get updates", link: null };
+      return { state, readOnly, action: readOnly ? null : "sign_in", label: readOnly ? "" : "Get updates", link: null, canSignOut };
     case "none":
-      return { state, readOnly, action: readOnly ? null : "request", label: readOnly ? "" : "Request access", link: null };
+      return { state, readOnly, action: readOnly ? null : "request", label: readOnly ? "" : "Request access", link: null, canSignOut };
     case "requested":
-      return { state, readOnly, action: null, label: "", link: readOnly ? null : link("View the request", status.request_url) };
+      return { state, readOnly, action: null, label: "", link: readOnly ? null : link("View the request", status.request_url), canSignOut };
     case "invited":
       return {
         state,
@@ -128,13 +133,69 @@ export function updatesView(status: UpdateStatus | null, role: Role): UpdatesVie
         action: readOnly ? null : "check",
         label: readOnly ? "" : "Check again",
         link: readOnly ? null : link("Accept the invitation", status.invitation_url),
+        canSignOut,
       };
     default:
-      if (readOnly) return { state: "granted", readOnly, action: null, label: "", link: null };
+      if (readOnly) return { state: "granted", readOnly, action: null, label: "", link: null, canSignOut };
       // An installable release takes the primary button; the notes page it links to stays reachable either way.
       return status.available && status.latest
-        ? { state: "granted", readOnly, action: "install", label: "Install", link: link("Release notes", status.latest.notes_url) }
-        : { state: "granted", readOnly, action: "check", label: "Check now", link: null };
+        ? { state: "granted", readOnly, action: "install", label: "Install", link: link("Release notes", status.latest.notes_url), canSignOut }
+        : { state: "granted", readOnly, action: "check", label: "Check now", link: null, canSignOut };
+  }
+}
+
+/** How the installer's progress reads, state by state (S4). */
+export function installWords(state: InstallState): string {
+  return state === "downloading"
+    ? "Downloading the installer…"
+    : state === "verifying"
+      ? "Checking the installer…"
+      : state === "launching"
+        ? "Launching the installer…"
+        : "The install failed";
+}
+
+/** What the section and the start notice say while an install runs, or once it failed: null while none does (S4, S6). */
+export function installText(install: InstallState | UpdateInstall | null | undefined): { title: string; detail: string; failed: boolean } | null {
+  if (!install) return null;
+  const state = typeof install === "string" ? install : install.state;
+  const error = typeof install === "string" ? undefined : install.error;
+  const failed = state === "failed";
+  return { title: failed ? "Install failed" : "Installing", detail: failed ? error || installWords(state) : installWords(state), failed };
+}
+
+/** The little of a document `openExternal` uses, so a test can hand it a fake. */
+export interface ExternalAnchor {
+  href: string;
+  target: string;
+  rel: string;
+  click(): void;
+  remove(): void;
+}
+
+export interface ExternalDoc {
+  createElement(tag: "a"): ExternalAnchor;
+  body: { appendChild(node: ExternalAnchor): void };
+}
+
+/**
+ * Opens a page outside Hydro without a click, the way the section's own links open (`target="_blank"`,
+ * `rel="noopener noreferrer"`): the device flow's page must reach GitHub as soon as the sign-in starts (S6). A refused
+ * open is `false`, not a crash: the section still shows the same URL as a link.
+ */
+export function openExternal(url: string, doc: ExternalDoc = document as unknown as ExternalDoc): boolean {
+  if (!url) return false;
+  try {
+    const a = doc.createElement("a");
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    doc.body.appendChild(a);
+    a.click();
+    a.remove();
+    return true;
+  } catch {
+    return false;
   }
 }
 

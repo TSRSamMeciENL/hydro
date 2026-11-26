@@ -3,7 +3,7 @@
   // access, wait for the approval, then see the versions and install. A lazy chunk: Settings mounts it with `{#await}`.
   import { untrack } from "svelte";
   import { api, errorMessage, HttpError } from "./api";
-  import { appVersion, phoneDownload, phoneUpdate, POLL_MS, shouldPoll, updatesView, type InstallState, type Role, type UpdateStatus, type UpdatesAction } from "./updates";
+  import { appVersion, installText, openExternal, phoneDownload, phoneUpdate, POLL_MS, shouldPoll, updatesView, type Role, type UpdateStatus, type UpdatesAction } from "./updates";
   import Icon from "./Icon.svelte";
 
   let {
@@ -60,6 +60,17 @@
     return () => clearTimeout(timer);
   });
 
+  /** The device flow's page opened once for this code; the link stays for a second visit (S6). */
+  let opened = $state<string | null>(null);
+  $effect(() => {
+    const signIn = status?.sign_in;
+    if (view.state !== "signing_in" || !signIn || opened === signIn.user_code) return;
+    opened = signIn.user_code;
+    untrack(() => openExternal(signIn.verification_uri));
+  });
+
+  let install = $derived(installText(status?.install));
+
   const PATHS: Record<UpdatesAction, string> = {
     sign_in: "/updates/sign-in",
     request: "/updates/request",
@@ -108,8 +119,8 @@
     }
   }
 
-  const installWords = (s: InstallState): string =>
-    s === "downloading" ? "Downloading the installer…" : s === "verifying" ? "Checking the installer…" : s === "launching" ? "Launching the installer…" : "The install failed";
+  /** Sign out, offered beside every state that holds a token (S6: it is not only for the approved account). */
+  const signOutLabel = () => (busy === "sign_out" ? "Signing out…" : "Sign out");
 
   /** How a device key's client words the PC's state: it never acts on it, it only reports it (S7). */
   const accessWords = (s: UpdateStatus | null): string =>
@@ -154,17 +165,20 @@
           <span>{view.readOnly ? accessWords(status) : "Your GitHub account is not in the repository yet. Ask for access: the owner approves it on GitHub."}</span>
         </span>
         {#if view.action}<button class="btn filled sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Requesting…" : view.label}</button>{/if}
+        {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
       </div>
     {:else if view.state === "requested"}
       <div class="urow">
         <span class="utext"><b>Waiting for approval</b><span>{view.readOnly ? accessWords(status) : "The request is open; the owner approves it on GitHub."}</span></span>
         {#if view.link}<a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>{/if}
+        {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
       </div>
     {:else if view.state === "invited"}
       <div class="urow">
         <span class="utext"><b>Approved</b><span>{view.readOnly ? accessWords(status) : "Accept the invitation on GitHub, then check again."}</span></span>
         {#if view.link}<a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>{/if}
         {#if view.action}<button class="btn outlined sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Checking…" : view.label}</button>{/if}
+        {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
       </div>
     {:else if view.state === "granted"}
       <div class="urow">
@@ -172,7 +186,7 @@
           <b>{login ?? "Signed in"}</b>
           <span>{view.readOnly ? "Updates are managed on the PC" : "Receives Hydro's releases from GitHub"}</span>
         </span>
-        {#if !view.readOnly}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{busy === "sign_out" ? "Signing out…" : "Sign out"}</button>{/if}
+        {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
       </div>
       <div class="urow">
         <span class="utext"><b>Current version</b><span>{status?.current ?? "—"}</span></span>
@@ -193,11 +207,11 @@
           {/if}
         </div>
       {/if}
-      {#if status?.install}
+      {#if install}
         <div class="urow">
           <span class="utext">
-            <b>{status.install.state === "failed" ? "Install failed" : "Installing"}</b>
-            <span class:failed={status.install.state === "failed"}>{status.install.state === "failed" ? (status.install.error ?? installWords("failed")) : installWords(status.install.state)}</span>
+            <b>{install.title}</b>
+            <span class:failed={install.failed}>{install.detail}</span>
           </span>
         </div>
       {/if}

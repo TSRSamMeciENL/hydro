@@ -1,8 +1,9 @@
 <script lang="ts">
   // The start notice (odd/tasks/updates.md S6, S7): a newer Hydro release on the PC, or a newer phone app. Lazy, and
   // loaded only once GET /api/updates says there is something to tell; a newer release tells again.
-  import { errorMessage } from "./api";
-  import { phoneDownload } from "./updates";
+  import { untrack } from "svelte";
+  import { api, errorMessage, initToken } from "./api";
+  import { installText, phoneDownload, POLL_MS, shouldPoll, type UpdateStatus } from "./updates";
   import Icon from "./Icon.svelte";
 
   let {
@@ -30,16 +31,39 @@
 
   let busy = $state(false);
   let failure = $state<string | null>(null);
+  /** The PC's status once an install started here: it is where the daemon's `install.state` is read from (S4, S6). */
+  let status = $state<UpdateStatus | null>(null);
+  /** An install was accepted, so the notice follows it until the state settles. */
+  let following = $state(false);
+  let install = $derived(phone ? null : installText(status?.install));
   /** The phone's primary action is the APK itself; without that asset its notes page; the PC's is always the notes. */
   let download = $derived(phone ? phoneDownload({ apk_url: apkUrl ?? undefined, notes_url: notesUrl ?? undefined }) : notesUrl ? { label: "Release notes", url: notesUrl } : null);
 
-  async function install() {
+  /** `GET /api/updates` with the PC's own key (the page stored it as it started): a failed read keeps what is shown. */
+  async function refresh() {
+    const token = initToken();
+    if (!token) return;
+    try {
+      status = await api<UpdateStatus>(token, "GET", "/updates");
+    } catch {}
+  }
+
+  // While the daemon downloads, checks or starts the installer, ask again every 3 s; any settled state stops (S6).
+  $effect(() => {
+    if (!following || !shouldPoll(status)) return;
+    const timer = setTimeout(() => untrack(() => refresh()), POLL_MS);
+    return () => clearTimeout(timer);
+  });
+
+  async function startInstall() {
     if (!oninstall) return;
     busy = true;
     failure = null;
     try {
       await oninstall();
-      onclose();
+      // 202: the download and the check run on the daemon, so the notice stays and reports them until they end.
+      following = true;
+      await refresh();
     } catch (e) {
       failure = errorMessage(e);
     } finally {
@@ -62,9 +86,12 @@
       <button class="btn tonal sm" onclick={onclose}>Not now</button>
     {:else}
       <button class="btn text sm" onclick={ondismiss}>Not now</button>
-      <button class="btn filled sm" disabled={busy} onclick={install}>{busy ? "Starting…" : "Install"}</button>
+      <button class="btn filled sm" disabled={busy || (install !== null && !install.failed)} onclick={startInstall}>{busy ? "Starting…" : "Install"}</button>
     {/if}
   </div>
+  {#if install}
+    <span class="prog" class:failed={install.failed} role="status"><b>{install.title}</b><span>{install.detail}</span></span>
+  {/if}
   {#if failure}<span class="failure" role="alert">{failure}</span>{/if}
 </div>
 
@@ -91,4 +118,7 @@
   .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
   .acts { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap; }
   .failure { font-size: 12px; line-height: 16px; color: var(--error); overflow-wrap: anywhere; }
+  .prog { display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
+  .prog b { font-weight: 500; color: var(--on-surface); }
+  .prog.failed b, .prog.failed span { color: var(--error); }
 </style>
