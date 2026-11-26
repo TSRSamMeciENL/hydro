@@ -286,7 +286,10 @@
   function move(id: string, delta: number) {
     const ids = space.consoles.map((c) => c.id);
     const next = moveBy(ids, id, delta);
-    if (next !== ids) onorder(next);
+    if (next === ids) return;
+    onorder(next);
+    // The tab moved in the DOM and lost the focus: keep it on the moved tab so the keys can move it again.
+    focusTab(`c:${id}`);
   }
 
   // --- Console names (S5): the label becomes an input; Enter or leaving it saves, Escape cancels, empty clears.
@@ -569,14 +572,15 @@
   {@const bounds = moveBounds(space.consoles.map((k) => k.id), cid)}
   <div class="menu" role="menu" aria-label="Console actions" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:left="{Math.max(4, Math.min(menu.x, innerWidth - 276))}px" style:top="{menu.y}px">
     <button role="menuitem" tabindex="-1" onclick={() => { const k = c; closeMenu(false); if (k) startRename(k); }}>Rename<span class="r">double-click</span></button>
-    <button role="menuitem" tabindex="-1" aria-disabled={!bounds.left} onclick={() => { if (!bounds.left) return; closeMenu(false); move(cid, -1); }}>
+    <!-- `cid` and `bounds` read `menu`, which closeMenu clears: copy them before closing. -->
+    <button role="menuitem" tabindex="-1" aria-disabled={!bounds.left} onclick={() => { const id = cid, ok = bounds.left; if (!ok) return; closeMenu(false); move(id, -1); }}>
       Move left<kbd>Ctrl+Shift+←</kbd>
     </button>
-    <button role="menuitem" tabindex="-1" aria-disabled={!bounds.right} onclick={() => { if (!bounds.right) return; closeMenu(false); move(cid, 1); }}>
+    <button role="menuitem" tabindex="-1" aria-disabled={!bounds.right} onclick={() => { const id = cid, ok = bounds.right; if (!ok) return; closeMenu(false); move(id, 1); }}>
       Move right<kbd>Ctrl+Shift+→</kbd>
     </button>
     <div role="separator"></div>
-    <button role="menuitem" tabindex="-1" onclick={() => { closeMenu(false); onkill(cid); }}>Close console</button>
+    <button role="menuitem" tabindex="-1" onclick={() => { const id = cid; closeMenu(false); onkill(id); }}>Close console</button>
   </div>
 {:else if menu?.kind === "all"}
   {@const rows = filterRows(listRows(space.consoles, activeConsoleId, strip, dirtySet), query)}
