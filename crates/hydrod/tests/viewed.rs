@@ -84,7 +84,7 @@ async fn viewed(srv: &common::TestServer) -> String {
 async fn a_viewed_console_is_reported_and_dropped_when_its_socket_closes() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
-    let space = srv.create_space("notch", &dir).await;
+    let space = srv.create_space("demo", &dir).await;
     let console = console(&srv, space.id).await;
 
     assert_eq!(viewed(&srv).await, body(&[]));
@@ -117,7 +117,7 @@ async fn a_viewed_console_is_reported_and_dropped_when_its_socket_closes() {
 async fn the_viewed_set_holds_every_console_once_whichever_client_reports_it() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
-    let space = srv.create_space("notch", &dir).await;
+    let space = srv.create_space("demo", &dir).await;
     let first = console(&srv, space.id).await;
     let second = console(&srv, space.id).await;
     let (_phone, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
@@ -152,7 +152,7 @@ async fn the_viewed_set_holds_every_console_once_whichever_client_reports_it() {
 async fn unknown_frames_are_ignored_and_the_socket_keeps_reporting() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
-    let space = srv.create_space("notch", &dir).await;
+    let space = srv.create_space("demo", &dir).await;
     let console = console(&srv, space.id).await;
 
     let mut reporter = events(&srv, &srv.token).await;
@@ -179,7 +179,7 @@ async fn unknown_frames_are_ignored_and_the_socket_keeps_reporting() {
 async fn notify_events_still_reach_the_socket_byte_for_byte() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
-    let space = srv.create_space("notch", &dir).await;
+    let space = srv.create_space("demo", &dir).await;
     let console = console(&srv, space.id).await;
     let mut ws = events(&srv, &srv.token).await;
 
@@ -188,13 +188,13 @@ async fn notify_events_still_reach_the_socket_byte_for_byte() {
         console_id: c,
         space_id: s,
         kind: "pi".into(),
-        title: "Pi is waiting in notch".into(),
+        title: "Pi is waiting in demo".into(),
         body: "Waiting for your input".into(),
     });
     assert_eq!(
         next_notify(&mut ws).await,
         Some(format!(
-            r#"{{"type":"notify","console_id":"{c}","space_id":"{s}","kind":"pi","title":"Pi is waiting in notch","body":"Waiting for your input"}}"#
+            r#"{{"type":"notify","console_id":"{c}","space_id":"{s}","kind":"pi","title":"Pi is waiting in demo","body":"Waiting for your input"}}"#
         ))
     );
 }

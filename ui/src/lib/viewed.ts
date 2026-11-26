@@ -1,6 +1,6 @@
 // The console this page shows, reported on its machine's `/api/events` socket: the daemon keeps one entry per socket,
-// answers `GET /api/consoles/viewed` with the distinct ids and streams the set whenever it changes, so another screen
-// (an app such as Notch) can tell which console a person is looking at.
+// answers `GET /api/consoles/viewed` with the distinct ids and streams the set whenever it changes, so an outside app
+// can tell which console a person is looking at.
 
 /** What the page shows: the console on screen, and whether its document is visible and focused. */
 export interface Viewing {

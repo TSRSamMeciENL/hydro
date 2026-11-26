@@ -282,15 +282,14 @@ async fn create_console(
     Ok((StatusCode::CREATED, Json(d.console_info(&console))))
 }
 
-/// The consoles clients are viewing now, each once: what the UI reports over `/api/events`, so another screen (an
-/// app such as Notch) can tell which console a person is looking at.
+/// The consoles clients are viewing now, each once: what the UI reports over `/api/events`, so an outside app can
+/// tell which console a person is looking at.
 async fn viewed_consoles(State(d): State<Daemon>, _: auth::Who) -> Json<hydro_proto::ViewedConsoles> {
     Json(hydro_proto::ViewedConsoles { console_ids: d.viewed_consoles() })
 }
 
 /// Asks for a console to be opened: `204` for one that exists, and every client is told on `/api/events`, so the
-/// desktop app raises its window on it (an outside app such as Notch's "Ver" pill). Audited like the other console
-/// actions.
+/// desktop app raises its window on it (an outside app). Audited like the other console actions.
 async fn focus_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
     d.audit("console.focused", who.actor, who.ip, console_detail(&console));

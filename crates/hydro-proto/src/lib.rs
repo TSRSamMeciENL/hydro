@@ -722,8 +722,8 @@ mod tests {
         assert_eq!((json["source"].as_str(), json["activity"].is_null()), (Some("terminal"), true));
     }
 
-    /// Notch, the desktop app and older clients keep reading these bytes, so `agent` and `notify` are pinned here:
-    /// adding the `focus` and `viewed` events must not change one byte of them.
+    /// The desktop app and older clients keep reading these bytes, so `agent` and `notify` are pinned here: adding
+    /// the `focus` and `viewed` events must not change one byte of them.
     #[test]
     fn agent_and_notify_events_keep_their_wire_bytes() {
         let console = Uuid::parse_str("0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21").unwrap();

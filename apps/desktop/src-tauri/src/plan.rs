@@ -119,8 +119,8 @@ pub fn focus_console_script(console_id: &str) -> Option<String> {
     shaped.then(|| format!("location.hash='console={console_id}'"))
 }
 
-/// The script that opens the console a `focus` event asks for (an outside app such as Notch); other events, a broken
-/// message and an id that is not UUID-shaped ask for nothing.
+/// The script that opens the console a `focus` event asks for (an outside app); other events, a broken message and
+/// an id that is not UUID-shaped ask for nothing.
 pub fn focus_script(message: &str) -> Option<String> {
     let event: serde_json::Value = serde_json::from_str(message).ok()?;
     if event.get("type")?.as_str()? != "focus" {

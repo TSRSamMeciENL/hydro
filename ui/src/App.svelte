@@ -544,8 +544,8 @@
     senders = { ...senders, [k]: send };
   }
 
-  // The console this page shows goes over its machine's events socket, so other screens (an app such as Notch) know
-  // which one a person is looking at; hidden, blurred and console-less pages report null.
+  // The console this page shows goes over its machine's events socket, so other screens (an outside app) know which
+  // one a person is looking at; hidden, blurred and console-less pages report null.
   $effect(() => {
     const key = session;
     if (!key) return;

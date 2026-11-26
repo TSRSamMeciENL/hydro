@@ -1,5 +1,5 @@
-//! Focusing a console from the API (`POST /api/consoles/{id}/focus`): an outside app (Notch) asks the desktop app to
-//! open a console it saw on `/api/events`.
+//! Focusing a console from the API (`POST /api/consoles/{id}/focus`): an outside app asks the desktop app to open a
+//! console it saw on `/api/events`.
 
 mod common;
 
@@ -46,7 +46,7 @@ async fn next_focus(ws: &mut Ws, seen: &mut Vec<String>) -> String {
 async fn focusing_a_live_console_answers_204_and_streams_the_focus_event() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
-    let space = srv.create_space("notch", &dir).await;
+    let space = srv.create_space("demo", &dir).await;
     let console = console(&srv, space.id).await;
     let mut ws = events(&srv, &srv.token).await;
 
@@ -67,7 +67,7 @@ async fn focusing_a_live_console_answers_204_and_streams_the_focus_event() {
 async fn an_unknown_or_closed_console_answers_404_and_tells_nobody() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
-    let space = srv.create_space("notch", &dir).await;
+    let space = srv.create_space("demo", &dir).await;
     let console = console(&srv, space.id).await;
     let mut ws = events(&srv, &srv.token).await;
 
@@ -89,7 +89,7 @@ async fn an_unknown_or_closed_console_answers_404_and_tells_nobody() {
 async fn focusing_needs_a_key_and_a_device_may_focus_too() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
-    let space = srv.create_space("notch", &dir).await;
+    let space = srv.create_space("demo", &dir).await;
     let console = console(&srv, space.id).await;
     let mut ws = events(&srv, &srv.token).await;
 
@@ -98,7 +98,7 @@ async fn focusing_needs_a_key_and_a_device_may_focus_too() {
     assert_eq!(res.text().await.unwrap(), r#"{"error":"unauthorized"}"#);
 
     // A paired machine focuses with its device key, like the owner; the audit names the device.
-    let (device, key) = srv.daemon.register_device("Notch", "windows").await.unwrap();
+    let (device, key) = srv.daemon.register_device("Demo app", "windows").await.unwrap();
     let res = srv
         .client()
         .post(srv.url(&format!("/api/consoles/{}/focus", console.id)))
@@ -111,5 +111,5 @@ async fn focusing_needs_a_key_and_a_device_may_focus_too() {
     assert_eq!(text, format!(r#"{{"type":"focus","console_id":"{}","space_id":"{}"}}"#, console.id, space.id));
     let audits: Vec<AuditEvent> = srv.get("/api/audit?kind=console.focused").send().await.unwrap().json().await.unwrap();
     assert_eq!(audits.len(), 1, "the refused request is not audited as a focus");
-    assert_eq!(audits[0].actor, AuditActor::Device { id: device.id, name: "Notch".into() });
+    assert_eq!(audits[0].actor, AuditActor::Device { id: device.id, name: "Demo app".into() });
 }

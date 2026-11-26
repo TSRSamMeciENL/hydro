@@ -191,8 +191,8 @@ fn setup_autostart(app: &AppHandle, hydrod: &Hydrod) {
 }
 
 /// Follows `/api/events`: each `notify` event becomes a native notification, and each `focus` event (an outside app
-/// such as Notch asking for a console) raises the window on that console. Reconnects with backoff while hydrod lacks
-/// the endpoint or restarts.
+/// asking for a console) raises the window on that console. Reconnects with backoff while hydrod lacks the endpoint or
+/// restarts.
 fn listen(app: &AppHandle, url: &str) {
     let mut failures = 0u32;
     loop {
