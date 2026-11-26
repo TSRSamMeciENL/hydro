@@ -40,4 +40,5 @@ which goes in a later PR). Target: PR from the fork `Jhusep95/hydro` to `Fram016
   `cargo test -p hydro-proto` → 4 passed (0 doc-tests); `npm test -w ui` → 420 tests, 420 pass, 0 fail. Found while
   writing (no contradiction with `api-contract.md`, worth knowing): a `notify` frame carries no state field, so
   "finished" vs "needs you" is read from the title (`finished in` / `is waiting in`) or from the console's last
-  `agent` state (`idle` / `waiting`).
+  `agent` state (`idle` / `waiting`). Follow-up `0002997`: the auth rule now says which route is the exception and
+  states the pairing request and answer.
