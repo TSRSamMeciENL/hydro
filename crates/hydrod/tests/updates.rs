@@ -25,26 +25,33 @@ struct Answer {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    /// Waited before the answer is written, so a test can keep a request in flight.
+    delay: Option<Duration>,
 }
 
 impl Answer {
     fn json(body: Value) -> Self {
-        Self { status: 200, headers: vec![("content-type".into(), "application/json".into())], body: body.to_string().into_bytes() }
+        Self { status: 200, headers: vec![("content-type".into(), "application/json".into())], body: body.to_string().into_bytes(), delay: None }
     }
     fn text(body: &str) -> Self {
-        Self { status: 200, headers: Vec::new(), body: body.as_bytes().to_vec() }
+        Self { status: 200, headers: Vec::new(), body: body.as_bytes().to_vec(), delay: None }
     }
     fn bytes(body: Vec<u8>) -> Self {
-        Self { status: 200, headers: Vec::new(), body }
+        Self { status: 200, headers: Vec::new(), body, delay: None }
     }
     fn status(status: u16) -> Self {
-        Self { status, headers: Vec::new(), body: Vec::new() }
+        Self { status, headers: Vec::new(), body: Vec::new(), delay: None }
     }
     fn redirect(to: &str) -> Self {
-        Self { status: 302, headers: vec![("location".into(), to.into())], body: Vec::new() }
+        Self { status: 302, headers: vec![("location".into(), to.into())], body: Vec::new(), delay: None }
     }
     fn code(mut self, status: u16) -> Self {
         self.status = status;
+        self
+    }
+    /// Holds the answer back, keeping this request in flight while the test does something else.
+    fn delay(mut self, delay: Duration) -> Self {
+        self.delay = Some(delay);
         self
     }
 }
@@ -188,6 +195,9 @@ async fn handle(mut socket: tokio::net::TcpStream, state: Arc<Mutex<FakeState>>)
         state.queue.get_mut(&key).and_then(VecDeque::pop_front).or_else(|| state.routes.get(&key).cloned())
     };
     let answer = answer.unwrap_or_else(|| Answer::json(json!({ "message": "Not Found" })).code(404));
+    if let Some(delay) = answer.delay {
+        tokio::time::sleep(delay).await;
+    }
     let mut out = format!(
         "HTTP/1.1 {} {}\r\ncontent-length: {}\r\nconnection: close\r\n",
         answer.status,
@@ -252,11 +262,15 @@ fn token_file(dir: &Path) -> PathBuf {
 }
 
 fn device_code_answer(interval: u64) -> Value {
+    device_code_with(interval, 900)
+}
+
+fn device_code_with(interval: u64, expires_in: u64) -> Value {
     json!({
         "device_code": "device-code-1",
         "user_code": "ABCD-1234",
         "verification_uri": "https://github.com/login/device",
-        "expires_in": 900,
+        "expires_in": expires_in,
         "interval": interval,
     })
 }
@@ -292,10 +306,37 @@ async fn check_now(srv: &common::TestServer) -> Value {
     body
 }
 
+/// Waits for the background install to reach `state` and answers the status it is in.
+async fn wait_for_install(srv: &common::TestServer, state: &str) -> Value {
+    for _ in 0..600 {
+        let now = status(srv).await;
+        if now["install"]["state"] == state {
+            return now;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the install never reached {state}: {}", status(srv).await);
+}
+
+/// Starts an install and checks it was accepted at once, still downloading.
+async fn accept_install(srv: &common::TestServer) -> Value {
+    let res = srv.post("/api/updates/install").send().await.unwrap();
+    let code = res.status();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(code, 202, "{body}");
+    assert_eq!(body["install"], json!({ "state": "downloading" }), "{body}");
+    body
+}
+
 /// Starts a device flow and drives it to a token: the daemon's clock moves, so its interval never really waits.
 async fn sign_in(srv: &common::TestServer, fake: &Fake) {
+    sign_in_with(srv, fake, token_answer()).await
+}
+
+/// The same, with the token answer GitHub gives at the flow's poll.
+async fn sign_in_with(srv: &common::TestServer, fake: &Fake, token: Value) {
     fake.answer("POST /login/device/code", Answer::json(device_code_answer(1)));
-    fake.answer("POST /login/oauth/access_token", Answer::json(token_answer()));
+    fake.answer("POST /login/oauth/access_token", Answer::json(token));
     let res = srv.post("/api/updates/sign-in").send().await.unwrap();
     let code = res.status();
     let body: Value = res.json().await.unwrap();
@@ -317,18 +358,44 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle.as_bytes())
 }
 
-fn release_json(version: &str, installer: &str, sums: &str) -> Value {
-    release_with(version, installer, sums, None)
+/// The fake GitHub's id of each release asset: the asset API is where the bytes are downloaded from.
+const ASSET_EXE: u64 = 101;
+const ASSET_SUMS: u64 = 102;
+const ASSET_APK: u64 = 103;
+
+/// `"GET /path"` of a release asset's answer on the asset API.
+fn asset_api(id: u64) -> String {
+    format!("GET /repos/Hydro-APP/hydro/releases/assets/{id}")
 }
 
-/// A release whose assets are `installer`, `SHA256SUMS.txt` and, when given, the Android app.
-fn release_with(version: &str, installer: &str, sums: &str, apk: Option<&str>) -> Value {
+/// An asset's `browser_download_url`, the one GitHub's web pages open.
+fn browser_url(base: &str, version: &str, name: &str) -> String {
+    format!("{base}/Hydro-APP/hydro/releases/download/v{version}/{name}")
+}
+
+/// The private repository answers a token GET on an asset's browser URL with 404: a download that goes there instead
+/// of to the asset API fails, so a regression cannot pass unnoticed.
+fn refuse_browser_downloads(fake: &Fake, version: &str) {
+    for name in [format!("Hydro_{version}_x64-setup.exe"), "SHA256SUMS.txt".into()] {
+        fake.answer(&format!("GET /Hydro-APP/hydro/releases/download/v{version}/{name}"), Answer::status(404));
+    }
+}
+
+fn release_json(version: &str, base: &str) -> Value {
+    release_with(version, base, false)
+}
+
+/// A release of `version` on `base`: the installer, `SHA256SUMS.txt` and, when asked, the Android app. Every asset
+/// has its id, which is how the daemon downloads it, and its browser URL, which the phone opens.
+fn release_with(version: &str, base: &str, apk: bool) -> Value {
+    let installer = format!("Hydro_{version}_x64-setup.exe");
     let mut assets = vec![
-        json!({ "name": format!("Hydro_{version}_x64-setup.exe"), "browser_download_url": installer }),
-        json!({ "name": "SHA256SUMS.txt", "browser_download_url": sums }),
+        json!({ "id": ASSET_EXE, "name": installer, "browser_download_url": browser_url(base, version, &installer) }),
+        json!({ "id": ASSET_SUMS, "name": "SHA256SUMS.txt", "browser_download_url": browser_url(base, version, "SHA256SUMS.txt") }),
     ];
-    if let Some(apk) = apk {
-        assets.push(json!({ "name": format!("hydro-{version}.apk"), "browser_download_url": apk }));
+    if apk {
+        let name = format!("hydro-{version}.apk");
+        assets.push(json!({ "id": ASSET_APK, "name": name, "browser_download_url": browser_url(base, version, &name) }));
     }
     json!({
         "tag_name": format!("v{version}"),
@@ -521,11 +588,8 @@ async fn access_follows_the_repository_and_the_request_issue() {
     // The account can read the repository: access is granted and the newest release is offered, with its Android
     // app when the release ships one.
     let current = env!("CARGO_PKG_VERSION");
-    let apk = format!("https://github.com/Hydro-APP/hydro/releases/download/v{LATEST}/hydro-{LATEST}.apk");
-    fake.answer(
-        "GET /repos/Hydro-APP/hydro/releases/latest",
-        Answer::json(release_with(LATEST, "http://example.invalid/exe", "http://example.invalid/sums", Some(&apk))),
-    );
+    let apk = browser_url(&fake.base, LATEST, &format!("hydro-{LATEST}.apk"));
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_with(LATEST, &fake.base, true)));
     let granted = check_now(&srv).await;
     assert_eq!(granted["access"], "granted");
     assert_eq!(granted["account"], json!({ "login": "octo" }));
@@ -537,19 +601,13 @@ async fn access_follows_the_repository_and_the_request_issue() {
     assert!(granted["checked_at"].as_str().unwrap().ends_with('Z'), "{granted}");
 
     // A release that ships no Android app has no `apk_url` at all.
-    fake.answer(
-        "GET /repos/Hydro-APP/hydro/releases/latest",
-        Answer::json(release_json(LATEST, "http://example.invalid/exe", "http://example.invalid/sums")),
-    );
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_json(LATEST, &fake.base)));
     let without_apk = check_now(&srv).await;
     assert_eq!(without_apk["latest"]["version"], LATEST);
     assert!(without_apk["latest"].get("apk_url").is_none(), "{without_apk}");
 
     // A release older than this hydrod is not an update.
-    fake.answer(
-        "GET /repos/Hydro-APP/hydro/releases/latest",
-        Answer::json(release_json("0.0.1", "http://example.invalid/exe", "http://example.invalid/sums")),
-    );
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_json("0.0.1", &fake.base)));
     let old = check_now(&srv).await;
     assert_eq!(old["latest"]["version"], "0.0.1");
     assert_eq!(old["available"], false, "{old}");
@@ -720,27 +778,26 @@ async fn install_downloads_checks_and_launches_without_the_token_on_the_redirect
     let name = format!("Hydro_{LATEST}_x64-setup.exe");
     let installer = b"MZ this is the fake installer".to_vec();
     let sums = format!("{}  {name}\n{}  other.exe\n", sha256(&installer), "0".repeat(64));
-    let first = format!("{}/dl/{name}", fake.base);
-    let second = format!("{}/{name}", assets.base);
-    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_json(LATEST, &first, &format!("{}/dl/SHA256SUMS.txt", fake.base))));
-    fake.answer(&format!("GET /dl/{name}"), Answer::redirect(&second));
-    fake.answer("GET /dl/SHA256SUMS.txt", Answer::text(&sums));
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_json(LATEST, &fake.base)));
+    refuse_browser_downloads(&fake, LATEST);
+    // The asset API hands the installer to another host, which is what the real GitHub does.
+    fake.answer(&asset_api(ASSET_EXE), Answer::redirect(&format!("{}/{name}", assets.base)));
+    fake.answer(&asset_api(ASSET_SUMS), Answer::text(&sums));
     assets.answer(&format!("GET /{name}"), Answer::bytes(installer.clone()));
     assert_eq!(check_now(&srv).await["available"], true);
 
-    let res = srv.post("/api/updates/install").send().await.unwrap();
-    let code = res.status();
-    let body: Value = res.json().await.unwrap();
-    assert_eq!(code, 202, "{body}");
-    assert_eq!(body["install"], json!({ "state": "launching" }));
+    let accepted = accept_install(&srv).await;
+    assert_eq!(accepted["install"], json!({ "state": "downloading" }));
+    let done = wait_for_install(&srv, "launching").await;
+    assert!(done["install"].get("error").is_none(), "{done}");
 
     let path = state_dir(&dir).join("updates").join(&name);
     assert_eq!(recorder.started(), vec![path.clone()]);
     assert_eq!(std::fs::read(&path).unwrap(), installer, "the verified installer is on disk");
 
-    // GitHub's asset answer asked for the bytes with the user's token...
-    let github = fake.calls_to(&format!("GET /dl/{name}"));
-    assert_eq!(github.len(), 1);
+    // The bytes came from the asset API, with the user's token and the octet-stream accept...
+    let github = fake.calls_to(&asset_api(ASSET_EXE));
+    assert_eq!(github.len(), 1, "{:?}", fake.calls());
     assert_eq!(github[0].accept.as_deref(), Some("application/octet-stream"));
     assert_eq!(github[0].auth.as_deref(), Some(&*format!("Bearer {ACCESS_TOKEN}")));
     // ...and the host it redirected to never got it.
@@ -748,9 +805,15 @@ async fn install_downloads_checks_and_launches_without_the_token_on_the_redirect
     assert_eq!(moved.len(), 1);
     assert_eq!(moved[0].auth, None, "the token must not follow the redirect: {moved:?}");
     // The checksum file was asked for the same way and kept nothing secret.
-    let sums_call = fake.calls_to("GET /dl/SHA256SUMS.txt");
+    let sums_call = fake.calls_to(&asset_api(ASSET_SUMS));
     assert_eq!(sums_call.len(), 1);
     assert_eq!(sums_call[0].auth.as_deref(), Some(&*format!("Bearer {ACCESS_TOKEN}")));
+    // Nothing ever downloaded from the browser URL, which the private repository answers with 404.
+    assert!(
+        fake.calls().iter().all(|c| !c.path.starts_with("/Hydro-APP/hydro/releases/download/")),
+        "{:?}",
+        fake.calls()
+    );
 
     // The install is audited once, with no value in it.
     let audit: Value = srv.get("/api/audit?kind=updates.install").send().await.unwrap().json().await.unwrap();
@@ -772,21 +835,83 @@ async fn an_installer_whose_checksum_does_not_match_is_deleted_and_never_started
     let name = format!("Hydro_{LATEST}_x64-setup.exe");
     let installer = b"MZ tampered installer".to_vec();
     let sums = format!("{}  {name}\n", "0".repeat(64));
-    fake.answer(
-        "GET /repos/Hydro-APP/hydro/releases/latest",
-        Answer::json(release_json(LATEST, &format!("{}/dl/{name}", fake.base), &format!("{}/dl/SHA256SUMS.txt", fake.base))),
-    );
-    fake.answer(&format!("GET /dl/{name}"), Answer::bytes(installer));
-    fake.answer("GET /dl/SHA256SUMS.txt", Answer::text(&sums));
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_json(LATEST, &fake.base)));
+    fake.answer(&asset_api(ASSET_EXE), Answer::bytes(installer));
+    fake.answer(&asset_api(ASSET_SUMS), Answer::text(&sums));
     assert_eq!(check_now(&srv).await["available"], true);
 
-    let res = srv.post("/api/updates/install").send().await.unwrap();
-    assert_eq!(res.status(), 502);
-    assert_eq!(res.json::<Value>().await.unwrap(), json!({ "error": "checksum did not match" }));
-    let after = status(&srv).await;
+    accept_install(&srv).await;
+    let after = wait_for_install(&srv, "failed").await;
     assert_eq!(after["install"], json!({ "state": "failed", "error": "checksum did not match" }));
     assert!(!state_dir(&dir).join("updates").join(&name).exists(), "the mismatched installer is deleted");
     assert!(recorder.started().is_empty(), "nothing was started");
+}
+
+#[tokio::test]
+async fn an_asset_github_refuses_is_a_status_error_not_a_checksum_mismatch() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    let refusing = Fake::start().await;
+    let recorder = Arc::new(Recorder::default());
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, recorder.clone()).await;
+    sign_in(&srv, &fake).await;
+
+    let name = format!("Hydro_{LATEST}_x64-setup.exe");
+    let path = state_dir(&dir).join("updates").join(&name);
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_json(LATEST, &fake.base)));
+    refuse_browser_downloads(&fake, LATEST);
+    assert_eq!(check_now(&srv).await["available"], true);
+
+    // GitHub refuses the installer itself.
+    fake.answer(&asset_api(ASSET_EXE), Answer::status(404));
+    accept_install(&srv).await;
+    let refused = wait_for_install(&srv, "failed").await;
+    assert_eq!(refused["install"], json!({ "state": "failed", "error": format!("GitHub answered 404 for {name}") }));
+    assert!(!path.exists(), "nothing partial is kept");
+    assert!(recorder.started().is_empty(), "nothing was started");
+
+    // The installer arrives, but the host the checksum file is redirected to answers 500.
+    let installer = b"MZ this is the fake installer".to_vec();
+    fake.answer(&asset_api(ASSET_EXE), Answer::bytes(installer));
+    fake.answer(&asset_api(ASSET_SUMS), Answer::redirect(&format!("{}/SHA256SUMS.txt", refusing.base)));
+    refusing.answer("GET /SHA256SUMS.txt", Answer::status(500));
+    accept_install(&srv).await;
+    let refused = wait_for_install(&srv, "failed").await;
+    assert_eq!(refused["install"], json!({ "state": "failed", "error": "GitHub answered 500 for SHA256SUMS.txt" }));
+    assert!(!path.exists(), "the unverified installer is deleted");
+    assert!(recorder.started().is_empty(), "nothing was started");
+}
+
+#[tokio::test]
+async fn a_second_install_while_one_runs_is_refused_and_downloads_nothing_twice() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    let assets = Fake::start().await;
+    let recorder = Arc::new(Recorder::default());
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, recorder.clone()).await;
+    sign_in(&srv, &fake).await;
+
+    let name = format!("Hydro_{LATEST}_x64-setup.exe");
+    let installer = b"MZ slow installer".to_vec();
+    let sums = format!("{}  {name}\n", sha256(&installer));
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_json(LATEST, &fake.base)));
+    fake.answer(&asset_api(ASSET_EXE), Answer::redirect(&format!("{}/{name}", assets.base)));
+    fake.answer(&asset_api(ASSET_SUMS), Answer::text(&sums));
+    // The download is held back, so the second request lands while the first install still runs.
+    assets.answer(&format!("GET /{name}"), Answer::bytes(installer).delay(Duration::from_millis(500)));
+    assert_eq!(check_now(&srv).await["available"], true);
+
+    accept_install(&srv).await;
+    let res = srv.post("/api/updates/install").send().await.unwrap();
+    assert_eq!(res.status(), 409);
+    assert_eq!(res.json::<Value>().await.unwrap(), json!({ "error": "an update is already being installed" }));
+
+    wait_for_install(&srv, "launching").await;
+    assert_eq!(recorder.started().len(), 1, "the installer is started once");
+    assert_eq!(fake.count(&asset_api(ASSET_EXE)), 1, "the installer is downloaded once");
+    assert_eq!(fake.count(&asset_api(ASSET_SUMS)), 1, "the checksum file is downloaded once");
 }
 
 #[tokio::test]
@@ -802,18 +927,14 @@ async fn an_asset_over_the_cap_is_refused_and_a_missing_update_is_a_conflict() {
     sign_in(&srv, &fake).await;
 
     let name = format!("Hydro_{LATEST}_x64-setup.exe");
-    fake.answer(
-        "GET /repos/Hydro-APP/hydro/releases/latest",
-        Answer::json(release_json(LATEST, &format!("{host}/{name}"), &format!("{host}/SHA256SUMS.txt"))),
-    );
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_json(LATEST, &fake.base)));
+    fake.answer(&asset_api(ASSET_EXE), Answer::redirect(&format!("{host}/{name}")));
     assert_eq!(check_now(&srv).await["available"], true);
 
-    let res = srv.post("/api/updates/install").send().await.unwrap();
-    assert_eq!(res.status(), 502);
-    let error = res.json::<Value>().await.unwrap()["error"].as_str().unwrap().to_string();
+    accept_install(&srv).await;
+    let after = wait_for_install(&srv, "failed").await;
+    let error = after["install"]["error"].as_str().unwrap();
     assert!(error.contains("larger than 300 MiB"), "{error}");
-    let after = status(&srv).await;
-    assert_eq!(after["install"]["state"], "failed");
     assert!(recorder.started().is_empty(), "nothing was started");
     let dir_updates = state_dir(&dir).join("updates");
     assert!(!dir_updates.join(&name).exists(), "nothing was kept");
@@ -904,4 +1025,239 @@ async fn every_update_action_is_audited_once_and_without_values() {
         assert_eq!(matching[0]["actor"], "owner");
     }
     assert!(!audit.to_string().contains(ACCESS_TOKEN) && !audit.to_string().contains(REFRESH_TOKEN), "{audit}");
+}
+
+#[tokio::test]
+async fn requesting_access_while_github_fails_is_a_specific_error() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    sign_in(&srv, &fake).await;
+
+    // Signed in, but GitHub fails the check: that reason is what the user gets, not "sign in first".
+    fake.answer("GET /user", Answer::status(500));
+    let res = srv.post("/api/updates/request").send().await.unwrap();
+    assert_eq!(res.status(), 502);
+    let error = res.json::<Value>().await.unwrap()["error"].as_str().unwrap().to_string();
+    assert!(error.contains("500"), "{error}");
+    assert_eq!(fake.count("POST /repos/Hydro-APP/access/issues"), 0, "no request is opened");
+
+    // GitHub unreachable is the same kind of answer, and still no request.
+    drop(fake);
+    let res = srv.post("/api/updates/request").send().await.unwrap();
+    assert_eq!(res.status(), 502);
+    let error = res.json::<Value>().await.unwrap()["error"].as_str().unwrap().to_string();
+    assert!(error.contains("cannot reach GitHub"), "{error}");
+}
+
+#[tokio::test]
+async fn a_401_refreshes_once_and_retries_with_the_new_token() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    sign_in(&srv, &fake).await;
+    // The background loop's own start check may still be running: let it finish so only the calls below count.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let before = fake.count("GET /user");
+    let polls = fake.count("POST /login/oauth/access_token");
+
+    fake.answer(
+        "POST /login/oauth/access_token",
+        Answer::json(json!({ "access_token": "gho_renewed", "refresh_token": "ghr_2", "expires_in": 28800 })),
+    );
+    fake.queue("GET /user", vec![Answer::status(401), Answer::json(json!({ "login": "octo" }))]);
+    let after = check_now(&srv).await;
+    assert_eq!(after["account"], json!({ "login": "octo" }));
+    assert_eq!(after["access"], "granted");
+
+    assert_eq!(fake.count("POST /login/oauth/access_token"), polls + 1, "one refresh, no more");
+    let user = fake.calls_to("GET /user");
+    let user = &user[before..];
+    assert_eq!(user.len(), 2, "the 401 is retried once: {user:?}");
+    assert_eq!(user[0].auth.as_deref(), Some(&*format!("Bearer {ACCESS_TOKEN}")));
+    assert_eq!(user[1].auth.as_deref(), Some("Bearer gho_renewed"));
+    assert!(token_file(&dir).is_file(), "the refreshed token is kept");
+}
+
+#[tokio::test]
+async fn a_401_whose_refresh_fails_signs_out() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    sign_in(&srv, &fake).await;
+    let before = fake.count("GET /user");
+
+    fake.answer("POST /login/oauth/access_token", Answer::json(json!({ "error": "invalid_grant" })));
+    fake.queue("GET /user", vec![Answer::status(401)]);
+    let after = check_now(&srv).await;
+    assert_eq!(after, json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false }));
+    assert_eq!(fake.count("GET /user"), before + 1, "no retry after a failed refresh");
+    assert!(!token_file(&dir).exists(), "signing out deletes the token file");
+}
+
+#[tokio::test]
+async fn a_token_without_an_expiry_is_kept_and_never_needs_a_refresh() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    // An App opted out of token expiry answers neither `expires_in` nor `refresh_token`.
+    sign_in_with(&srv, &fake, json!({ "access_token": "gho_no_expiry", "token_type": "bearer" })).await;
+    assert_eq!(status(&srv).await["access"], "granted");
+    let polls = fake.count("POST /login/oauth/access_token");
+
+    // A 401 with nothing to refresh with retries the same token and never signs the user out.
+    fake.queue("GET /user", vec![Answer::status(401), Answer::json(json!({ "login": "octo" }))]);
+    let after = check_now(&srv).await;
+    assert_eq!(after["account"], json!({ "login": "octo" }));
+    assert_eq!(after["access"], "granted");
+    assert_eq!(fake.count("POST /login/oauth/access_token"), polls, "nothing tried to refresh an unexpiring token");
+    let user = fake.calls_to("GET /user");
+    assert_eq!(user.last().unwrap().auth.as_deref(), Some("Bearer gho_no_expiry"));
+    assert!(token_file(&dir).is_file(), "the token is kept");
+}
+
+#[tokio::test]
+async fn two_calls_that_need_a_refresh_spend_the_refresh_token_once() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    let assets = Fake::start().await;
+    let recorder = Arc::new(Recorder::default());
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, recorder.clone()).await;
+
+    // A token that expires ten minutes from now, and a newer release to install.
+    sign_in_with(&srv, &fake, json!({ "access_token": "gho_short", "refresh_token": "ghr_1", "expires_in": 600 })).await;
+    let name = format!("Hydro_{LATEST}_x64-setup.exe");
+    let installer = b"MZ this is the fake installer".to_vec();
+    let sums = format!("{}  {name}\n", sha256(&installer));
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_json(LATEST, &fake.base)));
+    fake.answer(&asset_api(ASSET_EXE), Answer::redirect(&format!("{}/{name}", assets.base)));
+    fake.answer(&asset_api(ASSET_SUMS), Answer::text(&sums));
+    assets.answer(&format!("GET /{name}"), Answer::bytes(installer).delay(Duration::from_millis(200)));
+    assert_eq!(check_now(&srv).await["available"], true);
+
+    // Past the refresh margin, so every call needs a new token; the refresh is held back, so the check and the
+    // install's download are refreshing at the same time.
+    srv.daemon.advance_clock(Duration::from_secs(6 * 60));
+    fake.answer(
+        "POST /login/oauth/access_token",
+        Answer::json(json!({ "access_token": "gho_renewed", "refresh_token": "ghr_2", "expires_in": 28800 }))
+            .delay(Duration::from_millis(700)),
+    );
+    let polls = fake.count("POST /login/oauth/access_token");
+    let (checked, installed) = tokio::join!(
+        srv.post("/api/updates/check").send(),
+        srv.post("/api/updates/install").send(),
+    );
+    let checked = checked.unwrap();
+    let checked_code = checked.status();
+    let checked_body: Value = checked.json().await.unwrap();
+    assert_eq!(checked_code, 200, "{checked_body}");
+    let installed = installed.unwrap();
+    assert_eq!(installed.status(), 202);
+    wait_for_install(&srv, "launching").await;
+
+    assert_eq!(
+        fake.count("POST /login/oauth/access_token"),
+        polls + 1,
+        "the refresh token is spent once: {:?}",
+        fake.calls()
+    );
+    assert_eq!(checked_body["account"], json!({ "login": "octo" }), "{checked_body}");
+    let renewed: Vec<Call> = fake.calls().into_iter().filter(|c| c.auth.as_deref() == Some("Bearer gho_renewed")).collect();
+    assert!(!renewed.is_empty(), "both calls used the token the one refresh obtained: {:?}", fake.calls());
+    assert!(token_file(&dir).is_file());
+}
+
+#[tokio::test]
+async fn signing_out_while_a_poll_is_in_flight_discards_the_token() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+
+    fake.answer("POST /login/device/code", Answer::json(device_code_answer(1)));
+    // The poll's answer, a valid token, arrives well after the user signs out.
+    fake.answer("POST /login/oauth/access_token", Answer::json(token_answer()).delay(Duration::from_millis(800)));
+    let res = srv.post("/api/updates/sign-in").send().await.unwrap();
+    assert_eq!(res.json::<Value>().await.unwrap()["sign_in"]["user_code"], "ABCD-1234");
+
+    srv.daemon.advance_clock(Duration::from_secs(1));
+    for _ in 0..400 {
+        if fake.count("POST /login/oauth/access_token") >= 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(fake.count("POST /login/oauth/access_token"), 1, "the poll is in flight");
+
+    let signed_out = srv.delete("/api/updates/sign-in").send().await.unwrap();
+    assert_eq!(signed_out.status(), 200);
+    // Long enough for the poll's answer to arrive and be discarded.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(
+        status(&srv).await,
+        json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false })
+    );
+    assert!(!token_file(&dir).exists(), "a token that arrived after the sign-out is discarded");
+    assert_eq!(fake.count("GET /user"), 0, "the discarded token is never used");
+    assert_eq!(fake.count("POST /login/device/code"), 1, "the flow is not restarted");
+}
+
+#[tokio::test]
+async fn a_device_flow_stops_at_its_expiry() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+
+    fake.answer("POST /login/device/code", Answer::json(device_code_with(1, 30)));
+    fake.answer("POST /login/oauth/access_token", Answer::json(json!({ "error": "authorization_pending" })));
+    let res = srv.post("/api/updates/sign-in").send().await.unwrap();
+    assert_eq!(res.json::<Value>().await.unwrap()["sign_in"]["user_code"], "ABCD-1234");
+
+    // The code is good for thirty seconds; after that the flow ends by itself.
+    srv.daemon.advance_clock(Duration::from_secs(31));
+    for _ in 0..400 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if status(&srv).await.get("sign_in").is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        status(&srv).await,
+        json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false })
+    );
+    assert!(!token_file(&dir).exists(), "an expired code signs nobody in");
+}
+
+#[tokio::test]
+async fn a_device_flow_stops_on_expired_token() {
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+
+    fake.answer("POST /login/device/code", Answer::json(device_code_answer(1)));
+    fake.answer("POST /login/oauth/access_token", Answer::json(json!({ "error": "expired_token" })));
+    let res = srv.post("/api/updates/sign-in").send().await.unwrap();
+    assert_eq!(res.json::<Value>().await.unwrap()["sign_in"]["user_code"], "ABCD-1234");
+
+    srv.daemon.advance_clock(Duration::from_secs(1));
+    for _ in 0..400 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if status(&srv).await.get("sign_in").is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        status(&srv).await,
+        json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false })
+    );
+    assert_eq!(fake.count("POST /login/oauth/access_token"), 1, "GitHub's answer ends the flow");
+    assert!(!token_file(&dir).exists());
 }

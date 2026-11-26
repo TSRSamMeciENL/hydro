@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -66,12 +66,25 @@ pub trait Launcher: Send + Sync {
     fn launch(&self, installer: &Path) -> anyhow::Result<()>;
 }
 
-/// Starts the installer detached: it keeps running after this call returns (and after hydrod stops).
+/// Starts the installer detached: it keeps running after this call returns (and after hydrod stops), with no console
+/// of its own and nothing of hydrod's own streams, so closing the daemon never takes it down. It is started with no
+/// arguments: everything it needs is in the installer.
 pub struct Process;
 
 impl Launcher for Process {
     fn launch(&self, installer: &Path) -> anyhow::Result<()> {
-        std::process::Command::new(installer)
+        let mut command = std::process::Command::new(installer);
+        command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // The installer gets no console of its own and is not part of hydrod's process group, so a Ctrl-C or a
+            // closed console in hydrod does not reach it.
+            const DETACHED_PROCESS: u32 = 0x0000_0008;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        }
+        command
             .spawn()
             .with_context(|| format!("starting {}", installer.display()))
             .map(|_| ())
@@ -113,11 +126,19 @@ struct Report {
     error: Option<String>,
 }
 
-/// The latest release's assets, by name ([`ASSET`] and the installer), for [`Updates::install`].
+/// One asset of the latest release: its id on GitHub's asset API, which is where its bytes are downloaded from (a
+/// token GET on `browser_download_url` answers 404 in the private repository), and the browser URL the phone opens.
+#[derive(Clone)]
+struct Asset {
+    id: u64,
+    browser: String,
+}
+
+/// The latest release's assets, by name ([`ASSET`] and the installer), for [`Updates::begin_install`].
 #[derive(Clone)]
 struct Release {
     version: String,
-    assets: HashMap<String, String>,
+    assets: HashMap<String, Asset>,
 }
 
 /// The update state of this machine: GitHub sign-in, the last check and the last install.
@@ -136,9 +157,17 @@ pub struct Updates {
     tokens: tokio::sync::Mutex<Option<Tokens>>,
     /// Whether [`Updates::tokens`] holds a token, readable without awaiting it.
     signed_in: AtomicBool,
+    /// Bumped by every sign-out: a poll or a refresh whose answer was already in flight when the user signed out is
+    /// discarded instead of signing them back in.
+    generation: AtomicU64,
+    /// One token refresh at a time, so two calls never spend the refresh token twice: the second waits and uses the
+    /// token the first obtained.
+    refreshing: tokio::sync::Mutex<()>,
     flow: Mutex<Option<Flow>>,
     /// One check at a time.
     checking: tokio::sync::Mutex<()>,
+    /// Whether a download and launch runs: only one install at a time.
+    installing: AtomicBool,
     report: Mutex<Report>,
     release: Mutex<Option<Release>>,
     install: Mutex<Option<UpdateInstall>>,
@@ -164,8 +193,11 @@ impl Updates {
                 .unwrap_or_default(),
             tokens: tokio::sync::Mutex::new(tokens),
             signed_in: AtomicBool::new(signed_in),
+            generation: AtomicU64::new(0),
+            refreshing: tokio::sync::Mutex::new(()),
             flow: Mutex::new(None),
             checking: tokio::sync::Mutex::new(()),
+            installing: AtomicBool::new(false),
             report: Mutex::new(Report::default()),
             release: Mutex::new(None),
             install: Mutex::new(None),
@@ -175,6 +207,11 @@ impl Updates {
 
     fn signed_in(&self) -> bool {
         self.signed_in.load(Ordering::SeqCst)
+    }
+
+    /// Whether a newer release than this hydrod is known and can be installed now.
+    fn available(&self) -> bool {
+        self.signed_in() && self.report.lock().unwrap().available
     }
 
     /// This machine's update state for the API; `sign_in` only for the owner's clients.
@@ -232,13 +269,16 @@ impl Updates {
         Ok(true)
     }
 
-    /// Signs out: the token file is deleted and the status is back to signed out.
+    /// Signs out: the token file is deleted, a device flow still running is over, and a poll or a refresh whose
+    /// answer arrives afterwards is discarded.
     pub async fn sign_out(&self) {
         {
             let mut tokens = self.tokens.lock().await;
+            // Under the lock the store takes, so no answer in flight can sign the user back in.
+            self.generation.fetch_add(1, Ordering::SeqCst);
             *tokens = None;
+            self.signed_in.store(false, Ordering::SeqCst);
         }
-        self.signed_in.store(false, Ordering::SeqCst);
         *self.flow.lock().unwrap() = None;
         *self.report.lock().unwrap() = Report::default();
         *self.release.lock().unwrap() = None;
@@ -349,14 +389,19 @@ impl Updates {
         };
         let version = format!("{}.{}.{}", version.0, version.1, version.2);
         let notes_url = body["html_url"].as_str().map(str::to_string).unwrap_or_else(|| format!("{}/{REPO}/releases/tag/{tag}", self.web));
-        let assets: HashMap<String, String> = body["assets"]
+        let assets: HashMap<String, Asset> = body["assets"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|asset| Some((asset["name"].as_str()?.to_string(), asset["browser_download_url"].as_str()?.to_string())))
+            .filter_map(|asset| {
+                Some((
+                    asset["name"].as_str()?.to_string(),
+                    Asset { id: asset["id"].as_u64()?, browser: asset["browser_download_url"].as_str()?.to_string() },
+                ))
+            })
             .collect();
         // The phone opens this one itself; a release that ships no Android app simply has no such asset.
-        let apk_url = assets.get(&apk_name(&version)).cloned();
+        let apk_url = assets.get(&apk_name(&version)).map(|asset| asset.browser.clone());
         report.available = parse_version(&version) > Some(current_version());
         report.latest = Some(UpdateLatest {
             version: version.clone(),
@@ -375,15 +420,22 @@ impl Updates {
             return Err(ApiErr(StatusCode::CONFLICT, "sign in first".into()));
         }
         self.check().await;
+        // A refresh GitHub refused signed the user out: that is what to tell them.
+        if !self.signed_in() {
+            return Err(ApiErr(StatusCode::CONFLICT, "sign in first".into()));
+        }
         let report = self.report.lock().unwrap().clone();
         match report.access {
             UpdateAccess::Granted => return Err(ApiErr(StatusCode::CONFLICT, "this account already has access".into())),
             UpdateAccess::Requested | UpdateAccess::Invited => return Ok(self.status(true)),
             UpdateAccess::None => {}
-            UpdateAccess::Unknown => return Err(ApiErr(StatusCode::CONFLICT, "sign in first".into())),
+            // Signed in, but the check could not tell: the reason is GitHub's answer, not a missing sign-in.
+            UpdateAccess::Unknown => {
+                return Err(gateway(report.error.unwrap_or_else(|| "cannot read the update state from GitHub".into())))
+            }
         }
         let Some(login) = report.account.map(|a| a.login) else {
-            return Err(ApiErr(StatusCode::CONFLICT, "sign in first".into()));
+            return Err(gateway(report.error.unwrap_or_else(|| "cannot read the account from GitHub".into())));
         };
         let body = format!(
             "I would like to receive Hydro updates.\n\nHydro version: {}",
@@ -412,56 +464,73 @@ impl Updates {
         Ok(self.status(true))
     }
 
-    /// Downloads the latest installer, checks its sha256 against the release's [`ASSET`] and starts it. Only when a
-    /// newer release is available.
-    pub async fn install(&self) -> ApiResult<UpdateStatus> {
-        if !self.status(true).available {
+    /// Starts an install: refuses unless a newer release is available and none runs, marks it downloading and hands
+    /// the release back so the caller downloads it in the background ([`install_worker`]).
+    fn begin_install(&self) -> ApiResult<(String, HashMap<String, Asset>)> {
+        if !self.available() {
             return Err(ApiErr(StatusCode::CONFLICT, "no update is available".into()));
         }
-        let (version, assets) = match self.release.lock().unwrap().clone() {
-            Some(release) => (release.version, release.assets),
-            None => return Err(ApiErr(StatusCode::CONFLICT, "no update is available".into())),
+        let Some(release) = self.release.lock().unwrap().clone() else {
+            return Err(ApiErr(StatusCode::CONFLICT, "no update is available".into()));
         };
-        self.set_install(UpdateInstallState::Downloading, None);
-        match self.download_and_launch(&version, &assets).await {
-            Ok(()) => Ok(self.status(true)),
-            Err(why) => {
-                self.set_install(UpdateInstallState::Failed, Some(why.clone()));
-                Err(ApiErr(StatusCode::BAD_GATEWAY, why))
-            }
+        // One install at a time: a second request answers at once and downloads and launches nothing.
+        if self.installing.swap(true, Ordering::SeqCst) {
+            return Err(ApiErr(StatusCode::CONFLICT, "an update is already being installed".into()));
         }
+        self.set_install(UpdateInstallState::Downloading, None);
+        Ok((release.version, release.assets))
     }
 
-    async fn download_and_launch(&self, version: &str, assets: &HashMap<String, String>) -> Result<(), String> {
+    /// Downloads the latest installer, checks its sha256 against the release's [`ASSET`] and starts it detached.
+    async fn download_and_launch(&self, version: &str, assets: &HashMap<String, Asset>) -> Result<(), String> {
         let name = installer_name(version);
-        let installer_url = assets.get(&name).ok_or_else(|| format!("the latest release has no {name}"))?;
-        let sums_url = assets.get(ASSET).ok_or_else(|| format!("the latest release has no {ASSET}"))?;
+        let installer = assets.get(&name).ok_or_else(|| format!("the latest release has no {name}"))?;
+        let sums_asset = assets.get(ASSET).ok_or_else(|| format!("the latest release has no {ASSET}"))?;
         let dir = self.state_dir.join("updates");
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let path = dir.join(&name);
-        let digest = self.download_file(installer_url, &path).await?;
+        // A failed attempt leaves no half-downloaded or unverified installer behind.
+        let digest = match self.download_file(&name, installer, &path).await {
+            Ok(digest) => digest,
+            Err(e) => {
+                self.discard(&path);
+                return Err(e);
+            }
+        };
         self.set_install(UpdateInstallState::Verifying, None);
-        let (sums, _) = self.download_bytes(sums_url).await?;
+        let sums = match self.download_bytes(ASSET, sums_asset).await {
+            Ok((sums, _)) => sums,
+            Err(e) => {
+                self.discard(&path);
+                return Err(e);
+            }
+        };
         let sums = String::from_utf8_lossy(&sums);
         if !sums_match(&sums, &name, &digest) {
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) => tracing::warn!("cannot remove the installer {}: {e}", path.display()),
-            }
+            self.discard(&path);
             return Err("checksum did not match".into());
         }
         self.set_install(UpdateInstallState::Launching, None);
         self.launcher.launch(&path).map_err(|e| format!("cannot start the installer: {e:#}"))
     }
 
+    /// Removes a download that was not verified; an absent file is not a failure.
+    fn discard(&self, path: &Path) {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("cannot remove {}: {e}", path.display()),
+        }
+    }
+
     fn set_install(&self, state: UpdateInstallState, error: Option<String>) {
         *self.install.lock().unwrap() = Some(UpdateInstall { state, error });
     }
 
-    /// Writes the answer to `url` into `path` and returns its sha256, refusing anything over [`LIMIT`].
-    async fn download_file(&self, url: &str, path: &Path) -> Result<String, String> {
+    /// Writes an asset's bytes into `path` and returns their sha256, refusing anything over [`LIMIT`].
+    async fn download_file(&self, name: &str, asset: &Asset, path: &Path) -> Result<String, String> {
         use std::io::Write;
-        let mut res = self.open_asset(url).await?;
+        let mut res = self.open_asset(asset, name).await?;
         if res.content_length().is_some_and(|len| len > LIMIT) {
             return Err(too_large());
         }
@@ -474,14 +543,14 @@ impl Updates {
                 Ok(None) => break,
                 Err(e) => {
                     drop(file);
-                    let _ = std::fs::remove_file(path);
-                    return Err(format!("cannot download the update: {e}"));
+                    self.discard(path);
+                    return Err(format!("cannot download {name}: {e}"));
                 }
             };
             total += chunk.len() as u64;
             if total > LIMIT {
                 drop(file);
-                let _ = std::fs::remove_file(path);
+                self.discard(path);
                 return Err(too_large());
             }
             hasher.update(&chunk);
@@ -491,8 +560,8 @@ impl Updates {
     }
 
     /// A whole small asset, refused over [`LIMIT`], with its sha256.
-    async fn download_bytes(&self, url: &str) -> Result<(Vec<u8>, String), String> {
-        let mut res = self.open_asset(url).await?;
+    async fn download_bytes(&self, name: &str, asset: &Asset) -> Result<(Vec<u8>, String), String> {
+        let mut res = self.open_asset(asset, name).await?;
         if res.content_length().is_some_and(|len| len > LIMIT) {
             return Err(too_large());
         }
@@ -508,27 +577,30 @@ impl Updates {
                     bytes.extend_from_slice(&chunk);
                 }
                 Ok(None) => break,
-                Err(e) => return Err(format!("cannot download {url}: {e}")),
+                Err(e) => return Err(format!("cannot download {name}: {e}")),
             }
         }
         Ok((bytes, hex(&hasher.finalize())))
     }
 
-    /// A release asset with the user's token: `Accept: application/octet-stream`, redirects followed by hand.
-    async fn open_asset(&self, url: &str) -> Result<reqwest::Response, String> {
+    /// A release asset by its id on GitHub's asset API, with the user's token: `Accept: application/octet-stream`,
+    /// redirects followed by hand, and any answer outside 2xx an error naming the asset and the status.
+    async fn open_asset(&self, asset: &Asset, name: &str) -> Result<reqwest::Response, String> {
         let token = self.access(false).await?;
-        let mut current = url.to_string();
+        let mut current = format!("{}/repos/{REPO}/releases/assets/{}", self.api, asset.id);
         let mut with_token = true;
         for _ in 0..=5 {
-            let mut req = self
-                .download
-                .get(&current)
-                .header(header::ACCEPT, "application/octet-stream");
+            let mut req = self.download.get(&current).header(header::ACCEPT, "application/octet-stream");
             if with_token {
                 req = req.bearer_auth(&token);
             }
-            let res = req.send().await.map_err(|e| format!("cannot download the update: {e}"))?;
-            if !res.status().is_redirection() {
+            let res = req.send().await.map_err(|e| format!("cannot download {name}: {e}"))?;
+            let status = res.status();
+            if !status.is_redirection() {
+                // A refused download is its own failure, never a checksum mismatch.
+                if !status.is_success() {
+                    return Err(format!("GitHub answered {} for {name}", status.as_u16()));
+                }
                 return Ok(res);
             }
             let Some(location) = res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else {
@@ -540,36 +612,54 @@ impl Updates {
             let Ok(next) = base.join(location) else {
                 return Err("the update download redirected to an invalid address".into());
             };
-            // GitHub hands an asset to another host; that host never gets the user's token.
+            // GitHub hands an asset to another host (and to another scheme); that host never gets the user's token.
             with_token = with_token && same_origin(&current, next.as_str());
             current = next.to_string();
         }
         Err("the update download redirected too many times".into())
     }
 
+    /// The tokens on this machine, or the reason there are none to use.
+    async fn current_tokens(&self) -> Result<Tokens, String> {
+        self.tokens.lock().await.clone().ok_or_else(|| "sign in first".to_string())
+    }
+
+    /// Whether `tokens` is within [`REFRESH_MARGIN`] of its expiry (never, for a token GitHub issued without one).
+    fn expiring(&self, tokens: &Tokens) -> bool {
+        tokens.expires_at.is_some_and(|at| at <= unix(self.clock.wall()) + REFRESH_MARGIN.as_secs())
+    }
+
     /// A usable access token, refreshed when it is about to expire (or `force`d, after GitHub answered 401). A failed
-    /// refresh signs the user out.
+    /// refresh signs the user out; a token issued without an expiry has nothing to refresh and is kept as it is.
     async fn access(&self, force: bool) -> Result<String, String> {
-        let current = self.tokens.lock().await.clone();
-        let Some(tokens) = current else {
-            return Err("sign in first".into());
-        };
-        let now = unix(self.clock.wall());
-        let expiring = tokens.expires_at.is_some_and(|at| at <= now + REFRESH_MARGIN.as_secs());
-        if !force && !expiring {
+        let first = self.current_tokens().await?;
+        if !force && !self.expiring(&first) {
+            return Ok(first.access_token);
+        }
+        // Nothing to refresh with: the App does not expire this token, so nothing signs the user out.
+        if first.refresh_token.is_none() {
+            return Ok(first.access_token);
+        }
+        // One refresh at a time: a call that waited uses the token the call before it obtained.
+        let _refreshing = self.refreshing.lock().await;
+        let generation = self.generation.load(Ordering::SeqCst);
+        let tokens = self.current_tokens().await?;
+        if tokens.access_token != first.access_token {
             return Ok(tokens.access_token);
         }
         let Some(refresh) = tokens.refresh_token.clone() else {
-            self.sign_out().await;
-            return Err("the GitHub token expired; sign in again".into());
+            return Ok(tokens.access_token);
         };
+        let now = unix(self.clock.wall());
         let form = [("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())];
         let url = format!("{}/login/oauth/access_token", self.web);
         let answer = self.token_call(&url, &form).await;
         match answer.and_then(|(status, body)| parse_tokens(&body, now).ok_or_else(|| format!("GitHub answered {status} to the token refresh"))) {
             Ok(next) => {
                 let token = next.access_token.clone();
-                self.store_tokens(next).await;
+                if !self.store_tokens(next, generation).await {
+                    return Err("sign in first".into());
+                }
                 Ok(token)
             }
             Err(e) => {
@@ -579,14 +669,20 @@ impl Updates {
         }
     }
 
-    /// Keeps the tokens in memory and on disk; a failed write is logged, never returned.
-    async fn store_tokens(&self, tokens: Tokens) {
+    /// Keeps the tokens in memory and on disk, unless the user signed out since `generation`: an answer that arrives
+    /// after a sign-out never signs them back in. A failed write is logged, never returned. `false` is discarded.
+    async fn store_tokens(&self, tokens: Tokens, generation: u64) -> bool {
+        let mut slot = self.tokens.lock().await;
+        if self.generation.load(Ordering::SeqCst) != generation {
+            return false;
+        }
         let saved = write_tokens(&self.state_dir, &tokens);
         if let Err(e) = saved {
             tracing::warn!("cannot save the GitHub token: {e:#}");
         }
-        *self.tokens.lock().await = Some(tokens);
+        *slot = Some(tokens);
         self.signed_in.store(true, Ordering::SeqCst);
+        true
     }
 
     /// A GET of `url` with the user's token, retried once after a refresh when GitHub answers 401.
@@ -634,9 +730,13 @@ impl Updates {
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
         ];
         let url = format!("{}/login/oauth/access_token", self.web);
+        // Read before the request: a sign-out while it is in flight discards its answer.
+        let generation = self.generation.load(Ordering::SeqCst);
         let (status, body) = self.token_call(&url, &form).await?;
         if let Some(tokens) = parse_tokens(&body, unix(self.clock.wall())) {
-            self.store_tokens(tokens).await;
+            if !self.store_tokens(tokens, generation).await {
+                return Ok(Poll::Ended);
+            }
             return Ok(Poll::SignedIn);
         }
         match body["error"].as_str() {
@@ -802,12 +902,15 @@ fn sums_match(sums: &str, name: &str, digest: &str) -> bool {
     })
 }
 
-/// Whether two URLs are on the same host and port, the only case where a redirect keeps the user's token.
+/// Whether two URLs share scheme, host and port, the only case where a redirect keeps the user's token. An https to
+/// http redirect on the same host and port loses it too: the request would then travel in clear text.
 fn same_origin(from: &str, to: &str) -> bool {
     let (Ok(from), Ok(to)) = (reqwest::Url::parse(from), reqwest::Url::parse(to)) else {
         return false;
     };
-    from.host_str() == to.host_str() && from.port_or_known_default() == to.port_or_known_default()
+    from.scheme() == to.scheme()
+        && from.host_str() == to.host_str()
+        && from.port_or_known_default() == to.port_or_known_default()
 }
 
 /// The device flow's poll loop: waits the flow's interval, asks GitHub, and ends the flow when it is over. Stops as
@@ -866,6 +969,18 @@ async fn poll_flow(inner: Weak<crate::Inner>) {
 
 fn end_flow(inner: &Arc<crate::Inner>) {
     *inner.updates.flow.lock().unwrap() = None;
+}
+
+/// Downloads, verifies and starts an install the request already accepted: the failures land in the status
+/// (`install.state: failed` with the reason), never in an answer that is already sent.
+async fn install_worker(inner: Weak<crate::Inner>, version: String, assets: HashMap<String, Asset>) {
+    let Some(inner) = inner.upgrade() else { return };
+    let updates = &inner.updates;
+    if let Err(why) = updates.download_and_launch(&version, &assets).await {
+        updates.set_install(UpdateInstallState::Failed, Some(why));
+    }
+    // The next install may start, whether this one worked or not.
+    updates.installing.store(false, Ordering::SeqCst);
 }
 
 impl Daemon {
@@ -937,16 +1052,18 @@ pub async fn request(
     Ok(Json(status))
 }
 
-/// `POST /api/updates/install`: downloads, checks and starts the newer release's installer. Owner only.
+/// `POST /api/updates/install`: answers at once and downloads, checks and starts the newer release's installer in the
+/// background. Owner only.
 pub async fn install(
     Extension(principal): Extension<auth::Principal>,
     who: auth::Who,
     State(d): State<Daemon>,
 ) -> ApiResult<(StatusCode, Json<UpdateStatus>)> {
     owner_only(&principal)?;
-    let status = d.updates().install().await?;
+    let (version, assets) = d.updates().begin_install()?;
+    tokio::spawn(install_worker(Arc::downgrade(&d.inner), version, assets));
     d.audit("updates.install", who.actor, who.ip, json!({}));
-    Ok((StatusCode::ACCEPTED, Json(status)))
+    Ok((StatusCode::ACCEPTED, Json(d.updates().status(true))))
 }
 
 #[cfg(test)]
@@ -981,9 +1098,18 @@ mod tests {
     fn a_redirect_keeps_the_token_only_on_the_same_host_and_port() {
         assert!(same_origin("https://github.com/a/b", "https://github.com/c"));
         assert!(same_origin("https://api.github.com/x", "https://api.github.com/y"));
+        assert!(same_origin("https://github.com/a", "https://github.com:443/b"));
         assert!(!same_origin("https://github.com/a", "https://objects.githubusercontent.com/b"));
         assert!(!same_origin("http://127.0.0.1:8080/a", "http://127.0.0.1:8081/b"));
         assert!(!same_origin("not a url", "https://github.com/a"));
+    }
+
+    #[test]
+    fn an_http_downgrade_on_the_same_host_and_port_drops_the_token() {
+        assert!(!same_origin("https://github.com/a", "http://github.com/b"));
+        assert!(!same_origin("https://api.github.com:443/x", "http://api.github.com:443/y"));
+        assert!(!same_origin("http://127.0.0.1:8080/a", "https://127.0.0.1:8080/b"));
+        assert!(same_origin("https://127.0.0.1:8443/a", "https://127.0.0.1:8443/b"));
     }
 
     #[test]
