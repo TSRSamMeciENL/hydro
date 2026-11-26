@@ -763,8 +763,12 @@
     for (const load of phone ? [loadMachines, loadProjects, loadProject, loadBanner] : [loadBanner]) load().catch(() => {});
     // The shell follows what the phone keyboard leaves visible.
     if (touch || app) import("./lib/keyboard").then((k) => k.followViewport(window, document.documentElement));
-    if (app)
+    if (app) {
       import("./lib/native").then((n) => (native = n.start(window, localStorage, { paired: () => paired, open: reveal, push: (on) => (push = on), api })));
+      // A link that leaves Hydro (the new APK, GitHub) opens in the system browser instead of replacing the app's own
+      // view (S7, L13). Nothing is installed anywhere else: a browser and the desktop app have no `hydroOpen` bridge.
+      import("./lib/externalLinks").then((m) => m.watchExternalLinks(window), () => {});
+    }
     const clock = setInterval(() => (now = Date.now()), 15_000);
     const onResize = () => (viewport = window.innerWidth);
     window.addEventListener("resize", onResize);
