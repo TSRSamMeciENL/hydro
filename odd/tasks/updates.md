@@ -46,6 +46,13 @@ S6. Desktop UI. Settings gets an "Updates" section (lazy chunk, `{:catch}`):
 
 S7. Phone. User: "Para movil informa uqe hay nueva version y le da el link para bajar directamente el APK". Settings shows the paired PC's update state read-only (signed in or not, access, latest). When `latest.version` is newer than the phone app's own version: notice "A new phone app (v<version>) is available" with "Download APK" (opens `latest.apk_url`, the release asset's `browser_download_url` for `hydro-<version>.apk`, in the system browser) and "Not now". `apk_url` is omitted when the release has no such asset. The repo is private, so the download asks the person to be signed in to GitHub in that browser; nothing is proxied through the PC.
 
+S8. User: "Ya probe y no funciona el login con github, el link no abe en el navegador y cuando coloco el codigo no hay nada que te diga ya estas logueado solo se regenera".
+- Desktop app: a link that asks for a new window (`target="_blank"`, `window.open`) opens in the system default browser when it is `https://`; every other new-window request is refused. No new dependency.
+- Signed in (`account` present) but the check could not tell the access (`access: "unknown"`): Settings shows "Signed in as <login>", the error text, "Check again" and "Sign out", never "Get updates". The status `error` is shown in every state that has one.
+- A sign-out because GitHub refused the token leaves `error: "GitHub refused the token; sign in again"` in the status until the next sign-in, and the signed-out view shows it.
+- hydrod logs one warning line per failed update check with the error text (never a token).
+- Phone: report whether the Android app opens the "Download APK" link; fix only if no new dependency is needed.
+
 ## Tasks
 
 - T1 (S2–S4) hydrod updates module and API. Route: worker A. Commit: —
@@ -53,6 +60,8 @@ S7. Phone. User: "Para movil informa uqe hay nueva version y le da el link para 
 - T3 (S6, S7 notice) UI: Settings section, start notice, phone read-only state. Route: worker B. Commit: —
 - T4 (S7) phone "Download APK" link from `latest.apk_url`. Route: UI worker follow-up; `apk_url` added by the daemon worker. Commit: —
 - T5 docs/skills, independent verify (Risk items 2, 5), release. Route: parent + gentle-ai-verify. Commit: —
+- T6 (S8) desktop: new-window links open in the system browser; phone check. Route: worker. Commit: —
+- T7 (S8) UI signed-in-unknown view and errors; daemon keeps the refused-token error and logs failed checks. Route: worker. Commit: —
 
 ## Log
 
@@ -66,3 +75,4 @@ L7. Re-verify (mwxu5kqb): U1, B1, A1-A6 met, no deadlock, 22/22 x3; one blocker 
 L8. Merged `a4a910d` and pushed. Release run 45872110976 (version 0.1.3 given explicitly): success in ~14.5 min with empty caches (test 9 min, android 11, desktop 13; parallel). Release `v0.1.3` (target `a4a910d`): `Hydro_0.1.3_x64-setup.exe` (7,434,613 bytes), `hydro-0.1.3.apk` (9,788,819 bytes), `SHA256SUMS.txt`. Caches saved: desktop 580 MB, android 287 MB, test 284 MB. No token or private key in the run log. HTML guide for the user: `beta/guia-releases.html` (ignored by git). Not tested by the user yet; the App installation on `hydro` and `access` is unconfirmed.
 L9. Focused verify of `b4406a3` (mwxvgayk): 500, 403 and network failures of the request list answer 502 without an issue; empty list → none and one issue; open request returned without a second; polling stops at launching. One blocker left: a 200 whose body is not a JSON array (an object, a proxy's HTML page) still set `none` and opened an issue. Fixed by the parent: only a readable list sets `none`; otherwise "GitHub sent an unreadable list for Hydro-APP/access" (502). RED observed (200 + issue), GREEN 24/24 x2. Ships in the next release (v0.1.3 does not have it). Advisory left: signed in with `access: unknown`, the UI shows "Get updates" with no Sign out and no error text.
 L10. Independent verify of `de1c128` (mwxvxlvj): S4 met, no blockers. Object, `{}`, HTML, `null`, empty body and a JSON string as the request list all answer 502 "GitHub sent an unreadable list for Hydro-APP/access", open no issue and keep `access: unknown`; `[]` → none and one issue; open → requested without a new issue; closed with `aprobado` → invited; closed without it → none. With the fix reversed, its probe fails. updates 29/29 x2 (with 5 probes), lib 5/5.
+L11. User: "Ya probe y no funciona el login con github, el link no abe en el navegador y cuando coloco el codigo no hay nada que te diga ya estas logueado solo se regenera". Evidence: the user's hydrod.log (read-only, filtered) shows "signed in to GitHub" twice, 20 s apart, so the device flow works. The UI maps `access: unknown` to the signed-out view and hides `error`, so a failed check right after sign-in looks like nothing happened, and pressing Get updates again makes a new code. Real GitHub answers the device-code and poll requests as the daemon expects (checked with curl). The desktop app has no opener and no new-window handler, so `target="_blank"` does nothing there. Likely cause of the failed check: the App is not installed on `hydro`/`access` (a GitHub App user token sees only repos the App is installed on); unconfirmed.
