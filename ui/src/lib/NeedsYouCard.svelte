@@ -30,7 +30,7 @@
     <AgentIcon kind={a.kind} label={a.label} state="waiting" size={24} />
     <button class="tx" onclick={() => onopen(it)}>
       <b>{waitingText(a)}</b>
-      <span>{it.machine ? `${it.machine.name} › ` : ""}{it.ref.space.name} · {it.ref.console.title}{ago ? ` · ${ago}` : ""}</span>
+      <span>{it.machine ? `${it.machine.name} › ` : ""}{it.ref.space.name} · {it.ref.console.name?.trim() || it.ref.console.title}{ago ? ` · ${ago}` : ""}</span>
     </button>
     <button class="btn filled sm reply" onclick={() => onopen(it)}>Reply</button>
   </div>

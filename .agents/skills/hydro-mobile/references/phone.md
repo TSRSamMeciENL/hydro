@@ -31,6 +31,9 @@ branch of `App.svelte`, and the plain modules `mobile.ts`, `sidebar.ts`, `machin
 - Status line: a 26 px `ConsoleStatus` (`phone` prop) over the key bar, hidden while typing; its frame is rendered
   before the chunk arrives so the terminal does not resize, and a failed chunk shows the error in that slot.
 - The terminal itself is `Terminal.svelte` (see §Input).
+- Console chips show `name || title`. The chip long-press menu has Rename (sheet `ConsoleRename.svelte`: Save,
+  Cancel, Use automatic name), Move left and Move right (disabled at the ends); they call the same routes as the PC
+  (odd/tasks/console-tabs.md). No drag on the phone.
 
 ## Agents screen
 

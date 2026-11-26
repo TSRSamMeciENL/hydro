@@ -38,7 +38,12 @@ pub struct WslDistro {
 pub struct Console {
     pub id: Uuid,
     pub space_id: Uuid,
+    /// The automatic title the daemon gave it (`console 1`, or what the client asked for).
     pub title: String,
+    /// The user's own name for it, set with `PATCH /api/consoles/{id}`; absent until they name it, and from older
+    /// daemons. Clients show `name ?? title`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub exited: bool,
     /// Process id of the console's shell (or command).
     #[serde(default)]
@@ -144,6 +149,22 @@ pub struct CreateSpace {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenameSpace {
     pub name: String,
+}
+
+/// `PATCH /api/consoles/{id}`: the user's name for a console.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RenameConsole {
+    /// The new name, trimmed by the daemon; `null` (or empty after trimming) clears it back to the automatic title,
+    /// and an older client that omits it clears it too.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// `PUT /api/spaces/{id}/consoles/order`: the order the user gave the space's consoles.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReorderConsoles {
+    /// Every console of the space, each once.
+    pub order: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -832,6 +853,22 @@ mod tests {
         let listing: DirListing = serde_json::from_str(listing).unwrap();
         assert_eq!(listing.named_roots, None);
         assert!(serde_json::to_value(&listing).unwrap().get("named_roots").is_none());
+    }
+
+    #[test]
+    fn a_console_name_is_optional_and_omitted_when_absent() {
+        let id = "00000000-0000-0000-0000-000000000001";
+        // A console from before names existed: no `name`, so it shows its title.
+        let old: Console =
+            serde_json::from_str(&format!(r#"{{"id":"{id}","space_id":"{id}","title":"console 1","exited":false}}"#)).unwrap();
+        assert_eq!(old.name, None);
+        assert!(serde_json::to_value(&old).unwrap().get("name").is_none());
+        let named = Console { name: Some("build".into()), ..old };
+        let json = serde_json::to_value(&named).unwrap();
+        assert_eq!((json["name"].as_str(), json["title"].as_str()), (Some("build"), Some("console 1")));
+        // Both bodies of the rename route parse: a name, and `null` to clear it.
+        assert_eq!(serde_json::from_str::<RenameConsole>(r#"{"name":"build"}"#).unwrap().name.as_deref(), Some("build"));
+        assert_eq!(serde_json::from_str::<RenameConsole>(r#"{"name":null}"#).unwrap().name, None);
     }
 
     #[test]

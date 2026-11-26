@@ -2,6 +2,9 @@ export interface Console {
   id: string;
   space_id: string;
   title: string;
+  /** The name the user gave it (`PATCH /consoles/{id}`); absent when it keeps its automatic title, and from older
+   * daemons. Show `name ?? title` (consoleTabs.ts `consoleLabel`), never one of them alone. */
+  name?: string;
   exited: boolean;
   pid: number | null;
   agent: AgentInfo | null;

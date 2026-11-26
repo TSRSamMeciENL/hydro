@@ -5,14 +5,16 @@
   // its chip: the chips have no ✕ in the thumb zone). Loaded when the phone shell mounts; the console tabs, the
   // banner, the terminal and the key bar are App.svelte's snippets, so the terminal and its state stay in the shell.
   import type { Component, Snippet } from "svelte";
-  import { errorMessage, type AgentInfo, type Space } from "./api";
+  import { errorMessage, type AgentInfo, type Console, type Space } from "./api";
   import type { Banner } from "./tabs";
   import { machineAgents, type Machine, type MachineState } from "./machines";
   import { projectLine, type ProjectTab } from "./mobile";
   import { agentLook } from "./agentState";
   import { waitingAcross } from "./agents";
   import { questionBar } from "./sidebar";
+  import { consoleLabel, moveBounds } from "./consoleTabs";
   import Sheet from "./Sheet.svelte";
+  import ConsoleRename from "./ConsoleRename.svelte";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
@@ -49,6 +51,8 @@
     ondelete,
     onkill,
     onreveal,
+    onrename,
+    onmove,
     machineId,
   }: {
     tab: ProjectTab;
@@ -82,6 +86,10 @@
     ondelete: (space: Space) => void;
     /** Ends a console. */
     onkill: (id: string) => void;
+    /** Saves a console's name from the sheet (`null` = the automatic title). */
+    onrename: (id: string, name: string | null) => void;
+    /** `-1` left, `+1` right: the chip menu's moves, which send the console order. */
+    onmove: (id: string, delta: number) => void;
     onreveal: (machine: string, id: string) => void;
     /** The machine on screen: on a linked one `spaces` are its spaces, not this machine's. */
     machineId: string | undefined;
@@ -99,6 +107,8 @@
   /** The console the menu closes: the one long-pressed, else the one on screen. */
   let menuConsole = $state<string | null>(null);
   let target = $derived(here.consoles.find((c) => c.id === (menuConsole ?? activeConsoleId)) ?? null);
+  /** The console whose name the sheet edits (S6); null while it is closed. */
+  let renaming = $state<Console | null>(null);
 
   function openMenu(consoleId: string | null) {
     menuConsole = consoleId;
@@ -111,6 +121,24 @@
     if (!key?.startsWith("c:")) return;
     e.preventDefault();
     openMenu(key.slice(2));
+  }
+
+  /** "Rename" in the chip's menu: the sheet, over the project. */
+  function startRename(c: Console) {
+    onmenu(null);
+    renaming = c;
+  }
+
+  /** The sheet's Save and "Use automatic name": the same route the PC uses. */
+  function saveName(name: string | null) {
+    const c = renaming;
+    renaming = null;
+    if (c) onrename(c.id, name);
+  }
+
+  function moveConsole(c: Console, delta: number) {
+    onmenu(null);
+    onmove(c.id, delta);
   }
   const projectTabs: [ProjectTab, string, string][] = [
     ["consoles", "Consoles", "i-terminal"],
@@ -201,10 +229,17 @@
     <button class="opt" onclick={() => { ontab("consoles"); onnewconsole(); }}><Icon name="i-add" /><span class="tx"><b>New console</b><span>A shell in this project</span></span></button>
     {#if target}
       {@const c = target}
-      <button class="opt" onclick={() => { onmenu(null); onkill(c.id); }}><Icon name="i-terminal" /><span class="tx"><b>Close console {c.title}</b><span>{c.agent ? `Ends ${c.agent.label} and its processes` : "Ends its processes"}</span></span></button>
+      {@const bounds = moveBounds(here.consoles.map((k) => k.id), c.id)}
+      <button class="opt" onclick={() => startRename(c)}><Icon name="i-tune" /><span class="tx"><b>Rename</b><span>{consoleLabel(c)}</span></span></button>
+      <button class="opt" disabled={!bounds.left} onclick={() => moveConsole(c, -1)}><Icon name="i-back" /><span class="tx"><b>Move left</b><span>{bounds.left ? "One place earlier" : "Already first"}</span></span></button>
+      <button class="opt" disabled={!bounds.right} onclick={() => moveConsole(c, 1)}><Icon name="i-chev" /><span class="tx"><b>Move right</b><span>{bounds.right ? "One place later" : "Already last"}</span></span></button>
+      <button class="opt" onclick={() => { onmenu(null); onkill(c.id); }}><Icon name="i-terminal" /><span class="tx"><b>Close console {consoleLabel(c)}</b><span>{c.agent ? `Ends ${c.agent.label} and its processes` : "Ends its processes"}</span></span></button>
     {/if}
     <button class="opt danger" onclick={() => ondelete(here)}><Icon name="i-close" /><span class="tx"><b>Delete project</b><span>Closes its {plural(here.consoles.length, "console")}</span></span></button>
   </Sheet>
+{/if}
+{#if renaming}
+  <ConsoleRename console={renaming} onsave={saveName} onclose={() => (renaming = null)} />
 {/if}
 
 <style>
@@ -242,4 +277,5 @@
   .opt .tx b { font-size: 14px; line-height: 19px; font-weight: 500; }
   .opt .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .opt.danger, .opt.danger > :global(svg) { color: var(--error); }
+  .opt:disabled { opacity: 0.5; }
 </style>

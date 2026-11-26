@@ -66,6 +66,19 @@ Artboard 06 and 08 states 15-17. App's `consoleTabs` snippet renders it in a slo
   hands the screen to the next tab or the console, with no second question, after the draft was dropped *before* the
   editor unmounted. Folder renames work the same and `a` never matches `ab`.
 
+### Console order and names (odd/tasks/console-tabs.md)
+
+- Console tabs drag with pointer events (`grab`/`dragging`/`release` in TabStrip.svelte): the pointer is captured
+  only once the 4 px threshold is passed. Capturing at pointerdown sent the click and the double-click to the tab
+  wrapper, so a click no longer picked the console (L7 blocker). A drop shows a marker; file tabs stay after the consoles.
+- Ctrl/Cmd+Shift+Left/Right on a focused console tab moves it and keeps the focus on it; the tab menu has Rename,
+  Move left, Move right (disabled at the ends) and Close console. Menu handlers copy the menu's console id before
+  `closeMenu`, which clears it.
+- Rename: double-click or the menu turns the label into an input (Enter or blur saves, Escape cancels, empty clears to
+  the automatic title, maxlength 64). Every console label is `name || title` (`consoleTabs.ts` `consoleLabel`).
+- Order and names go to the daemon (`PUT /api/spaces/{id}/consoles/order`, `PATCH /api/consoles/{id}`), applied at
+  once and rolled back with the daemon's error. Other clients see them on their next spaces refresh (no event).
+
 ## Breadcrumbs (`ui/src/lib/Breadcrumbs.svelte`, lazy)
 
 A 24 px (`--status`) row at the top of the file layer, only for a file tab: `machine › project › folders › file`

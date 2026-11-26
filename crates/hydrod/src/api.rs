@@ -16,7 +16,7 @@ use hydro_proto::{
     ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Network, Orphan, PairRequest, Paired,
     PairingCode,
     Preferences,
-    ProcInfo, ProcessReport, PushToken, RenameDevice, RenameSpace, ServerMsg, Space,
+    ProcInfo, ProcessReport, PushToken, RenameConsole, RenameDevice, RenameSpace, ReorderConsoles, ServerMsg, Space,
 };
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
@@ -33,6 +33,8 @@ const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
 const PAIR_LIMIT: usize = 4096;
 /// Longest device name or platform, in characters after trimming.
 const DEVICE_FIELD_MAX: usize = 64;
+/// Longest console name, in characters after trimming.
+const CONSOLE_NAME_MAX: usize = 64;
 /// The one body `PUT /api/preferences` accepts; anything else is rejected as a whole, leaving the stored value alone.
 const PREFERENCES_BODY: &str = "body must be {\"show_ignored\": true|false}";
 
@@ -73,6 +75,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces", get(list_spaces).post(create_space))
         .route("/spaces/{id}", delete(delete_space).patch(rename_space))
         .route("/spaces/{id}/consoles", post(create_console))
+        .route("/spaces/{id}/consoles/order", put(reorder_consoles))
         .route("/spaces/{id}/tree", get(files::tree))
         .route("/spaces/{id}/files", get(files::list))
         .route("/spaces/{id}/file", get(files::download).put(files::write).layer(DefaultBodyLimit::max(files::WRITE_BODY_LIMIT)))
@@ -87,7 +90,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces/{id}/github/prs/{number}", get(github::pr_detail))
         .route("/spaces/{id}/github/prs/{number}/comments", get(github::list_comments).post(github::post_comment))
         .route("/spaces/{id}/upload", post(files::upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)))
-        .route("/consoles/{id}", delete(delete_console))
+        .route("/consoles/{id}", delete(delete_console).patch(rename_console))
         .route("/consoles/{id}/ws", get(console_ws))
         .route("/consoles/{id}/attachments", post(attachments::attach).layer(DefaultBodyLimit::max(attachments::LIMIT)))
         .route("/processes", get(processes))
@@ -197,6 +200,20 @@ async fn rename_space(
     Ok(Json(space_view(&d, &view)))
 }
 
+/// A console name after trimming: at most [`CONSOLE_NAME_MAX`] characters and no control characters. `None` (or
+/// empty once trimmed) clears the name, so the console shows its automatic title again.
+fn console_name(name: Option<String>) -> ApiResult<Option<String>> {
+    let Some(name) = name else { return Ok(None) };
+    let name = name.trim();
+    if name.chars().count() > CONSOLE_NAME_MAX {
+        return Err(ApiErr::bad_request("a console name has at most 64 characters"));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(ApiErr::bad_request("a console name cannot contain control characters"));
+    }
+    Ok((!name.is_empty()).then(|| name.to_string()))
+}
+
 fn space_detail(rec: &SpaceRecord) -> serde_json::Value {
     json!({ "space_id": rec.id, "name": rec.name, "cwd": rec.cwd })
 }
@@ -293,6 +310,43 @@ async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<
     attachments::forget(&d, id).await;
     d.audit("console.closed", who.actor, who.ip, detail);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Names a console (or clears its name). The automatic title stays as it is, and an exited console can be renamed.
+async fn rename_console(
+    who: auth::Who,
+    State(d): State<Daemon>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<RenameConsole>,
+) -> ApiResult<Json<hydro_proto::Console>> {
+    let name = console_name(req.name)?;
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    let from = console.set_name(name.clone());
+    d.audit(
+        "console.renamed",
+        who.actor,
+        who.ip,
+        json!({ "console_id": console.id, "space_id": console.space_id, "from": from, "to": name }),
+    );
+    Ok(Json(d.console_info(&console)))
+}
+
+/// Puts the space's consoles in the user's order; the body must list exactly the ones it has, each once.
+async fn reorder_consoles(
+    who: auth::Who,
+    State(d): State<Daemon>,
+    Path(space_id): Path<Uuid>,
+    Json(req): Json<ReorderConsoles>,
+) -> ApiResult<Json<Space>> {
+    let rec = {
+        let store = d.inner.store.lock().await;
+        store.spaces.iter().find(|s| s.id == space_id).cloned().ok_or_else(|| ApiErr::not_found("space"))?
+    };
+    if !d.reorder_consoles(space_id, &req.order) {
+        return Err(ApiErr::bad_request("the order must list each console of the space once"));
+    }
+    d.audit("console.reordered", who.actor, who.ip, json!({ "space_id": space_id }));
+    Ok(Json(space_view(&d, &rec)))
 }
 
 /// The installed WSL distros; `[]` without WSL.

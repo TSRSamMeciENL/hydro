@@ -73,6 +73,10 @@ export function changedLabel(n: number | undefined): { text: string; title: stri
 // The phone (phase 18 T6, artboard design/hydro-compact/03): what its rows, console chips and the lines around the
 // terminal say. Only what the daemon reports: an agent's state and `activity`, the space's consoles and branch.
 
+/** A console's label: the user's name when it has one, else its automatic title (`consoleLabel` in consoleTabs.ts,
+ * repeated as a local because the node tests import this file without value imports, ui-code.md). */
+const consoleName = (c: Console) => c.name?.trim() || c.title;
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** "Editing pairing.ts · 2m", or the text alone without a valid time. */
 const activityAgo = (a: AgentActivity, now: number) => [a.text, elapsedShort(a.since, now)].filter(Boolean).join(" · ");
@@ -91,22 +95,24 @@ export function projectRow(
   return { tone, text, branch: branch ?? "", consoles: space.consoles.length ? plural(space.consoles.length, "console") : "no consoles" };
 }
 
-/** A phone console chip (screen 3): the console's title, its agent's icon and state dot, the WSL distro; `name` says
+/** A phone console chip (screen 3): the console's label, its agent's icon and state dot, the WSL distro; `name` says
  * the state in words (`look` is agentState.ts `agentLook(s).label`), since the dot is colour and shape only. */
 export function consoleChip(
   c: Console,
   look: (s: AgentState) => string,
 ): { label: string; kind: string | null; dot: AgentState | null; wsl: string | null; name: string } {
   const a = c.agent;
-  const name = [c.title, a ? `${a.label}: ${look(a.state)}` : c.exited ? "exited" : "", c.wsl ? `WSL ${c.wsl}` : ""].filter(Boolean).join(", ");
-  return { label: c.title, kind: a?.kind ?? null, dot: a?.state ?? null, wsl: c.wsl ?? null, name };
+  const label = consoleName(c);
+  const name = [label, a ? `${a.label}: ${look(a.state)}` : c.exited ? "exited" : "", c.wsl ? `WSL ${c.wsl}` : ""].filter(Boolean).join(", ");
+  return { label, kind: a?.kind ?? null, dot: a?.state ?? null, wsl: c.wsl ?? null, name };
 }
 
 /** The right side of the phone's status line above the key bar: the agent's activity and how long ago, else its name
  * (its state is in the top bar), else the console's title. */
 export function statusText(agent: AgentInfo | null, c: Console, now: number): { text: string; title: string } {
   if (agent?.activity) return { text: activityAgo(agent.activity, now), title: agent.activity.text };
-  const text = agent ? agent.label : c.exited ? `${c.title} · exited` : c.title;
+  const label = consoleName(c);
+  const text = agent ? agent.label : c.exited ? `${label} · exited` : label;
   return { text, title: text };
 }
 

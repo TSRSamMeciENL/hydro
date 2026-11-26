@@ -1230,6 +1230,33 @@ impl Daemon {
         let idx = consoles.iter().position(|c| c.id == id)?;
         Some(consoles.remove(idx))
     }
+
+    /// Puts the space's consoles in `order`, when that lists exactly the ones it has, each once; otherwise leaves
+    /// the order alone and answers `false`. The consoles keep their places in the daemon's list, so other spaces are
+    /// untouched.
+    fn reorder_consoles(&self, space_id: Uuid, order: &[Uuid]) -> bool {
+        let mut consoles = self.inner.consoles.lock().unwrap();
+        let positions: Vec<usize> = consoles
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.space_id == space_id)
+            .map(|(i, _)| i)
+            .collect();
+        let current: Vec<Arc<Console>> = positions.iter().map(|&i| Arc::clone(&consoles[i])).collect();
+        let mut seen = std::collections::HashSet::new();
+        if order.len() != current.len()
+            || order.iter().any(|id| !seen.insert(*id))
+            || order.iter().any(|id| !current.iter().any(|c| c.id == *id))
+        {
+            return false;
+        }
+        let reordered: Vec<Arc<Console>> =
+            order.iter().map(|id| current.iter().find(|c| c.id == *id).expect("listed above").clone()).collect();
+        for (position, console) in positions.into_iter().zip(reordered) {
+            consoles[position] = console;
+        }
+        true
+    }
 }
 
 /// The agent a console runs and whether it was found in a distro: the console's own Windows process tree is judged
