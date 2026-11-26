@@ -124,6 +124,23 @@ test("the list of all tabs shows consoles then files, with the waiting agent, di
   assert.equal(filterRows(rows, "").length, 4);
 });
 
+// A console the user named (odd/tasks/console-tabs.md S5): its name is the label, its automatic title the detail.
+test("the list of all tabs labels a named console with its name, its automatic title as the detail", () => {
+  const consoles = [
+    { ...con("c1", "api-work", { label: "Claude Code", state: "waiting" }), name: "Backend" },
+    { ...con("c2", "pwsh"), name: "  Deploy  " },
+    { ...con("c3", "pwsh"), name: "   " },
+  ];
+  assert.deepEqual(
+    listRows(consoles, null, { files: [], file: null }, new Set()).map((r) => [r.label, r.detail]),
+    [
+      ["Backend", "api-work"],
+      ["Deploy", "pwsh"],
+      ["pwsh", "console"],
+    ],
+  );
+});
+
 test("a file tab's tooltip is its full path and says preview or unsaved", () => {
   assert.equal(fileTabTitle("ui/a.ts", false, false), "ui/a.ts");
   assert.equal(fileTabTitle("ui/a.ts", true, false), "ui/a.ts · preview: the next single click in Files replaces it; double-click or edit to keep it");

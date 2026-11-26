@@ -9,6 +9,7 @@
   import { agentLook } from "./agentState";
   import { wslDistro } from "./wsl";
   import { branchLabel, elapsedShort, groupSpaces, projectAvatar, spaceBadge } from "./sidebar";
+  import { consoleLabel } from "./consoleTabs";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
@@ -104,12 +105,12 @@
           class:active={a.console.id === activeConsoleId && page === "console"}
           onclick={() => onopen(a.space.id, a.console.id)}
           title="{tip(a.agent, now, a.console.id)}
-{a.space.name} / {a.console.title}"
+{a.space.name} / {consoleLabel(a.console)}"
         >
           <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
           <span class="text" class:nohooks={hooks?.silent(a.agent, a.console.id, now)}>
             <b>{a.agent.label}</b>
-            <span class="act"><span class="at">{a.agent.activity?.text ?? a.console.title}</span>{#if ago}<span class="ago">· {ago}</span>{/if}{#if a.console.wsl}<span class="wsl">WSL</span>{/if}</span>
+            <span class="act"><span class="at">{a.agent.activity?.text ?? consoleLabel(a.console)}</span>{#if ago}<span class="ago">· {ago}</span>{/if}{#if a.console.wsl}<span class="wsl">WSL</span>{/if}</span>
           </span>
           <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
         </button>

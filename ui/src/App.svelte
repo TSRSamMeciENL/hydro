@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
+  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type GitStatus, type Space } from "./lib/api";
   import type { UpdateStatus } from "./lib/updates";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
+  import { orderConsoles, moveBy } from "./lib/consoleTabs";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     CURRENT,
@@ -689,6 +690,52 @@
     await refresh();
   }
 
+  /** Replaces one space in the list without refetching: the console names and order show at once (S5, S6). */
+  function patchSpace(id: string, fn: (s: Space) => Space) {
+    spaces = spaces.map((s) => (s.id === id ? fn(s) : s));
+  }
+
+  /**
+   * PATCH /api/consoles/{id}: the name shows at once (`null` clears it back to the automatic title) and a refusal
+   * puts the old label back; the daemon's answer is the truth. The console stays the one on screen.
+   */
+  async function renameConsole(id: string, name: string | null) {
+    const s = activeSpace;
+    const before = s?.consoles.find((c) => c.id === id);
+    if (!s || !before) return;
+    const named = (n: string | null) => (sp: Space): Space => ({
+      ...sp,
+      consoles: sp.consoles.map((c) => (c.id === id ? (n === null ? { ...c, name: undefined } : { ...c, name: n }) : c)),
+    });
+    patchSpace(s.id, named(name));
+    const after = await call<Console>("PATCH", `/consoles/${id}`, { name });
+    if (after) patchSpace(s.id, (sp) => ({ ...sp, consoles: sp.consoles.map((c) => (c.id === id ? after : c)) }));
+    else patchSpace(s.id, named(before.name ?? null));
+  }
+
+  /**
+   * PUT /api/spaces/{id}/consoles/order: the strip's order shows at once and a refusal brings the old one back (S5).
+   * Only consoles move; the file tabs keep their own place after them, and the active console is still the same id.
+   */
+  async function reorderConsoles(ids: string[]) {
+    const s = activeSpace;
+    if (!s) return;
+    const before = s.consoles.map((c) => c.id);
+    patchSpace(s.id, (sp) => ({ ...sp, consoles: orderConsoles(sp.consoles, ids) }));
+    const after = await call<Space>("PUT", `/spaces/${s.id}/consoles/order`, { order: ids });
+    if (after) patchSpace(s.id, () => after);
+    else patchSpace(s.id, (sp) => ({ ...sp, consoles: orderConsoles(sp.consoles, before) }));
+  }
+
+  /** The phone's "Move left"/"Move right": one step, through the same order route (S6). */
+  function moveConsole(id: string, delta: number) {
+    const s = activeSpace;
+    if (!s) return;
+    const ids = s.consoles.map((c) => c.id);
+    const next = moveBy(ids, id, delta);
+    if (next !== ids) void reorderConsoles(next);
+  }
+
   function dismissBanner(id: string) {
     dismissed = new Set([...dismissed, id]);
   }
@@ -835,6 +882,8 @@
           ondelete={deleteSpace}
           onkill={closeConsole}
           onreveal={reveal}
+          onrename={renameConsole}
+          onmove={moveConsole}
           machineId={navMachine?.id}
         />
       {:catch e}{@render chunkFail(e)}{/await}
@@ -1045,7 +1094,7 @@
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
-    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={newConsole} ondirty={setDirty} onreveal={() => openView("files")} goto={quick} ongoto={() => (quick = !quick)} />
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={newConsole} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 

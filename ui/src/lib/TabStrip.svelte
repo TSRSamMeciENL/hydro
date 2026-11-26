@@ -4,8 +4,9 @@
   // Lazy: App keeps a slot of the same height while it loads. Phones get the console chips only (artboard 03 screen 3):
   // icon, title and state dot, no ✕ in the thumb zone (the project menu and a long press close a console).
   import { tick } from "svelte";
-  import type { AgentInfo, Space } from "./api";
+  import type { AgentInfo, Console, Space } from "./api";
   import { ask } from "./dialog";
+  import { checkName, consoleLabel, dropConsole, dropIndex, moveBy, moveBounds, NAME_MAX } from "./consoleTabs";
   import { clearDraft, unsavedMessage } from "./fileEdit";
   import { fileIcon } from "./fileIcons";
   import { moveCenterFiles } from "./explorer";
@@ -33,6 +34,9 @@
     onnew,
     ondirty,
     onreveal,
+    onrename,
+    onorder,
+    onerror,
     goto = false,
     ongoto,
   }: {
@@ -59,6 +63,12 @@
     ondirty: (path: string, dirty: boolean) => void;
     /** Shows the Files view; the tree then gets the reveal request itself. */
     onreveal: () => void;
+    /** Saves a console's name (`null` back to the automatic title); the shell sends it and rolls back. */
+    onrename: (id: string, name: string | null) => void;
+    /** The console ids in their new order (a drag, or Ctrl+Shift+Left/Right); the shell sends it and rolls back. */
+    onorder: (ids: string[]) => void;
+    /** A name the daemon would refuse is said where the shell says every error (below the strip). */
+    onerror: (text: string) => void;
     /** Whether quick open is showing (the Go to file box draws as pressed). */
     goto?: boolean;
     /** The Go to file box: opens or closes quick open. */
@@ -136,8 +146,11 @@
     tick().then(() => requestAnimationFrame(showActive));
   });
 
-  /** The open menu: a file tab's actions, or the list of every tab. */
-  type Menu = { kind: "file"; path: string; x: number; y: number; from: HTMLElement | null } | { kind: "all"; x: number; y: number; from: HTMLElement | null };
+  /** The open menu: a file tab's actions, a console tab's actions, or the list of every tab. */
+  type Menu =
+    | { kind: "file"; path: string; x: number; y: number; from: HTMLElement | null }
+    | { kind: "console"; id: string; x: number; y: number; from: HTMLElement | null }
+    | { kind: "all"; x: number; y: number; from: HTMLElement | null };
   let menu = $state<Menu | null>(null);
   let query = $state("");
   let menuEl = $state<HTMLDivElement>();
@@ -164,6 +177,12 @@
   function fileMenu(path: string, el: HTMLElement, at?: MouseEvent) {
     const r = el.getBoundingClientRect();
     openMenu({ kind: "file", path, x: at ? at.clientX : r.left, y: at ? at.clientY : r.bottom, from: el });
+  }
+
+  /** A console tab's menu (right click, Shift+F10, the menu key): Rename, the two moves and Close console. */
+  function consoleMenu(id: string, el: HTMLElement, at?: MouseEvent) {
+    const r = el.getBoundingClientRect();
+    openMenu({ kind: "console", id, x: at ? at.clientX : r.left, y: at ? at.clientY : r.bottom, from: el });
   }
 
   function allMenu(el: HTMLElement) {
@@ -205,6 +224,104 @@
   function pick(t: StripTab) {
     if ("file" in t) onfile(openCenterFile(strip, t.file, true));
     else onpick(t.console);
+  }
+
+  // --- Console order (S5): drag with pointer events, or Ctrl/Cmd+Shift+Left/Right on a focused console tab. The file
+  // tabs keep their own place after the consoles (stripOrder), so only the console ids travel to the daemon.
+
+  /** Where a drag would drop: the console held and the slot (0 = before the first, consoles.length = after the last). */
+  let drag = $state<{ id: string; slot: number } | null>(null);
+  /** A press that may become a drag; the tab only lifts after a few px, so a plain click still selects it. */
+  let press: { id: string; x: number; y: number; pointerId: number; el: HTMLElement } | null = null;
+  /** Whether the press that just ended was a drag: its click must not also pick the console. */
+  let moved = false;
+  const DRAG_MIN = 4;
+
+  function grab(e: PointerEvent, id: string) {
+    moved = false;
+    if (phone || renameId !== null || e.button !== 0) return;
+    press = { id, x: e.clientX, y: e.clientY, pointerId: e.pointerId, el: e.currentTarget as HTMLElement };
+    press.el.setPointerCapture?.(e.pointerId);
+  }
+
+  /** The middles of the console tabs, in strip order: where a drag crosses a tab. */
+  function consoleCenters(): number[] {
+    return [...(list?.querySelectorAll<HTMLElement>("[data-console]") ?? [])].map((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left + r.width / 2;
+    });
+  }
+
+  function dragging(e: PointerEvent) {
+    if (!press || e.pointerId !== press.pointerId) return;
+    if (!drag && Math.abs(e.clientX - press.x) < DRAG_MIN && Math.abs(e.clientY - press.y) < DRAG_MIN) return;
+    e.preventDefault();
+    drag = { id: press.id, slot: dropIndex(consoleCenters(), e.clientX) };
+  }
+
+  /** Let go: a drag sends the new order at once (the shell applies it and rolls back if the daemon refuses). */
+  function release(e: PointerEvent) {
+    const p = press;
+    const d = drag;
+    press = null;
+    drag = null;
+    if (!p || e.pointerId !== p.pointerId) return;
+    if (p.el.hasPointerCapture?.(p.pointerId)) p.el.releasePointerCapture(p.pointerId);
+    if (!d) return;
+    moved = true;
+    const ids = space.consoles.map((c) => c.id);
+    const next = dropConsole(ids, d.id, d.slot);
+    if (next !== ids) onorder(next);
+  }
+
+  /** One place left or right (the strip's keys and the console menu). */
+  function move(id: string, delta: number) {
+    const ids = space.consoles.map((c) => c.id);
+    const next = moveBy(ids, id, delta);
+    if (next !== ids) onorder(next);
+  }
+
+  // --- Console names (S5): the label becomes an input; Enter or leaving it saves, Escape cancels, empty clears.
+
+  let renameId = $state<string | null>(null);
+  let renameText = $state("");
+  let renameEl = $state<HTMLInputElement>();
+
+  function startRename(c: Console) {
+    renameText = c.name ?? "";
+    renameId = c.id;
+    tick().then(() => {
+      renameEl?.focus();
+      renameEl?.select();
+    });
+  }
+
+  function stopRename() {
+    renameId = null;
+    renameText = "";
+  }
+
+  /** Enter or a blur: the name the daemon would keep, or stay in the field with what it would refuse. */
+  function commitRename() {
+    const id = renameId;
+    if (!id) return;
+    const check = checkName(renameText);
+    if (!check.ok) return onerror(check.error);
+    const c = space.consoles.find((k) => k.id === id);
+    stopRename();
+    if (!c || (c.name?.trim() || null) === check.name) return;
+    onrename(id, check.name);
+  }
+
+  function renameKeys(e: KeyboardEvent) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commitRename();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      stopRename();
+    }
   }
 
   function focusTab(key: string) {
@@ -270,12 +387,19 @@
     if (!el) return;
     const key = el.dataset.key!;
     const i = order.findIndex((t) => keyOf(t) === key);
-    const to = rovingIndex(i, e.key, order.length);
     const file = key.startsWith("f:") ? key.slice(2) : null;
-    if (to !== null) focusTab(keyOf(order[to]));
-    else if (file && (e.key === "Delete" || (e.ctrlKey && e.key.toLowerCase() === "w"))) void closeOne(file, true);
-    else if (file && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) fileMenu(file, el);
-    else return;
+    const consoleId = key.startsWith("c:") ? key.slice(2) : null;
+    // Ctrl/Cmd+Shift+Left/Right moves the console under the focus (S5); it comes before the arrows, which rove.
+    const moving = consoleId !== null && (e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight");
+    if (moving) move(consoleId, e.key === "ArrowLeft" ? -1 : 1);
+    else {
+      const to = rovingIndex(i, e.key, order.length);
+      if (to !== null) focusTab(keyOf(order[to]));
+      else if (file && (e.key === "Delete" || (e.ctrlKey && e.key.toLowerCase() === "w"))) void closeOne(file, true);
+      else if (file && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) fileMenu(file, el);
+      else if (consoleId && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) consoleMenu(consoleId, el);
+      else return;
+    }
     e.preventDefault();
   }
 </script>
@@ -293,32 +417,72 @@
       onkeydown={stripKeys}
       onfocusout={(e) => !list?.contains(e.relatedTarget as Node) && (focusKey = null)}
     >
-      {#each space.consoles as c (c.id)}
+      {#each space.consoles as c, i (c.id)}
         {@const t = { console: c.id }}
         {@const on = keyOf(t) === activeKey}
-        <div class="tab" class:active={on} class:exited={c.exited} class:wsl={c.wsl} role="presentation">
-          <button
-            role="tab"
-            id={tabId(t)}
-            data-key={keyOf(t)}
-            aria-selected={on}
-            aria-controls="center-panel"
-            tabindex={keyOf(t) === stop ? 0 : -1}
-            onclick={() => onpick(c.id)}
-            onfocus={() => (focusKey = keyOf(t))}
-            title={c.agent ? tip(c.agent, now, c.id) : c.title}
-            aria-label={phone ? consoleChip(c, (st) => agentLook(st).label).name : undefined}
-          >
-            {#if phone}
-              {@const chip = consoleChip(c, (st) => agentLook(st).label)}
-              {#if chip.kind}<AgentIcon kind={chip.kind} label={c.agent?.label ?? ""} size={16} />{:else}<Icon name="i-terminal" size={16} />{/if}<span class="t">{chip.label}</span>{#if chip.dot}<span class="dot {chip.dot}"></span>{/if}
-            {:else if c.agent}
-              <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} /><span class="t">{c.agent.label}</span><span class="sub label-m">{c.title}</span>
-            {:else}
-              <Icon name="i-terminal" size={18} /><span class="t">{c.title}</span>
-            {/if}
-          </button>
-          {#if !phone}<button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Close console" aria-label="Close {c.title}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>{/if}
+        <!-- Dragging: the tab lifts after a few px (a plain click still picks it), a 2 px accent marks the slot it
+             would drop in, and letting go sends the order. Double-click or the menu renames it in place. -->
+        <div
+          class="tab"
+          class:active={on}
+          class:exited={c.exited}
+          class:wsl={c.wsl}
+          class:held={drag?.id === c.id}
+          class:drop={!!drag && drag.slot === i}
+          class:dropend={!!drag && drag.slot === space.consoles.length && i === space.consoles.length - 1}
+          role="presentation"
+          data-console={c.id}
+          onpointerdown={(e) => grab(e, c.id)}
+          onpointermove={dragging}
+          onpointerup={release}
+          onpointercancel={release}
+        >
+          {#if renameId === c.id && !phone}
+            <div class="edit">
+              {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{:else}<Icon name="i-terminal" size={18} />{/if}
+              <input
+                class="rt"
+                bind:this={renameEl}
+                bind:value={renameText}
+                maxlength={NAME_MAX}
+                aria-label="Console name"
+                placeholder={c.title}
+                onkeydown={renameKeys}
+                onblur={commitRename}
+                onpointerdown={(e) => e.stopPropagation()}
+              />
+            </div>
+          {:else}
+            <button
+              role="tab"
+              id={tabId(t)}
+              data-key={keyOf(t)}
+              aria-selected={on}
+              aria-controls="center-panel"
+              aria-haspopup={phone ? undefined : "menu"}
+              tabindex={keyOf(t) === stop ? 0 : -1}
+              onclick={() => !moved && onpick(c.id)}
+              onfocus={() => (focusKey = keyOf(t))}
+              ondblclick={() => !phone && startRename(c)}
+              oncontextmenu={(e) => {
+                if (phone) return;
+                e.preventDefault();
+                consoleMenu(c.id, e.currentTarget as HTMLElement, e);
+              }}
+              title={c.agent ? tip(c.agent, now, c.id) : consoleLabel(c)}
+              aria-label={phone ? consoleChip(c, (st) => agentLook(st).label).name : undefined}
+            >
+              {#if phone}
+                {@const chip = consoleChip(c, (st) => agentLook(st).label)}
+                {#if chip.kind}<AgentIcon kind={chip.kind} label={c.agent?.label ?? ""} size={16} />{:else}<Icon name="i-terminal" size={16} />{/if}<span class="t">{chip.label}</span>{#if chip.dot}<span class="dot {chip.dot}"></span>{/if}
+              {:else}
+                {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{:else}<Icon name="i-terminal" size={18} />{/if}
+                <span class="t">{c.name?.trim() || c.agent?.label || c.title}</span>
+                {#if c.agent}<span class="sub label-m">{c.title}</span>{/if}
+              {/if}
+            </button>
+            {#if !phone}<button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Close console" aria-label="Close {consoleLabel(c)}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>{/if}
+          {/if}
         </div>
       {/each}
       {#each strip.files as path, i (path)}
@@ -391,6 +555,21 @@
       Keep open{#if !preview}<span class="r">already kept</span>{/if}
     </button>
   </div>
+{:else if menu?.kind === "console"}
+  {@const cid = menu.id}
+  {@const c = space.consoles.find((k) => k.id === cid)}
+  {@const bounds = moveBounds(space.consoles.map((k) => k.id), cid)}
+  <div class="menu" role="menu" aria-label="Console actions" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:left="{Math.max(4, Math.min(menu.x, innerWidth - 276))}px" style:top="{menu.y}px">
+    <button role="menuitem" tabindex="-1" onclick={() => { const k = c; closeMenu(false); if (k) startRename(k); }}>Rename<span class="r">double-click</span></button>
+    <button role="menuitem" tabindex="-1" aria-disabled={!bounds.left} onclick={() => { if (!bounds.left) return; closeMenu(false); move(cid, -1); }}>
+      Move left<kbd>Ctrl+Shift+←</kbd>
+    </button>
+    <button role="menuitem" tabindex="-1" aria-disabled={!bounds.right} onclick={() => { if (!bounds.right) return; closeMenu(false); move(cid, 1); }}>
+      Move right<kbd>Ctrl+Shift+→</kbd>
+    </button>
+    <div role="separator"></div>
+    <button role="menuitem" tabindex="-1" onclick={() => { closeMenu(false); onkill(cid); }}>Close console</button>
+  </div>
 {:else if menu?.kind === "all"}
   {@const rows = filterRows(listRows(space.consoles, activeConsoleId, strip, dirtySet), query)}
   <div class="menu all" role="menu" aria-label="All tabs" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:right="{Math.max(4, innerWidth - menu.x)}px" style:top="{menu.y}px">
@@ -436,6 +615,16 @@
   .tab.active::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--primary); pointer-events: none; }
   .tab.exited > button[role="tab"] { text-decoration: line-through; }
   .tab.first { margin-left: 6px; border-left: var(--hair); }
+  /* A console being dragged drops its opacity; a 2 px accent marks the slot it would land in (before that tab, or
+     after the last one). */
+  .tab.held { opacity: 0.45; }
+  .tab.drop::before, .tab.dropend::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: -1px; width: 2px; z-index: 1; background: var(--primary); pointer-events: none; }
+  .tab.dropend::before { left: auto; right: -1px; }
+  /* Rename in place: the agent's icon stays beside the field, which is the tab's own label. */
+  .edit { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px 0 10px; }
+  .edit > :global(svg) { width: 14px; height: 14px; flex: none; }
+  .edit :global(.agent-ring svg) { width: 16px; height: 16px; }
+  .rt { width: 120px; height: 20px; padding: 0 4px; font-size: 12px; }
   .tab .x { width: 18px; height: 18px; padding: 0; margin-right: 6px; display: grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--outline); }
   .tab .x :global(svg) { width: 14px; height: 14px; }
   .tab .x:hover { color: var(--on-surface); }

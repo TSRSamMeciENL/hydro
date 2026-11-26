@@ -8,6 +8,9 @@ export type StripTab = { console: string } | { file: string };
 
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+/** `name ?? title`, trimmed: the rule `consoleLabel` (consoleTabs.ts) keeps, repeated as a local because the node
+ * tests import this file without value imports (ui-code.md) — the same way `baseName` is shared with tabs.ts. */
+const consoleName = (c: Console) => c.name?.trim() || c.title;
 
 /** One strip: the consoles first, then the files (the order arrow keys and the list of all tabs follow). */
 export function stripOrder(consoles: string[], c: CenterFiles): StripTab[] {
@@ -155,14 +158,14 @@ export interface TabRow {
   active: boolean;
 }
 
-/** The list of every tab behind the strip's ⌄ button. */
+/** The list of every tab behind the strip's ⌄ button. A console the user named shows that name; its automatic title
+ * stays as the detail. */
 export function listRows(consoles: Console[], activeConsole: string | null, c: CenterFiles, dirty: ReadonlySet<string>): TabRow[] {
   return [
     ...consoles.map((k) => ({
       tab: { console: k.id },
-      label: k.agent?.label ?? k.title,
-      detail: k.agent ? k.title : "console",
-      waiting: k.agent?.state === "waiting",
+      label: k.name?.trim() || k.agent?.label || consoleName(k),
+      detail: k.agent || k.name?.trim() ? k.title : "console",      waiting: k.agent?.state === "waiting",
       dirty: false,
       active: c.file === null && k.id === activeConsole,
     })),
