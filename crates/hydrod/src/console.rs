@@ -148,6 +148,8 @@ pub struct Console {
     pub id: Uuid,
     pub space_id: Uuid,
     pub title: String,
+    /// The user's name for it, shown instead of `title`; `None` until the user names it.
+    name: Mutex<Option<String>>,
     /// Process id of the shell or command; None if the platform did not report one.
     pub pid: Option<u32>,
     /// What the console's agents authenticate their hooks with (`HYDRO_HOOK_SECRET`); random, never an API key.
@@ -226,6 +228,7 @@ impl Console {
             id,
             space_id: req.space_id,
             title: req.title,
+            name: Mutex::new(None),
             pid,
             hook_secret,
             wsl: req.wsl,
@@ -361,11 +364,22 @@ impl Console {
             id: self.id,
             space_id: self.space_id,
             title: self.title.clone(),
+            name: self.name(),
             exited: self.exited(),
             pid: self.pid,
             agent: None,
             wsl: self.wsl.clone(),
         }
+    }
+
+    /// The user's name for the console, while they have one.
+    pub fn name(&self) -> Option<String> {
+        self.name.lock().unwrap().clone()
+    }
+
+    /// Sets the user's name and returns the previous one.
+    pub fn set_name(&self, name: Option<String>) -> Option<String> {
+        std::mem::replace(&mut *self.name.lock().unwrap(), name)
     }
 }
 

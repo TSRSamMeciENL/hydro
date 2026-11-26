@@ -50,13 +50,27 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 | `POST /api/spaces` | `{name, cwd}` → 201 `Space` | 400 `name must not be empty`, `cwd must be an absolute path`, `cwd is not a directory` | `api.rs:149-170` |
 | `PATCH /api/spaces/{id}` | `{name}` → `Space` | 400 `name must not be empty`; 404 `space not found` | `api.rs:172-187` |
 | `DELETE /api/spaces/{id}` | → 204; kills every console tree | 404 `space not found` | `api.rs:197-220` |
-| `POST /api/spaces/{id}/consoles` | `{title?, command?: string[], cols?, rows?, wsl?: bool}` (default shell, 80×24) → 201 `Console` `{id, space_id, title, exited, pid, agent, wsl?}` | 404 `space not found`; 400 `command must not be empty`; 400 `WSL is not installed on this machine`; 400 `failed to start console: <e>` | `api.rs:222-270` |
+| `POST /api/spaces/{id}/consoles` | `{title?, command?: string[], cols?, rows?, wsl?: bool}` (default shell, 80×24) → 201 `Console` `{id, space_id, title, name?, exited, pid, agent, wsl?}` | 404 `space not found`; 400 `command must not be empty`; 400 `WSL is not installed on this machine`; 400 `failed to start console: <e>` | `api.rs:222-270` |
+| `PUT /api/spaces/{id}/consoles/order` | `{order: [console id, …]}` — exactly the space's consoles, each once → 200 `Space` with them in the new order | 400 `the order must list each console of the space once` (nothing changes); 404 `space not found` | `api.rs` `reorder_consoles` |
+| `PATCH /api/consoles/{id}` | `{name: "<text>" \| null}` → 200 `Console`; trimmed, empty after trimming or `null` clears it back to `title`; at most 64 characters; an exited console can be renamed | 400 `a console name has at most 64 characters`, 400 `a console name cannot contain control characters` (nothing changes); 404 `console not found` | `api.rs` `rename_console` |
 | `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:272-280` |
 | `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:527-547` |
 
 `Console.agent` = `AgentInfo` `{kind, label, pid, state, activity?: {text, since}, source: "hook"|"terminal",
 hooks?: "reporting"|"silent"}`; `state` ∈ `working | waiting | starting | idle`; `kind` ∈ `pi, claude, codex,
 opencode, gemini, aider` (`hydro-proto/src/lib.rs:54-115`).
+
+Console tabs (name and order, phase 19 S3-S4):
+
+- `Console.name` is the user's own name, optional and omitted when absent (also from older daemons); `title` stays the
+  automatic one (`console N`, or what `POST …/consoles` was asked for). Clients show `name ?? title`. Names live with
+  the consoles in memory: like the consoles, they do not survive a daemon restart.
+- The order is the space's `consoles` array, which is what the daemon lists everywhere: a new console goes to the end,
+  deleting one keeps the others' order. Both routes take the owner token and a device key alike.
+- Neither change is streamed on `/api/events`, the same as console creation and deletion: other clients see it on
+  their next `GET /api/spaces` (the UI polls it every 2.5 s, or 30 s while `/api/events` is up).
+- Audited `console.renamed` `{console_id, space_id, from, to}` (`from`/`to` `null` for none) and `console.reordered`
+  `{space_id}`.
 
 ### WSL (phase 16 slices A-C) — `crates/hydrod/src/wsl.rs`, `hooks/wsl.rs`
 
