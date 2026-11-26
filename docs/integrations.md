@@ -31,21 +31,23 @@ Read `daemon.json` first and fall back to `http://127.0.0.1:7420/`. When the dae
 
 ## Authentication
 
-Every other route takes a key, either as a header
+Every route this page describes takes a key, either as a header
 
 ```
 Authorization: Bearer <key>
 ```
 
-or, when you cannot set headers (browsers cannot on a WebSocket), as a query parameter: `?token=<key>`.
+or, when you cannot set headers (browsers cannot on a WebSocket), as a query parameter: `?token=<key>`. The one
+exception is `POST /api/pair`, which carries its own single-use code instead: `{code, name, platform}` → `201
+{"device_id", "key", "machine": {name, os, version, url}}`.
 
 Two kinds of key:
 
 - The **owner token** from `<state dir>\token`. It has full access: everything this page documents, plus the
   destructive routes (create and delete consoles, write files, `POST /api/shutdown`, device management).
-- A **paired device key**, from pairing a machine with the daemon (`POST /api/pair` with a `HYD-XXXX-XXXX` code; the
-  answer's `key` is what you store). A device may read and focus consoles, but not the owner-only routes: those
-  answer `403` with `{"error":"owner only"}`.
+- A **paired device key**, from pairing a machine with the daemon (`POST /api/pair` with a `HYD-XXXX-XXXX` code, five
+  minutes and single use; the answer's `key` is what you store). A device may read and focus consoles, but not the
+  owner-only routes: those answer `403` with `{"error":"owner only"}`.
 
 Keep the key on the PC it belongs to and never log it or put it in a bug report. A read-only or notifications-only
 key does not exist yet: today's choice is the full-access owner token or a device key.
