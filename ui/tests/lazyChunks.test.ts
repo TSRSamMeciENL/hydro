@@ -37,6 +37,11 @@ test("the phone screens' own first-screen lazy blocks show an error too", () => 
   for (const [file, names] of NESTED) check(readFileSync(new URL(`../src/lib/${file}`, import.meta.url), "utf8"), names, file);
 });
 
+// The start notice (updates S6/S7) is lazy too: a failed chunk must not leave an empty corner or a blank line.
+test("the update notice's lazy chunk shows an error when it fails to load", () => {
+  check(src, ["loadUpdateNotice"]);
+});
+
 function check(text: string, names: string[], file = "App.svelte") {
   const blocks = awaitBlocks(text);
   for (const name of names) {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { MachineInfo } from "./machines";
-  import { api, getPreferences, onPreferences, setPreferences, type Space } from "./api";
+  import { api, errorMessage, getPreferences, onPreferences, setPreferences, type Space } from "./api";
   import { hookHealth, hookTip, hookWords } from "./hooks";
   import AgentIcon from "./AgentIcon.svelte";
 
@@ -34,8 +34,13 @@
     ondisconnect: () => void;
   } = $props();
   const loadDevices = () => import("./Devices.svelte");
-  let tab = $state<"general" | "devices">("general");
+  // The updates UI is its own lazy chunk: Settings opens it only when the user asks for it (or on a phone, below).
+  const loadUpdates = () => import("./UpdatesSection.svelte");
+  let tab = $state<"general" | "updates" | "devices">("general");
   let devices = $derived(owner && !phone && tab === "devices");
+  let updates = $derived(owner && !phone && tab === "updates");
+  /** Only the PC's owner signs in, asks for access or installs; a device key (the phone) sees that PC's state read-only. */
+  let role = $derived<"owner" | "device">(owner ? "owner" : "device");
   let agents = $derived(spaces.flatMap((s) => s.consoles.filter((c) => c.agent && !c.exited).map((c) => ({ space: s, console: c, agent: c.agent! }))));
   /** This machine's `show_ignored` preference: the Files tree follows it, here and in an open panel. */
   let showIgnored = $state(false);
@@ -79,15 +84,20 @@
   }
 </script>
 
-<div class="settings" class:full={devices} class:phone>
+<div class="settings" class:full={devices || updates} class:phone>
   <!-- Devices is the owner's page; a device key never sees it (it would only get 403 "owner only"). -->
   {#if owner && !phone}
     <nav class="subtabs" aria-label="Settings sections">
-      <button class:on={!devices} aria-current={!devices ? "page" : undefined} onclick={() => (tab = "general")}>General</button>
+      <button class:on={tab === "general"} aria-current={tab === "general" ? "page" : undefined} onclick={() => (tab = "general")}>General</button>
+      <button class:on={updates} aria-current={updates ? "page" : undefined} onclick={() => (tab = "updates")}>Updates</button>
       <button class:on={devices} aria-current={devices ? "page" : undefined} onclick={() => (tab = "devices")}>Devices</button>
     </nav>
   {/if}
-  {#if devices}
+  {#if updates}
+    {#await loadUpdates() then view}
+      <view.default {token} {role} />
+    {:catch e}<div class="alert" role="alert">{errorMessage(e)}</div>{/await}
+  {:else if devices}
     {#await loadDevices() then view}
       <view.default {token} {machine} />
     {/await}
@@ -135,6 +145,12 @@
         <div class="hook"><span class="grow">No agents running.</span></div>
       {/each}
       <p class="note">Linking, forgetting and Processes stay in each machine's ⋮ menu.</p>
+      <!-- The phone shows the paired PC's update state here, read-only (S7); no tab strip on a page. -->
+      {#if token}
+        {#await loadUpdates() then view}
+          <view.default {token} {role} phone />
+        {:catch e}<div class="alert" role="alert">{errorMessage(e)}</div>{/await}
+      {/if}
     {:else}
     <div class="setting hooks">
       <span class="text">

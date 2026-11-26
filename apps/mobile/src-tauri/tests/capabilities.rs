@@ -1,5 +1,5 @@
-//! The bundled UI loads from the app's own origin (`http://tauri.localhost`): it gets only the barcode scanner and
-//! push notification commands it uses, and no remote page (a paired hydrod) gets any IPC.
+//! The bundled UI loads from the app's own origin (`http://tauri.localhost`): it gets only the barcode scanner, push
+//! notification and app-version commands it uses, and no remote page (a paired hydrod) gets any IPC.
 
 use tauri::utils::acl::capability::Capability;
 use tauri::utils::platform::Target;
@@ -9,7 +9,7 @@ fn capability() -> Capability {
 }
 
 #[test]
-fn the_local_ui_gets_only_the_scanner_and_push_commands() {
+fn the_local_ui_gets_only_the_scanner_push_and_version_commands() {
     let cap = capability();
     assert_eq!(cap.windows, ["main"]);
     assert!(cap.webviews.is_empty());
@@ -22,6 +22,7 @@ fn the_local_ui_gets_only_the_scanner_and_push_commands() {
             "barcode-scanner:allow-check-permissions",
             "barcode-scanner:allow-request-permissions",
             "barcode-scanner:allow-scan",
+            "core:app:allow-version",
             "notifications:allow-is-permission-granted",
             "notifications:allow-notify",
             "notifications:allow-register-for-push-notifications",

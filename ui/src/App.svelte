@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type GitStatus, type Space } from "./lib/api";
+  import type { UpdateStatus } from "./lib/updates";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
@@ -66,6 +67,8 @@
   const loadReview = () => import("./lib/ReviewPanel.svelte");
   const loadBanner = () => import("./lib/WaitingBanner.svelte");
   const loadQuick = () => import("./lib/QuickOpen.svelte");
+  // The update notice is its own lazy chunk, fetched only once GET /api/updates says there is something to tell.
+  const loadUpdateNotice = () => import("./lib/UpdateNotice.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
@@ -175,6 +178,48 @@
   });
   /** Settings changes the preference of the machine in scope (on the app, the last one or its only paired machine). */
   let settingsToken = $derived(session ?? lastKey ?? paired[0]?.key ?? null);
+  /** The start notice: a newer Hydro on this PC (its owner), or a newer phone app in the Android app (S7). */
+  let notice = $state<{ version: string; notesUrl: string | null; apkUrl: string | null; phone: boolean } | null>(null);
+  let noticeChecked = false;
+  $effect(() => {
+    const t = phone ? settingsToken : token;
+    const wanted = !!t && (app ? true : owner && !phone);
+    if (noticeChecked || !wanted) return;
+    noticeChecked = true;
+    untrack(() => checkUpdates(t!));
+  });
+
+  /** Reads GET /api/updates once, and shows the notice unless this version was dismissed (hydro.updateDismissed). */
+  async function checkUpdates(t: string) {
+    try {
+      const u = await import("./lib/updates");
+      const status = await api<UpdateStatus>(t, "GET", "/updates");
+      const version = status.latest?.version;
+      if (!version) return;
+      const notesUrl = status.latest?.notes_url ?? null;
+      const apkUrl = status.latest?.apk_url ?? null;
+      if (app) {
+        if (u.phoneUpdate(status, await u.appVersion(window))) notice = { version, notesUrl, apkUrl, phone: true };
+      } else if (u.shouldNotify(status, u.dismissedVersion(localStorage))) {
+        notice = { version, notesUrl, apkUrl, phone: false };
+      }
+    } catch {
+      // No updates here: an older daemon's 404, or a phone that cannot reach its PC. No notice, no error.
+    }
+  }
+
+  /** "Not now": the PC's notice stays hidden for this version (the phone's app notice is only this session's). */
+  function dismissNotice() {
+    const n = notice;
+    notice = null;
+    if (n && !n.phone && !app) import("./lib/updates").then((u) => u.dismissUpdate(localStorage, n.version), () => {});
+  }
+
+  /** The notice's Install: hydrod downloads, checks and starts the installer (its progress shows in Settings). */
+  async function installUpdate() {
+    if (!token) throw new Error("Only the PC's owner can install an update");
+    await api(token, "POST", "/updates/install");
+  }
   let branches = $state<Record<string, string | null>>({});
   let menu = $state<"machine" | "project" | null>(null);
   let review = $state<"changes" | "prs">("changes");
@@ -963,6 +1008,20 @@
       <Sheet title="Settings" dialog large onclose={closeSettings}>{@render settings()}</Sheet>
     {/if}
   </div>
+{/if}
+
+{#if notice}
+  {#await loadUpdateNotice() then view}
+    <view.default
+      version={notice.version}
+      notesUrl={notice.notesUrl}
+      apkUrl={notice.apkUrl}
+      phone={notice.phone}
+      oninstall={notice.phone ? null : installUpdate}
+      ondismiss={dismissNotice}
+      onclose={() => (notice = null)}
+    />
+  {:catch e}{@render chunkFail(e)}{/await}
 {/if}
 
 {#if token && toasts.length}
