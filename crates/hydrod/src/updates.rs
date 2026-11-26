@@ -359,9 +359,13 @@ impl Updates {
         if status != 200 {
             return Some(format!("GitHub answered {status} for {ACCESS_REPO}"));
         }
+        // A body that is not a list (a proxy's page, an object) is as unreadable as a failed request.
+        let Some(issues) = body.as_array() else {
+            return Some(format!("GitHub sent an unreadable list for {ACCESS_REPO}"));
+        };
         // No access and no request *is* a state of its own: `none` unless the issue says otherwise.
         report.access = UpdateAccess::None;
-        let issue = body.as_array().and_then(|issues| issues.first())?;
+        let issue = issues.first()?;
         if issue["state"].as_str() == Some("open") {
             report.access = UpdateAccess::Requested;
             report.request_url = issue["html_url"].as_str().map(str::to_string);
