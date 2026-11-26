@@ -12,7 +12,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use futures_util::future::BoxFuture;
 use hydro_proto::{ApiError, AuditActor, AuditEvent, DaemonEvent};
-use hydrod::push::{Reply, Transport};
+use hydrod::push::{Reply, Transport, PROTECTED_FILE};
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use rsa::signature::Verifier;
 use serde_json::{json, Value};
@@ -45,6 +46,37 @@ fn service_account() -> Value {
         "client_id": "1234567890",
         "token_uri": TOKEN_URL,
     })
+}
+
+/// A second service account (its own key) that can tell a local credential from a built-in one.
+fn local_account() -> (Value, rsa::RsaPublicKey) {
+    let private = rsa::RsaPrivateKey::new(&mut rand_core::OsRng, 2048).unwrap();
+    let pem = private.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
+    let account = json!({
+        "type": "service_account",
+        "project_id": "demo-local",
+        "private_key_id": "10calkey",
+        "private_key": pem,
+        "client_email": "local@demo-local.iam.gserviceaccount.com",
+        "client_id": "9876543210",
+        "token_uri": TOKEN_URL,
+    });
+    (account, private.to_public_key())
+}
+
+/// A sealed credential as `scripts/seal-fcm.mjs` writes it: a 12-byte nonce, the AES-256-GCM ciphertext and its tag,
+/// with the AAD `hydro-fcm-v1`.
+fn seal(account: &Value, key: &[u8], nonce: [u8; 12]) -> Vec<u8> {
+    let mut body = serde_json::to_vec(account).unwrap();
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).unwrap());
+    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(&b"hydro-fcm-v1"[..]), &mut body).unwrap();
+    let mut sealed = nonce.to_vec();
+    sealed.extend(body);
+    sealed
+}
+
+fn built_in_key() -> Vec<u8> {
+    (0u8..32).map(|b| b.wrapping_mul(7).wrapping_add(3)).collect()
 }
 
 /// The middle of the PEM: what must never be printed.
@@ -406,6 +438,187 @@ async fn long_texts_are_cut_so_the_message_fits_fcm() {
     assert!(serde_json::to_vec(&message).unwrap().len() < 4096, "{}", serde_json::to_vec(&message).unwrap().len());
 }
 
+/// What an encrypted credential must never look like: any part of the account's secrets.
+fn assert_opaque(bytes: &[u8], name: &str) {
+    let text = String::from_utf8_lossy(bytes);
+    for secret in [PROJECT, EMAIL, KEY_ID, "PRIVATE KEY", key_body().as_str()] {
+        assert!(!text.contains(secret), "{name} holds {secret}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn setup_protects_the_service_account_with_dpapi_and_writes_no_plain_file() {
+    let (_d, dir) = common::tempdir();
+    let (_s, src) = common::tempdir();
+    let state = dir.join("state");
+    let path = src.join("service-account.json");
+    std::fs::write(&path, serde_json::to_vec_pretty(&service_account()).unwrap()).unwrap();
+
+    let out = hydrod(&["push", "setup", path.to_str().unwrap(), "--state-dir", state.to_str().unwrap()]);
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    let saved = state.join(PROTECTED_FILE);
+    assert_eq!(stdout, format!("push notifications on for Firebase project {PROJECT}\nservice account saved to {}\n", saved.display()));
+    assert!(saved.is_file(), "the credential is protected with DPAPI");
+    assert!(!state.join(FILE).exists(), "the plain key file is never written");
+    assert_opaque(&std::fs::read(&saved).unwrap(), PROTECTED_FILE);
+
+    let out = hydrod(&["push", "status", "--state-dir", state.to_str().unwrap()]);
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(stdout, format!("push: configured (Firebase project {PROJECT})\ndevices with push tokens: 0\n"));
+    assert!(!stdout.contains(EMAIL) && !stderr.contains(EMAIL), "{stdout}{stderr}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_migration_that_cannot_write_keeps_the_plain_file_untouched() {
+    let (_d, dir) = common::tempdir();
+    let state = dir.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let bytes = serde_json::to_vec_pretty(&service_account()).unwrap();
+    std::fs::write(state.join(FILE), &bytes).unwrap();
+    // A directory where the migration writes its temporary file: the protected copy cannot be written.
+    std::fs::create_dir(state.join(format!("{PROTECTED_FILE}.tmp"))).unwrap();
+
+    let out = hydrod(&["push", "status", "--state-dir", state.to_str().unwrap()]);
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.starts_with(&format!("push: configured (Firebase project {PROJECT})\n")), "{stdout}{stderr}");
+    assert_eq!(std::fs::read(state.join(FILE)).unwrap(), bytes, "the plain file is untouched");
+    assert!(!state.join(PROTECTED_FILE).exists(), "no protected copy was left behind");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_damaged_protected_file_is_invalid_and_quotes_nothing() {
+    let (_d, dir) = common::tempdir();
+    std::fs::write(dir.join(PROTECTED_FILE), b"garbage-PRIVATE KEY").unwrap();
+
+    let out = hydrod(&["push", "status", "--state-dir", dir.to_str().unwrap()]);
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
+    let path = dir.join(PROTECTED_FILE);
+    assert!(
+        stdout.starts_with(&format!("push: invalid {}: DPAPI cannot unprotect the service account", path.display())),
+        "{stdout}{stderr}"
+    );
+    assert!(!stdout.contains("PRIVATE KEY") && !stderr.contains("PRIVATE KEY"), "{stdout}{stderr}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_leftover_plain_file_matching_the_protected_one_is_removed() {
+    let (_d, dir) = common::tempdir();
+    let (_s, src) = common::tempdir();
+    let state = dir.join("state");
+    let bytes = serde_json::to_vec_pretty(&service_account()).unwrap();
+    let path = src.join("service-account.json");
+    std::fs::write(&path, &bytes).unwrap();
+    let out = hydrod(&["push", "setup", path.to_str().unwrap(), "--state-dir", state.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
+    // An older version left the plain file behind, next to the protected one and with the same key in it.
+    std::fs::write(state.join(FILE), &bytes).unwrap();
+
+    let out = hydrod(&["push", "status", "--state-dir", state.to_str().unwrap()]);
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.starts_with(&format!("push: configured (Firebase project {PROJECT})\n")), "{stdout}{stderr}");
+    assert!(!state.join(FILE).exists(), "the leftover plain file is removed");
+    assert!(state.join(PROTECTED_FILE).is_file());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_leftover_plain_file_that_differs_is_kept_and_the_protected_one_is_used() {
+    let (_d, dir) = common::tempdir();
+    let (_s, src) = common::tempdir();
+    let state = dir.join("state");
+    let bytes = serde_json::to_vec_pretty(&service_account()).unwrap();
+    let path = src.join("service-account.json");
+    std::fs::write(&path, &bytes).unwrap();
+    let out = hydrod(&["push", "setup", path.to_str().unwrap(), "--state-dir", state.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).1);
+    let other = serde_json::to_vec_pretty(&local_account().0).unwrap();
+    std::fs::write(state.join(FILE), &other).unwrap();
+
+    let out = hydrod(&["push", "status", "--state-dir", state.to_str().unwrap()]);
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.starts_with(&format!("push: configured (Firebase project {PROJECT})\n")), "the protected one is reported: {stdout}{stderr}");
+    assert!(state.join(FILE).is_file(), "a plain file holding a different key is kept");
+    assert!(state.join(PROTECTED_FILE).is_file());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_legacy_plain_service_account_file_is_migrated_and_keeps_pushing() {
+    let (_d, dir) = common::tempdir();
+    configure(&dir);
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    register(&srv, &key, "token-a").await;
+
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "done"));
+    sent(&fake, 1).await;
+    assert!(dir.join(PROTECTED_FILE).is_file(), "the plain file is migrated to a protected one");
+    assert!(!dir.join(FILE).exists(), "the plain file is gone once the protected one reads back");
+    assert_opaque(&std::fs::read(dir.join(PROTECTED_FILE)).unwrap(), PROTECTED_FILE);
+
+    // A restart uses the protected file.
+    drop(srv);
+    let srv = start(&dir, &fake).await;
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "again"));
+    sent(&fake, 2).await;
+}
+
+#[tokio::test]
+async fn a_built_in_credential_is_used_when_there_is_no_local_credential() {
+    let (_d, dir) = common::tempdir();
+    let key = built_in_key();
+    hydrod::push::use_sealed_for_tests(&dir, key.clone(), seal(&service_account(), &key, [4; 12]));
+
+    let status = hydrod::push::status(&dir).unwrap();
+    assert_eq!(status.account, None, "no local credential");
+    assert_eq!(status.built_in.as_deref(), Some(PROJECT));
+
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, device_key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    register(&srv, &device_key, "token-a").await;
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "done"));
+    let sends = sent(&fake, 1).await;
+    assert_eq!(sends[0].0, PROJECT, "sent with the embedded account's project");
+
+    let jwt = fake.assertions().pop().unwrap();
+    let parts: Vec<&str> = jwt.split('.').collect();
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
+    assert_eq!(claims["iss"], EMAIL, "the built-in account signed the assertion");
+    let verifier = rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(rsa_key().1.clone());
+    let signature = rsa::pkcs1v15::Signature::try_from(URL_SAFE_NO_PAD.decode(parts[2]).unwrap().as_slice()).unwrap();
+    verifier.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature).expect("signed with the built-in account's key");
+
+    // A local credential wins over the built-in one.
+    let (local, local_public) = local_account();
+    std::fs::write(dir.join(FILE), serde_json::to_vec(&local).unwrap()).unwrap();
+    let status = hydrod::push::status(&dir).unwrap();
+    assert_eq!(status.built_in, None, "a local credential is reported instead");
+    assert_eq!(status.account.as_ref().and_then(|(_, a)| a.clone().ok()).as_deref(), Some("demo-local"));
+
+    drop(srv);
+    let srv = start(&dir, &fake).await;
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "local"));
+    let sends = sent(&fake, 2).await;
+    assert_eq!(sends[1].0, "demo-local", "pushed with the local account's project");
+    let jwt = fake.assertions().pop().unwrap();
+    let parts: Vec<&str> = jwt.split('.').collect();
+    let verifier = rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(local_public);
+    let signature = rsa::pkcs1v15::Signature::try_from(URL_SAFE_NO_PAD.decode(parts[2]).unwrap().as_slice()).unwrap();
+    verifier.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature).expect("signed with the local account's key");
+}
+
 fn hydrod(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_hydrod")).args(args).output().unwrap()
 }
@@ -454,9 +667,14 @@ fn push_setup_validates_the_service_account_and_copies_it_into_the_state_dir() {
     let out = hydrod(&["push", "setup", path.to_str().unwrap(), "--state-dir", state_arg]);
     let (stdout, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
-    assert_eq!(stdout, format!("push notifications on for Firebase project {PROJECT}\nservice account saved to {}\n", state.join(FILE).display()));
+    // Windows keeps the key DPAPI-protected, everywhere else as the plain file it was given.
+    let saved = state.join(if cfg!(windows) { PROTECTED_FILE } else { FILE });
+    assert_eq!(stdout, format!("push notifications on for Firebase project {PROJECT}\nservice account saved to {}\n", saved.display()));
     assert!(!stdout.contains(&key_body()) && !stdout.contains(EMAIL) && !stdout.contains(KEY_ID));
-    assert_eq!(std::fs::read(state.join(FILE)).unwrap(), bytes);
+    #[cfg(not(windows))]
+    assert_eq!(std::fs::read(&saved).unwrap(), bytes);
+    #[cfg(windows)]
+    assert!(!state.join(FILE).exists(), "the plain key file is never written");
     let audit = std::fs::read_to_string(state.join("audit.jsonl")).unwrap();
     assert!(audit.contains("\"push.configured\"") && audit.contains(PROJECT) && !audit.contains(&key_body()), "{audit}");
 }
@@ -488,10 +706,15 @@ async fn push_status_counts_devices_with_tokens_and_never_prints_secrets() {
         assert!(!stdout.contains(&secret) && !stderr.contains(&secret), "{secret}");
     }
 
-    std::fs::write(dir.join(FILE), b"{}").unwrap();
+    // An unusable credential is reported with its path: the protected file on Windows, the plain one elsewhere.
+    let invalid = dir.join(if cfg!(windows) { PROTECTED_FILE } else { FILE });
+    std::fs::write(&invalid, b"{}").unwrap();
     let out = hydrod(&["push", "status", "--state-dir", &state_arg]);
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(text(&out).0, format!("push: invalid {}: \"type\" must be \"service_account\"\ndevices with push tokens: 2\n", dir.join(FILE).display()));
+    let (stdout, stderr) = text(&out);
+    assert!(stdout.starts_with(&format!("push: invalid {}: ", invalid.display())), "{stdout}{stderr}");
+    assert!(stdout.ends_with("\ndevices with push tokens: 2\n"), "{stdout}");
+    assert!(!stdout.contains(EMAIL) && !stderr.contains(EMAIL), "{stdout}{stderr}");
 }
 
 #[test]

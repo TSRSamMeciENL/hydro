@@ -115,6 +115,23 @@ cargo test --manifest-path src-tauri/Cargo.toml           # tests/capabilities.r
 - Debug builds work without Firebase (push registration fails at runtime).
 - hydrod's push side: `hydrod push setup <service-account.json> --state-dir <dir>`; `hydrod push status` never prints
   secrets (`crates/hydrod/src/main.rs:555-583`). Do not run `push setup` against the user's state dir unasked.
+- Built-in push credential (release builds): `node scripts/seal-fcm.mjs <service-account.json> <dir>` writes `fcm.key`
+  and `fcm.sealed` (AES-256-GCM, AAD `hydro-fcm-v1`); building hydrod with `HYDRO_FCM_SEALED_DIR=<dir>` embeds them
+  (`crates/hydrod/build.rs`). Without the variable nothing is embedded. Local builds never need it.
+
+### Release workflow (GitHub Actions)
+
+- `.github/workflows/release.yml`, repo `Hydro-APP/hydro` (private). Runs only when started by hand: Actions → Release →
+  Run workflow, or `gh workflow run release.yml [-f version=x.y.z]` (default `0.1.<run number>`).
+- Jobs: `test` (Windows; ui tests, check, first-load budget, `cargo test` skipping the four load-sensitive / hung-stop
+  tests by name) → `desktop` (Windows; NSIS with the sealed credential) and `android` (Ubuntu; signed APK) → `release`
+  (`v<version>` with the installer, the APK and `SHA256SUMS.txt`; the only job with `contents: write`).
+- Repository secrets (names only, values never in logs): `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, `GOOGLE_SERVICES_JSON_B64`, `FCM_SERVICE_ACCOUNT_B64` (restricted `hydro-push` account, role
+  `roles/firebasecloudmessaging.admin`). Decoded only under `$RUNNER_TEMP`, removed with `if: always()`.
+- `node scripts/release-version.mjs <x.y.z>` sets the version in both `tauri.conf.json`, both app `Cargo.toml` and the
+  workspace `Cargo.toml`; CI only, never committed.
+- A workflow started by hand must be on `master` to run.
 
 ## Icons
 

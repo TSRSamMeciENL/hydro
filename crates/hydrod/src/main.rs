@@ -67,8 +67,9 @@ enum Cmd {
     /// Set up or check push notifications to paired phones through Firebase Cloud Messaging.
     ///
     /// hydrod pushes the agents' notifications (main agent waiting or finished) to every paired phone whose Hydro app
-    /// registered for them, with the Firebase project's service account key in <state dir>/fcm-service-account.json.
-    /// Without that file nothing is pushed. Keys and tokens are never printed.
+    /// registered for them, with a Firebase service account key kept in <state dir>/fcm-service-account.dpapi on
+    /// Windows (protected for this user with DPAPI) or fcm-service-account.json elsewhere; a build can also carry the
+    /// key sealed inside the executable. Without either nothing is pushed. Keys and tokens are never printed.
     Push {
         #[command(subcommand)]
         action: PushCmd,
@@ -78,7 +79,9 @@ enum Cmd {
 #[derive(Subcommand, Debug)]
 enum PushCmd {
     /// Check a Firebase service account key (JSON, from the Firebase console: Project settings > Service accounts >
-    /// Generate new private key) and copy it into the state dir; a running hydrod uses it from its next notification.
+    /// Generate new private key) and save it in the state dir: fcm-service-account.dpapi on Windows, protected with
+    /// DPAPI for this user, and fcm-service-account.json elsewhere. A running hydrod uses it from its next
+    /// notification.
     Setup {
         /// The service account key file.
         file: PathBuf,
@@ -594,16 +597,20 @@ fn push(action: PushCmd) -> anyhow::Result<ExitCode> {
         }
         PushCmd::Status(state) => {
             let status = hydrod::push::status(&state_dir(&state.state_dir)?)?;
-            let code = match &status.account {
-                None => {
+            let code = match (&status.account, &status.built_in) {
+                (None, None) => {
                     println!("push: not configured (run `hydrod push setup <service-account.json>`)");
                     ExitCode::SUCCESS
                 }
-                Some((_, Ok(project))) => {
+                (None, Some(project)) => {
+                    println!("push: built in (Firebase project {project})");
+                    ExitCode::SUCCESS
+                }
+                (Some((_, Ok(project))), _) => {
                     println!("push: configured (Firebase project {project})");
                     ExitCode::SUCCESS
                 }
-                Some((path, Err(why))) => {
+                (Some((path, Err(why))), _) => {
                     println!("push: invalid {}: {why}", path.display());
                     ExitCode::FAILURE
                 }

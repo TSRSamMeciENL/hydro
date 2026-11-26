@@ -62,7 +62,7 @@ Android 10+: MediaStore Downloads with `IS_PENDING`, name read back (MediaStore 
 - Firebase: `npm run firebase -- <path>` in `apps/mobile` (default `%USERPROFILE%\.hydro-signing\google-services.json`); it checks the file has an Android client for `ec.perseo.hydro` (`prepare-firebase.mjs:3,9-29`). The Google Services plugin applies only when the file exists (`build.gradle.kts:118-120`); debug builds without it work, push registration then fails at runtime (`:18-19`).
 - Keystore: `keystore.properties` at `$HYDRO_KEYSTORE_PROPERTIES` or `%USERPROFILE%\.hydro-signing\keystore.properties`, keys `storeFile` (absolute or relative to the properties file), `password`, `keyAlias`, optional `keyPassword` (`build.gradle.kts:22-33,46-56`). Do not read or echo it.
 - `checkReleaseInputs` fails every `pre*ReleaseBuild` when the Firebase file, the properties file or the keystore is missing (`build.gradle.kts:122-144`).
-- hydrod's service account is separate: `hydrod push setup <file>` → `<state>/fcm-service-account.json` (phase13 L6); `hydrod push status` never prints secrets.
+- hydrod's service account is separate: built into release builds (sealed, see build-and-test.md §Release workflow), or `hydrod push setup <file>` → `<state>/fcm-service-account.dpapi` on Windows (DPAPI; a legacy plain `.json` is migrated on first read); `hydrod push status` never prints secrets.
 
 ## Build
 

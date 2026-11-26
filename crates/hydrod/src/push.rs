@@ -1,17 +1,21 @@
-//! Push notifications to paired phones through Firebase Cloud Messaging (HTTP v1), with the Firebase service account
-//! in `<state>/fcm-service-account.json` (`hydrod push setup`). Only agent notifications ([`DaemonEvent::Notify`])
-//! are pushed. Keys, access tokens and push tokens are never logged or printed.
+//! Push notifications to paired phones through Firebase Cloud Messaging (HTTP v1). The service account comes from
+//! `<state>/fcm-service-account.dpapi` (DPAPI-protected, written by `hydrod push setup` on Windows), else a legacy
+//! `<state>/fcm-service-account.json` (migrated the first time it is read), else the credential sealed into the build
+//! (`HYDRO_FCM_SEALED_DIR`, made with `scripts/seal-fcm.mjs`). Only agent notifications ([`DaemonEvent::Notify`]) are
+//! pushed. Keys, access tokens and push tokens are never logged or printed, and a credential is only ever held in
+//! memory.
 //!
 //! [`DaemonEvent::Notify`]: hydro_proto::DaemonEvent::Notify
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use futures_util::future::BoxFuture;
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::rand::SystemRandom;
 use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use serde_json::{json, Value};
@@ -19,7 +23,19 @@ use uuid::Uuid;
 
 use crate::clock::Clock;
 
+/// The plain service account key file: what `hydrod push setup` reads, and where it saves it off Windows.
 pub const SERVICE_ACCOUNT_FILE: &str = "fcm-service-account.json";
+/// Where `hydrod push setup` saves the service account on Windows: DPAPI-protected for this user.
+pub const PROTECTED_FILE: &str = "fcm-service-account.dpapi";
+/// The AAD binding a sealed credential to Hydro (`scripts/seal-fcm.mjs`, `build.rs`).
+const SEALED_AAD: &[u8] = b"hydro-fcm-v1";
+/// A sealed credential starts with a 12-byte nonce and ends with a 16-byte GCM tag.
+pub const SEALED_NONCE: usize = 12;
+pub const SEALED_TAG: usize = 16;
+/// The smallest sealed credential: a nonce, a tag and at least one byte of ciphertext.
+pub const SEALED_MIN: usize = SEALED_NONCE + SEALED_TAG + 1;
+/// The AES-256-GCM key a sealed credential needs.
+pub const KEY_LEN: usize = 32;
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging";
 /// How long a signed assertion is valid (Google's maximum).
@@ -190,66 +206,165 @@ enum Loaded {
     Never,
     Absent,
     /// Read but not usable; logged once until it changes.
-    Invalid { stamp: Stamp },
-    Ready { stamp: Stamp, account: Arc<ServiceAccount> },
+    Invalid { source: Source, stamp: Stamp, why: String },
+    Ready { source: Source, stamp: Stamp, account: Arc<ServiceAccount> },
 }
+
+/// Which file in the state dir a credential came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Source {
+    /// [`PROTECTED_FILE`], DPAPI-protected (Windows only).
+    Protected,
+    /// [`SERVICE_ACCOUNT_FILE`], the plain file older versions saved.
+    Plain,
+}
+
+impl Source {
+    fn file(self) -> &'static str {
+        match self {
+            Source::Protected => PROTECTED_FILE,
+            Source::Plain => SERVICE_ACCOUNT_FILE,
+        }
+    }
+}
+
+/// The credential files a state dir may hold, in the order they are tried: a local credential wins over the
+/// built-in one.
+#[cfg(windows)]
+const SOURCES: &[Source] = &[Source::Protected, Source::Plain];
+/// Only a Windows build can protect a credential, so only Windows has a protected file to look for.
+#[cfg(not(windows))]
+const SOURCES: &[Source] = &[Source::Plain];
 
 /// When the file was last changed and its size: a change means it must be read again.
 type Stamp = (Option<SystemTime>, u64);
 
+/// What a state dir's credential files came to.
+enum Local {
+    /// No credential file in the state dir.
+    Absent,
+    /// A file that cannot be used: where it is, and why (never its content).
+    Invalid { path: PathBuf, why: String },
+    Ready { path: PathBuf, account: Arc<ServiceAccount> },
+}
+
+/// Sealed credentials tests install for a state dir ([`use_sealed_for_tests`]).
+static TEST_SEALED: Mutex<Vec<(PathBuf, Vec<u8>, Vec<u8>)>> = Mutex::new(Vec::new());
+
 /// The push sender: the service account, read again when its file changes, and the cached access token.
 pub struct Push {
-    path: PathBuf,
+    state_dir: PathBuf,
     transport: Arc<dyn Transport>,
     clock: Arc<Clock>,
     loaded: Mutex<Loaded>,
+    /// The sealed credential when one is available: the 32-byte key and the sealed bytes.
+    sealed: Option<(Vec<u8>, Vec<u8>)>,
+    /// The built-in credential, decrypted and checked once.
+    embedded: OnceLock<Option<Arc<ServiceAccount>>>,
     /// The access token, valid until the instant given, for the account it was issued to; one fetch at a time.
     access: tokio::sync::Mutex<Option<(String, Instant, Arc<ServiceAccount>)>>,
 }
 
 impl Push {
     pub fn new(state_dir: &Path, transport: Arc<dyn Transport>, clock: Arc<Clock>) -> Self {
-        let path = state_dir.join(SERVICE_ACCOUNT_FILE);
-        Self { path, transport, clock, loaded: Mutex::new(Loaded::Never), access: tokio::sync::Mutex::new(None) }
+        Self {
+            state_dir: state_dir.to_path_buf(),
+            transport,
+            clock,
+            loaded: Mutex::new(Loaded::Never),
+            sealed: embedded_material(state_dir),
+            embedded: OnceLock::new(),
+            access: tokio::sync::Mutex::new(None),
+        }
     }
 
-    /// The service account when pushing is set up; logs once when that changes.
+    /// The service account when pushing is set up: a local credential, else the built-in one. Logs once when that
+    /// changes.
     pub fn account(&self) -> Option<Arc<ServiceAccount>> {
+        match self.local() {
+            Local::Ready { account, .. } => Some(account),
+            Local::Invalid { .. } => None,
+            Local::Absent => self.built_in(),
+        }
+    }
+
+    /// The credential in the state dir, read again when its file changes.
+    fn local(&self) -> Local {
         let mut loaded = self.loaded.lock().unwrap();
-        let meta = match std::fs::metadata(&self.path) {
-            Ok(meta) => meta,
-            Err(e) => {
-                if !matches!(*loaded, Loaded::Absent) {
-                    if e.kind() == std::io::ErrorKind::NotFound {
-                        tracing::info!("push notifications off: no {} (run `hydrod push setup <service-account.json>`)", self.path.display());
-                    } else {
-                        tracing::warn!("push notifications off: cannot read {}: {e}", self.path.display());
-                    }
-                    *loaded = Loaded::Absent;
+        for &source in SOURCES {
+            let path = self.state_dir.join(source.file());
+            let meta = match std::fs::metadata(&path) {
+                Ok(meta) => meta,
+                Err(_) => continue,
+            };
+            let stamp = (meta.modified().ok(), meta.len());
+            match &*loaded {
+                Loaded::Ready { source: s, stamp: st, account } if *s == source && *st == stamp => {
+                    return Local::Ready { path, account: Arc::clone(account) };
                 }
-                return None;
+                Loaded::Invalid { source: s, stamp: st, why } if *s == source && *st == stamp => {
+                    return Local::Invalid { path, why: why.clone() };
+                }
+                _ => {}
             }
-        };
-        let stamp = (meta.modified().ok(), meta.len());
-        match &*loaded {
-            Loaded::Ready { stamp: s, account } if *s == stamp => return Some(Arc::clone(account)),
-            Loaded::Invalid { stamp: s } if *s == stamp => return None,
-            _ => {}
+            let read = std::fs::read(&path).map_err(|e| format!("cannot read it: {e}")).and_then(|bytes| match source {
+                Source::Protected => unprotect(&bytes).map_err(|e| format!("{e:#}")),
+                Source::Plain => Ok(bytes),
+            });
+            let parsed = read.and_then(|plain| {
+                ServiceAccount::parse(&plain).map(|account| (account, plain)).map_err(|e| format!("{e:#}"))
+            });
+            return match parsed {
+                Ok((account, plain)) => {
+                    // A legacy plain file is protected and dropped now that it was read successfully; a protected
+                    // file also retires a plain one an older version left behind.
+                    match source {
+                        Source::Plain => adopt(&self.state_dir, &path, &plain),
+                        Source::Protected => retire_plain(&self.state_dir, &plain),
+                    }
+                    tracing::info!("push notifications on for Firebase project {}", account.project_id);
+                    let account = Arc::new(account);
+                    *loaded = Loaded::Ready { source, stamp, account: Arc::clone(&account) };
+                    Local::Ready { path, account }
+                }
+                Err(why) => {
+                    tracing::warn!("push notifications off: {}: {why}", path.display());
+                    *loaded = Loaded::Invalid { source, stamp, why: why.clone() };
+                    Local::Invalid { path, why }
+                }
+            };
         }
-        let parsed = std::fs::read(&self.path).map_err(anyhow::Error::from).and_then(|bytes| ServiceAccount::parse(&bytes));
-        match parsed {
-            Ok(account) => {
-                tracing::info!("push notifications on for Firebase project {}", account.project_id);
-                let account = Arc::new(account);
-                *loaded = Loaded::Ready { stamp, account: Arc::clone(&account) };
-                Some(account)
+        if !matches!(*loaded, Loaded::Absent) {
+            // With a built-in credential there is nothing to set up; that line is logged when it is used.
+            if self.sealed.is_none() {
+                let path = self.state_dir.join(SOURCES[0].file());
+                tracing::info!(
+                    "push notifications off: no {} (run `hydrod push setup <service-account.json>`)",
+                    path.display()
+                );
             }
-            Err(e) => {
-                tracing::warn!("push notifications off: {}: {e:#}", self.path.display());
-                *loaded = Loaded::Invalid { stamp };
-                None
-            }
+            *loaded = Loaded::Absent;
         }
+        Local::Absent
+    }
+
+    /// The credential sealed into the build, decrypted in memory once.
+    fn built_in(&self) -> Option<Arc<ServiceAccount>> {
+        self.embedded
+            .get_or_init(|| {
+                let (key, sealed) = self.sealed.as_ref()?;
+                match open_sealed(key, sealed) {
+                    Ok(account) => {
+                        tracing::info!("push notifications on for Firebase project {} (built in)", account.project_id);
+                        Some(Arc::new(account))
+                    }
+                    Err(e) => {
+                        tracing::warn!("the built-in push credential cannot be used: {e:#}");
+                        None
+                    }
+                }
+            })
+            .clone()
     }
 
     /// An access token for `account`, cached until [`RENEW_BEFORE`] its expiry.
@@ -311,21 +426,88 @@ impl Push {
     }
 }
 
-/// `hydrod push setup`: checks the service account key at `source` and copies it into the state dir, readable by
-/// this user only where the platform allows; audited as `push.configured`. Returns the Firebase project id and where
-/// it was saved. A running daemon uses it from its next notification on.
+/// `hydrod push setup`: checks the service account key at `source` and saves it into the state dir, protected with
+/// DPAPI on Windows and readable by this user only where the platform allows; audited as `push.configured`. Returns
+/// the Firebase project id and where it was saved. A running daemon uses it from its next notification on.
 pub fn setup(state_dir: &Path, source: &Path) -> anyhow::Result<(String, PathBuf)> {
     let bytes = std::fs::read(source).with_context(|| format!("cannot read {}", source.display()))?;
     let account = ServiceAccount::parse(&bytes)?;
     std::fs::create_dir_all(state_dir).with_context(|| format!("creating state dir {}", state_dir.display()))?;
-    let path = state_dir.join(SERVICE_ACCOUNT_FILE);
-    let tmp = path.with_extension("json.tmp");
-    write_private(&tmp, &bytes).with_context(|| format!("writing {}", tmp.display()))?;
+    // Windows keeps the key DPAPI-protected; elsewhere the plain file is all the platform offers.
+    #[cfg(windows)]
+    let (path, saved) = (
+        state_dir.join(PROTECTED_FILE),
+        protect(&bytes).context("protecting the service account with DPAPI")?,
+    );
+    #[cfg(not(windows))]
+    let (path, saved) = (state_dir.join(SERVICE_ACCOUNT_FILE), bytes);
+    let tmp = path.with_extension("tmp");
+    write_private(&tmp, &saved).with_context(|| format!("writing {}", tmp.display()))?;
     std::fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
+    // A legacy plain file is superseded by this one: the key never stays readable on disk.
+    #[cfg(windows)]
+    {
+        let legacy = state_dir.join(SERVICE_ACCOUNT_FILE);
+        if legacy.exists() {
+            let _ = std::fs::remove_file(&legacy);
+        }
+    }
     let detail = json!({ "project_id": account.project_id });
     crate::audit::Audit::new(state_dir).record(SystemTime::now(), "push.configured", hydro_proto::AuditActor::Owner, None, detail);
     Ok((account.project_id, path))
 }
+
+/// Protects a legacy plain key file with DPAPI: write the protected copy, read it back, compare, then delete the plain
+/// file. Keeps the plain file and keeps working from it when any step fails.
+#[cfg(windows)]
+fn adopt(state_dir: &Path, plain_path: &Path, plain: &[u8]) {
+    let path = state_dir.join(PROTECTED_FILE);
+    let tmp = path.with_extension("dpapi.tmp");
+    let migrated = (|| -> anyhow::Result<()> {
+        let sealed = protect(plain)?;
+        write_private(&tmp, &sealed).with_context(|| format!("writing {}", tmp.display()))?;
+        let back = std::fs::read(&tmp).with_context(|| format!("reading back {}", tmp.display()))?;
+        anyhow::ensure!(unprotect(&back)? == plain, "the protected copy does not read back");
+        std::fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
+        std::fs::remove_file(plain_path).with_context(|| format!("removing {}", plain_path.display()))?;
+        Ok(())
+    })();
+    match migrated {
+        Ok(()) => tracing::info!("push credential migrated to {}; the plain file is gone", path.display()),
+        Err(e) => tracing::warn!("cannot migrate {}: {e:#}; keeping the plain file", plain_path.display()),
+    }
+}
+
+/// The plain file is the credential off Windows: there is nothing to migrate it to.
+#[cfg(not(windows))]
+fn adopt(_state_dir: &Path, _plain_path: &Path, _plain: &[u8]) {}
+
+/// A protected credential wins over a plain file an older version left behind: the plain copy is deleted when it
+/// holds the same bytes, and kept (unused) when it holds a different key. Never logs the bytes.
+#[cfg(windows)]
+fn retire_plain(state_dir: &Path, protected_plain: &[u8]) {
+    let path = state_dir.join(SERVICE_ACCOUNT_FILE);
+    let plain = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            tracing::warn!("cannot read {}: {e}; keeping it", path.display());
+            return;
+        }
+    };
+    if plain != protected_plain {
+        tracing::warn!("{} differs from the protected credential and is ignored", path.display());
+        return;
+    }
+    match std::fs::remove_file(&path) {
+        Ok(()) => tracing::info!("removed the leftover plain credential {}", path.display()),
+        Err(e) => tracing::warn!("cannot remove {}: {e}", path.display()),
+    }
+}
+
+/// Only a Windows build has a protected file, so only it can retire a plain one.
+#[cfg(not(windows))]
+fn retire_plain(_state_dir: &Path, _protected_plain: &[u8]) {}
 
 #[cfg(unix)]
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -344,21 +526,156 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// What `hydrod push status` reports.
 pub struct Status {
-    /// The path, and the project id or why the file cannot be used; `None` when there is no file.
+    /// The local credential: the path, and the project id or why the file cannot be used; `None` when there is no file.
     pub account: Option<(PathBuf, Result<String, String>)>,
+    /// The project id of the credential sealed into the build, used when there is no local credential.
+    pub built_in: Option<String>,
     /// Unrevoked devices with a push token.
     pub devices: usize,
 }
 
 pub fn status(state_dir: &Path) -> anyhow::Result<Status> {
-    let path = state_dir.join(SERVICE_ACCOUNT_FILE);
-    let account = match std::fs::read(&path) {
-        Ok(bytes) => Some(ServiceAccount::parse(&bytes).map(|a| a.project_id).map_err(|e| format!("{e:#}"))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => Some(Err(format!("cannot read it: {e}"))),
+    let (account, built_in) = match read_local(state_dir) {
+        Local::Ready { path, account } => (Some((path, Ok(account.project_id.clone()))), None),
+        Local::Invalid { path, why } => (Some((path, Err(why))), None),
+        Local::Absent => (None, built_in_project(state_dir)),
     };
     let devices = crate::devices::Devices::open(state_dir)?.push_targets().len();
-    Ok(Status { account: account.map(|a| (path, a)), devices })
+    Ok(Status { account, built_in, devices })
+}
+
+/// The credential in `state_dir`, migrating a legacy plain file as reading it does for the daemon.
+fn read_local(state_dir: &Path) -> Local {
+    for &source in SOURCES {
+        let path = state_dir.join(source.file());
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Local::Invalid { path, why: format!("cannot read it: {e}") },
+        };
+        let plain = match source {
+            Source::Protected => match unprotect(&bytes) {
+                Ok(plain) => plain,
+                Err(e) => return Local::Invalid { path, why: format!("{e:#}") },
+            },
+            Source::Plain => bytes,
+        };
+        return match ServiceAccount::parse(&plain) {
+            Ok(account) => {
+                match source {
+                    Source::Plain => adopt(state_dir, &path, &plain),
+                    Source::Protected => retire_plain(state_dir, &plain),
+                }
+                Local::Ready { path, account: Arc::new(account) }
+            }
+            Err(e) => Local::Invalid { path, why: format!("{e:#}") },
+        };
+    }
+    Local::Absent
+}
+
+/// The project id of the credential sealed into the build, when there is one and it can be used.
+fn built_in_project(state_dir: &Path) -> Option<String> {
+    let (key, sealed) = embedded_material(state_dir)?;
+    match open_sealed(&key, &sealed) {
+        Ok(account) => Some(account.project_id),
+        Err(e) => {
+            tracing::warn!("the built-in push credential cannot be used: {e:#}");
+            None
+        }
+    }
+}
+
+/// A sealed credential supplied by a test for the daemon on `state_dir`, instead of the one embedded at build time.
+/// Tests only: nothing in the CLI or the HTTP API reaches it.
+#[doc(hidden)]
+pub fn use_sealed_for_tests(state_dir: &Path, key: Vec<u8>, sealed: Vec<u8>) {
+    let dir = canonical(state_dir);
+    TEST_SEALED.lock().unwrap().push((dir, key, sealed));
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The sealed credential for a daemon on `state_dir`: a test's, else the one `build.rs` embedded.
+fn embedded_material(state_dir: &Path) -> Option<(Vec<u8>, Vec<u8>)> {
+    let dir = canonical(state_dir);
+    let installed = TEST_SEALED.lock().unwrap().iter().find(|(d, _, _)| *d == dir).map(|(_, key, sealed)| (key.clone(), sealed.clone()));
+    installed.or_else(|| build_sealed().map(|(key, sealed)| (key.to_vec(), sealed.to_vec())))
+}
+
+/// The sealed credential `build.rs` copied out of `HYDRO_FCM_SEALED_DIR`, when the build had one.
+#[cfg(hydro_fcm_sealed)]
+fn build_sealed() -> Option<(&'static [u8], &'static [u8])> {
+    // Written by build.rs from the directory `HYDRO_FCM_SEALED_DIR` named.
+    Some((include_bytes!(concat!(env!("OUT_DIR"), "/fcm.key")), include_bytes!(concat!(env!("OUT_DIR"), "/fcm.sealed"))))
+}
+
+/// A build without `HYDRO_FCM_SEALED_DIR` carries no credential.
+#[cfg(not(hydro_fcm_sealed))]
+fn build_sealed() -> Option<(&'static [u8], &'static [u8])> {
+    None
+}
+
+/// Decrypts and checks a sealed credential. Errors never quote the key or the file.
+fn open_sealed(key: &[u8], sealed: &[u8]) -> anyhow::Result<ServiceAccount> {
+    anyhow::ensure!(key.len() == KEY_LEN, "its key must be {KEY_LEN} bytes, not {}", key.len());
+    anyhow::ensure!(sealed.len() >= SEALED_MIN, "it must be at least {SEALED_MIN} bytes, not {}", sealed.len());
+    let (nonce, body) = sealed.split_at(SEALED_NONCE);
+    let unbound = UnboundKey::new(&AES_256_GCM, key).map_err(|_| anyhow::anyhow!("its key is not usable for AES-256-GCM"))?;
+    let key = LessSafeKey::new(unbound);
+    let nonce = Nonce::assume_unique_for_key(nonce.try_into().expect("a 12-byte nonce"));
+    let mut plain = body.to_vec();
+    let buf = key
+        .open_in_place(nonce, Aad::from(SEALED_AAD), &mut plain)
+        .map_err(|_| anyhow::anyhow!("it cannot be decrypted: wrong key, or the file is damaged"))?;
+    let account = ServiceAccount::parse(buf)?;
+    Ok(account)
+}
+
+/// DPAPI with the current user's key and no prompt (`CRYPTPROTECT_UI_FORBIDDEN`).
+#[cfg(windows)]
+fn protect(plain: &[u8]) -> anyhow::Result<Vec<u8>> {
+    dpapi(plain, true)
+}
+
+#[cfg(windows)]
+fn unprotect(sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
+    dpapi(sealed, false)
+}
+
+/// Only a Windows build writes [`PROTECTED_FILE`], so only Windows reads one.
+#[cfg(not(windows))]
+fn unprotect(_sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
+    anyhow::bail!("{} is a Windows-only credential file", PROTECTED_FILE)
+}
+
+#[cfg(windows)]
+fn dpapi(input: &[u8], encrypt: bool) -> anyhow::Result<Vec<u8>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN};
+    let len = u32::try_from(input.len()).context("the service account file is too big")?;
+    let from = CRYPT_INTEGER_BLOB { cbData: len, pbData: input.as_ptr() as *mut u8 };
+    let mut to = CRYPT_INTEGER_BLOB::default();
+    // SAFETY: `from` borrows `input` for the length of the call; DPAPI allocates `to.pbData`, freed with LocalFree
+    // below. Every optional argument is null, and the current user's key is used without a prompt.
+    let ok = unsafe {
+        if encrypt {
+            CryptProtectData(&from, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut to)
+        } else {
+            CryptUnprotectData(&from, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut to)
+        }
+    };
+    if ok == 0 {
+        let why = if encrypt { "DPAPI cannot protect the service account" } else { "DPAPI cannot unprotect the service account" };
+        return Err(anyhow::Error::new(std::io::Error::last_os_error())).context(why);
+    }
+    // SAFETY: DPAPI just allocated `to.cbData` readable bytes at `to.pbData`.
+    let bytes = unsafe { std::slice::from_raw_parts(to.pbData, to.cbData as usize) }.to_vec();
+    // SAFETY: the block is DPAPI's, freed exactly once here.
+    unsafe { LocalFree(to.pbData as *mut core::ffi::c_void) };
+    Ok(bytes)
 }
 
 #[cfg(test)]

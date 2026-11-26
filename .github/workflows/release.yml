@@ -1,0 +1,337 @@
+# Hydro release: builds the Windows installer and the Android APK on GitHub's runners and publishes them as a GitHub
+# release. It only ever runs when asked for (`workflow_dispatch`), never on push; the repository is private, so only
+# its collaborators can start it. See odd/tasks/release-push.md (S5, S6).
+#
+# Secrets (never echoed; decoded only into $RUNNER_TEMP and removed at the end of the job):
+#   FCM_SERVICE_ACCOUNT_B64  push credential, sealed into hydrod by scripts/seal-fcm.mjs
+#   GOOGLE_SERVICES_JSON_B64 Android Firebase config (google-services.json)
+#   ANDROID_KEYSTORE_B64     release keystore (.jks), plus ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (x.y.z). Empty uses 0.1.<run number>."
+        required: false
+        type: string
+
+# Read-only by default; only the release job is allowed to write (the GitHub release).
+permissions:
+  contents: read
+
+# Two releases must never overlap: the second waits for the first instead of publishing half a release.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # Android's versionCode is major*1000000 + minor*1000 + patch, so the patch must stay below 1000. The default
+  # version below is 0.1.<run number>, which the "Check the version" step rejects from run 1000 on.
+  HYDRO_VERSION: ${{ inputs.version || format('0.1.{0}', github.run_number) }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: windows-latest
+    steps:
+      # versionCode = major*1000000 + minor*1000 + patch: a run number of 1000 or more no longer fits the patch field,
+      # so the default version is refused instead of shipping an APK a store cannot tell apart from the previous one.
+      - name: Check the version
+        shell: pwsh
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if (-not $env:VERSION_INPUT -and [int] $env:RUN_NUMBER -ge 1000) {
+            throw "the default version 0.1.$($env:RUN_NUMBER) cannot be encoded for Android: versionCode is major*1000000 + minor*1000 + patch, so the patch must stay below 1000. Set the workflow input version (x.y.z)."
+          }
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+            apps/mobile/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: npm ci
+
+      - run: npm test -w ui
+
+      - run: npm run check -w ui
+
+      - name: Build the UI
+        run: npm run build -w ui
+
+      - name: First-load JS budget (max 121.00 KiB gzip)
+        run: |
+          node -e 'const fs=require("fs"),z=require("zlib"),p=require("path");const h=fs.readFileSync("ui/dist/index.html","utf8");let t=0;for(const m of h.matchAll(/(?:src|href)="\/?([^"]+\.js)"/g))t+=z.gzipSync(fs.readFileSync(p.join("ui/dist",m[1]))).length;const kib=t/1024;console.log("first-load KiB",kib.toFixed(3));if(kib>121)process.exit(1)'
+
+      # No HYDRO_HOOKS_HOME here: a throwaway runner wants the hooks installed like a user's PC does.
+      # Skipped by name, nothing else: the two load-sensitive tests and the two WSL hung-install / hung-list stop tests.
+      - name: cargo test
+        run: >
+          cargo test --workspace --no-fail-fast --
+          --skip closing_a_console_kills_children_whose_parent_already_exited
+          --skip the_hook_command_posts_stdin_to_the_consoles_daemon
+          --skip a_daemon_stops_in_seconds_when_the_distro_list_hangs_and_leaves_no_wsl_exe_behind
+          --skip a_daemon_leaves_no_wsl_exe_behind_when_it_stops_during_a_hung_install
+
+  desktop:
+    name: Desktop installer
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+            apps/mobile/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Build output is never cached in this job: it compiles hydrod with the sealed push credential embedded, and a
+      # cache save would publish that binary (credential included) to the cache every job can read. Restoring is
+      # fine, saving is not.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: apps/desktop
+
+      - name: Set the version
+        run: node scripts/release-version.mjs "$env:HYDRO_VERSION"
+
+      # The installer ships ConPTY (vendor/conpty/x64), which is not in git.
+      - name: Fetch ConPTY
+        run: npm run conpty
+
+      - name: Build the UI
+        run: npm run build -w ui
+
+      # scripts/seal-fcm.mjs writes fcm.key + fcm.sealed; hydrod embeds both when HYDRO_FCM_SEALED_DIR points at them.
+      - name: Seal the built-in push credential
+        shell: pwsh
+        env:
+          FCM_SERVICE_ACCOUNT_B64: ${{ secrets.FCM_SERVICE_ACCOUNT_B64 }}
+        run: |
+          $b64 = ($env:FCM_SERVICE_ACCOUNT_B64 -replace "\s", "")
+          if (-not $b64) { throw "FCM_SERVICE_ACCOUNT_B64 is empty" }
+          $sealed = Join-Path $env:RUNNER_TEMP "fcm-sealed"
+          New-Item -ItemType Directory -Force -Path $sealed | Out-Null
+          $json = Join-Path $env:RUNNER_TEMP "fcm-service-account.json"
+          [IO.File]::WriteAllBytes($json, [Convert]::FromBase64String($b64))
+          node scripts/seal-fcm.mjs "$json" "$sealed"
+          Remove-Item -Force $json
+          "HYDRO_FCM_SEALED_DIR=$sealed" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build hydrod with the sealed credential
+        run: cargo build --release -p hydrod
+
+      # The installer ships this hydrod: prove the embedded credential opens before it is packaged. "push status"
+      # prints the project id only, and nothing else from it is shown.
+      - name: Check the built-in push credential opens
+        shell: pwsh
+        run: |
+          $out = & "target\release\hydrod.exe" push status --state-dir "$env:RUNNER_TEMP\push-check" 2>$null
+          if ($LASTEXITCODE -ne 0 -or -not $out -or -not @($out)[0].StartsWith("push: built in (")) {
+            throw "the built-in push credential does not open (`hydrod push status` exited $LASTEXITCODE)"
+          }
+
+      - name: Prepare the desktop sidecar
+        working-directory: apps/desktop
+        run: npm run sidecar
+
+      - name: Build the NSIS installer
+        working-directory: apps/desktop
+        run: npm run tauri -- build
+
+      - name: Collect the installer
+        shell: pwsh
+        run: |
+          $dirs = @("apps/desktop/src-tauri/target/release/bundle/nsis", "target/release/bundle/nsis") |
+            Where-Object { Test-Path $_ }
+          $installer = $dirs |
+            ForEach-Object { Get-ChildItem -Path $_ -Filter "Hydro_*_x64-setup.exe" -Recurse } |
+            Select-Object -First 1
+          if (-not $installer) { throw "no Hydro_*_x64-setup.exe under $($dirs -join ", ")" }
+          $out = Join-Path $env:GITHUB_WORKSPACE "release-out"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $name = "Hydro_{0}_x64-setup.exe" -f $env:HYDRO_VERSION
+          Copy-Item $installer.FullName (Join-Path $out $name)
+          Get-ChildItem -Path $out | Select-Object Name, Length
+
+      - name: Remove the decoded secrets
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP "fcm-service-account.json")
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP "fcm-sealed")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: release-out/*
+          if-no-files-found: error
+          retention-days: 1
+
+  android:
+    name: Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+            apps/mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: apps/mobile
+
+      - name: Set the version
+        run: node scripts/release-version.mjs "$HYDRO_VERSION"
+
+      # ubuntu-latest already ships the SDK (ANDROID_HOME) and an NDK; the Tauri build only needs to be told where.
+      - name: Point the build at the SDK and its NDK
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$sdk" ]; then echo "no Android SDK at $sdk" >&2; exit 1; fi
+          ndk=$(ls -d "$sdk"/ndk/* 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$ndk" ]; then echo "no NDK under $sdk/ndk" >&2; exit 1; fi
+          {
+            echo "ANDROID_HOME=$sdk"
+            echo "ANDROID_SDK_ROOT=$sdk"
+            echo "NDK_HOME=$ndk"
+            echo "ANDROID_NDK_HOME=$ndk"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the UI
+        run: npm run build -w ui
+
+      # Java Properties escapes a backslash, a leading #, ! or whitespace, and : or =, so any password survives
+      # parsing and signs the APK correctly. The values only ever come from the environment, never the command line.
+      - name: Decode Firebase and the release signing key
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -eu
+          umask 077
+          printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > "$RUNNER_TEMP/google-services.json"
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/hydro-release.jks"
+          node -e '
+            const fs = require("fs");
+            const esc = (v) => v.replace(/\\/g, "\\\\").replace(/^([#!\s])/, "\\$1").replace(/([:=])/g, "\\$1");
+            const props = [
+              "storeFile=" + esc(process.env.RUNNER_TEMP + "/hydro-release.jks"),
+              "password=" + esc(process.env.ANDROID_KEYSTORE_PASSWORD),
+              "keyAlias=" + esc(process.env.ANDROID_KEY_ALIAS),
+            ];
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/keystore.properties", props.join("\n") + "\n", { mode: 0o600 });
+          '
+          echo "HYDRO_KEYSTORE_PROPERTIES=$RUNNER_TEMP/keystore.properties" >> "$GITHUB_ENV"
+
+      - name: Prepare Firebase config
+        working-directory: apps/mobile
+        run: npm run firebase -- "$RUNNER_TEMP/google-services.json"
+
+      - name: Build the release APK
+        working-directory: apps/mobile
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dkotlin.compiler.execution.strategy=in-process"
+        run: npm run tauri -- android build --apk --target aarch64
+
+      - name: Collect the APK
+        run: |
+          set -eu
+          apk=apps/mobile/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+          out="$GITHUB_WORKSPACE/release-out"
+          mkdir -p "$out"
+          cp "$apk" "$out/hydro-$HYDRO_VERSION.apk"
+          ls -l "$out"
+
+      - name: Remove the decoded secrets
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/google-services.json" "$RUNNER_TEMP/hydro-release.jks" "$RUNNER_TEMP/keystore.properties"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: release-out/*
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: GitHub release
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    # The only job that may write to the repository (it creates the release and its tag).
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*"
+          merge-multiple: true
+          path: release
+
+      - name: Checksums
+        run: |
+          set -eu
+          cd release
+          test -f "Hydro_${HYDRO_VERSION}_x64-setup.exe"
+          test -f "hydro-${HYDRO_VERSION}.apk"
+          sha256sum "Hydro_${HYDRO_VERSION}_x64-setup.exe" "hydro-${HYDRO_VERSION}.apk" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "v$HYDRO_VERSION" \
+            --target "$GITHUB_SHA" \
+            --title "Hydro v$HYDRO_VERSION" \
+            --generate-notes \
+            --latest \
+            "release/Hydro_${HYDRO_VERSION}_x64-setup.exe" \
+            "release/hydro-${HYDRO_VERSION}.apk" \
+            "release/SHA256SUMS.txt"
