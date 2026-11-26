@@ -29,6 +29,12 @@
   let latest = $derived(status?.latest ?? null);
   /** The phone's own app version (its capability grants Tauri's app module), read once; null in a browser. */
   let ownVersion = $state<string | null>(null);
+  /**
+   * Until when the section keeps asking after a sign-in it started (ms since the epoch): the running code's expiry.
+   * The flow leaves the status while the check that follows it runs, so `sign_in` alone would stop the polling there
+   * and leave the section on "Get updates" over a signed-in machine (S8).
+   */
+  let watchUntil = $state<number | null>(null);
   let appUpdate = $derived(phone && phoneUpdate(status, ownVersion) ? (latest?.version ?? null) : null);
   let appDownload = $derived(appUpdate ? phoneDownload(latest) : null);
 
@@ -55,9 +61,17 @@
 
   // A device flow or an install runs on the daemon: ask again every 3 s until it ends. Any other state stops polling.
   $effect(() => {
-    if (!shouldPoll(status)) return;
+    if (!shouldPoll(status, watchUntil)) return;
     const timer = setTimeout(() => untrack(() => load()), POLL_MS);
     return () => clearTimeout(timer);
+  });
+
+  /** The running code's expiry is the latest the wait can go on, even once the flow has left the status. */
+  $effect(() => {
+    const expires = status?.sign_in?.expires_at;
+    if (!expires) return;
+    const at = Date.parse(expires);
+    if (Number.isFinite(at)) watchUntil = at;
   });
 
   /** The device flow's page opened once for this code; the link stays for a second visit (S6). */
@@ -99,6 +113,7 @@
   async function signOut() {
     busy = "sign_out";
     failure = null;
+    watchUntil = null;
     try {
       await api(token, "DELETE", "/updates/sign-in");
       await load();
@@ -158,6 +173,16 @@
         </span>
         {#if view.action}<button class="btn filled sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Opening GitHub…" : view.label}</button>{/if}
       </div>
+    {:else if view.state === "signed_in_unknown"}
+      <!-- Signed in, but the check could not read the access: the account is there, so no "Get updates" (S8). -->
+      <div class="urow">
+        <span class="utext">
+          <b>Signed in as {login ?? "GitHub"}</b>
+          <span>{view.readOnly ? "Could not read this PC's access on GitHub" : "Hydro could not tell whether this account has access. Check again, or sign out and start over."}</span>
+        </span>
+        {#if view.action}<button class="btn outlined sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Checking…" : view.label}</button>{/if}
+        {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
+      </div>
     {:else if view.state === "none"}
       <div class="urow">
         <span class="utext">
@@ -194,7 +219,7 @@
       <div class="urow">
         <span class="utext">
           <b>Latest version</b>
-          <span>{latest ? latest.version : "None published yet"}{status?.error ? ` — ${status.error}` : ""}</span>
+          <span>{latest ? latest.version : "None published yet"}</span>
         </span>
         {#if view.link}<a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>{/if}
         {#if view.action && view.action !== "install"}<button class="btn outlined sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Checking…" : view.label}</button>{/if}
@@ -226,6 +251,10 @@
         <a class="btn filled sm" href={appDownload.url} target="_blank" rel="noopener noreferrer">{appDownload.label}</a>
       </div>
     {/if}
+    {#if view.error}
+      <!-- S8: whatever the state, a check that failed says why. Never hidden behind the granted view. -->
+      <div class="check-error" role="status">{view.error}</div>
+    {/if}
     {#if failure}<div class="failure" role="alert">{failure}</div>{/if}
   </div>
 {/if}
@@ -242,6 +271,8 @@
   .code { font: 600 15px/20px var(--mono); letter-spacing: 0.12em; color: var(--primary); padding: 4px 8px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); }
   .failure { padding: 10px 4px; font-size: 12px; line-height: 16px; color: var(--error); overflow-wrap: anywhere; }
   .up.phone .failure { padding: 10px 16px; }
+  .check-error { padding: 10px 4px; font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  .up.phone .check-error { padding: 10px 16px; }
   /* Phone: the section title, as Settings' other sections (label-caps in the monospace stack). */
   .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
 </style>

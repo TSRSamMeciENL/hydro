@@ -60,6 +60,8 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Answers every `POST /api/updates/sign-in`, `DELETE …`, `…/check`, `…/request` and `…/install` refusal a device
 /// key gets.
 const OWNER_ONLY: &str = "only the PC's owner can do this";
+/// Why a check signed the user out when GitHub refused their token (S8): kept in the status until they act on it.
+const REFUSED: &str = "GitHub refused the token; sign in again";
 
 /// Starts a downloaded installer. [`Process`] outside tests; a test records the path instead of running anything.
 pub trait Launcher: Send + Sync {
@@ -160,6 +162,9 @@ pub struct Updates {
     /// Bumped by every sign-out: a poll or a refresh whose answer was already in flight when the user signed out is
     /// discarded instead of signing them back in.
     generation: AtomicU64,
+    /// Why the last sign-out happened without the user asking (GitHub refused the token): the status shows it while
+    /// signed out, until the next sign-in or the user's own sign-out. Never a token.
+    refusal: Mutex<Option<String>>,
     /// One token refresh at a time, so two calls never spend the refresh token twice: the second waits and uses the
     /// token the first obtained.
     refreshing: tokio::sync::Mutex<()>,
@@ -194,6 +199,7 @@ impl Updates {
             tokens: tokio::sync::Mutex::new(tokens),
             signed_in: AtomicBool::new(signed_in),
             generation: AtomicU64::new(0),
+            refusal: Mutex::new(None),
             refreshing: tokio::sync::Mutex::new(()),
             flow: Mutex::new(None),
             checking: tokio::sync::Mutex::new(()),
@@ -217,7 +223,14 @@ impl Updates {
     /// This machine's update state for the API; `sign_in` only for the owner's clients.
     pub fn status(&self, owner: bool) -> UpdateStatus {
         let signed_in = self.signed_in();
-        let report = if signed_in { self.report.lock().unwrap().clone() } else { Report::default() };
+        let report = if signed_in {
+            self.report.lock().unwrap().clone()
+        } else {
+            // Signed out by a refused token: the reason is still what the user needs to read (S8).
+            let mut report = Report::default();
+            report.error = self.refusal.lock().unwrap().clone();
+            report
+        };
         let sign_in = owner.then(|| self.flow.lock().unwrap().as_ref().map(sign_in_view)).flatten();
         UpdateStatus {
             current: env!("CARGO_PKG_VERSION").into(),
@@ -270,14 +283,27 @@ impl Updates {
     }
 
     /// Signs out: the token file is deleted, a device flow still running is over, and a poll or a refresh whose
-    /// answer arrives afterwards is discarded.
+    /// answer arrives afterwards is discarded. The user asked for this, so no reason is left behind.
     pub async fn sign_out(&self) {
+        self.end_session(None).await;
+    }
+
+    /// Signs out because GitHub refused the token, keeping the reason in the status so the user can read why they are
+    /// signed out (S8). The reason is `collect`'s or the refresh's own words, never a token.
+    async fn refuse(&self, error: String) {
+        self.end_session(Some(error)).await;
+    }
+
+    /// Ends the session, with `error` as the reason the user did not ask for it.
+    async fn end_session(&self, error: Option<String>) {
         {
             let mut tokens = self.tokens.lock().await;
             // Under the lock the store takes, so no answer in flight can sign the user back in.
             self.generation.fetch_add(1, Ordering::SeqCst);
             *tokens = None;
             self.signed_in.store(false, Ordering::SeqCst);
+            // Under that same lock, so a sign-in that followed is never told it was refused.
+            *self.refusal.lock().unwrap() = error;
         }
         *self.flow.lock().unwrap() = None;
         *self.report.lock().unwrap() = Report::default();
@@ -299,6 +325,10 @@ impl Updates {
         }
         let mut report = Report::default();
         report.error = self.collect(&mut report).await;
+        if let Some(why) = &report.error {
+            // One line per failed check, in hydrod's words: never a token (S8).
+            tracing::warn!("update check failed: {why}");
+        }
         report.checked_at = Some(crate::rfc3339(self.clock.wall()));
         *self.last_check.lock().unwrap() = Some(self.clock.now());
         // A failed refresh signed the user out: nothing of this check belongs to a signed-in machine.
@@ -334,8 +364,8 @@ impl Updates {
                 }
             }
             401 => {
-                self.sign_out().await;
-                return Some("GitHub refused the token; sign in again".into());
+                self.refuse(REFUSED.into()).await;
+                return Some(REFUSED.into());
             }
             other => return Some(format!("GitHub answered {other} for {REPO}")),
         }
@@ -670,8 +700,9 @@ impl Updates {
                 Ok(token)
             }
             Err(e) => {
-                self.sign_out().await;
-                Err(format!("cannot refresh the GitHub token: {e}"))
+                let why = format!("cannot refresh the GitHub token: {e}");
+                self.refuse(why.clone()).await;
+                Err(why)
             }
         }
     }
@@ -689,6 +720,8 @@ impl Updates {
         }
         *slot = Some(tokens);
         self.signed_in.store(true, Ordering::SeqCst);
+        // A successful sign-in (or refresh) is not followed by a refused-token reason any more.
+        *self.refusal.lock().unwrap() = None;
         true
     }
 
@@ -957,8 +990,11 @@ async fn poll_flow(inner: Weak<crate::Inner>) {
             }
             Ok(Poll::SignedIn) => {
                 tracing::info!("signed in to GitHub");
-                end_flow(&inner);
+                // The check runs first: the flow leaves the status only once the account (and its access, or the
+                // check's error) is there, so a client polling the status never sees a signed-in machine with
+                // neither (S8).
                 updates.check().await;
+                end_flow(&inner);
                 return;
             }
             Ok(Poll::Ended) => {
@@ -1017,6 +1053,10 @@ pub async fn sign_in(
     State(d): State<Daemon>,
 ) -> ApiResult<Json<UpdateStatus>> {
     owner_only(&principal)?;
+    // Already signed in: a new flow would only sign the same account in again and answer a code nobody needs (S8).
+    if d.updates().signed_in() {
+        return Err(ApiErr(StatusCode::CONFLICT, "already signed in".into()));
+    }
     let started = d.updates().start_sign_in().await?;
     if started {
         tokio::spawn(poll_flow(Arc::downgrade(&d.inner)));
