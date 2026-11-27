@@ -242,17 +242,13 @@ pub fn protocol_needs_write(current: Option<&str>, command: &str) -> bool {
 /// Whether this is the installed app rather than a development build, the only case where Windows knows the app's
 /// own AppUserModelID and the protocol may be registered: a development run must not take either away from it.
 ///
-/// The installed app lives in Tauri's install directory (`%LOCALAPPDATA%\Hydro`, `C:\Program Files\Hydro`), which
-/// has no Cargo profile and no target directory along it, so it is always the installed app. A build always runs from
-/// a Cargo profile directory -- `debug` or `release`, whatever the target directory is called (`target\debug`,
-/// `C:\hydro-target\debug`, `D:\cargo\release`) -- and usually from a target directory too (`target`, or a custom
-/// one named after it such as `hydro-target`). Either marks a build; a path that is neither is the installed app.
+/// The installed app lives in Tauri's install directory (`%LOCALAPPDATA%\Hydro`, `C:\Program Files\Hydro`, or a
+/// folder the user picked). A build always runs from a Cargo profile directory, `debug` or `release`, whatever the
+/// target directory is called (`target\debug`, `C:\hydro-target\debug`, `...\<triple>\release`). So only the exe's
+/// own folder decides: the folders above it (a user named `target`, `Release Manager`) say nothing about the build.
 pub fn installed(exe_dir: &Path) -> bool {
-    let parts: Vec<String> = exe_dir.components().map(|part| part.as_os_str().to_string_lossy().to_lowercase()).collect();
-    if matches!(parts.last().map(String::as_str), Some("debug" | "release")) {
-        return false;
-    }
-    !parts.iter().any(|part| part == "target" || part.ends_with("-target") || part.ends_with("_target"))
+    let last = exe_dir.components().next_back().map(|part| part.as_os_str().to_string_lossy().to_lowercase());
+    !matches!(last.as_deref(), Some("debug" | "release"))
 }
 
 /// The AppUserModelID to show toasts with: the app's own when installed, PowerShell's for a build.
@@ -340,6 +336,38 @@ mod tests {
     }
 
     const CONSOLE: &str = "0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
+
+    #[test]
+    fn a_user_profile_named_like_a_build_dir_is_still_the_installed_app() {
+        // Tauri's per-user install dir is %LOCALAPPDATA%\Hydro: the user's name must not decide the toast identity.
+        for path in [
+            r"C:\Users\debug\AppData\Local\Hydro",
+            r"C:\Users\release\AppData\Local\Hydro",
+            r"C:\Users\Release Manager\AppData\Local\Hydro",
+            r"C:\Users\target\AppData\Local\Hydro",
+            r"C:\Users\red-target\AppData\Local\Hydro",
+            r"D:\dev_target\Hydro",
+            r"D:\Release\Hydro",
+            r"\\?\C:\Users\u\AppData\Local\Hydro",
+        ] {
+            assert!(installed(Path::new(path)), "{path}");
+            assert_eq!(app_id("ec.perseo.hydro", Path::new(path)), "ec.perseo.hydro", "{path}");
+        }
+    }
+
+    #[test]
+    fn every_character_left_in_a_toast_is_an_xml_char() {
+        // No control character makes LoadXml drop the toast.
+        let all: String = (0u32..=0x9f).filter_map(char::from_u32).chain(['\u{FFFE}', '\u{FFFF}']).collect();
+        let xml = toast_xml(&all, &all, Some(CONSOLE));
+        assert!(
+            xml.chars().all(|c| matches!(c, '\t' | '\n' | '\r')
+                || ('\u{20}'..='\u{D7FF}').contains(&c)
+                || ('\u{E000}'..='\u{FFFD}').contains(&c)
+                || c >= '\u{10000}'),
+            "{xml:?}"
+        );
+    }
 
     #[test]
     fn a_toast_click_names_its_console_through_the_protocol() {

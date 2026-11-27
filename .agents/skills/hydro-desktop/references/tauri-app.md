@@ -95,11 +95,10 @@ when the app had been closed.
 - **Same identity**: `plan::app_id(identifier, exe_dir)` is the app's AUMID (`ec.perseo.hydro`, from `identifier`) when
   installed, and PowerShell's registered AUMID (`plan::POWERSHELL_APP_ID`) for a build, since Windows shows no toast for
   an AUMID nothing registered. `plan::installed` is the same test for the protocol: a development run registers nothing
-  and never takes `hydro://` from the installed app. It is not just `target\debug`/`target\release`: a build always runs
-  from a Cargo profile directory (`debug` or `release`, whatever the target directory is called, e.g.
-  `C:\hydro-target\debug`), and usually from a target directory too (`target`, `hydro-target`, `hydro_target`). The
-  installed app lives in Tauri's install directory (`%LOCALAPPDATA%\Hydro`, `C:\Program Files\Hydro`), which has
-  neither, so it keeps its own AUMID and registers the protocol.
+  and never takes `hydro://` from the installed app. Only the exe's own folder decides: a build always runs from a
+  Cargo profile directory (`debug` or `release`, whatever the target directory is called, e.g. `C:\hydro-target\debug`),
+  while the installed app runs from `Hydro` (`%LOCALAPPDATA%\Hydro`, `C:\Program Files\Hydro`, or a folder the user
+  picked). Folders higher up are ignored, so a Windows user named `target` or `Release` keeps the identity.
 - **Registration**: `register_protocol` (in `setup`, `lib.rs`) writes `HKCU\Software\Classes\hydro`
   (`(Default)` = `plan::PROTOCOL_DESCRIPTION`, `URL Protocol` = `""`) and `...\shell\open\command` =
   `plan::protocol_command(<exe>)` = `"C:\...\hydro-desktop.exe" "%1"`, only when `plan::protocol_needs_write` says the

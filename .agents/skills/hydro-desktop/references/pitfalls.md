@@ -46,9 +46,9 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   for toasts; it left `Cargo.toml` when the app started writing the XML (prs-and-notifications L6).
 - A development build must never register `hydro://` nor show toasts with the app's own AUMID: it would take both
   from the installed app. `plan::installed` gates the registration and picks PowerShell's AUMID instead: a build runs
-  from a Cargo profile directory (`debug`/`release`, whatever the target dir is called, e.g. `C:\hydro-target\debug`)
-  or a target directory, while the installed app lives in Tauri's install directory (`%LOCALAPPDATA%\Hydro`)
-  (prs-and-notifications L6, L8 advisory).
+  from a Cargo profile directory (`debug`/`release`, whatever the target dir is called, e.g. `C:\hydro-target\debug`),
+  while the installed app lives in Tauri's install directory (`%LOCALAPPDATA%\Hydro`). Look only at the exe's own
+  folder: checking every folder up to the drive made a user named `target` lose the identity (L9).
 - A toast's text drops characters XML 1.0 cannot carry (controls other than `\t\n\r`, U+FFFE/U+FFFF): a terminal's
   colour escapes in an agent's message made `LoadXml` reject the whole toast and Windows dropped it silently
   (prs-and-notifications L8 advisory).
