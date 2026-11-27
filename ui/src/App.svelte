@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type GitStatus, type Space } from "./lib/api";
+  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Shell, type Space } from "./lib/api";
   import type { UpdateStatus } from "./lib/updates";
-  import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
+  import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, refreshesSpaces, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { orderConsoles, moveBy } from "./lib/consoleTabs";
@@ -103,16 +103,36 @@
   let page = $state<"console" | "processes">("console");
   /** Desktop: Settings is a large modal over whatever is on screen. */
   let settingsOpen = $state(false);
-  /** Desktop: quick open (Ctrl+P) over the centre; its key rules load with the lazy quickOpen module. */
+  /** Desktop: quick open (the Go to file shortcut) over the centre. */
   let quick = $state(false);
-  let qo: typeof import("./lib/quickOpen") | null = null;
+  /** The desktop shortcuts: their own chunk, so the first load only holds the call below (`keydown`). */
+  let shortcuts: typeof import("./lib/shortcuts") | null = null;
   $effect(() => {
-    if (!phone && !qo) import("./lib/quickOpen").then((m) => (qo = m), () => {});
+    if (!phone && !shortcuts) import("./lib/shortcuts").then((m) => (shortcuts = m), () => {});
   });
-  function quickKey(e: KeyboardEvent) {
-    if (!qo?.opensQuickOpen(e, qo.focusKind(document.activeElement)) || phone || !activeSpace || !onConsole || settingsOpen || creating) return;
-    e.preventDefault();
-    quick = true;
+  /** Wide windows: the left panel folded away (Ctrl+B); narrower ones slide the drawer instead. */
+  let leftHidden = $state(false);
+
+  /** What a shortcut may do here: the live state it reads and the actions it calls (the rules live in shortcuts.ts). */
+  const shortcutHost: import("./lib/shortcuts").Host = {
+    ids: () => activeSpace?.consoles.map((c) => c.id) ?? [],
+    active: () => activeConsoleId,
+    space: () => !!activeSpace,
+    console: () => onConsole,
+    blocked: () => settingsOpen || creating,
+    newConsole: () => void newConsole(),
+    files: (c) => {
+      openView("files");
+      shortcuts?.filesCommand(c);
+    },
+    quick: () => (quick = true),
+    pick: pickConsole,
+    panel: () => (wide ? (leftHidden = !leftHidden) : (drawerOpen = !drawerOpen)),
+  };
+
+  /** Every desktop key press: one combination, one action, and no browser default on a bound key. */
+  function shortcutKey(e: KeyboardEvent) {
+    if (shortcuts && !phone && shortcuts.keydown(e, localStorage, document.activeElement, shortcutHost)) e.preventDefault();
   }
 
   /** Consoles whose "needs a decision" banner was closed; it comes back once the agent works again. */
@@ -617,6 +637,13 @@
   function onEvent(k: string, e: DaemonEvent) {
     const machine = k === token ? CURRENT : paired.find((p) => p.key === k)?.device_id;
     if (!machine) return;
+    // The spaces or their consoles changed on that machine (a console opened on the phone, a rename, an exit): read
+    // the list again at once. The 30 s poll stays as the safety net (desktop-ux-batch S7).
+    if (refreshesSpaces(e)) {
+      if (k === session) refresh();
+      else probeAll(paired.filter((p) => p.key === k));
+      return;
+    }
     if (e.type === "notify") {
       import("./lib/alerts").then((a) => (alerts = a.recordAlert(localStorage, { ...e, machine, at: Date.now() })));
       if (showsToast({ desktop: client.desktop, visible: document.visibilityState === "visible", phone, current: machine === CURRENT })) showToast({ ...e, id: ++toastId, machine });
@@ -706,14 +733,46 @@
     await refresh();
   }
 
-  async function newConsole() {
-    const s = activeSpace;
-    // Windows or WSL, asked only on machines with WSL (lib/consoleKind, in the lazy dialog chunk).
-    const body = s && (await (await loadDialog()).consoleKind(session!, s));
+  /** This device's key for a machine's settings: the paired machine this token reaches, or the one serving the UI. */
+  const machineKey = () => remote(session!) || location.origin;
+
+  /** The console kinds this machine can start (`GET /api/shells`); a daemon without that route offers today's two. */
+  async function consoleKinds(): Promise<Shell[]> {
+    const m = await import("./lib/consoleMenu");
+    const kinds = await m.machineShells(session!, api);
+    if (kinds) return kinds;
+    const w = await import("./lib/wslConsole");
+    const list = await w.distros(session!, api);
+    return m.todayKinds(list.length ? (list.find((d) => d.default) ?? list[0]).name : null);
+  }
+
+  /** Starts a console with `body` and shows it; null is a choice the user cancelled. */
+  async function startConsole(space: Space, body: CreateConsole | null) {
     if (!body) return;
-    const c = await call<{ id: string }>("POST", `/spaces/${s.id}/consoles`, body);
+    const c = await call<{ id: string }>("POST", `/spaces/${space.id}/consoles`, body);
     await refresh();
     if (c) activeConsoleId = c.id;
+  }
+
+  /**
+   * The strip's "+" (phone too). A plain click opens this device's default console kind, and until one is chosen the
+   * question the app always asked (Windows or WSL, on a machine with WSL). `anchor` is a right click (Shift+F10, the
+   * menu key): it asks which kind to start instead, from the machine's own list.
+   */
+  async function newConsole(anchor?: HTMLElement) {
+    const s = activeSpace;
+    if (!s) return;
+    // A space inside WSL always gets a WSL console, whatever the kind says: nothing to choose, as before.
+    if (s.wsl) return startConsole(s, {});
+    if (phone) return startConsole(s, await (await loadDialog()).consoleKind(session!, s));
+    const m = await import("./lib/consoleMenu");
+    if (anchor) {
+      const k = await import("./lib/consoleKind");
+      const pick = await k.pickConsoleKind(await consoleKinds(), machineKey(), anchor);
+      return pick ? startConsole(s, m.consoleBody(pick.shell)) : undefined;
+    }
+    const def = m.defaultShell(await consoleKinds(), m.savedDefault(localStorage, machineKey()));
+    return startConsole(s, def ? m.consoleBody(def) : await (await loadDialog()).consoleKind(session!, s));
   }
 
   async function closeConsole(id: string) {
@@ -873,7 +932,7 @@
 </script>
 
 <Sprite />
-<svelte:window onkeydown={quickKey} />
+<svelte:window onkeydown={shortcutKey} />
 {#snippet chunkFail(e: unknown)}
   <div class="alert chunk-fail" role="alert">{errorMessage(e)} <button class="btn tonal sm" onclick={() => location.reload()}>Reload</button></div>
 {/snippet}
@@ -920,7 +979,7 @@
           onmenu={(m: "project" | null) => (menu = m)}
           ontyping={(on: boolean) => (typing = on)}
           ontab={(t: ProjectTab) => go(withTab(nav, t))}
-          onnewconsole={newConsole}
+          onnewconsole={() => newConsole()}
           ondelete={deleteSpace}
           onkill={closeConsole}
           onreveal={reveal}
@@ -995,7 +1054,7 @@
     {#if creating && !linking}{@render openProject(navMachine?.name ?? machines[0].name)}{/if}
   </div>
 {:else}
-  <div class="shell" class:wide class:drawer-open={drawerOpen} class:dragging={dragging !== null}>
+  <div class="shell" class:wide class:drawer-open={drawerOpen} class:left-hidden={wide && leftHidden} class:dragging={dragging !== null}>
     <nav class="drawer" aria-label="Projects and agents" style:width={wide ? `${leftWidth}px` : null}>
       {#await loadDrawer() then view}
         <view.default
@@ -1020,7 +1079,7 @@
         />
       {:catch e}{@render chunkFail(e)}{/await}
     </nav>
-    {#if wide}
+    {#if wide && !leftHidden}
       {@render handle("left", "Resize spaces panel")}
     {/if}
     <button class="scrim" aria-label="Close menu" onclick={() => (drawerOpen = false)}></button>
@@ -1063,7 +1122,7 @@
           <!-- Kept running under a file tab; inert so typing never reaches the hidden console. -->
           <div class="layer con" inert={!!fileOn}>{@render terminalView()}</div>
         {:else if activeSpace}
-          <div class="placeholder"><button class="btn tonal" onclick={newConsole}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
+          <div class="placeholder"><button class="btn tonal" onclick={() => newConsole()}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
         {:else}
           <div class="placeholder"><button class="btn tonal" onclick={() => (creating = true)}><Icon name="i-add" size={18} />Open a project folder</button></div>
         {/if}
@@ -1136,7 +1195,7 @@
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
-    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={newConsole} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={() => newConsole()} onnewmenu={(a: HTMLElement) => newConsole(a)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
@@ -1148,7 +1207,7 @@
 
 {#snippet terminalView()}
   {#key activeConsoleId}
-    <Terminal bind:this={terminal} token={session!} consoleId={activeConsoleId!} />
+    <Terminal bind:this={terminal} token={session!} consoleId={activeConsoleId!} boundkey={(e: KeyboardEvent) => !!shortcuts?.terminalKey(e, localStorage)} />
   {/key}
 {/snippet}
 
@@ -1210,6 +1269,7 @@
   /* Navigation drawer: a flat sidebar, its rows and labels draw the structure (Drawer.svelte); the resize handle's
      hairline is its edge on wide windows. */
   .drawer { width: 260px; flex-shrink: 0; background: var(--surface-low); border-right: var(--hair); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .shell.left-hidden .drawer { display: none; }
   .shell.wide .drawer { border-right: 0; }
   .scrim { display: none; }
 

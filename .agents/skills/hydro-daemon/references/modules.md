@@ -18,6 +18,7 @@ you rely on one.
 | Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/tailscale.rs:22` |
 | Updates (GitHub sign-in, access, check, install), DPAPI | `src/updates.rs:33-55,213,255,417`, `src/dpapi.rs:8` |
 | WSL paths, distros, console commands | `src/wsl.rs:21,42,82,250` |
+| Console kinds (`GET /api/shells`), Git Bash probe | `src/shells.rs:25,43,64` (`override_probe` is a test hook) |
 | Hooks in a distro, the probe, the stop flag | `src/hooks/wsl.rs` |
 | Wire types | `crates/hydro-proto/src/lib.rs` (`AgentState:56`, `DaemonEvent:120`, `ClientMsg:169`) |
 | CLI (`serve`, `start`, `hook`, `hooks`, `push`) | `src/main.rs:264,507,552` |

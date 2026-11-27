@@ -9,6 +9,7 @@
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import { api, HttpError, type FileView } from "./api";
   import { clearDraft, draftIsStale, forEdit, forSave, loadDraft, saveDraft, type DraftStorage } from "./fileEdit";
+  import { createAutosave, loadAutosave, type SaveResult } from "./autosave";
   import { writeFile, type FileWritten } from "./fileOps";
   import { ask } from "./dialog";
   import type { LineMark } from "./explorer";
@@ -146,6 +147,9 @@
   let baseText = $derived(forEdit(original));
   // The textarea's value only ever holds LF newlines, so the text is unsaved exactly when it differs from what was read.
   let dirty = $derived(editable && text !== baseText);
+  // Autosave (Settings → Autosave, on by default per device): a dirty file is written 1 s after typing stops, through
+  // the same save path Ctrl+S uses, and a file changed on disk (409) stops it until the user answers.
+  const autosave = untrack(() => createAutosave({ save: autosaveWrite }));
   let draftTimer: ReturnType<typeof setTimeout> | undefined;
   /** False once the draft was settled (saved or dropped), so leaving the editor does not write it back. */
   let keepDraft = true;
@@ -668,6 +672,9 @@
       clearTimeout(findTimer);
       findTimer = setTimeout(() => search(area.selectionStart), 150);
     }
+    // Read on every edit, so a switch flipped in Settings applies to the file that is open.
+    if (editable && loadAutosave(localStorage)) autosave.edit();
+    else autosave.settled();
   }
 
   $effect(() => {
@@ -693,10 +700,13 @@
   });
 
   // Being unmounted is how the app shell leaves this editor (phone tab, console tab, space switch, closed center tab):
-  // whatever is in the field is written at once, so text typed in the last 300 ms is kept too.
+  // whatever is in the field is written at once, so text typed in the last 300 ms is kept too. An autosave still
+  // waiting for its second is written first when it can be; the draft below is the fallback if that write does not
+  // land.
   $effect(() =>
     () => {
       clearTimeout(draftTimer);
+      void autosave.flush().then(() => autosave.stop(), () => autosave.stop());
       const store = editable ? storage() : null;
       if (!store) return;
       untrack(() => {
@@ -733,8 +743,9 @@
     if (store) clearDraft(store, file.spaceId, file.path);
   }
 
-  async function save() {
-    if (busy || !dirty) return;
+  /** Writes the text once and reports what happened; the callers decide what the autosave makes of it. */
+  async function attempt(): Promise<SaveResult> {
+    if (busy || !dirty) return "saved";
     busy = true;
     error = null;
     conflict = false;
@@ -748,11 +759,33 @@
       restored = false;
       stale = false;
       onsaved?.(written);
+      return "saved";
     } catch (e) {
-      if (e instanceof HttpError && e.status === 409) conflict = true;
-      else error = (e as Error).message;
+      if (e instanceof HttpError && e.status === 409) {
+        conflict = true;
+        return "conflict";
+      }
+      error = (e as Error).message;
+      return "failed";
     } finally {
       busy = false;
+    }
+  }
+
+  /** The autosave's write: the same attempt, without Ctrl+S's own bookkeeping. */
+  function autosaveWrite(): Promise<SaveResult> {
+    return attempt();
+  }
+
+  /** Ctrl+S and the Save button: at once, and whatever the autosave was waiting to write has nothing left. */
+  async function save() {
+    if (busy || !dirty) return;
+    const outcome = await attempt();
+    if (outcome === "conflict") autosave.conflict();
+    else {
+      // A save the user asked for is their answer to a conflict; a failed one only lets the next edit retry.
+      if (outcome === "saved") autosave.resume();
+      autosave.settled();
     }
   }
 
@@ -774,6 +807,8 @@
       stale = false;
       conflict = false;
       error = null;
+      // Reload is one of the two answers to a conflict: autosave waits for the next edit again.
+      autosave.resume();
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -935,8 +970,10 @@
       if (document.activeElement === area) schedule();
     };
     document.addEventListener("selectionchange", selection);
-    // A reload or a closed page inside the draft's 300 ms debounce still keeps what was typed.
+    // A reload or a closed page inside the draft's 300 ms debounce still keeps what was typed, and a pending
+    // autosave gets its write started (best effort: the page may be gone before the answer).
     const flush = () => {
+      void autosave.flush();
       const store = editable ? storage() : null;
       if (store && keepDraft && dirty) saveDraft(store, file.spaceId, file.path, seen, text);
     };

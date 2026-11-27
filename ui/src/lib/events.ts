@@ -26,7 +26,17 @@ export interface NotifyEvent {
   body: string;
 }
 
-export type DaemonEvent = AgentEvent | NotifyEvent;
+/** A space or one of its consoles changed (created, renamed, reordered, deleted, exited): read the list again. */
+export interface SpacesEvent {
+  type: "spaces";
+}
+
+export type DaemonEvent = AgentEvent | NotifyEvent | SpacesEvent;
+
+/** Whether `e` says the spaces or their consoles changed, so the caller reads `GET /api/spaces` again at once. A type
+ *  guard: once it returns false, `e` is an agent or notify event again. An older daemon never sends it (the caller keeps
+ *  its own poll). */
+export const refreshesSpaces = (e: DaemonEvent): e is SpacesEvent => e.type === "spaces";
 
 /** A notification shown in the page, for a console of `machine` (`CURRENT` or a paired machine's id). */
 export interface Toast extends Omit<NotifyEvent, "type"> {
@@ -56,7 +66,7 @@ export function applyAgent(spaces: Space[], e: AgentEvent): Space[] {
 export function parseEvent(text: string): DaemonEvent | null {
   try {
     const e = JSON.parse(text);
-    return e?.type === "agent" || e?.type === "notify" ? e : null;
+    return e?.type === "agent" || e?.type === "notify" || e?.type === "spaces" ? e : null;
   } catch {
     return null;
   }

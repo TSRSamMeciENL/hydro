@@ -10,6 +10,7 @@ import {
   parseEvent,
   pollEvery,
   pushToast,
+  refreshesSpaces,
   type AgentEvent,
   type Toast,
 } from "../src/lib/events.ts";
@@ -64,7 +65,18 @@ test("an agent event for a console not listed yet changes nothing, so the caller
   assert.equal(applyAgent(before, event({ console_id: "c9" })), before);
 });
 
-test("only agent and notify frames are events", () => {
+test("a spaces event only says the list changed: the caller refreshes, and it is no agent or notify event", () => {
+  const changed = { type: "spaces" as const };
+  assert.deepEqual(parseEvent(JSON.stringify(changed)), changed);
+  assert.equal(refreshesSpaces(changed), true);
+  assert.equal(refreshesSpaces(event({})), false);
+  const notify = { type: "notify", console_id: "c1", space_id: "s1", kind: "claude", title: "t", body: "b" } as const;
+  assert.equal(refreshesSpaces(notify), false);
+  // A daemon older than the event never sends it, and a frame nobody knows is still no event.
+  assert.equal(parseEvent(JSON.stringify({ type: "spaces", extra: 1 }))?.type, "spaces");
+});
+
+test("only agent, notify and spaces frames are events", () => {
   assert.deepEqual(parseEvent(JSON.stringify(event({}))), event({}));
   const notify = { type: "notify", console_id: "c1", space_id: "s1", kind: "claude", title: "Claude Code is waiting in hydro", body: "Allow?" };
   assert.deepEqual(parseEvent(JSON.stringify(notify)), notify);

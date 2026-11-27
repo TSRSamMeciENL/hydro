@@ -1,5 +1,6 @@
 //! File access inside a space: tree listing, viewing, download and upload, all confined to the space directory.
 
+use std::collections::HashSet;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -359,11 +360,28 @@ pub async fn list(
     Ok(Json(list))
 }
 
-/// Walks the whole space like `list_dir` lists one level: `.gitignore` honoured unless `all`, `.git` never entered.
+/// Walks the whole space like `list_dir` lists one level: `.gitignore` honoured, `.git` never entered.
 /// Links are never walked, so no folder outside the space is reached; a link to a file stays only while it points
 /// inside the space. Stops at `LIST_LIMIT` files or after `LIST_BUDGET`, and says so.
+///
+/// With `all` the project's own files go first, over the whole tree, and the ignored ones fill what is left: an ignored
+/// folder such as `node_modules` may hold more files than the cap, and it never crowds out a file the project owns
+/// (`routes/web.php`), which is what quick open is for.
 fn list_files(sb: &Sandbox, all: bool) -> FileList {
     let deadline = Instant::now() + LIST_BUDGET;
+    let mut files = Vec::new();
+    let mut truncated = !walk_files(sb, false, &deadline, &mut files, &HashSet::new());
+    if all && !truncated {
+        let own: HashSet<String> = files.iter().cloned().collect();
+        truncated = !walk_files(sb, true, &deadline, &mut files, &own);
+    }
+    files.sort_by_cached_key(|f| (f.to_lowercase(), f.clone()));
+    FileList { files, truncated }
+}
+
+/// Adds the files one walk of the space reaches to `files`, leaving out the ones in `skip`; false when the cap or the
+/// deadline stopped it before the walk ended.
+fn walk_files(sb: &Sandbox, all: bool, deadline: &Instant, files: &mut Vec<String>, skip: &HashSet<String>) -> bool {
     let walker = ignore::WalkBuilder::new(&sb.root)
         .standard_filters(!all)
         .hidden(false)
@@ -372,12 +390,9 @@ fn list_files(sb: &Sandbox, all: bool) -> FileList {
         .filter_entry(|e| !e.file_name().eq_ignore_ascii_case(".git"))
         .sort_by_file_name(|a, b| a.cmp(b))
         .build();
-    let mut files = Vec::new();
-    let mut truncated = false;
     for item in walker.flatten() {
-        if Instant::now() > deadline {
-            truncated = true;
-            break;
+        if Instant::now() > *deadline {
+            return false;
         }
         let Some(kind) = item.file_type() else { continue };
         let file = kind.is_file()
@@ -386,14 +401,16 @@ fn list_files(sb: &Sandbox, all: bool) -> FileList {
         if !file {
             continue;
         }
-        if files.len() == LIST_LIMIT {
-            truncated = true;
-            break;
+        let rel = sb.relative(item.path());
+        if skip.contains(&rel) {
+            continue;
         }
-        files.push(sb.relative(item.path()));
+        if files.len() == LIST_LIMIT {
+            return false;
+        }
+        files.push(rel);
     }
-    files.sort_by_cached_key(|f| (f.to_lowercase(), f.clone()));
-    FileList { files, truncated }
+    true
 }
 
 #[derive(Deserialize)]

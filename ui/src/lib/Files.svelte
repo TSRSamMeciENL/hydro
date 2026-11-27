@@ -9,6 +9,9 @@
   import { fileIcon } from "./fileIcons";
   import { openFileRows, openFiles, type OpenFiles, type OpenFilesAction } from "./tabs";
   import { absolutePath, announceMoved, onReveal, revealSteps, type Reveal } from "./tabStrip";
+  import { footer, fresh, listings, loadListing, type Listing } from "./quickOpen";
+  import { searchFiles, type Hit } from "./fileSearch";
+  import { onFilesCommand } from "./shortcuts";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
   import Viewer from "./Viewer.svelte";
@@ -35,6 +38,10 @@
   /** The daemon's `show_ignored` preference, also changed from Settings: this machine's value for every client. */
   let showIgnored = $state(false);
   let filter = $state("");
+  /** The project's whole file list, the one quick open searches: a filter looks there, not only in the loaded tree. */
+  let listing = $state<Listing | null>(null);
+  let listingLoading = $state(false);
+  let listingError = $state<string | null>(null);
   let currentDir = $state("");
   /** Open files in tab order and the one on screen. */
   /** The open file's editor holds text that differs from disk; closing its tab must ask first. */
@@ -54,6 +61,8 @@
   let saved = $state<{ text: string; failed: boolean } | null>(null);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   let picker: HTMLInputElement;
+  /** The filter field, which the Search in Files shortcut focuses. */
+  let filterEl = $state<HTMLInputElement>();
   /** New file / new folder / rename, typed in a field inside the tree (artboard 07): a new row under the folder, or
    * the row's own name. Enter confirms, Escape or leaving the field cancels; nothing is created without Enter. */
   type Edit =
@@ -69,7 +78,10 @@
   let kinds = $derived(new Map<string, ChangeKind>((status?.files ?? []).map((f) => [f.path, f.kind])));
   /** Files git reports deleted: not on disk, so the listing misses them; they come back as struck-through D rows. */
   let deleted = $derived((status?.files ?? []).filter((f) => f.kind === "deleted").map((f) => f.path));
-  let rows = $derived(withDeleted(treeRows(children, expanded, filter, ignored), deleted, children, filter));
+  let rows = $derived(withDeleted(treeRows(children, expanded, "", ignored), deleted, children, ""));
+  /** A non-empty filter searches the whole listing; an empty one leaves the tree exactly as it is. */
+  let searching = $derived(filter.trim() !== "");
+  let found = $derived(searchFiles(listing?.files ?? [], filter));
   let openPaths = $derived(onopen ? (opened?.files ?? []) : tabs);
   let shownPath = $derived(onopen ? (opened?.file ?? null) : active);
 
@@ -105,6 +117,17 @@
   // The spaces list is refetched every few seconds; only a different space id resets the tree.
   let spaceId = $derived(space.id);
 
+  // The desktop shortcuts that act in this panel (S6): Search in Files focuses the filter, New file starts a file in
+  // the folder on screen (and leaves the filter, so its field shows). A command that arrives before the panel mounts
+  // is handed over as it does.
+  $effect(() =>
+    onFilesCommand((c) => {
+      if (c === "search") return void focusFilter();
+      filter = "";
+      void startNew("create", currentDir);
+    }),
+  );
+
   // Whether ignored files show is the daemon's preference, not this panel's: Settings changes it while this panel
   // stays mounted, and its own button stores it there.
   $effect(() => {
@@ -119,6 +142,47 @@
       off();
     };
   });
+
+  $effect(() => {
+    // One request per space and ignored-files setting, shared with quick open: only a filter needs the whole list.
+    const id = spaceId;
+    const a = showIgnored;
+    const t = token;
+    if (!searching) return;
+    const cached = listings.get(id);
+    if (fresh(cached, id, a, Date.now())) {
+      listing = cached!;
+      listingError = null;
+      return;
+    }
+    let live = true;
+    untrack(() => {
+      if (listing?.space !== id) listing = null;
+    });
+    listingLoading = true;
+    listingError = null;
+    loadListing((path) => api<{ files: string[]; truncated?: boolean }>(t, "GET", path), id, a)
+      .then(
+        (l) => live && (listing = l),
+        (e) => live && (listingError = (e as Error).message),
+      )
+      .finally(() => live && (listingLoading = false));
+    return () => {
+      live = false;
+    };
+  });
+
+  /** A search row: a folder is revealed and opened in the tree (reveal opens the folders above it), a file opens as a
+   * tree row's file does. */
+  async function pick(hit: Hit) {
+    if (!hit.dir) {
+      open({ name: hit.name, path: hit.path, dir: false, size: 0 });
+      return;
+    }
+    await reveal({ path: hit.path, dir: true });
+    expanded[hit.path] = true;
+    if (!children[hit.path]) await load(hit.path);
+  }
 
   /** Shows or hides the ignored entries of this machine, for this panel and every other client (Settings). */
   async function toggleIgnored() {
@@ -142,6 +206,8 @@
       expanded = { "": true };
       ignored = new Set();
       currentDir = "";
+      listing = null;
+      listingError = null;
       load("");
     });
   });
@@ -301,6 +367,13 @@
 
   function rowEl(path: string): HTMLElement | undefined {
     return [...(tree?.querySelectorAll<HTMLElement>("button[data-path]") ?? [])].find((el) => el.dataset.path === path);
+  }
+
+  /** Search in Files: the filter takes the focus with what it already says selected, so typing replaces it. */
+  async function focusFilter() {
+    await tick();
+    filterEl?.focus({ preventScroll: true });
+    filterEl?.select();
   }
 
   async function focusRow(path: string | null) {
@@ -533,11 +606,45 @@
     </div>
     <label class="filter">
       <Icon name="i-search" size={16} />
-      <input type="search" placeholder="Filter files…" bind:value={filter} aria-label="Filter files" />
+      <input type="search" placeholder="Filter files…" bind:this={filterEl} bind:value={filter} aria-label="Filter files" />
     </label>
     <!-- Phones (artboard 03 screen 6): the folder on screen under the toolbar, 30 px, the project at its root. -->
     <div class="crumbrow" title={absolutePath(space.cwd, currentDir)} aria-hidden="true"><span>{space.name}</span>{#each currentDir.split("/").filter(Boolean) as part, i (i)}<span class="sep">/</span><span>{part}</span>{/each}</div>
     {#if error}<div class="error">{error}</div>{/if}
+    {#if searching}
+      <!-- A filter searches the project's whole file list (the one quick open uses), files and folders alike. -->
+      <div class="tree" role="tree" aria-label="Files matching {filter}" bind:this={tree}>
+        {#each found.rows as hit (hit.path)}
+          <div class="rowline">
+            <button
+              class="row"
+              class:revealed={hit.path === revealed}
+              data-path={hit.path}
+              role="treeitem"
+              aria-level="1"
+              aria-selected="false"
+              title={hit.path}
+              onclick={() => void pick(hit)}
+            >
+              <span class="chev"></span>
+              <Icon name={fileIcon(hit.path, hit.dir)} size={16} />
+              <span class="name">{hit.name}</span>
+              {#if hit.folder}<span class="sfolder label-s">{hit.folder}</span>{/if}
+            </button>
+          </div>
+        {:else}
+          <div class="empty">
+            {#if listingError}{listingError}
+            {:else if listingLoading || !listing}Loading the project's files…
+            {:else}No file or folder matches.{/if}
+          </div>
+        {/each}
+        {#if listing}
+          <div class="note label-s">{found.folders + found.files} {found.folders + found.files === 1 ? "match" : "matches"}{found.more ? `, first ${found.rows.length} shown` : ""}</div>
+          {#if listing.truncated}<div class="note label-s">{footer(listing.files.length, true)}</div>{/if}
+        {/if}
+      </div>
+    {:else}
     <div class="tree" role="tree" aria-label="Files" bind:this={tree}>
       {#if edit && edit.kind !== "rename" && edit.dir === ""}{@render field(0, edit.kind === "mkdir" ? "f-folder" : "f-file")}{/if}
       {#each rows as row (row.entry.path)}
@@ -596,9 +703,10 @@
         {/if}
         {#if edit && edit.kind !== "rename" && edit.dir === e.path && e.dir && row.expanded}{@render field(row.depth + 1, edit.kind === "mkdir" ? "f-folder" : "f-file")}{/if}
       {:else}
-        {#if !edit}<div class="empty">{filter.trim() ? "No loaded file matches." : "Empty folder."}</div>{/if}
+        {#if !edit}<div class="empty">Empty folder.</div>{/if}
       {/each}
     </div>
+    {/if}
     {#if showIgnored || status?.branch}
       <footer class="pfoot"><span>{showIgnored ? "Ignored files shown · this machine" : ""}</span><span class="grow"></span><span class="branch">{status?.branch ?? ""}</span></footer>
     {/if}
@@ -786,6 +894,10 @@
   .row :global(svg) { width: 14px; height: 14px; flex: none; }
   .row .chev { width: 12px; color: var(--on-surface-variant); font-size: 9px; text-align: center; flex: none; }
   .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* A search row's folder, at the right: where the file or folder is in the project. */
+  .row .sfolder { flex: 0 1 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--on-surface-variant); }
+  /* The line under a search: how many matched, and whether the daemon cut the list. */
+  .note { margin: 4px 8px 0; color: var(--on-surface-variant); }
   .row .guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--outline-variant); }
   /* Changed names in a softer amber than the M letter (artboard 07's #f2c97d, mixed from the tokens). */
   .row.mod .name { color: color-mix(in srgb, var(--waiting) 65%, var(--on-surface)); }

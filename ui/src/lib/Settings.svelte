@@ -2,6 +2,8 @@
   import type { MachineInfo } from "./machines";
   import { api, errorMessage, getPreferences, onPreferences, setPreferences, type Space } from "./api";
   import { hookHealth, hookTip, hookWords } from "./hooks";
+  import { loadAutosave, saveAutosave } from "./autosave";
+  import Shortcuts from "./Shortcuts.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
   /** General (panels, connection) and, for the owner on desktop, Devices; a large modal on desktop, a page on phones
@@ -70,6 +72,14 @@
     };
   });
 
+  /** This device's autosave switch (on unless turned off), kept in localStorage like the panel widths. */
+  let autosave = $state(loadAutosave(localStorage));
+
+  function toggleAutosave() {
+    autosave = !autosave;
+    saveAutosave(localStorage, autosave);
+  }
+
   /** Stores the choice on the machine in scope (on the phone, the one whose files are shown). */
   async function toggleIgnored() {
     const next = !showIgnored;
@@ -107,8 +117,18 @@
         <span class="text"><b>Side panels</b><span>{panels}, saved on this device</span></span>
         <button class="btn outlined sm" onclick={onreset}>Reset sizes</button>
       </div>
+      <!-- The desktop's keymap (desktop-ux-batch S6): one row per action, recorded here and kept on this device. -->
+      <div class="lbl">Shortcuts</div>
+      <Shortcuts />
     {/if}
     {#if phone}<div class="lbl">{app ? "This phone" : "This browser"}</div>{/if}
+    <div class="setting">
+      <span class="text">
+        <b>Autosave</b>
+        <span>{autosave ? "A file saves one second after you stop typing" : "Off: save with Ctrl + S or the Save button"} · saved on this device</span>
+      </span>
+      <button class="switch" role="switch" aria-checked={autosave} aria-label="Autosave files" onclick={toggleAutosave}></button>
+    </div>
     {#if app}
       <div class="setting">
         <span class="text">
