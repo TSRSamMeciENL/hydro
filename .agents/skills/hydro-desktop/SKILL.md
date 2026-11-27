@@ -26,9 +26,7 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 - **Autostart** "Hydro Desktop" with `--minimized`, once: runs `hydrod autostart off`, enables its entry, writes
   `autostart-configured` in the app config dir so a user opt-out sticks. Skipped when `HYDRO_NO_AUTOSTART` is set.
 - **Notifications**: WebSocket `ws://…/api/events?token=…`, only `type:"notify"` → native toast, body ≤240 chars,
-  reconnect backoff 1-30 s (`lib.rs`, `plan.rs`). Toasts are WinRT XML built by `plan::toast_xml` with
-  `launch="hydro://console/<uuid>"` and a View console button; every click relaunches the exe with that URL
-  (HKCU `hydro` protocol), and only `hydro://console/<uuid>` opens a console (references/tauri-app.md).
+  reconnect backoff 1-30 s (`lib.rs`, `plan.rs`). Toast clicks open `hydro://console/<uuid>` (references/tauri-app.md).
 - **Frameless window** (`tauri.conf.json` `decorations:false`, `shadow:true`, `visible:false`). Lazy `TitleBar.svelte`
   (32 px `--bar` = `--strip`, was 36; verify in the real app) renders only when `?client=desktop` and Tauri IPC exist
   (`events.ts`, `App.svelte`); it hosts the centre tabs. Window calls go through
