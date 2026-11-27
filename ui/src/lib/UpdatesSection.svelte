@@ -267,13 +267,13 @@
   .utext { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .utext b { font-weight: 500; overflow-wrap: anywhere; }
   .up.phone .utext b { font-size: 14px; line-height: 19px; }
-  .utext span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
+  .utext span { font: var(--t-meta); color: var(--on-surface-variant); }
   .utext span.failed { color: var(--error); }
   .code { font: 600 15px/20px var(--mono); letter-spacing: 0.12em; color: var(--primary); padding: 4px 8px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); }
-  .failure { padding: 10px 4px; font-size: 12px; line-height: 16px; color: var(--error); overflow-wrap: anywhere; }
+  .failure { padding: 10px 4px; font: var(--t-meta); color: var(--error); overflow-wrap: anywhere; }
   .up.phone .failure { padding: 10px 16px; }
-  .check-error { padding: 10px 4px; font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  .check-error { padding: 10px 4px; font: var(--t-meta); color: var(--on-surface-variant); overflow-wrap: anywhere; }
   .up.phone .check-error { padding: 10px 16px; }
   /* Phone: the section title, as Settings' other sections (label-caps in the monospace stack). */
-  .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
+  .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: var(--t-label); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
 </style>

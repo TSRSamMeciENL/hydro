@@ -690,23 +690,24 @@
   :global(.titlebar) .tab:first-child { border-left: var(--hair); }
 
   /* Menus (08 states 15 and 17): 24 px rows on --surface-high, the hint at the right in mono. */
-  .menu { position: fixed; z-index: 45; min-width: 240px; max-width: min(360px, calc(100vw - 8px)); max-height: min(420px, calc(100dvh - 48px)); overflow: auto; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-xs); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+  /* The menu recipe (design/hydro-sidebar 03): --surface-high, --r-sm, --shadow-pop, 32 px items, shortcut right. */
+  .menu { position: fixed; z-index: 45; min-width: 240px; max-width: min(360px, calc(100vw - 8px)); max-height: min(420px, calc(100dvh - 48px)); overflow: auto; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); }
   .menu.all { width: 300px; }
-  .menu [role="menuitem"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; background: transparent; border-radius: var(--r-xs); text-align: left; font-size: 12px; font-weight: 400; color: var(--on-surface); white-space: nowrap; }
-  .menu [role="menuitem"] > :global(svg) { width: 14px; height: 14px; flex: none; }
+  .menu [role="menuitem"] { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; background: transparent; border-radius: var(--r-xs); text-align: left; font: var(--t-body); font-weight: 400; color: var(--on-surface); white-space: nowrap; }
+  .menu [role="menuitem"] > :global(svg) { width: 16px; height: 16px; flex: none; }
   .menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus-visible, .menu [role="menuitem"].on { background: var(--row-on); box-shadow: none; }
   .menu [role="menuitem"][aria-disabled="true"] { color: var(--outline); }
   .menu [role="menuitem"][aria-disabled="true"]:hover { background: transparent; }
-  .menu kbd, .menu .r { margin-left: auto; font: 11px/14px var(--mono); color: var(--outline); }
+  .menu kbd, .menu .r { margin-left: auto; font: var(--t-meta); color: var(--outline); }
   .menu .r { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .menu .r.path { max-width: 120px; display: block; }
   .menu [role="menuitem"]:hover :is(.r, kbd), .menu [role="menuitem"]:focus-visible :is(.r, kbd), .menu [role="menuitem"].on .r { color: var(--on-surface-variant); }
   .menu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--outline-variant); }
-  .menu .wait { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--waiting); flex: none; }
+  .menu .wait { display: flex; align-items: center; gap: 4px; font: var(--t-meta); color: var(--waiting); flex: none; }
   .ddot { width: 7px; height: 7px; border-radius: 50%; background: var(--on-surface-variant); flex: none; }
   .find { display: block; padding: 0 0 4px; }
   .find input { width: 100%; height: 24px; font-size: 12px; }
-  .none { padding: 4px 8px; font-size: 12px; color: var(--outline); }
+  .none { padding: 4px 10px; font: var(--t-meta); color: var(--outline); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
   /* Phones: console chips, 30 px in a 44 px row; each tab's hit area is the whole row. */

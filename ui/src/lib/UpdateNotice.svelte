@@ -88,6 +88,7 @@
       <button class="btn text sm" onclick={ondismiss}>Not now</button>
       <button class="btn filled sm" disabled={busy || (install !== null && !install.failed)} onclick={startInstall}>{busy ? "Starting…" : "Install"}</button>
     {/if}
+    <button class="icon-btn sm" aria-label="Dismiss" title="Dismiss" onclick={onclose}><Icon name="i-close" size={16} /></button>
   </div>
   {#if install}
     <span class="prog" class:failed={install.failed} role="status"><b>{install.title}</b><span>{install.detail}</span></span>
@@ -105,20 +106,19 @@
     flex-direction: column;
     gap: 8px;
     width: min(340px, calc(100vw - 32px));
-    padding: 12px 14px;
-    background: var(--surface-container);
-    border: var(--hair);
+    padding: 10px 8px 10px 16px;
+    background: var(--surface-highest);
     border-radius: var(--r-sm);
-    box-shadow: var(--pop-shadow);
+    box-shadow: var(--shadow-pop);
   }
   /* The phone's bottom navigation is 56 px tall, plus the inset of a gesture bar. */
   .notice.phone { left: 12px; right: 12px; bottom: calc(var(--p-nav) + 12px + env(safe-area-inset-bottom)); width: auto; }
   .tx { display: flex; flex-direction: column; gap: 2px; }
-  .tx b { font-weight: 500; }
-  .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
+  .tx b { font: var(--t-body); font-weight: 600; }
+  .tx span { font: var(--t-meta); color: var(--on-surface-variant); }
   .acts { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap; }
-  .failure { font-size: 12px; line-height: 16px; color: var(--error); overflow-wrap: anywhere; }
-  .prog { display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
+  .failure { font: var(--t-meta); color: var(--error); overflow-wrap: anywhere; }
+  .prog { display: flex; flex-direction: column; gap: 2px; font: var(--t-meta); color: var(--on-surface-variant); }
   .prog b { font-weight: 500; color: var(--on-surface); }
   .prog.failed b, .prog.failed span { color: var(--error); }
 </style>

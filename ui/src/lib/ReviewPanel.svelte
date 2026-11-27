@@ -70,14 +70,14 @@
   /* Expanded: a strip of icon + label tabs over a hairline, the open one with a 2 px accent below it (artboard 06);
      as tall as the centre's tab strip so their hairlines meet. */
   .ptabs { display: flex; align-items: stretch; height: var(--strip); padding: 0 2px 0 4px; border-bottom: var(--hair); flex: none; }
-  .ptab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 9px; border-radius: 0; background: transparent; color: var(--on-surface-variant); font-size: 12px; font-weight: 400; }
+  .ptab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 9px; border-radius: 0; background: transparent; color: var(--on-surface-variant); font: 500 12px/16px var(--font); }
   .ptab .pill { display: grid; place-items: center; }
   .ptab .pill :global(svg) { width: 14px; height: 14px; }
   .ptab.on { color: var(--on-surface); }
   .ptab.on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--primary); }
   /* Collapsed: a rail of tabs; the panel's border is the divider, so no handle and no gap. */
   .ptabs.rail { flex-direction: column; align-items: stretch; height: auto; padding: 4px 2px; gap: 2px; border-bottom: 0; }
-  .ptabs.rail .ptab { flex-direction: column; gap: 2px; width: 100%; padding: 6px 0; border-radius: var(--r-xs); font-size: 10px; line-height: 12px; }
+  .ptabs.rail .ptab { flex-direction: column; gap: 2px; width: 100%; padding: 6px 0; border-radius: var(--r-xs); font: 500 10px/12px var(--font); }
   .ptabs.rail .ptab .pill :global(svg) { width: 18px; height: 18px; }
   .panel-body { flex: 1; min-height: 0; position: relative; container-type: inline-size; }
 </style>

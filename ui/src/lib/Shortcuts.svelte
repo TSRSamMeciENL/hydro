@@ -78,11 +78,11 @@
   .row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: var(--hair); }
   .row.on .act { color: var(--primary); }
   .row.end { border-bottom: 0; justify-content: flex-end; }
-  .act { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .act { flex: 1; min-width: 0; font: var(--t-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The combination reads as chrome: monospace, like every key hint in the app. */
   .key { flex: none; min-width: 132px; height: 26px; padding: 0 10px; border: var(--hair); border-radius: var(--r-xs); background: var(--surface-high); color: var(--on-surface); font: 11px/1 var(--mono); }
   .key:hover { box-shadow: none; border-color: var(--outline); }
   .key.on { border-color: var(--primary); color: var(--primary); }
-  .warn { margin: 0 4px 6px; font-size: 11.5px; line-height: 15px; color: var(--waiting); }
-  .err { margin: 6px 4px; font-size: 12px; line-height: 16px; color: var(--error); }
+  .warn { margin: 0 4px 6px; font: var(--t-meta); color: var(--waiting); }
+  .err { margin: 6px 4px; font: var(--t-meta); color: var(--error); }
 </style>

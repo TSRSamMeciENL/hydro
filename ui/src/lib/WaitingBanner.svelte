@@ -41,17 +41,17 @@
 </div>
 
 <style>
-  /* A 30 px amber row over the console (artboard 01); on the phone a full-width bar with touch-sized buttons. */
-  .banner { display: flex; align-items: center; gap: 8px; min-height: 30px; margin: 6px 6px 0; padding: 3px 4px 3px 10px; border-radius: var(--r-xs); background: var(--waiting-container); color: var(--on-waiting-container); font-size: 12px; line-height: 17px; flex: none; }
-  .banner > :global(.agent-ring svg) { width: 16px; height: 16px; }
+  /* The inline-banner recipe (design/hydro-sidebar 03, S5): --waiting-container, --r-sm, no shadow; phone: 52 px. */
+  .banner { display: flex; align-items: center; gap: 8px; min-height: 34px; margin: 6px 6px 0; padding: 4px 4px 4px 12px; border-radius: var(--r-sm); background: var(--waiting-container); color: var(--on-waiting-container); font: var(--t-meta); flex: none; }
+  .banner > :global(.agent-ring svg) { width: 18px; height: 18px; }
   .banner .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .banner .msg b { font-weight: 600; }
   .banner .btn.text { color: var(--waiting); }
-  .banner .btn.sm { height: 22px; border-radius: var(--r-xs); }
+  .banner .btn.sm { height: 26px; border-radius: var(--r-xs); }
   .banner .reply { background: var(--waiting); color: var(--on-waiting); font-weight: 600; }
-  .banner .icon-btn { width: 22px; height: 22px; color: var(--on-waiting-container); }
+  .banner .icon-btn { width: 26px; height: 26px; color: var(--on-waiting-container); }
   .banner .icon-btn :global(svg) { width: 14px; height: 14px; }
-  :global(.phone) .banner { margin: 0; min-height: 52px; padding: 6px 4px 6px 12px; border-radius: 0; font-size: 12.5px; }
+  :global(.phone) .banner { margin: 0; min-height: 52px; padding: 6px 4px 6px 12px; border-radius: 0; font-size: 13px; }
   :global(.phone) .banner > :global(.agent-ring svg) { width: 24px; height: 24px; }
   :global(.phone) .banner .btn.sm { height: 40px; padding: 0 16px; border-radius: var(--r-full); }
   :global(.phone) .banner .icon-btn { width: 40px; height: 40px; border-radius: var(--r-full); }

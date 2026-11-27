@@ -160,22 +160,22 @@
   .procs { display: flex; flex-direction: column; height: 100%; min-height: 0; max-width: 1040px; }
   .head { display: flex; align-items: center; gap: 12px; padding: 20px 24px 12px; flex-wrap: wrap; }
   .head h2 { margin: 0; }
-  .sum { font-size: 12px; }
+  .sum { font: var(--t-meta); }
   .grow { flex: 1; }
   .list { overflow: auto; flex: 1; padding: 0 16px 16px; display: flex; flex-direction: column; gap: 8px; }
   .card.exited { opacity: 0.6; }
   .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px 8px 6px; flex-wrap: wrap; }
   .main { flex: 1; min-width: 160px; display: flex; flex-direction: column; }
   .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .muted { color: var(--on-surface-variant); font-size: 12px; }
+  .muted { color: var(--on-surface-variant); font: var(--t-meta); }
   .chip.status:not(.working):not(.waiting) { background: var(--surface-highest); }
   .chip.hooks { background: var(--surface-highest); color: var(--on-surface-variant); }
   .chip.hooks.silent { color: var(--waiting); }
   .chev :global(svg) { transition: rotate 0.15s; }
   .chev.open :global(svg) { rotate: 90deg; }
-  .tree { margin: 0 12px 0 52px; padding: 8px 0 12px; border-top: 1px solid var(--outline-variant); display: flex; flex-direction: column; gap: 4px; font: 12px/18px var(--mono); }
+  .tree { margin: 0 12px 0 52px; padding: 8px 0 12px; border-top: 1px solid var(--outline-variant); display: flex; flex-direction: column; gap: 4px; font: var(--t-meta); }
   .proc { display: flex; gap: 10px; flex-wrap: wrap; }
-  .name { font: 12px var(--mono); }
+  .name { font: var(--t-meta); }
   .btn.danger { color: var(--error); border-color: var(--outline-variant); }
   .orphans { margin: 0 16px 12px; border-radius: var(--r-md); background: var(--waiting-container); color: var(--on-waiting-container); padding: 10px 12px 10px 16px; display: flex; flex-direction: column; gap: 6px; }
   .otitle { display: flex; align-items: center; gap: 10px; }

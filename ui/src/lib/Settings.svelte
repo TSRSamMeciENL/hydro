@@ -192,8 +192,8 @@
   .settings { padding: 0 16px 16px; display: flex; flex-direction: column; height: 100%; overflow: auto; box-sizing: border-box; }
   .settings.phone { max-width: 640px; padding: 0 0 16px; height: auto; overflow: visible; }
   /* Sections as a 30 px tab strip over a hairline, the open one with a 2 px accent (as the review panel's). */
-  .subtabs { display: flex; height: 30px; border-bottom: var(--hair); margin-bottom: 4px; flex: none; }
-  .subtabs button { height: 100%; padding: 0 12px; background: transparent; border-radius: 0; color: var(--on-surface-variant); font-size: 12.5px; position: relative; }
+  .subtabs { display: flex; height: var(--strip); border-bottom: var(--hair); margin-bottom: 4px; flex: none; }
+  .subtabs button { height: 100%; padding: 0 12px; background: transparent; border-radius: 0; color: var(--on-surface-variant); font: var(--t-body); position: relative; }
   .subtabs button:hover { box-shadow: none; color: var(--on-surface); }
   .subtabs .on { color: var(--on-surface); }
   .subtabs .on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--primary); }
@@ -203,16 +203,16 @@
   .setting .text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .setting .text b { font-weight: 500; }
   .settings.phone .setting .text b { font-size: 14px; line-height: 19px; }
-  .setting .text span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
+  .setting .text span { font: var(--t-meta); color: var(--on-surface-variant); }
   .setting.hooks .text { gap: 4px; }
   /* Phone: label-caps section titles, agent hook rows with their word at the right (ok in green, silent in amber). */
-  .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
+  .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: var(--t-label); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
   .settings.phone .setting.top { align-items: flex-start; border-bottom: 0; }
-  .hook { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 16px; font-size: 12.5px; }
+  .hook { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 16px; font: var(--t-body); }
   .hook .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hw { flex: none; font: 11px/14px var(--mono); color: var(--done); }
+  .hw { flex: none; font: var(--t-meta); color: var(--done); }
   .hw.silent { color: var(--waiting); }
-  .note { margin: 16px 16px 0; padding: 0; font-size: 11.5px; line-height: 16px; color: var(--outline); }
+  .note { margin: 16px 16px 0; padding: 0; font: var(--t-meta); color: var(--outline); }
   .setting .agent b { color: var(--on-surface); }
   .setting .agent.silent, .setting .off { color: var(--waiting); }
 </style>

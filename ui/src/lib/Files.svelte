@@ -840,17 +840,17 @@
   /* Explorer head (artboard 07): label-caps title, the project in mono, then the tools; the filter under it. */
   .tools { display: flex; align-items: center; gap: 1px; height: 28px; padding: 0 4px 0 12px; color: var(--on-surface-variant); flex: none; min-width: 0; }
   .tools .lb { letter-spacing: 0.08em; flex: none; }
-  .tools .pn { flex: 1; min-width: 0; margin-left: 6px; font: 11px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tools .pn { flex: 1; min-width: 0; margin-left: 6px; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tools .on { background: var(--secondary-container); color: var(--on-secondary-container); }
   /* Phone only (artboard 03 screen 6): the open-files button and the folder crumbs; desktop keeps its head. */
   .ofiles, .crumbrow { display: none; }
-  .crumbrow { align-items: center; gap: 4px; height: 30px; padding: 0 16px; font: 11.5px/1 var(--mono); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; flex: none; }
+  .crumbrow { align-items: center; gap: 4px; height: 30px; padding: 0 16px; font: var(--t-meta); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; flex: none; }
   .crumbrow .sep { color: var(--outline); }
   .crumbrow span { overflow: hidden; text-overflow: ellipsis; }
   .filter { display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 8px 4px; padding: 0 8px; border: 1px solid var(--outline); border-radius: var(--r-xs); background: var(--surface-lowest); color: var(--on-surface-variant); flex: none; }
   .filter:focus-within { border-color: var(--primary); }
   .filter :global(svg) { width: 14px; height: 14px; flex: none; }
-  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 12px; min-width: 0; }
+  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font: var(--t-body); min-width: 0; }
   .tree { overflow: auto; flex: 1; padding: 2px 0 8px; }
   .rowline { display: flex; align-items: center; min-width: 0; padding-right: 4px; }
   .rowline .row { flex: 1; min-width: 0; }
@@ -865,34 +865,35 @@
   .racts { display: none; align-items: center; gap: 1px; flex: none; }
   .rowline:hover .racts, .rowline:focus-within .racts { display: flex; }
   .racts .icon-btn.sm { width: 20px; height: 20px; }
-  .menu { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 20px; border-radius: 0; background: transparent; text-align: left; font-size: 14px; color: var(--on-surface); }
+  /* Phone sheet items (design/hydro-sidebar 03): 52 px rows with the value at the right. */
+  .menu { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--p-row); padding: 0 20px; border-radius: 0; background: transparent; text-align: left; font: var(--t-body); color: var(--on-surface); }
   .menu.danger { color: var(--error); }
-  .menu .at { margin-left: auto; max-width: 55%; font: 12px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu .at { margin-left: auto; max-width: 55%; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A file git reports deleted: struck through with its D, not openable, no actions. */
   .ghost .row { cursor: default; }
   .ghost .row .name { text-decoration: line-through; }
   /* The inline name field and the line under it: the hint, or the reason the name is refused. */
   .rowline.editing { background: transparent; }
-  .row.edit .name-in { flex: 1; min-width: 0; height: 20px; padding: 0 4px; border: 1px solid var(--primary); border-radius: var(--r-xs); background: var(--surface-lowest); font-size: 12.5px; }
+  .row.edit .name-in { flex: 1; min-width: 0; height: 20px; padding: 0 4px; border: 1px solid var(--primary); border-radius: var(--r-xs); background: var(--surface-lowest); font: var(--t-body); }
   .row.edit .name-in[aria-invalid="true"] { border-color: var(--error); }
-  .tip { margin: 0 8px 2px 30px; padding: 3px 8px; border: 1px solid var(--outline); border-top: 0; border-radius: 0 0 var(--r-xs) var(--r-xs); background: var(--surface-high); font-size: 11.5px; line-height: 16px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
-  .tip b { font: 500 11.5px var(--mono); color: var(--on-surface); }
+  .tip { margin: 0 8px 2px 30px; padding: 3px 8px; border: 1px solid var(--outline); border-top: 0; border-radius: 0 0 var(--r-xs) var(--r-xs); background: var(--surface-high); font: var(--t-meta); color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  .tip b { font: 500 12px var(--mono); color: var(--on-surface); }
   .tip.err { border-color: var(--error); color: var(--error); }
-  /* The menu at the pointer (as the tab menu, 08 state 15): 24 px rows on --surface-high, the key at the right. */
-  .cmenu { position: fixed; z-index: 45; min-width: 240px; max-width: min(320px, calc(100vw - 8px)); padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-xs); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
-  .cmenu [role="menuitem"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; background: transparent; border-radius: var(--r-xs); text-align: left; font-size: 12px; font-weight: 400; color: var(--on-surface); white-space: nowrap; }
-  .cmenu [role="menuitem"] > :global(svg) { width: 14px; height: 14px; flex: none; color: var(--on-surface-variant); }
+  /* The menu recipe (design/hydro-sidebar 03): 32 px rows on --surface-high, --r-sm, --shadow-pop, the key at the right. */
+  .cmenu { position: fixed; z-index: 45; min-width: 240px; max-width: min(320px, calc(100vw - 8px)); padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); }
+  .cmenu [role="menuitem"] { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; background: transparent; border-radius: var(--r-xs); text-align: left; font: var(--t-body); font-weight: 400; color: var(--on-surface); white-space: nowrap; }
+  .cmenu [role="menuitem"] > :global(svg) { width: 16px; height: 16px; flex: none; color: var(--on-surface-variant); }
   .cmenu [role="menuitem"]:hover, .cmenu [role="menuitem"]:focus-visible { background: var(--row-on); box-shadow: none; }
   .cmenu [role="menuitem"].danger { color: var(--error); }
-  .cmenu kbd, .cmenu .r { margin-left: auto; font: 11px/14px var(--mono); color: var(--outline); }
+  .cmenu kbd, .cmenu .r { margin-left: auto; font: var(--t-meta); color: var(--outline); }
   .cmenu .r { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
   .cmenu [role="menuitem"]:hover :is(kbd, .r), .cmenu [role="menuitem"]:focus-visible :is(kbd, .r) { color: var(--on-surface-variant); }
   .cmenu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--outline-variant); }
-  /* Tree rows at --row (26 px; artboard 07 draws 22 px): 12 px per level, 1 px guides, a 2 px accent when selected. */
-  .row { display: flex; align-items: center; gap: 5px; width: 100%; height: var(--row); padding: 0 4px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font-size: 12.5px; white-space: nowrap; color: var(--on-surface); }
+  /* Tree rows at --row (32 px): 12 px per level, 1 px guides, a 2 px accent when selected. */
+  .row { display: flex; align-items: center; gap: 5px; width: 100%; height: var(--row); padding: 0 4px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font: var(--t-body); white-space: nowrap; color: var(--on-surface); }
   .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
   .row :global(svg) { width: 14px; height: 14px; flex: none; }
-  .row .chev { width: 12px; color: var(--on-surface-variant); font-size: 9px; text-align: center; flex: none; }
+  .row .chev { width: 12px; color: var(--on-surface-variant); font-size: 10px; text-align: center; flex: none; }
   .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* A search row's folder, at the right: where the file or folder is in the project. */
   .row .sfolder { flex: 0 1 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--on-surface-variant); }
@@ -913,9 +914,9 @@
   .dotg { width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; flex: none; background: var(--waiting); }
   .dotg.new { background: var(--done); }
   .dotg.del, .dotg.conflict { background: var(--del-fg); }
-  .size { font: 11px var(--mono); color: var(--on-surface-variant); flex: none; }
-  .empty { padding: 8px 12px; font-size: 12px; color: var(--on-surface-variant); }
-  .pfoot { display: flex; align-items: center; gap: 6px; height: var(--status); padding: 0 10px; border-top: var(--hair); color: var(--outline); font: 11px var(--mono); white-space: nowrap; overflow: hidden; flex: none; }
+  .size { font: var(--t-meta); color: var(--on-surface-variant); flex: none; }
+  .empty { padding: 8px 12px; font: var(--t-body); color: var(--on-surface-variant); }
+  .pfoot { display: flex; align-items: center; gap: 6px; height: var(--status); padding: 0 10px; border-top: var(--hair); color: var(--outline); font: var(--t-meta); white-space: nowrap; overflow: hidden; flex: none; }
   .pfoot span { overflow: hidden; text-overflow: ellipsis; }
   .pfoot .grow { flex: 1; }
   .pfoot .branch { flex: none; max-width: 50%; }
@@ -925,11 +926,11 @@
   .otabs { display: flex; align-items: flex-end; gap: 2px; height: 40px; padding: 0 6px; overflow-x: auto; flex: 1; min-width: 0; }
   .otab { display: flex; align-items: center; height: 34px; padding-right: 4px; border-radius: var(--r-sm) var(--r-sm) 0 0; color: var(--on-surface-variant); flex-shrink: 0; }
   .otab.active { background: var(--surface-lowest); color: var(--on-surface); }
-  .otab > button[role="tab"] { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 4px 0 12px; background: transparent; color: inherit; font-size: 13px; white-space: nowrap; border-radius: var(--r-sm) 0 0 0; }
+  .otab > button[role="tab"] { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 4px 0 12px; background: transparent; color: inherit; font: var(--t-body); white-space: nowrap; border-radius: var(--r-sm) 0 0 0; }
   .otab .g { font-size: 10px; }
   .otab .x { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: transparent; color: var(--on-surface-variant); }
   .view { flex: 1; min-width: 0; min-height: 0; }
-  .error { background: var(--closed-bg); color: var(--error); padding: 6px 10px; font-size: 12px; }
+  .error { background: var(--closed-bg); color: var(--error); padding: 6px 10px; font: var(--t-meta); }
   /* Touch: 40 px rows and an always visible actions button (05 §3). */
   @media (max-width: 760px), (pointer: coarse) {
     .tools { height: 44px; }
@@ -944,7 +945,7 @@
     /* No ⋮ on a D row: its letter still lines up with the others. */
     .rowline.ghost { padding-right: 44px; }
     .row.edit .name-in { height: 32px; padding: 0 8px; font-size: 14px; }
-    .tip { font-size: 12.5px; line-height: 18px; padding: 5px 10px; }
+    .tip { font: var(--t-meta); padding: 5px 10px; }
   }
   /* Phones (artboard 03 screen 6): dense 36 px tree rows whose whole line is the target, a 40×36 ⋮ per row, a 36 px
      filter with 40 px show-ignored / new / upload buttons, the 30 px crumbs and the open-files badge in the head. This
@@ -981,11 +982,11 @@
   .of .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 100%; padding: 0 0 0 20px; background: transparent; border-radius: 0; text-align: left; }
   .of .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 17px; }
   .of .tx b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .of .tx span { font-size: 12px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .of .tx span { font: var(--t-meta); color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 10px 12px 0; border-top: 1px solid var(--outline-variant); margin-top: 6px; }
-  .acts > * { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; border-radius: var(--r-md); font-size: 12px; color: var(--on-surface-variant); background: transparent; text-decoration: none; }
+  .acts > * { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; border-radius: var(--r-md); font: var(--t-meta); color: var(--on-surface-variant); background: transparent; text-decoration: none; }
   .ci { width: 48px; height: 48px; border-radius: 16px; background: var(--surface-high); display: grid; place-items: center; color: var(--on-surface); }
   .ci.down :global(svg) { rotate: 180deg; }
-  .saved { margin: 6px 12px 0; padding: 6px 10px; border-radius: var(--r-sm); background: var(--surface-high); color: var(--on-surface); font-size: 13px; overflow-wrap: anywhere; }
+  .saved { margin: 6px 12px 0; padding: 6px 10px; border-radius: var(--r-sm); background: var(--surface-high); color: var(--on-surface); font: var(--t-body); overflow-wrap: anywhere; }
   .saved.error { background: var(--closed-bg); color: var(--error); }
 </style>

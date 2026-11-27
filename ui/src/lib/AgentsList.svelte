@@ -60,18 +60,18 @@
 <style>
   .agents { height: 100%; overflow: auto; padding: 0 0 24px; box-sizing: border-box; }
   /* Machine heading: monospace caps, --outline (5.84:1 on --surface), its state dot and the count at the right. */
-  .ph { display: flex; align-items: center; gap: 6px; height: 32px; margin: 6px 0 0; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; }
+  .ph { display: flex; align-items: center; gap: 6px; height: 32px; margin: 6px 0 0; padding: 0 16px; font: var(--t-label); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; }
   .ph:first-child { margin-top: 0; }
   .ph .mn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ph .n { flex: none; font-weight: 500; letter-spacing: 0; text-transform: none; }
   .dot.off { background: var(--outline); }
   /* Project subheading: 24 px, plain text in --on-surface-variant. */
-  .pj { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 16px; font-size: 11.5px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; white-space: nowrap; }
+  .pj { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 16px; font: var(--t-meta); color: var(--on-surface-variant); overflow: hidden; white-space: nowrap; }
   .wsl { flex: none; padding: 0 4px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/14px var(--font); letter-spacing: 0.04em; }
   /* A 52 px full-width row over a 1 px divider; a waiting one is tinted (app.css .nav-item). */
   .nav-item { min-height: var(--p-row); gap: 12px; padding: 6px 12px 6px 16px; border-radius: 0; border-bottom: 1px solid var(--surface-container); }
-  .nav-item .text b { font-size: 14px; line-height: 19px; }
+  .nav-item .text b { font: var(--t-body); }
   .nav-item .text b .sub { font: 400 11.5px var(--mono); color: var(--outline); }
-  .nav-item .text > span { font-size: 12px; line-height: 16px; }
-  .hint { margin: 4px 16px; font-size: 12px; color: var(--on-surface-variant); line-height: 1.4; }
+  .nav-item .text > span { font: var(--t-meta); }
+  .hint { margin: 4px 16px; font: var(--t-meta); color: var(--on-surface-variant); line-height: 1.4; }
 </style>

@@ -8,6 +8,7 @@
   import { afterStart, fromError, fromNetwork, fromStart, networkLine, TAILSCALE_DOWNLOAD, type NetState, type Network } from "./pairingNetwork";
   import { encodeQr, qrPath } from "./qr";
   import Icon from "./Icon.svelte";
+  import { isTopLayer } from "./Sheet.svelte";
 
   /** Desktop, owner only: linked devices, rename, revoke, and the "Link a phone" QR (artboard 05). */
   let { token, machine }: { token: string; machine: MachineInfo | null } = $props();
@@ -29,6 +30,7 @@
   let editing = $state<string | null>(null);
   let draft = $state("");
   let dialog = $state(false);
+  let box = $state<HTMLDivElement>();
   let pairing = $state<Pairing | null>(null);
   let pairingError = $state<string | null>(null);
   /** The address the phone should use, as last confirmed; asked for when the daemon's own is loopback. */
@@ -140,6 +142,14 @@
     editAddress = false;
     typed = address;
     check();
+  }
+
+  // Capture runs before the views' own key handlers; only the top layer answers Escape (S5).
+  function onKey(ev: KeyboardEvent) {
+    if (!dialog || ev.key !== "Escape" || !isTopLayer(box)) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    closeDialog();
   }
 
   function closeDialog() {
@@ -264,10 +274,15 @@
   </div>
 </div>
 
+<svelte:window onkeydowncapture={onKey} />
 {#if dialog}
   <button class="scrim" aria-label="Close" onclick={closeDialog}></button>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pair-title">
-    <h3 id="pair-title">Link a phone</h3>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pair-title" data-layer bind:this={box}>
+    <div class="dhead">
+      <h3 id="pair-title">Link a phone</h3>
+      <button class="icon-btn sm" aria-label="Close" title="Close · Esc" onclick={closeDialog}><Icon name="i-close" size={18} /></button>
+    </div>
+    <div class="dbody">
     {#if linked}
       <div class="linkedbox">
         <Icon name="i-check" size={24} />
@@ -363,6 +378,7 @@
         {#if codeStep}<button class="btn tonal" onclick={newCode}>New code</button>{/if}
       </div>
     {/if}
+    </div>
   </div>
 {/if}
 
@@ -371,59 +387,62 @@
   .thispc { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r-lg); background: var(--surface-container); }
   .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .tx b { font-weight: 500; }
-  .tx span { font-size: 12px; color: var(--on-surface-variant); }
+  .tx span { font: var(--t-meta); color: var(--on-surface-variant); }
   .sec { display: flex; align-items: center; gap: 12px; }
-  .sec h2 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; }
+  .sec h2 { margin: 0; font: var(--t-title); flex: 1; }
   .tablewrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th { text-align: left; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); padding: 8px 10px; border-bottom: 1px solid var(--outline-variant); white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; font: var(--t-body); }
+  th { text-align: left; font: var(--t-meta); font-weight: 500; color: var(--on-surface-variant); padding: 8px 10px; border-bottom: 1px solid var(--outline-variant); white-space: nowrap; }
   td { padding: 10px; border-bottom: 1px solid var(--outline-variant); vertical-align: middle; white-space: nowrap; }
   td.empty { color: var(--on-surface-variant); white-space: normal; }
   .dev { display: flex; align-items: center; gap: 12px; }
   .dicon { flex: none; color: var(--on-surface-variant); }
-  .ip { font: 12px var(--mono); color: var(--on-surface-variant); }
+  .ip { font: var(--t-meta); color: var(--on-surface-variant); }
   tr.revoked td { color: var(--on-surface-variant); }
   tr.revoked .tx b { text-decoration: line-through; }
   .acts { text-align: right; }
   .rename { display: flex; gap: 6px; align-items: center; }
   .rename input { width: 200px; }
-  .dstate { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; flex: none; white-space: nowrap; }
+  .dstate { display: inline-flex; align-items: center; gap: 6px; font: var(--t-meta); font-weight: 500; flex: none; white-space: nowrap; }
   .dstate.active { color: var(--done); }
   .dstate.idle { color: var(--on-surface-variant); }
   .dstate.revoked { color: var(--error); }
   .dot.off { background: var(--outline); }
   .btn.danger:hover { color: var(--error); }
-  .note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r-md); background: color-mix(in srgb, var(--primary) 8%, transparent); font-size: 12.5px; line-height: 18px; color: var(--on-surface-variant); }
+  .note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r-md); background: color-mix(in srgb, var(--primary) 8%, transparent); font: var(--t-body); color: var(--on-surface-variant); }
   .note :global(svg) { color: var(--primary); margin-top: 1px; }
-  .err { background: var(--closed-bg); color: var(--error); padding: 8px 12px; border-radius: var(--r-sm); font-size: 13px; }
-  .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: rgba(0, 0, 0, 0.55); }
+  .err { background: var(--closed-bg); color: var(--error); padding: 8px 12px; border-radius: var(--r-sm); font: var(--t-body); }
+  /* The dialog recipe (design/hydro-sidebar 03): --surface-container, --r-md, --shadow-dialog, 48 px header with ×. */
+  .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: var(--scrim); }
   .scrim:hover, .scrim:active { box-shadow: none; }
-  .dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 41; width: min(600px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border-radius: var(--r-xl); background: var(--surface-high); padding: 24px; display: grid; grid-template-columns: 220px 1fr; gap: 16px 24px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
-  .dialog h3 { grid-column: 1 / -1; margin: 0; font-size: 22px; line-height: 28px; font-weight: 500; }
+  .dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 41; width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: var(--hair); border-radius: var(--r-md); background: var(--surface-container); box-shadow: var(--shadow-dialog); display: flex; flex-direction: column; }
+  .dhead { position: sticky; top: 0; z-index: 1; flex: none; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 8px 0 20px; border-bottom: var(--hair); background: var(--surface-container); }
+  .dhead h3 { flex: 1; min-width: 0; margin: 0; font: var(--t-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dbody { display: grid; grid-template-columns: 220px 1fr; gap: 16px 24px; padding: 20px 24px 24px; }
   .qrbox { width: 220px; height: 220px; padding: 4px; border-radius: var(--r-md); background: #fff; display: grid; place-items: center; }
   .qrbox svg { width: 100%; height: 100%; }
-  .qrbox.blank { background: var(--surface-highest); color: var(--on-surface-variant); text-align: center; padding: 16px; font-size: 13px; }
+  .qrbox.blank { background: var(--surface-highest); color: var(--on-surface-variant); text-align: center; padding: 16px; font: var(--t-body); }
   .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-  .steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 20px; }
+  .steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font: var(--t-body); }
   .code { font: 600 20px var(--mono); letter-spacing: 0.08em; color: var(--on-surface); margin-top: 4px; user-select: all; }
-  .expires { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--on-surface-variant); }
+  .expires { display: inline-flex; align-items: center; gap: 8px; font: var(--t-meta); color: var(--on-surface-variant); }
   .expires.gone { color: var(--error); }
   .ring { width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(var(--primary) 0 var(--f), var(--outline-variant) var(--f) 100%); }
   .tsline { display: inline-flex; align-items: center; gap: 6px; }
-  .lead { margin: 0; font-size: 14px; line-height: 20px; }
+  .lead { margin: 0; font: var(--t-body); }
   .steps a { color: var(--primary); }
   .signin { align-self: flex-start; text-decoration: none; }
   .busy { display: inline-flex; flex-direction: column; align-items: center; gap: 12px; }
   .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--outline-variant); border-top-color: var(--primary); animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .warn { padding: 10px 12px; border-radius: var(--r-sm); background: var(--waiting-container); color: var(--on-waiting-container); font-size: 12.5px; line-height: 18px; }
+  .warn { padding: 10px 12px; border-radius: var(--r-sm); background: var(--waiting-container); color: var(--on-waiting-container); font: var(--t-body); }
   .warn code { color: inherit; font-weight: 600; }
   .addr { display: flex; align-items: flex-end; gap: 8px; }
   .addr .field { flex: 1; }
-  .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--on-surface-variant); }
+  .field { display: flex; flex-direction: column; gap: 4px; font: var(--t-meta); color: var(--on-surface-variant); }
   .field input { height: 40px; border-color: var(--outline); }
   .addrline { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .addrline code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .addrline code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-meta); }
   .linkedbox { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: var(--r-md); background: var(--done-container); color: var(--done); }
   .dactions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
   /* A narrow center column: each device becomes a small card with labelled values. */
@@ -431,15 +450,15 @@
     thead { display: none; }
     table, tbody, td { display: block; }
     tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--outline-variant); }
-    td { border: 0; padding: 0; white-space: normal; font-size: 12px; }
+    td { border: 0; padding: 0; white-space: normal; font: var(--t-meta); }
     td:first-child, td.acts, td.empty { grid-column: 1 / -1; }
-    td:first-child { font-size: 13px; margin-bottom: 4px; }
-    td[data-label]::before { content: attr(data-label) " "; color: var(--on-surface-variant); font: 12px var(--font); }
+    td:first-child { font: var(--t-body); margin-bottom: 4px; }
+    td[data-label]::before { content: attr(data-label) " "; color: var(--on-surface-variant); font: var(--t-meta); }
     td.acts { text-align: left; }
     td.acts:empty { display: none; }
   }
   @media (max-width: 760px) {
-    .dialog { grid-template-columns: 1fr; }
+    .dbody { grid-template-columns: 1fr; padding: 16px; }
     .qrbox { margin: 0 auto; }
   }
 </style>

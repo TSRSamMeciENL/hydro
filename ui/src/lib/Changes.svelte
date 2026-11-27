@@ -192,15 +192,15 @@
   .refs select { flex: 1; }
   .refs :global(svg) { width: 14px; height: 14px; flex: none; }
   /* Branch summary: a hairline box of mono key/value lines. */
-  .summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin: 0 8px 6px; padding: 6px 8px; border: var(--hair); border-radius: var(--r-xs); font: 11.5px/16px var(--mono); color: var(--on-surface-variant); flex: none; }
+  .summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin: 0 8px 6px; padding: 6px 8px; border: var(--hair); border-radius: var(--r-xs); font: var(--t-meta); color: var(--on-surface-variant); flex: none; }
   .summary dt { color: var(--outline); }
   .summary dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .summary b { color: var(--on-surface); font-weight: 500; }
-  .sec { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px 0 10px; text-transform: uppercase; color: var(--on-surface-variant); flex: none; }
+  .sec { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px 0 10px; text-transform: uppercase; color: var(--on-surface-variant); flex: none; }
   .sec .n { font-weight: 500; letter-spacing: 0; color: var(--outline); }
   .files { overflow: auto; flex: 0 1 auto; padding: 0 0 8px; min-height: 0; }
   /* A changed file: icon, name then its folder, the status letter and right-aligned +/−. */
-  .row { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; height: var(--row); background: transparent; border-radius: 0; padding: 0 8px 0 14px; font-size: 12.5px; text-align: left; white-space: nowrap; }
+  .row { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; height: var(--row); background: transparent; border-radius: 0; padding: 0 8px 0 14px; font: var(--t-body); text-align: left; white-space: nowrap; }
   .row :global(svg) { width: 14px; height: 14px; flex: none; }
   .row.active { background: var(--row-on); }
   .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
@@ -209,13 +209,13 @@
   .nm.new { color: var(--add-fg); }
   .nm.del { color: var(--del-fg); text-decoration: line-through; }
   .nm.conflict { color: var(--del-fg); }
-  .dir { margin-left: 6px; font-size: 11.5px; color: var(--outline); }
+  .dir { margin-left: 6px; font: var(--t-meta); color: var(--outline); }
   .row:hover .dir, .row.active .dir { color: var(--on-surface-variant); }
   .row .plus, .row .minus { min-width: 30px; text-align: right; flex: none; }
-  .empty { color: var(--on-surface-variant); padding: 10px 12px; font-size: 12px; }
+  .empty { color: var(--on-surface-variant); padding: 10px 12px; font: var(--t-body); }
   .view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .diffhead { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 6px 3px 10px; min-width: 0; flex: none; }
-  .diffhead .path { flex: 1; min-width: 0; font: 500 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diffhead .path { flex: 1; min-width: 0; font: 500 12px/20px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .back { display: none; margin-left: -4px; }
   .body { flex: 1; min-height: 0; margin: 0 6px 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
   @media (max-width: 760px), (pointer: coarse) {

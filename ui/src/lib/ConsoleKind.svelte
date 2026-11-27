@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import { isTopLayer } from "./Sheet.svelte";
 
   /** Windows or WSL for a new console in a Windows space; mounted once by consoleKind.ts, which calls `open`. */
   type Kind = "windows" | "wsl" | null;
@@ -7,7 +8,7 @@
   let box = $state<HTMLDivElement>();
   let before: HTMLElement | null = null;
 
-  /** Shows the choice; Escape, the scrim or Cancel answer null. A newer question cancels the one still open. */
+  /** Shows the choice; Escape, the scrim, the × or Cancel answer null. A newer question cancels the one still open. */
   export function open(name: string, cwd: string, distro: string): Promise<Kind> {
     shown?.resolve(null);
     if (!shown) before = document.activeElement as HTMLElement | null;
@@ -25,9 +26,9 @@
     s.resolve(kind);
   }
 
-  // Capture runs before the sheets' and the console's own key handlers, so Escape closes only this dialog.
+  // Capture runs before the sheets' and the console's own key handlers; only the top layer answers Escape.
   function onKey(e: KeyboardEvent) {
-    if (!shown || e.key !== "Escape") return;
+    if (!shown || e.key !== "Escape" || !isTopLayer(box)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     pick(null);
@@ -37,29 +38,38 @@
 <svelte:window onkeydowncapture={onKey} />
 {#if shown}
   <button class="scrim" aria-label="Cancel" onclick={() => pick(null)}></button>
-  <div class="kind" role="dialog" aria-modal="true" aria-labelledby="kind-title" tabindex="-1" bind:this={box}>
-    <h2 id="kind-title">Open a console in {shown.name}</h2>
-    <button class="opt" onclick={() => pick("windows")}>
-      <Icon name="i-terminal" />
-      <span class="tx"><b>Windows console</b><span title={shown.cwd}>PowerShell in {shown.cwd}</span></span>
-    </button>
-    <button class="opt" onclick={() => pick("wsl")}>
-      <Icon name="i-terminal" />
-      <span class="tx"><b>WSL console <span class="badge">WSL</span></b><span>{shown.distro}, in this project's folder</span></span>
-    </button>
+  <div class="kind" role="dialog" aria-modal="true" aria-labelledby="kind-title" tabindex="-1" data-layer bind:this={box}>
+    <div class="head">
+      <h2 id="kind-title">Open a console in {shown.name}</h2>
+      <button class="icon-btn sm" aria-label="Cancel" title="Cancel · Esc" onclick={() => pick(null)}><Icon name="i-close" size={18} /></button>
+    </div>
+    <div class="body">
+      <button class="opt" onclick={() => pick("windows")}>
+        <Icon name="i-terminal" />
+        <span class="tx"><b>Windows console</b><span title={shown.cwd}>PowerShell in {shown.cwd}</span></span>
+      </button>
+      <button class="opt" onclick={() => pick("wsl")}>
+        <Icon name="i-terminal" />
+        <span class="tx"><b>WSL console <span class="badge">WSL</span></b><span>{shown.distro}, in this project's folder</span></span>
+      </button>
+    </div>
     <div class="actions"><button class="btn text" onclick={() => pick(null)}>Cancel</button></div>
   </div>
 {/if}
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: rgba(0, 0, 0, 0.5); }
+  .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: var(--scrim); }
   .scrim:hover, .scrim:active { box-shadow: none; }
-  .kind { position: fixed; left: 50%; top: 50%; translate: -50% -50%; z-index: 41; width: min(420px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); overflow: auto; padding: 24px 0 16px; border-radius: var(--r-xl); background: var(--surface-high); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); outline: none; }
-  h2 { margin: 0 24px 12px; font-size: 22px; line-height: 28px; font-weight: 500; overflow-wrap: anywhere; }
-  .opt { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 24px; border-radius: 0; background: transparent; text-align: left; }
+  /* The dialog recipe (design/hydro-sidebar 03): --surface-container, --r-md, --shadow-dialog, 48 px header, × right. */
+  .kind { position: fixed; left: 50%; top: 50%; translate: -50% -50%; z-index: 41; display: flex; flex-direction: column; width: min(460px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); overflow: auto; border: var(--hair); border-radius: var(--r-md); background: var(--surface-container); box-shadow: var(--shadow-dialog); outline: none; }
+  .head { flex: none; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 8px 0 20px; border-bottom: var(--hair); }
+  h2 { flex: 1; min-width: 0; margin: 0; font: var(--t-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .body { padding: 6px 0; }
+  .opt { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 20px; border-radius: 0; background: transparent; text-align: left; }
+  .opt:hover { background: var(--hover); box-shadow: none; }
   .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .tx b { font-weight: 500; }
-  .tx > span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .badge { margin-left: 6px; padding: 0 5px; border-radius: var(--r-sm); background: var(--surface-highest); color: var(--on-surface-variant); font-size: 10px; font-weight: 600; line-height: 16px; letter-spacing: 0.04em; vertical-align: 1px; }
-  .actions { display: flex; justify-content: flex-end; padding: 8px 24px 0; }
+  .tx b { font: var(--t-body); font-weight: 500; }
+  .tx > span { font: var(--t-meta); color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { margin-left: 6px; padding: 0 5px; border-radius: var(--r-sm); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/16px var(--mono); letter-spacing: 0.04em; vertical-align: 1px; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; }
 </style>
