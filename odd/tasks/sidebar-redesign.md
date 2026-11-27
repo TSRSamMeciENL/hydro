@@ -73,7 +73,7 @@ T4 (S3) Context bar with Changes and PR buttons; Changes and PR as centre tabs; 
 Route: worker (after T3). Commit: —.
 T5 (S7) Side-by-side browser verification against artboards 01 and 03, budget and full UI suite. Route: gentle-ai-verify.
 Commit: —.
-T6 (S8) Default console choice in Settings, shared with the "+" menu. Route: worker (after T2). Commit: —.
+T6 (S8) Default console choice in Settings, shared with the "+" menu. Route: worker (after T2). Commit: fda6340.
 T7 (S9) Spanish UI copy, desktop and phone, after T4 so it covers the new views. Route: worker. Commit: —.
 T8 (S9) Spanish daemon API errors, CLI help/output and notification/push texts. Route: worker (now, disjoint from ui/). Commit: —.
 
@@ -114,3 +114,4 @@ L8. T1 (worker mwzir240-2-g1av): `clickShell(shells, saved)` in consoleMenu.ts (
 L9. User: "Recuerda que en settings debes colocar la opcion para elegir consola predeterminada entre ellas wsl, adicional cambia el idioma a español a todo el sistema, por defecto y nativo".
 L10. Decisions (ask): "Solo español (Recomendado)"; scope: "Interfaz de escritorio y teléfono", "Notificaciones nativas y push", "Mensajes del daemon y del CLI" (not tray/installer/title bar). T5 (verification) moves after T7.
 L11. T2 (worker mwzir248-3-vor6): app.css type tokens (--t-title/body/meta/label), --row 32, --strip 36, --shadow-dialog/--shadow-pop/--scrim; review views on the scale; one recipe per overlay layer; shared `isTopLayer` (last [data-layer]) so Escape in the capture phase closes only the top layer; Ask has a 48 px header with ×. New ui/tests/overlays.test.ts + style.test.ts (RED 13/15 on a base copy, GREEN 15/15). Parent updated the pinned density in tokens.test.ts (26→32, 32→36, S4) and trimmed the hydro-desktop skill line under its 950-word cap. ui 549/549, svelte-check 0/0, first load 120.990 KiB (10 bytes left): T3 must free budget (lazy Sheet/drawer). Browser (ego lite, scratch daemon): fonts, 32 px rows, dialog recipe, one Escape closes only Ask over Settings, phone 390x844 no page scroll. Not checked: 761-999 px, Android WebView; MachineMenu rows 64 px.
+L12. T6 (worker mwzj987l-6-ghb9): consoleMenu.ts `defaultConsoleChoices`, `chooseDefault`, `shellsOrToday`; Settings General tab "Default console" radiogroup (Windows default + `GET /api/shells` kinds, todayKinds fallback), lazy imports; Settings `.lbl` got `flex: none` (labels collapsed to 0 px when the dialog overflowed). RED (missing export) then GREEN 5/5 incl. preserve (plus click follows the Settings choice). Browser (scratch daemon): pick Git Bash in Settings → "+" menu shows it default, and back. First load 120.784 KiB on the shared tree (no growth). Not checked: Tauri app, 761-999 px.
