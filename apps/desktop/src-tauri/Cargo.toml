@@ -19,11 +19,15 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
-tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tungstenite = "0.26"
 dirs = "6"
+
+# A toast must carry a `launch` URL so a click in the Action Center still names its console, and the notification
+# plugin exposes no such attribute: the app writes the toast XML itself and registers the `hydro://` protocol.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_System_Registry"] }
 
 [profile.release]
 codegen-units = 1

@@ -9,16 +9,19 @@ use std::time::Duration;
 pub const DEFAULT_PORT: u16 = 7420;
 /// Longest notification body shown; agent messages can be long.
 pub const MAX_BODY: usize = 240;
-/// The identifier a toast reports for a click on itself.
-pub const TAP_ACTION: &str = "tap";
-/// The identifier of the toast's one button, "View console": a click on it opens the same console as a click on the
-/// toast.
-pub const VIEW_CONSOLE: &str = "view-console";
-/// The action type every toast is shown with, so Windows gives it that button.
-pub const TOAST_ACTIONS: &str = "hydro-console";
-/// The extra field of a toast that names the console it was about; it comes back with the action, so a click opens
-/// its own console and not the last one shown.
-pub const CONSOLE_KEY: &str = "console_id";
+/// The URL protocol a toast click travels on: its `launch` URL re-launches the app (a second instance when it runs)
+/// with `hydro://console/<id>`, which is how a click in the Action Center names its own console.
+pub const PROTOCOL: &str = "hydro";
+/// Where the app registers that protocol, for this user only: `HKCU\Software\Classes\hydro`.
+pub const PROTOCOL_KEY: &str = r"Software\Classes\hydro";
+/// The value under `PROTOCOL_KEY` that runs the app for a `hydro://` URL; Windows appends the URL.
+pub const PROTOCOL_COMMAND_KEY: &str = r"Software\Classes\hydro\shell\open\command";
+/// What Explorer calls the protocol.
+pub const PROTOCOL_DESCRIPTION: &str = "URL:Hydro console";
+/// The AppUserModelID a build that is not installed shows its toasts with: Windows knows no identity of its own for
+/// an app outside its Start menu entry and refuses to show a toast for an AUMID nothing registered, so it borrows
+/// PowerShell's, which every Windows has.
+pub const POWERSHELL_APP_ID: &str = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe";
 
 /// `HYDRO_STATE_DIR` when set, else hydrod's default `<data dir>/hydro`.
 pub fn state_dir(env: Option<OsString>, data_dir: Option<PathBuf>) -> Option<PathBuf> {
@@ -154,11 +157,109 @@ pub fn toast_console(console_id: Option<&str>) -> Option<&str> {
     console_id.filter(|id| uuid_shaped(id))
 }
 
-/// The script an action on a toast asks for: a click on the toast itself (`tap`) or its "View console" button, both
-/// carrying the console that toast was shown for. Every other action, and a missing or wrong id, opens nothing.
-pub fn toast_action_script(action_id: &str, console_id: Option<&str>) -> Option<String> {
-    matches!(action_id, TAP_ACTION | VIEW_CONSOLE).then_some(())?;
-    toast_console(console_id).and_then(focus_console_script)
+/// The URL a toast click opens: `hydro://console/<id>`, the app's own protocol, so Windows re-launches the app with
+/// it. Only UUID-shaped ids name a console.
+pub fn console_url(console_id: &str) -> Option<String> {
+    uuid_shaped(console_id).then(|| format!("{PROTOCOL}://console/{console_id}"))
+}
+
+/// The console a `hydro://console/<id>` URL names; every other URL names none, so nothing a caller passes on the
+/// command line or as an activation URL can reach the UI.
+pub fn console_from_url(raw: &str) -> Option<String> {
+    let url = tauri::Url::parse(raw.trim()).ok()?;
+    if url.scheme() != PROTOCOL || url.host_str() != Some("console") || url.port().is_some() {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let id = url.path().trim_matches('/');
+    uuid_shaped(id).then(|| id.to_string())
+}
+
+/// The console an activation command line names: the first argument that is a `hydro://console/<id>` URL. The
+/// executable path (`argv[0]`, as the single-instance plugin passes it) and every other argument are ignored.
+pub fn console_from_args<'a>(args: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    args.into_iter().find_map(console_from_url)
+}
+
+/// The toast of a `notify` event, as Windows reads it: the title and the body, and, when the toast is about a
+/// console, the `launch` URL of that console plus a "View console" button that opens the same URL. A click therefore
+/// names its own console even from the Action Center, and a title or body can never break out of its text element.
+pub fn toast_xml(title: &str, body: &str, console_id: Option<&str>) -> String {
+    let launch = console_id.and_then(console_url);
+    let mut xml = String::from("<toast");
+    if let Some(url) = &launch {
+        xml.push_str(&format!(r#" launch="{}" activationType="protocol""#, xml_text(url)));
+    }
+    xml.push_str(r#"><visual><binding template="ToastGeneric">"#);
+    xml.push_str(&format!("<text>{}</text><text>{}</text>", xml_text(title), xml_text(body)));
+    xml.push_str(r#"</binding></visual><audio silent="true"/>"#);
+    if let Some(url) = &launch {
+        xml.push_str(&format!(
+            r#"<actions><action content="View console" activationType="protocol" arguments="{}"/></actions>"#,
+            xml_text(url)
+        ));
+    }
+    xml.push_str("</toast>");
+    xml
+}
+
+/// `text` as XML text, inside an element or an attribute: a title or an agent's message is data, so `<`, `>`, `&`,
+/// the quotes and the apostrophe can never end the element or the attribute or open one.
+fn xml_text(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+/// The command Windows runs for the protocol: this executable, quoted, and the URL it is given. Quoting the path
+/// keeps `C:\Program Files\Hydro` one argument.
+pub fn protocol_command(exe: &Path) -> String {
+    format!("\"{}\" \"%1\"", exe.display())
+}
+
+/// Whether the protocol must be (re)written: its command is missing, or points at another executable (a moved or
+/// reinstalled app).
+pub fn protocol_needs_write(current: Option<&str>, command: &str) -> bool {
+    current != Some(command)
+}
+
+/// Whether this is the installed app rather than a `target\debug`/`target\release` build, the only case where
+/// Windows knows the app's own AppUserModelID and the protocol may be registered: a development run must not take
+/// either away from the installed app.
+pub fn installed(exe_dir: &Path) -> bool {
+    let mut parts = exe_dir.components().rev().map(|part| part.as_os_str().to_string_lossy().to_lowercase());
+    let (last, parent) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+    !(matches!(last.as_str(), "debug" | "release") && parent == "target")
+}
+
+/// The AppUserModelID to show toasts with: the app's own when installed, PowerShell's for a build.
+pub fn app_id(identifier: &str, exe_dir: &Path) -> String {
+    if installed(exe_dir) {
+        identifier.to_string()
+    } else {
+        POWERSHELL_APP_ID.to_string()
+    }
+}
+
+/// The app URL pointed at a console through the UI's `#console=<id>` hash, the way a `focus` event or a click opens
+/// one; a first launch that a toast started lands on its console this way.
+pub fn with_console_hash(url: &str, console_id: &str) -> String {
+    if uuid_shaped(console_id) {
+        format!("{url}#console={console_id}")
+    } else {
+        url.to_string()
+    }
 }
 
 /// The script that opens the console a `focus` event asks for (an outside app); other events, a broken message and
@@ -226,24 +327,115 @@ mod tests {
         assert_eq!(toast_console(Some("x';alert(1);'")), None);
     }
 
+    const CONSOLE: &str = "0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
+
     #[test]
-    fn a_click_or_its_button_opens_the_console_the_toast_carried() {
-        let id = "0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
-        let script = Some(format!("location.hash='console={id}'"));
-        assert_eq!(toast_action_script(TAP_ACTION, Some(id)), script);
-        assert_eq!(toast_action_script(VIEW_CONSOLE, Some(id)), script);
-        // Nothing to open, or an action that never opens a console.
-        for (action, console) in [
-            (TAP_ACTION, None),
-            (VIEW_CONSOLE, None),
-            (TAP_ACTION, Some("c1")),
-            (TAP_ACTION, Some("x';alert(1);'")),
-            (VIEW_CONSOLE, Some("")),
-            ("dismiss", Some(id)),
-            ("", Some(id)),
-        ] {
-            assert_eq!(toast_action_script(action, console), None, "{action:?} {console:?} opens nothing");
+    fn a_toast_click_names_its_console_through_the_protocol() {
+        let url = "hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
+        assert_eq!(console_url(CONSOLE).as_deref(), Some(url));
+        assert_eq!(console_url("c1"), None);
+        assert_eq!(console_url("x';alert(1);'"), None);
+        assert_eq!(
+            toast_xml("Claude needs input", "Allow Bash: npm test?", Some(CONSOLE)),
+            concat!(
+                r#"<toast launch="hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21" activationType="protocol">"#,
+                r#"<visual><binding template="ToastGeneric">"#,
+                "<text>Claude needs input</text><text>Allow Bash: npm test?</text>",
+                r#"</binding></visual><audio silent="true"/>"#,
+                r#"<actions><action content="View console" activationType="protocol" "#,
+                r#"arguments="hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21"/></actions>"#,
+                "</toast>",
+            ),
+        );
+        // A toast that is about no console launches nothing and shows no button; a console id that is not
+        // UUID-shaped is one of those, so a broken event can neither inject XML nor open an arbitrary console.
+        let plain = concat!(
+            r#"<toast><visual><binding template="ToastGeneric">"#,
+            "<text>t</text><text>b</text>",
+            r#"</binding></visual><audio silent="true"/></toast>"#,
+        );
+        assert_eq!(toast_xml("t", "b", None), plain);
+        assert_eq!(toast_xml("t", "b", Some("c1")), plain);
+        assert_eq!(toast_xml("t", "b", Some("x';alert(1);'")), plain);
+    }
+
+    #[test]
+    fn a_title_and_body_cannot_break_out_of_their_text_element() {
+        let xml = toast_xml(r#"<b>A & B</b> "q" 'a'"#, "x&gt;<script>", None);
+        assert!(xml.contains("<text>&lt;b&gt;A &amp; B&lt;/b&gt; &quot;q&quot; &apos;a&apos;</text>"), "{xml}");
+        assert!(xml.contains("<text>x&amp;gt;&lt;script&gt;</text>"), "{xml}");
+        assert_eq!(xml.matches('<').count(), xml.matches('>').count());
+        assert!(!xml.contains("<script>"));
+    }
+
+    #[test]
+    fn only_a_hydro_console_url_names_a_console() {
+        let url = "hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
+        for accepted in [url, "  hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21  ", "hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21/"] {
+            assert_eq!(console_from_url(accepted).as_deref(), Some(CONSOLE), "{accepted:?}");
         }
+        for refused in [
+            "",
+            "c1",
+            "--minimized",
+            "hydro://console/c1",
+            "hydro://console/",
+            "hydro://other/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21",
+            "hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21/extra",
+            "hydro://user@console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21",
+            "https://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21",
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "hydro://console/x';alert(1);'",
+        ] {
+            assert_eq!(console_from_url(refused), None, "{refused:?} names no console");
+        }
+    }
+
+    #[test]
+    fn an_activation_command_line_names_the_console_of_its_url() {
+        let url = "hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
+        let exe = r"C:\Program Files\Hydro\hydro-desktop.exe";
+        assert_eq!(console_from_args([exe, url]).as_deref(), Some(CONSOLE));
+        assert_eq!(console_from_args([exe, "--minimized", url]).as_deref(), Some(CONSOLE));
+        assert_eq!(console_from_args([exe, "--minimized"]), None);
+        assert_eq!(console_from_args([exe]), None);
+        assert_eq!(console_from_args(std::iter::empty::<&str>()), None);
+        assert_eq!(console_from_args([exe, "hydro://console/c1", url]).as_deref(), Some(CONSOLE));
+    }
+
+    #[test]
+    fn the_protocol_runs_this_executable_and_is_only_written_when_it_points_elsewhere() {
+        let command = protocol_command(Path::new(r"C:\Program Files\Hydro\hydro-desktop.exe"));
+        assert_eq!(command, r#""C:\Program Files\Hydro\hydro-desktop.exe" "%1""#);
+        assert!(protocol_needs_write(None, &command));
+        assert!(protocol_needs_write(Some(r#""C:\Hydro\hydro-desktop.exe" "%1""#), &command));
+        assert!(!protocol_needs_write(Some(&command), &command));
+    }
+
+    #[test]
+    fn only_the_installed_app_uses_its_own_toast_identity() {
+        for build in [r"C:\Hydro\apps\desktop\src-tauri\target\debug", r"C:\Hydro\target\release"] {
+            assert!(!installed(Path::new(build)), "{build}");
+            assert_eq!(app_id("ec.perseo.hydro", Path::new(build)), POWERSHELL_APP_ID);
+        }
+        for short in [r"C:\Program Files\Hydro"] {
+            assert!(installed(Path::new(short)), "{short}");
+        }
+        assert_eq!(app_id("ec.perseo.hydro", Path::new(r"C:\Program Files\Hydro")), "ec.perseo.hydro");
+        // The build directory is matched as a whole path segment, never as part of a longer name.
+        assert!(installed(Path::new(r"C:\Program Files\Hydro\target\debugger")));
+    }
+
+    #[test]
+    fn the_first_launch_opens_the_console_through_the_hash() {
+        let url = "http://127.0.0.1:7420/?token=abc&client=desktop";
+        assert_eq!(
+            with_console_hash(url, CONSOLE),
+            "http://127.0.0.1:7420/?token=abc&client=desktop#console=0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21"
+        );
+        assert_eq!(with_console_hash(url, "c1"), url);
+        assert_eq!(with_console_hash(url, "x';alert(1);'"), url);
     }
 
     #[test]
