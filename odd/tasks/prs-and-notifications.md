@@ -1,0 +1,34 @@
+# Merge PRs #1 and #2, notifications that open their console
+
+Merge Jhusep95's PR #2 (console bottom rows cut off on attach) and PR #1 (outside apps focus a console / know which
+one is viewed), fix #1's stale "viewed" bug, add a Windows test for #2, and make Windows toasts and Android pushes
+open their console, with a "View console" button. PR #3 (themes + web font) is rejected and closed.
+
+## Specs
+
+S1. User: "mergea el 2 y el 1 esta bien dejemoslo pero haz que eso de norificaciones que lleven a la comsola funcione con las notis de windows y las de android tambien y oara el 2 haz el test para windows tambien el de estilos rechaza".
+
+S2. User choices (ask): "Hoy tocar el aviso no abre la consola" (it does not work today: reproduce and fix on Windows and Android; on Windows open the console of the toast that was clicked, not the last one) and "Botón \"Ver consola\" en el aviso" (a button in the Windows toast and the Android notification that opens that console directly).
+
+S3. PR #2 Windows test: the ordering guarantee (a client's first size reaches the console before its replay) is pinned by a test that runs on Windows (ConPTY), not only `#[cfg(unix)]`.
+
+S4. PR #1 stale "viewed" fix (independent review): `App.svelte` reports the viewed console only to the machine on screen (`senders[session]`); switching from machine A to B leaves A's entry stale, so outside apps skip real alerts for it. Fix: when the shown machine changes (or the page hides), every other machine gets `null`; logic in `ui/src/lib/viewed.ts`, tested.
+
+S5. Windows toast (desktop app): clicking a toast opens the console that toast was about (several toasts on screen or in the Action Center each open their own console, also when the click relaunches the app); the toast has a "View console" button doing the same. No new dependency unless unavoidable (then ask).
+
+S6. Android notification: tapping it opens its console on its machine, from a cold start, from the background and in the foreground; it has a "View console" action doing the same. Find why it does not work today before changing anything. No new dependency unless unavoidable (then ask).
+
+## Tasks
+
+- T0 merge #2 and #1 into `integrate/prs-1-2`, resolve conflicts (api.rs routes, App.svelte imports). Route: parent. Commit: `cdd940f`
+- T1 (S3, S4) Windows ordering test for #2; stale viewed fix for #1. Route: worker. Commit: —
+- T2 (S2, S5) Windows toasts open their own console + View console button. Route: worker. Commit: —
+- T3 (S2, S6) Android notification tap + View console action. Route: worker. Commit: —
+- T4 full suite, independent verify, merge to master (closes #1 and #2), release. Route: parent. Commit: —
+
+## Log
+
+L1. User: "mergea el 2 y el 1 esta bien dejemoslo pero haz que eso de norificaciones que lleven a la comsola funcione con las notis de windows y las de android tambien y oara el 2 haz el test para windows tambien el de estilos rechaza".
+L2. Reviews (gentle-ai-verify): #2 merge (clean, tests pass, main ordering test `#[cfg(unix)]`); #1 merge after changes (same auth as other routes, stale viewed bug, 2 trivial conflicts, no rate limit on focus); #3 changes needed (web font against AGENTS.md rule 6, first-load 120.74/121, contains #2). PR #3 closed with a comment.
+L3. Code today: desktop `on_action` opens the LAST toast's console (`LastToast`, a toast click carries no data; Action Center relaunch goes to the single-instance handler); Android push carries `data.console_id/device_id` and `native.ts clickTarget` opens it on `notificationClicked`. The user reports tapping does not open the console.
+L4. User choices: tapping does not open the console today; add a "View console" button.
