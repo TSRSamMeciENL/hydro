@@ -99,6 +99,8 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces/{id}/github/prs/{number}/comments", get(github::list_comments).post(github::post_comment))
         .route("/spaces/{id}/upload", post(files::upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)))
         .route("/consoles/{id}", delete(delete_console).patch(rename_console))
+        .route("/consoles/viewed", get(viewed_consoles))
+        .route("/consoles/{id}/focus", post(focus_console))
         .route("/consoles/{id}/ws", get(console_ws))
         .route("/consoles/{id}/attachments", post(attachments::attach).layer(DefaultBodyLimit::max(attachments::LIMIT)))
         .route("/processes", get(processes))
@@ -308,6 +310,21 @@ async fn create_console(
         d.install_wsl_hooks(distro.clone());
     }
     Ok((StatusCode::CREATED, Json(d.console_info(&console))))
+}
+
+/// The consoles clients are viewing now, each once: what the UI reports over `/api/events`, so an outside app can
+/// tell which console a person is looking at.
+async fn viewed_consoles(State(d): State<Daemon>, _: auth::Who) -> Json<hydro_proto::ViewedConsoles> {
+    Json(hydro_proto::ViewedConsoles { console_ids: d.viewed_consoles() })
+}
+
+/// Asks for a console to be opened: `204` for one that exists, and every client is told on `/api/events`, so the
+/// desktop app raises its window on it (an outside app). Audited like the other console actions.
+async fn focus_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    d.audit("console.focused", who.actor, who.ip, console_detail(&console));
+    d.publish_focus(console.id, console.space_id);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
@@ -708,7 +725,8 @@ async fn agent_hook(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Live agent changes and notifications as JSON text frames, for the UI and the desktop app.
+/// Live agent changes, notifications and focus requests as JSON text frames, for the UI and the desktop app; clients
+/// report the console they show on the same socket (`{"type":"viewed","console_id":…}`).
 async fn events_ws(
     State(d): State<Daemon>,
     Extension(session): Extension<auth::Session>,
@@ -717,18 +735,28 @@ async fn events_ws(
     let ws = ws.map_err(|e| ApiErr::bad_request(e.body_text()))?;
     // Subscribed now, so nothing between the upgrade and the first read is missed.
     let mut events = d.inner.events.subscribe();
+    // One entry of the viewed set per socket, for as long as this one lives.
+    let viewer = d.new_events_socket();
+    let daemon = d.clone();
     Ok(ws.on_upgrade(move |mut socket| async move {
         let revoked = tokio::select! {
-            _ = stream_events(&mut socket, &mut events) => false,
+            _ = stream_events(&mut socket, &mut events, &daemon, viewer) => false,
             _ = session.0.cancelled() => true,
         };
+        // However it ended, the socket's entry goes and the other clients hear about it.
+        daemon.set_viewed(viewer, None);
         if revoked {
             close_revoked(&mut socket).await;
         }
     }))
 }
 
-async fn stream_events(socket: &mut WebSocket, events: &mut tokio::sync::broadcast::Receiver<hydro_proto::DaemonEvent>) {
+async fn stream_events(
+    socket: &mut WebSocket,
+    events: &mut tokio::sync::broadcast::Receiver<hydro_proto::DaemonEvent>,
+    daemon: &Daemon,
+    viewer: u64,
+) {
     loop {
         tokio::select! {
             event = events.recv() => match event {
@@ -742,6 +770,11 @@ async fn stream_events(socket: &mut WebSocket, events: &mut tokio::sync::broadca
             },
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                // The console this page shows; anything else a client sends is ignored, and never ends the socket.
+                Some(Ok(Message::Text(text))) => match serde_json::from_str::<hydro_proto::EventsMsg>(&text) {
+                    Ok(hydro_proto::EventsMsg::Viewed { console_id }) => daemon.set_viewed(viewer, console_id),
+                    Err(_) => {}
+                },
                 Some(Ok(_)) => {}
             },
         }

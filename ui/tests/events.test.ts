@@ -88,10 +88,15 @@ class FakeSocket {
   onmessage: ((m: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   closed = false;
+  /** The text frames the page sent. */
+  sent: string[] = [];
   url: string;
   constructor(url: string) {
     this.url = url;
     FakeSocket.all.push(this);
+  }
+  send(text: string) {
+    this.sent.push(text);
   }
   close() {
     this.closed = true;
@@ -188,4 +193,40 @@ test("an agent event carries whether the agent reports through hooks; an older d
   const older = applyAgent(spaces(), event({}));
   assert.equal("hooks" in older[0].consoles[0].agent!, false);
   assert.deepEqual(parseEvent(JSON.stringify(event({ hooks: "silent" })))?.hooks, "silent");
+});
+
+test("the events socket hands out a way to send frames while it is up, and takes it back when it closes", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const real = globalThis.WebSocket;
+  FakeSocket.all = [];
+  globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+  try {
+    const feeds: (((text: string) => void) | null)[] = [];
+    const stop = connectEvents(
+      "ws://h/api/events?token=k",
+      () => {},
+      () => {},
+      (send) => feeds.push(send),
+    );
+    const sock = FakeSocket.all[0];
+    assert.deepEqual(feeds, [], "nothing to send on before the socket is up");
+    sock.onopen!();
+    assert.equal(feeds.length, 1);
+    feeds[0]!('{"type":"viewed","console_id":null}');
+    assert.deepEqual(sock.sent, ['{"type":"viewed","console_id":null}']);
+    // Down again: the sender is taken back, and the retry hands out a new one.
+    sock.onclose!();
+    assert.deepEqual(feeds.slice(1), [null]);
+    mock.timers.tick(1000);
+    assert.equal(FakeSocket.all.length, 2);
+    FakeSocket.all[1].onopen!();
+    assert.equal(typeof feeds[2], "function");
+    feeds[2]!('{"type":"viewed","console_id":"c1"}');
+    assert.deepEqual(FakeSocket.all[1].sent, ['{"type":"viewed","console_id":"c1"}']);
+    stop();
+    assert.equal(FakeSocket.all[1].closed, true);
+  } finally {
+    globalThis.WebSocket = real;
+    mock.timers.reset();
+  }
 });

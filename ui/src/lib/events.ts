@@ -68,16 +68,26 @@ export const backoff = (n: number) => Math.min(30_000, 1000 * 2 ** n);
 /** How often the spaces refresh: a safety net while events arrive live, the old polling while they do not. */
 export const pollEvery = (live: boolean) => (live ? 30_000 : 2_500);
 
-/** Keeps a socket to `url` open, reconnecting with `backoff`; an older daemon without the endpoint just stays down. */
-export function connectEvents(url: string, onEvent: (e: DaemonEvent) => void, onLive: (up: boolean) => void): () => void {
+/** Keeps a socket to `url` open, reconnecting with `backoff`; an older daemon without the endpoint just stays down.
+ *  `onSocket` receives a way to send text frames while the socket is up, and `null` once it is down (or replaced), so a
+ *  client can report on it — the viewed console goes over this socket. */
+export function connectEvents(
+  url: string,
+  onEvent: (e: DaemonEvent) => void,
+  onLive: (up: boolean) => void,
+  onSocket?: (send: ((text: string) => void) | null) => void,
+): () => void {
   let ws: WebSocket | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let tries = 0;
   let stopped = false;
   const open = () => {
     const s = (ws = new WebSocket(url));
+    let up = false;
     s.onopen = () => {
       tries = 0;
+      up = true;
+      onSocket?.((text) => up && s.send(text));
       onLive(true);
     };
     s.onmessage = (m) => {
@@ -85,6 +95,8 @@ export function connectEvents(url: string, onEvent: (e: DaemonEvent) => void, on
       if (e) onEvent(e);
     };
     s.onclose = () => {
+      up = false;
+      onSocket?.(null);
       onLive(false);
       if (!stopped) timer = setTimeout(open, backoff(tries++));
     };

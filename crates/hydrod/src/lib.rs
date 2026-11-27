@@ -191,6 +191,8 @@ struct Inner {
     streamed: Mutex<HashMap<Uuid, Option<AgentInfo>>>,
     /// Agent changes and notifications for `/api/events`.
     events: tokio::sync::broadcast::Sender<DaemonEvent>,
+    /// The consoles clients report viewing on `/api/events`, one entry per socket.
+    viewed: Mutex<Viewed>,
     /// Each console's hook worker, fed in the order the hooks arrived.
     hook_queues: Mutex<HashMap<Uuid, tokio::sync::mpsc::UnboundedSender<HookJob>>>,
     /// Added to every hook's check of its sender; for tests (a slow process refresh under load).
@@ -206,6 +208,27 @@ struct Inner {
 struct LinuxTree {
     rows: Vec<procs::Row>,
     at: std::time::Instant,
+}
+
+/// What clients report viewing over `/api/events`.
+#[derive(Default)]
+struct Viewed {
+    /// Each open events socket, and the console its page reports as viewed.
+    sockets: HashMap<u64, Uuid>,
+    /// How many sockets have existed, so a new one always gets a fresh entry.
+    next_socket: u64,
+    /// The distinct consoles streamed last, so only a change of the set is sent.
+    streamed: Vec<Uuid>,
+}
+
+impl Viewed {
+    /// The consoles viewed now, each once, in one order for every client.
+    fn consoles(&self) -> Vec<Uuid> {
+        let mut ids: Vec<Uuid> = self.sockets.values().copied().collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
 }
 
 /// A hook accepted from a console's agent.
@@ -275,6 +298,7 @@ impl Daemon {
                 hooked: Mutex::new(HashMap::new()),
                 streamed: Mutex::new(HashMap::new()),
                 events: tokio::sync::broadcast::channel(256).0,
+                viewed: Mutex::new(Viewed::default()),
                 hook_queues: Mutex::new(HashMap::new()),
                 hook_delay: Mutex::new(std::time::Duration::ZERO),
                 push,
@@ -356,6 +380,41 @@ impl Daemon {
             activity: agent.and_then(|a| a.activity),
         };
         let _ = self.inner.events.send(event);
+    }
+
+    /// Asks every client to open a console (`POST /api/consoles/{id}/focus`): the desktop app raises its window on
+    /// it, in the console the UI shows through its `#console=<id>` hash.
+    fn publish_focus(&self, console_id: Uuid, space_id: Uuid) {
+        let _ = self.inner.events.send(DaemonEvent::Focus { console_id, space_id });
+    }
+
+    /// The id of a new `/api/events` socket, which owns one entry of the viewed set for as long as it lives.
+    fn new_events_socket(&self) -> u64 {
+        let mut viewed = self.inner.viewed.lock().unwrap();
+        viewed.next_socket += 1;
+        viewed.next_socket
+    }
+
+    /// Records the console events socket `socket` reports as viewed (`None`: it shows none, or it is hidden or
+    /// blurred), streaming the new distinct set when it changed.
+    fn set_viewed(&self, socket: u64, console: Option<Uuid>) {
+        let mut viewed = self.inner.viewed.lock().unwrap();
+        match console {
+            Some(id) => viewed.sockets.insert(socket, id),
+            None => viewed.sockets.remove(&socket),
+        };
+        let consoles = viewed.consoles();
+        if consoles == viewed.streamed {
+            return;
+        }
+        viewed.streamed.clone_from(&consoles);
+        drop(viewed);
+        let _ = self.inner.events.send(DaemonEvent::Viewed { console_ids: consoles });
+    }
+
+    /// The consoles clients are viewing now, each once (`GET /api/consoles/viewed`).
+    fn viewed_consoles(&self) -> Vec<Uuid> {
+        self.inner.viewed.lock().unwrap().consoles()
     }
 
     /// Queues a hook from `console`'s agent for [`Daemon::apply_hook`]. The console's hook worker, owned by the daemon,

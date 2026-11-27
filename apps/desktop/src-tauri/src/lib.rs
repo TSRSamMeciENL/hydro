@@ -247,7 +247,8 @@ fn setup_autostart(app: &AppHandle, hydrod: &Hydrod) {
     }
 }
 
-/// Follows `/api/events` and shows each `notify` event; reconnects with backoff while hydrod lacks the endpoint or
+/// Follows `/api/events`: each `notify` event becomes a native notification, and each `focus` event (an outside app
+/// asking for a console) raises the window on that console. Reconnects with backoff while hydrod lacks the endpoint or
 /// restarts.
 fn listen(app: &AppHandle, url: &str) {
     let mut failures = 0u32;
@@ -260,7 +261,13 @@ fn listen(app: &AppHandle, url: &str) {
             while let Ok(message) = socket.read() {
                 match message {
                     tungstenite::Message::Text(text) => {
-                        if let Some(toast) = plan::toast(text.as_str()) {
+                        let text = text.as_str();
+                        if let Some(script) = plan::focus_script(text) {
+                            show_main(app);
+                            if let Some(window) = app.get_webview_window("main") {
+                                let _ = window.eval(script);
+                            }
+                        } else if let Some(toast) = plan::toast(text) {
                             if let Ok(mut last) = app.state::<LastToast>().0.lock() {
                                 *last = toast.console_id.clone();
                             }

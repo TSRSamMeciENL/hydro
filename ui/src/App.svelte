@@ -6,6 +6,7 @@
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { orderConsoles, moveBy } from "./lib/consoleTabs";
+  import { viewedChange } from "./lib/viewed";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     CURRENT,
@@ -571,8 +572,35 @@
   let eventKeys = $derived([token, ...paired.map((e) => e.key)].filter(Boolean).join("\n"));
   $effect(() => {
     const keys = eventKeys ? eventKeys.split("\n") : [];
-    const stops = untrack(() => keys.map((k) => connectEvents(eventsSocketUrl(k), (e) => onEvent(k, e), (up) => setLive(k, up))));
+    const stops = untrack(() => keys.map((k) => connectEvents(eventsSocketUrl(k), (e) => onEvent(k, e), (up) => setLive(k, up), (send) => setSender(k, send))));
     return () => stops.forEach((stop) => stop());
+  });
+
+  /** How each machine's events socket sends a frame; null while it is down. */
+  let senders = $state<Record<string, ((text: string) => void) | null>>({});
+  /** Whether this page's document is visible and focused: only then is the console it shows being viewed. */
+  let pageVisible = $state(document.visibilityState === "visible");
+  let pageFocused = $state(document.hasFocus());
+  /** The frame each machine's socket last reported as viewed, so a change goes out once and every new socket reports. */
+  const reported: Record<string, string | null> = {};
+
+  function setSender(k: string, send: ((text: string) => void) | null) {
+    // A socket that just came up has reported nothing yet.
+    if (send) reported[k] = null;
+    senders = { ...senders, [k]: send };
+  }
+
+  // The console this page shows goes over its machine's events socket, so other screens (an outside app) know which
+  // one a person is looking at; hidden, blurred and console-less pages report null.
+  $effect(() => {
+    const key = session;
+    if (!key) return;
+    const send = senders[key];
+    const shown = consoleShown && !fileOn ? activeConsoleId : null;
+    const frame = viewedChange(reported[key] ?? null, { consoleId: shown, visible: pageVisible, focused: pageFocused });
+    if (!send || !frame) return;
+    send(frame);
+    reported[key] = frame;
   });
 
   function setLive(k: string, up: boolean) {
@@ -818,14 +846,24 @@
     }
     const clock = setInterval(() => (now = Date.now()), 15_000);
     const onResize = () => (viewport = window.innerWidth);
+    // A console is only viewed while the page is visible and focused; both changes are reported at once.
+    const onVisibility = () => (pageVisible = document.visibilityState === "visible");
+    const onFocus = () => (pageFocused = true);
+    const onBlur = () => (pageFocused = false);
     window.addEventListener("resize", onResize);
     window.addEventListener("popstate", onPopState);
     window.addEventListener("hashchange", openFromHash);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
     return () => {
       clearInterval(clock);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("popstate", onPopState);
       window.removeEventListener("hashchange", openFromHash);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
     };
   });
 </script>
