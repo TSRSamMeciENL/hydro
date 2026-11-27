@@ -50,7 +50,11 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 - Confirmations: `ask()` from lazy `dialog.ts`; never `confirm()`.
 - New console (`newConsole`, phone too): when `GET /api/wsl/distros` lists a distro, a Windows space first asks
   "Windows console" or "WSL console" (default distro) in `ConsoleKind.svelte`, mounted by `consoleKind.ts` from the lazy
-  `dialog.ts` chunk; Cancel opens nothing; a WSL space never asks (`wslConsole.ts` `consoleBody`). WSL spaces and
+  `dialog.ts` chunk; Cancel opens nothing; a WSL space never asks (`wslConsole.ts` `consoleBody`). On desktop the "+"
+  opens the device's default kind (localStorage `hydro.shellDefault.<machine origin>`) and right click, Shift+F10 or
+  the menu key opens `ConsoleMenu.svelte` with the kinds of `GET /api/shells` (PowerShell, Command Prompt, Git Bash when
+  installed, the default WSL distro) and a per-kind "set as default" (`consoleMenu.ts`); without a default, or on an
+  older daemon, it asks as above (desktop-ux-batch S4). WSL spaces and
   consoles get a CSS "WSL" badge. The Open project picker lists distros as `<distro> (WSL)` after the drives and
   badges a path inside a distro (`wsl.ts`, `NewSpace.svelte`). An agent inside WSL reports like any other (distro
   hooks + a 3 s `/proc` probe, phase 16 B-C).

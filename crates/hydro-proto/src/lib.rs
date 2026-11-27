@@ -33,6 +33,23 @@ pub struct WslDistro {
     pub default: bool,
 }
 
+/// One console kind this machine can start (`GET /api/shells`), for the new-console menu a client shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shell {
+    /// Stable within a machine: `powershell`, `cmd`, `git-bash`, `wsl`, or `shell` on a machine that is not Windows.
+    pub id: String,
+    /// What the client shows (`PowerShell`, `Command Prompt`, `Git Bash`, `Ubuntu-24.04 (WSL)`).
+    pub label: String,
+    /// Program and arguments to send as `CreateConsole.command`: PowerShell, Command Prompt, Git Bash (`bash.exe
+    /// --login -i`) or the platform shell. Absent for a kind the daemon starts itself, a WSL console.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    /// `true` for the WSL kind: the client sends `{"wsl": true}`, the body WSL consoles always had (the default
+    /// distro, in the space's folder). Absent for every other kind and from older daemons, which have no route at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl: Option<bool>,
+}
+
 /// A live terminal process inside a space.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Console {
@@ -923,6 +940,24 @@ mod tests {
         let listing: DirListing = serde_json::from_str(listing).unwrap();
         assert_eq!(listing.named_roots, None);
         assert!(serde_json::to_value(&listing).unwrap().get("named_roots").is_none());
+    }
+
+    #[test]
+    fn a_console_kind_carries_its_command_or_the_wsl_body() {
+        // PowerShell and friends: the command goes into `CreateConsole.command` exactly as it is.
+        let shell = Shell {
+            id: "git-bash".into(),
+            label: "Git Bash".into(),
+            command: Some(vec!["C:\\Program Files\\Git\\bin\\bash.exe".into(), "--login".into(), "-i".into()]),
+            wsl: None,
+        };
+        let json = serde_json::to_value(&shell).unwrap();
+        assert_eq!(json["id"], "git-bash");
+        assert_eq!(json["command"][2], "-i");
+        assert!(json.get("wsl").is_none());
+        // The WSL kind has no command: clients send the `{"wsl": true}` body consoles always took.
+        let wsl: Shell = serde_json::from_str(r#"{"id":"wsl","label":"Ubuntu (WSL)","wsl":true}"#).unwrap();
+        assert_eq!((wsl.command, wsl.wsl), (None, Some(true)));
     }
 
     #[test]

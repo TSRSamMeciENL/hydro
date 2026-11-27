@@ -12,8 +12,22 @@ export interface Console {
   wsl?: string;
 }
 
-/** `POST /spaces/{id}/consoles`; `wsl: true` asks for a WSL console in a Windows space (WSL spaces always get one). */
+/** `POST /spaces/{id}/consoles`; `command` is a console kind's own (`GET /api/shells`), `wsl: true` asks for a WSL
+ * console in a Windows space (WSL spaces always get one). */
 export interface CreateConsole {
+  command?: string[];
+  wsl?: boolean;
+}
+
+/** One console kind this machine can start (`GET /api/shells`): PowerShell, Command Prompt, Git Bash when it is
+ * installed, or the WSL console. The route is absent from older daemons, which answer 404. */
+export interface Shell {
+  /** `powershell`, `cmd`, `git-bash`, `wsl`, or `shell` on a machine that is not Windows. */
+  id: string;
+  label: string;
+  /** What to send as `CreateConsole.command`; absent for the WSL kind. */
+  command?: string[];
+  /** `true` for the WSL kind: its body is `{wsl: true}`, exactly as WSL consoles always started. */
   wsl?: boolean;
 }
 

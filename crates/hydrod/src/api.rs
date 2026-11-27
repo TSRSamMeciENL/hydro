@@ -106,6 +106,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/processes", get(processes))
         .route("/fs/dirs", get(browse::dirs))
         .route("/wsl/distros", get(wsl_distros))
+        .route("/shells", get(shells))
         .route("/shutdown", post(request_shutdown))
         .route("/devices", get(list_devices))
         .route("/devices/{id}", patch(rename_device).delete(revoke_device))
@@ -377,6 +378,12 @@ async fn reorder_consoles(
 /// The installed WSL distros; `[]` without WSL.
 async fn wsl_distros(State(d): State<Daemon>) -> Json<Vec<hydro_proto::WslDistro>> {
     Json(d.distros().await)
+}
+
+/// The console kinds this machine can start (PowerShell, Command Prompt, Git Bash when it is installed, the WSL
+/// console), for the menu a client shows on its new-console button.
+async fn shells(State(d): State<Daemon>) -> Json<Vec<hydro_proto::Shell>> {
+    Json(crate::shells::list(&crate::shells::probe(), &d.distros().await))
 }
 
 /// Stops the daemon after this response; its consoles are closed.

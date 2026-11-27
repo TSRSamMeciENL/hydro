@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type GitStatus, type Space } from "./lib/api";
+  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Shell, type Space } from "./lib/api";
   import type { UpdateStatus } from "./lib/updates";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
@@ -706,14 +706,46 @@
     await refresh();
   }
 
-  async function newConsole() {
-    const s = activeSpace;
-    // Windows or WSL, asked only on machines with WSL (lib/consoleKind, in the lazy dialog chunk).
-    const body = s && (await (await loadDialog()).consoleKind(session!, s));
+  /** This device's key for a machine's settings: the paired machine this token reaches, or the one serving the UI. */
+  const machineKey = () => remote(session!) || location.origin;
+
+  /** The console kinds this machine can start (`GET /api/shells`); a daemon without that route offers today's two. */
+  async function consoleKinds(): Promise<Shell[]> {
+    const m = await import("./lib/consoleMenu");
+    const kinds = await m.machineShells(session!, api);
+    if (kinds) return kinds;
+    const w = await import("./lib/wslConsole");
+    const list = await w.distros(session!, api);
+    return m.todayKinds(list.length ? (list.find((d) => d.default) ?? list[0]).name : null);
+  }
+
+  /** Starts a console with `body` and shows it; null is a choice the user cancelled. */
+  async function startConsole(space: Space, body: CreateConsole | null) {
     if (!body) return;
-    const c = await call<{ id: string }>("POST", `/spaces/${s.id}/consoles`, body);
+    const c = await call<{ id: string }>("POST", `/spaces/${space.id}/consoles`, body);
     await refresh();
     if (c) activeConsoleId = c.id;
+  }
+
+  /**
+   * The strip's "+" (phone too). A plain click opens this device's default console kind, and until one is chosen the
+   * question the app always asked (Windows or WSL, on a machine with WSL). `anchor` is a right click (Shift+F10, the
+   * menu key): it asks which kind to start instead, from the machine's own list.
+   */
+  async function newConsole(anchor?: HTMLElement) {
+    const s = activeSpace;
+    if (!s) return;
+    // A space inside WSL always gets a WSL console, whatever the kind says: nothing to choose, as before.
+    if (s.wsl) return startConsole(s, {});
+    if (phone) return startConsole(s, await (await loadDialog()).consoleKind(session!, s));
+    const m = await import("./lib/consoleMenu");
+    if (anchor) {
+      const k = await import("./lib/consoleKind");
+      const pick = await k.pickConsoleKind(await consoleKinds(), machineKey(), anchor);
+      return pick ? startConsole(s, m.consoleBody(pick.shell)) : undefined;
+    }
+    const def = m.defaultShell(await consoleKinds(), m.savedDefault(localStorage, machineKey()));
+    return startConsole(s, def ? m.consoleBody(def) : await (await loadDialog()).consoleKind(session!, s));
   }
 
   async function closeConsole(id: string) {
@@ -920,7 +952,7 @@
           onmenu={(m: "project" | null) => (menu = m)}
           ontyping={(on: boolean) => (typing = on)}
           ontab={(t: ProjectTab) => go(withTab(nav, t))}
-          onnewconsole={newConsole}
+          onnewconsole={() => newConsole()}
           ondelete={deleteSpace}
           onkill={closeConsole}
           onreveal={reveal}
@@ -1063,7 +1095,7 @@
           <!-- Kept running under a file tab; inert so typing never reaches the hidden console. -->
           <div class="layer con" inert={!!fileOn}>{@render terminalView()}</div>
         {:else if activeSpace}
-          <div class="placeholder"><button class="btn tonal" onclick={newConsole}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
+          <div class="placeholder"><button class="btn tonal" onclick={() => newConsole()}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
         {:else}
           <div class="placeholder"><button class="btn tonal" onclick={() => (creating = true)}><Icon name="i-add" size={18} />Open a project folder</button></div>
         {/if}
@@ -1136,7 +1168,7 @@
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
-    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={newConsole} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={() => newConsole()} onnewmenu={(a: HTMLElement) => newConsole(a)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 

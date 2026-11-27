@@ -23,6 +23,7 @@ mod modes;
 mod pairing;
 mod procs;
 pub mod push;
+pub mod shells;
 mod store;
 pub mod tailscale;
 pub mod updates;

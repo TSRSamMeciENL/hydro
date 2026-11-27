@@ -32,6 +32,7 @@
     onremoved,
     onkill,
     onnew,
+    onnewmenu,
     ondirty,
     onreveal,
     onrename,
@@ -60,6 +61,8 @@
     /** Ends a console. */
     onkill: (id: string) => void;
     onnew: () => void;
+    /** Right click, Shift+F10 or the menu key on "+": the console kinds this machine can start (`GET /api/shells`). */
+    onnewmenu?: (anchor: HTMLElement) => void;
     ondirty: (path: string, dirty: boolean) => void;
     /** Shows the Files view; the tree then gets the reveal request itself. */
     onreveal: () => void;
@@ -536,7 +539,23 @@
       <Icon name="i-chev" size={16} /><span class="n" aria-hidden="true">{order.length}</span>
     </button>
   {/if}
-  <button class="icon-btn add" title="New console" aria-label="New console" onclick={onnew}><Icon name="i-add" /></button>
+  <button
+    class="icon-btn add"
+    title={phone || !onnewmenu ? "New console" : "New console (right click to choose the kind)"}
+    aria-label="New console"
+    aria-haspopup={phone || !onnewmenu ? undefined : "menu"}
+    onclick={() => onnew()}
+    oncontextmenu={(e) => {
+      if (phone || !onnewmenu) return;
+      e.preventDefault();
+      onnewmenu(e.currentTarget);
+    }}
+    onkeydown={(e) => {
+      if (phone || !onnewmenu) return;
+      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+      e.preventDefault();
+      onnewmenu(e.currentTarget);
+    }}><Icon name="i-add" /></button>
   {#if !phone && ongoto}
     <button class="goto" aria-haspopup="dialog" aria-expanded={goto} aria-keyshortcuts={mac ? "Meta+P" : "Control+P"} aria-label="Go to file in {space.name}" title="Go to a file in {space.name} ({mac ? '⌘P' : 'Ctrl+P'}; Ctrl+Shift+P in a console) · {space.cwd}" onclick={ongoto}>
       <Icon name="i-search" size={16} /><span class="grow"><b>{space.name}</b> · Go to file…</span><kbd>{mac ? "⌘P" : "Ctrl P"}</kbd>
