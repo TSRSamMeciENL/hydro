@@ -11,7 +11,7 @@ Tauri v2 app for Windows in `apps/desktop`: its own npm package and its own Carg
 | `apps/desktop/dist/index.html` | bundled start page: `#status` "Starting Hydro…", boot errors land here |
 | `src-tauri/src/main.rs` | `windows_subsystem = "windows"` in release (no console), calls `hydro_desktop_lib::run()` |
 | `src-tauri/src/lib.rs` | plugins, tray, window events, the one window (built in `setup`) and its new-window rule, boot, autostart, events listener, quit, the toast (shown through `windows`) and the `hydro://` protocol |
-| `src-tauri/src/plan.rs` | side-effect-free decisions (incl. `browser_url` for new-window links, the toast XML and the `hydro://` URL) + 23 unit tests |
+| `src-tauri/src/plan.rs` | side-effect-free decisions (incl. `browser_url` for new-window links, the toast XML and the `hydro://` URL) + 27 unit tests |
 | `src-tauri/src/daemon.rs` | `Hydrod`: runs the sidecar (`CREATE_NO_WINDOW`, `daemon.rs:23-34`), reads `daemon.json` and `token`, `/api/health` probe |
 | `src-tauri/capabilities/window.json` | the only capability (`title-bar`) |
 | `src-tauri/tests/capabilities.rs` | pins the capability (2 tests) |
@@ -81,6 +81,10 @@ when the app had been closed.
   implementation, a CLSID key, a Start-menu shortcut carrying `ToastActivatorCLSID` and a live `ToastNotification`
   object per toast; protocol activation needs one `HKCU\Software\Classes\hydro` key and is the documented route for
   unpackaged Win32 apps. Both re-launch the process; only this one also works when the app is not running.
+- **Toast text is escaped and stripped**: `xml_text` escapes `&`, `<`, `>`, the quotes and the apostrophe, and drops
+  every control character XML 1.0 cannot carry (`\t`, `\n` and `\r` are kept; U+FFFE/U+FFFF too are dropped). A
+  terminal's colour escapes (ESC) in an agent's message would otherwise make `LoadXml` reject the whole toast, and
+  Windows drops a toast it cannot parse without a word.
 - **Why the app writes the XML**: `tauri-plugin-notification` 2.8.1 -> `notify-rust` 4.19 ->
   `tauri-winrt-notification` 0.8.1 builds `<toast ...>` with no `launch` attribute and no `activationType`, and exposes
   neither, so a toast it shows can only be foreground-activated: the app re-launches with no data at all (that is why
@@ -89,9 +93,13 @@ when the app had been closed.
   and left `Cargo.toml`. `show_windows_toast` is called on the events thread, like the crate it replaces, so it needs
   no `RoInitialize` and no activator.
 - **Same identity**: `plan::app_id(identifier, exe_dir)` is the app's AUMID (`ec.perseo.hydro`, from `identifier`) when
-  installed, and PowerShell's registered AUMID (`plan::POWERSHELL_APP_ID`) for a `target\debug`/`target\release`
-  build, since Windows shows no toast for an AUMID nothing registered. `plan::installed` is the same test for the
-  protocol: a development run registers nothing and never takes `hydro://` from the installed app.
+  installed, and PowerShell's registered AUMID (`plan::POWERSHELL_APP_ID`) for a build, since Windows shows no toast for
+  an AUMID nothing registered. `plan::installed` is the same test for the protocol: a development run registers nothing
+  and never takes `hydro://` from the installed app. It is not just `target\debug`/`target\release`: a build always runs
+  from a Cargo profile directory (`debug` or `release`, whatever the target directory is called, e.g.
+  `C:\hydro-target\debug`), and usually from a target directory too (`target`, `hydro-target`, `hydro_target`). The
+  installed app lives in Tauri's install directory (`%LOCALAPPDATA%\Hydro`, `C:\Program Files\Hydro`), which has
+  neither, so it keeps its own AUMID and registers the protocol.
 - **Registration**: `register_protocol` (in `setup`, `lib.rs`) writes `HKCU\Software\Classes\hydro`
   (`(Default)` = `plan::PROTOCOL_DESCRIPTION`, `URL Protocol` = `""`) and `...\shell\open\command` =
   `plan::protocol_command(<exe>)` = `"C:\...\hydro-desktop.exe" "%1"`, only when `plan::protocol_needs_write` says the
@@ -104,13 +112,16 @@ when the app had been closed.
   `plan::with_console_hash(app_url, id)`, which the UI opens on mount (`openFromHash`, `App.svelte`). Everything else on
   the command line, and every other URL, is ignored: `plan::console_from_url` accepts only scheme `hydro`, host
   `console`, no port, no credentials and a UUID-shaped path, the same `plan::uuid_shaped` check as every other id that
-  reaches the UI. A web page that opens `hydro://console/<id>` can therefore at most bring that console's view forward in
-  the app; it cannot pass a command, a path or a script.
+  reaches the UI. A query and a fragment are ignored (only the path names the console), and a lookalike
+  (`consolex`, `console.evil`, a longer path, another scheme) names none. A web page that opens
+  `hydro://console/<id>` can therefore at most bring that console's view forward in the app; it cannot pass a command,
+  a path or a script.
 - A `notify` event without a UUID-shaped `console_id` names no console: its toast has no `launch` URL and no button,
   so a click on it does nothing (there is no console to open and nothing else to run).
 - `plan::toast_xml`, `console_url`, `console_from_url`, `console_from_args`, `protocol_command`,
   `protocol_needs_write`, `installed`, `app_id` and `with_console_hash` are unit-tested, including that a title or body
-  with `<`, `&` or quotes cannot leave its text element or attribute.
+  with `<`, `&` or quotes cannot leave its text element or attribute, that control characters are dropped, and, on
+  Windows, that the toast XML with terminal escapes still loads in WinRT's `XmlDocument`.
 - Not verified in a real Windows build: the XML shape, the Action Center click and the registration are unit-tested
   decisions plus documented Windows behavior; only clicking a toast of the installed app proves them, and only the
   installed app registers the protocol. `cargo test` never reads or writes the registry: only the pure decisions are

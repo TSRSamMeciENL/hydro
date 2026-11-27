@@ -44,7 +44,7 @@ const PREFERENCES_BODY: &str = "body must be {\"show_ignored\": true|false}";
 const REPLAY_GRACE: Duration = Duration::from_millis(200);
 /// How long the console has to print its answer to that size (a full-screen program repaints for its new grid) before
 /// the replay goes out without it. A console with nothing to say (a shell prompt) costs the client only this much.
-const REPAINT_GRACE: Duration = Duration::from_millis(100);
+pub(crate) const REPAINT_GRACE: Duration = Duration::from_millis(100);
 
 pub struct ApiErr(pub StatusCode, pub String);
 
@@ -660,9 +660,11 @@ async fn console_ws(
     let ws = ws.map_err(|e| ApiErr::bad_request(e.body_text()))?;
     // Attaching is audited; what is typed into the console is not.
     d.audit("console.attached", who.actor, who.ip, console_detail(&console));
+    // Read now, so a test that raises it applies to this socket.
+    let repaint_grace = *d.inner.repaint_grace.lock().unwrap();
     Ok(ws.on_upgrade(move |mut socket| async move {
         let revoked = tokio::select! {
-            _ = stream_console(&mut socket, console) => false,
+            _ = stream_console(&mut socket, console, repaint_grace) => false,
             _ = session.0.cancelled() => true,
         };
         if revoked {
@@ -801,6 +803,7 @@ async fn collect_before_replay(
     client: &Arc<Client>,
     attach: &mut Attach,
     pending: &mut Vec<Bytes>,
+    repaint_grace: Duration,
 ) -> bool {
     let mut deadline = tokio::time::Instant::now() + REPLAY_GRACE;
     // Whether the console took a size from this client and has yet to print its answer to it.
@@ -829,7 +832,7 @@ async fn collect_before_replay(
                     Ok(ClientMsg::Resize { cols, rows, in_use }) => match client.resize(cols, rows, in_use) {
                         Ok(true) => {
                             resized = true;
-                            deadline = tokio::time::Instant::now() + REPAINT_GRACE;
+                            deadline = tokio::time::Instant::now() + repaint_grace;
                         }
                         // The size was not this device's to apply, or the console had it already: no repaint to wait for.
                         Ok(false) | Err(_) => return true,
@@ -847,7 +850,7 @@ async fn collect_before_replay(
     }
 }
 
-async fn stream_console(socket: &mut WebSocket, console: Arc<Console>) {
+async fn stream_console(socket: &mut WebSocket, console: Arc<Console>, repaint_grace: Duration) {
     // Leaves the console's sizes when the socket ends, however it ends.
     let client = Arc::new(console.join());
     // Snapshot and subscription happen under one lock, so nothing the console prints meanwhile is lost or replayed
@@ -855,7 +858,7 @@ async fn stream_console(socket: &mut WebSocket, console: Arc<Console>) {
     let mut attach = console.attach();
     let mut pending: Vec<Bytes> = Vec::new();
     // A console that already exited takes no size: its replay goes out at once.
-    if attach.exit.is_none() && !collect_before_replay(socket, &client, &mut attach, &mut pending).await {
+    if attach.exit.is_none() && !collect_before_replay(socket, &client, &mut attach, &mut pending, repaint_grace).await {
         return;
     }
     if !attach.scrollback.is_empty()

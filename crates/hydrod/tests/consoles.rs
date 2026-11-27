@@ -555,6 +555,10 @@ fn size_on_resize_shell() -> Vec<String> {
 async fn a_clients_first_size_reaches_the_console_before_its_replay() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir).await;
+    // The production grace (100 ms) is the only margin over PowerShell through ConPTY answering a resize under load,
+    // which made this test flaky (3/17). A generous grace keeps the ordering it proves -- the client's size reaches the
+    // console before its replay -- without depending on how fast a loaded machine runs the program.
+    srv.daemon.set_repaint_grace(Duration::from_secs(15));
     let space = srv.create_space("s", &dir).await;
     let c = create_console(&srv, space.id, json!({ "command": size_on_resize_shell(), "cols": 80, "rows": 24 })).await;
     // The program is watching its terminal size before anyone attaches.

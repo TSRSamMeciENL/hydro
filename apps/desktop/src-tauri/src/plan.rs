@@ -206,10 +206,15 @@ pub fn toast_xml(title: &str, body: &str, console_id: Option<&str>) -> String {
 }
 
 /// `text` as XML text, inside an element or an attribute: a title or an agent's message is data, so `<`, `>`, `&`,
-/// the quotes and the apostrophe can never end the element or the attribute or open one.
+/// the quotes and the apostrophe can never end the element or the attribute or open one. XML 1.0 has no way to write a
+/// control character other than `\t`, `\n` and `\r` (and none at all for U+FFFE/U+FFFF), so those are dropped instead
+/// of letting `LoadXml` reject the whole toast: a terminal's colour escapes (ESC) must not make the notification vanish.
 fn xml_text(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for c in text.chars() {
+        if (c.is_control() && !matches!(c, '\t' | '\n' | '\r')) || matches!(c, '\u{FFFE}' | '\u{FFFF}') {
+            continue;
+        }
         match c {
             '&' => escaped.push_str("&amp;"),
             '<' => escaped.push_str("&lt;"),
@@ -234,13 +239,20 @@ pub fn protocol_needs_write(current: Option<&str>, command: &str) -> bool {
     current != Some(command)
 }
 
-/// Whether this is the installed app rather than a `target\debug`/`target\release` build, the only case where
-/// Windows knows the app's own AppUserModelID and the protocol may be registered: a development run must not take
-/// either away from the installed app.
+/// Whether this is the installed app rather than a development build, the only case where Windows knows the app's
+/// own AppUserModelID and the protocol may be registered: a development run must not take either away from it.
+///
+/// The installed app lives in Tauri's install directory (`%LOCALAPPDATA%\Hydro`, `C:\Program Files\Hydro`), which
+/// has no Cargo profile and no target directory along it, so it is always the installed app. A build always runs from
+/// a Cargo profile directory -- `debug` or `release`, whatever the target directory is called (`target\debug`,
+/// `C:\hydro-target\debug`, `D:\cargo\release`) -- and usually from a target directory too (`target`, or a custom
+/// one named after it such as `hydro-target`). Either marks a build; a path that is neither is the installed app.
 pub fn installed(exe_dir: &Path) -> bool {
-    let mut parts = exe_dir.components().rev().map(|part| part.as_os_str().to_string_lossy().to_lowercase());
-    let (last, parent) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
-    !(matches!(last.as_str(), "debug" | "release") && parent == "target")
+    let parts: Vec<String> = exe_dir.components().map(|part| part.as_os_str().to_string_lossy().to_lowercase()).collect();
+    if matches!(parts.last().map(String::as_str), Some("debug" | "release")) {
+        return false;
+    }
+    !parts.iter().any(|part| part == "target" || part.ends_with("-target") || part.ends_with("_target"))
 }
 
 /// The AppUserModelID to show toasts with: the app's own when installed, PowerShell's for a build.
@@ -369,6 +381,57 @@ mod tests {
     }
 
     #[test]
+    fn control_characters_are_dropped_from_the_toast_text() {
+        // A terminal's colour escapes and other controls have no XML representation; keeping them would make
+        // `LoadXml` reject the toast, and Windows would drop the notification without saying anything.
+        let xml = toast_xml("a\u{1b}[31mred\u{1b}[0m", "bell\u{7} nul\u{0} nonchar\u{FFFE}\u{FFFF}", None);
+        assert!(xml.contains("<text>a[31mred[0m</text>"), "{xml}");
+        assert!(xml.contains("<text>bell nul nonchar</text>"), "{xml}");
+        for dropped in ['\u{1b}', '\u{7}', '\u{0}', '\u{FFFE}', '\u{FFFF}', '\u{1f}'] {
+            assert!(!xml.contains(dropped), "{dropped:?} survived in {xml}");
+        }
+        // Whitespace XML keeps is kept; the text is still escaped.
+        let kept = toast_xml("t", "a\tb\nc\rd & <", None);
+        assert!(kept.contains("<text>a\tb\nc\rd &amp; &lt;</text>"), "{kept}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_toast_with_control_characters_still_loads() {
+        use windows::core::HSTRING;
+        use windows::Data::Xml::Dom::XmlDocument;
+
+        let body = "ansi \u{1b}[31mred\u{1b}[0m, bell \u{7}, nul \u{0}, nonchar \u{FFFE}\u{FFFF}, tab\tline\ncarriage\r";
+        let xml = toast_xml("Claude needs input", body, Some(CONSOLE));
+        let document = XmlDocument::new().expect("an XML document");
+        document.LoadXml(&HSTRING::from(xml.as_str())).expect("a toast with control characters still loads");
+    }
+
+    #[test]
+    fn a_console_url_ignores_query_and_fragment_and_refuses_lookalikes() {
+        let base = format!("hydro://console/{CONSOLE}");
+        // What a toast's `launch` URL may carry beyond the id (a fragment, a tracking query) never changes the console
+        // it names; the id alone is parsed, and only when it is exactly UUID-shaped.
+        for accepted in [format!("{base}?from=toast"), format!("{base}#view"), format!("{base}?from=toast#view")] {
+            assert_eq!(console_from_url(&accepted).as_deref(), Some(CONSOLE), "{accepted:?}");
+        }
+        for refused in [
+            format!("hydro://console/{CONSOLE}x"),
+            format!("hydro://console/{CONSOLE}.evil"),
+            format!("hydro://consolex/{CONSOLE}"),
+            format!("hydro://console.evil/{CONSOLE}"),
+            format!("hydrox://console/{CONSOLE}"),
+            format!("hydro://console@evil/{CONSOLE}"),
+            format!("hydro://console/{CONSOLE}/../other"),
+            format!("hydro://console/{CONSOLE}%20"),
+            format!("hydro://console/{}?x=1", &CONSOLE[..35]),
+            format!("hydro://console/{CONSOLE}:80"),
+        ] {
+            assert_eq!(console_from_url(&refused), None, "{refused:?} names no console");
+        }
+    }
+
+    #[test]
     fn only_a_hydro_console_url_names_a_console() {
         let url = "hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
         for accepted in [url, "  hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21  ", "hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21/"] {
@@ -419,12 +482,29 @@ mod tests {
             assert!(!installed(Path::new(build)), "{build}");
             assert_eq!(app_id("ec.perseo.hydro", Path::new(build)), POWERSHELL_APP_ID);
         }
-        for short in [r"C:\Program Files\Hydro"] {
+        for short in [r"C:\Program Files\Hydro", r"C:\Users\u\AppData\Local\Hydro"] {
             assert!(installed(Path::new(short)), "{short}");
         }
         assert_eq!(app_id("ec.perseo.hydro", Path::new(r"C:\Program Files\Hydro")), "ec.perseo.hydro");
-        // The build directory is matched as a whole path segment, never as part of a longer name.
-        assert!(installed(Path::new(r"C:\Program Files\Hydro\target\debugger")));
+        // A directory named after the profile is matched as a whole segment, never as part of a longer name.
+        assert!(installed(Path::new(r"C:\Program Files\Hydro\debugger")));
+        assert!(installed(Path::new(r"C:\Program Files\Hydro\targets")));
+    }
+
+    #[test]
+    fn a_build_in_a_custom_target_dir_is_not_the_installed_app() {
+        for build in [
+            r"C:\hydro-target\debug",
+            r"C:\hydro-target\release",
+            r"D:\builds\hydro-target\debug",
+            r"D:\builds\target\debug",
+            r"C:\Users\u\AppData\Local\Temp\cargo\debug",
+            r"C:\work\hydro_target\profile-1\release",
+            r"C:\hydro-target\debugger\release",
+        ] {
+            assert!(!installed(Path::new(build)), "{build} is a build, not the installed app");
+            assert_eq!(app_id("ec.perseo.hydro", Path::new(build)), POWERSHELL_APP_ID, "{build}");
+        }
     }
 
     #[test]

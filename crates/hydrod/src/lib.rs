@@ -197,6 +197,9 @@ struct Inner {
     hook_queues: Mutex<HashMap<Uuid, tokio::sync::mpsc::UnboundedSender<HookJob>>>,
     /// Added to every hook's check of its sender; for tests (a slow process refresh under load).
     hook_delay: Mutex<std::time::Duration>,
+    /// How long a console gets to print its answer to a client's first size before the replay goes out without it;
+    /// [`api::REPAINT_GRACE`] in production, raised by tests that run a slow program under load.
+    repaint_grace: Mutex<std::time::Duration>,
     /// Sends notifications to the devices' phones.
     push: push::Push,
     /// GitHub sign-in, access and update state for this machine.
@@ -301,6 +304,7 @@ impl Daemon {
                 viewed: Mutex::new(Viewed::default()),
                 hook_queues: Mutex::new(HashMap::new()),
                 hook_delay: Mutex::new(std::time::Duration::ZERO),
+                repaint_grace: Mutex::new(api::REPAINT_GRACE),
                 push,
                 updates,
             }),
@@ -1079,6 +1083,13 @@ impl Daemon {
     #[doc(hidden)]
     pub fn delay_hook_checks(&self, by: std::time::Duration) {
         *self.inner.hook_delay.lock().unwrap() = by;
+    }
+
+    /// Makes the console's answer to a client's first size count as its repaint for up to `by`; for tests, so a slow
+    /// program (PowerShell through ConPTY on a loaded machine) still answers before the replay goes out.
+    #[doc(hidden)]
+    pub fn set_repaint_grace(&self, by: std::time::Duration) {
+        *self.inner.repaint_grace.lock().unwrap() = by;
     }
 
     /// Where the daemon listens, for its consoles' `HYDRO_URL` and for telling local hook clients apart. Replaces the

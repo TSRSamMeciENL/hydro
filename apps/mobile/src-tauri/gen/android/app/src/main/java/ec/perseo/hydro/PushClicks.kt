@@ -10,10 +10,12 @@ import org.json.JSONObject
 
 // A notification tap that opens its console (odd/tasks/prs-and-notifications.md S2, S6). With the app in the
 // background or closed, FCM shows the push's `notification` itself and its tap launches this activity with the push
-// `data` as intent extras (`console_id`, `space_id`, `device_id`); with the app open, the notification it showed keeps
-// the same data in the notifications plugin's own notification object. Either way the ids are read here, straight from
-// the intent, and handed to the page: a cold start, a background tap and a foreground tap all take this one path,
-// whatever the plugin's click bookkeeping comes to. Nothing else is read from the intent and nothing leaves the app.
+// `data` as intent extras (`console_id`, `space_id`, `device_id`), still carrying FCM's own `google.message_id`/`from`;
+// with the app open, the notification it showed keeps the same data in the notifications plugin's own notification
+// object. Either way the ids are read here, straight from the intent, and handed to the page: a cold start, a
+// background tap and a foreground tap all take this one path, whatever the plugin's click bookkeeping comes to. An
+// intent with neither marker (a plain launcher intent, or another app's explicit start with a `console_id` extra) is
+// ignored, and nothing else is read from the intent and nothing leaves the app.
 //
 // The page posts {"ready": true} once it is listening (Android only hands out the reply proxy when the page posts), and
 // a tap that launched the app waits here until then. Like hydroFiles and hydroOpen, the listener is only injected into
@@ -41,8 +43,15 @@ class PushClicks : WebViewCompat.WebMessageListener {
   private fun target(intent: Intent?): String? {
     val extras = intent?.extras ?: return null
     // The notification the app showed itself: the plugin keeps the command it was given, and the push data in `extra`.
-    val local = runCatching { extras.getString(LOCAL_NOTIFICATION) }.getOrNull()
-      ?.let { raw -> runCatching { JSONObject(raw).optJSONObject("extra") }.getOrNull() }
+    val own = runCatching { extras.getString(LOCAL_NOTIFICATION) }.getOrNull()
+    // Only a notification's tap may open a console. FCM's notification launches the app with the push bundle, which
+    // names its message (`google.message_id`) and its sender (`from`); the app's own notification carries the plugin's
+    // object above. An ordinary launcher intent, or one another app sends with a `console_id` extra and neither
+    // marker, is ignored: this activity is exported, and its extras alone are not trusted. A caller can add either
+    // marker too (extras are not authenticated); the console it names must still belong to a machine paired on this
+    // phone, which is what `clickTarget` checks before anything opens.
+    if (own == null && !extras.containsKey(FCM_MESSAGE_ID) && !extras.containsKey(FCM_FROM)) return null
+    val local = own?.let { raw -> runCatching { JSONObject(raw).optJSONObject("extra") }.getOrNull() }
     val data = JSONObject()
     for ((name, camel) in FIELDS) {
       val value = runCatching { extras.getString(name) ?: extras.getString(camel) }.getOrNull()
@@ -61,6 +70,10 @@ class PushClicks : WebViewCompat.WebMessageListener {
 
     /** The notifications plugin's key for the notification an intent came from (its own spelling). */
     private const val LOCAL_NOTIFICATION = "LocalNotficationObject"
+
+    /** FCM puts these in the bundle it shows a notification from, and keeps them in the intent its tap launches. */
+    private const val FCM_MESSAGE_ID = "google.message_id"
+    private const val FCM_FROM = "from"
 
     /** An id longer than this is not one hydrod sent. */
     private const val MAX = 128
