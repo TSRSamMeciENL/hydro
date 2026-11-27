@@ -11,6 +11,7 @@
   import { fileIcon } from "./fileIcons";
   import { moveCenterFiles } from "./explorer";
   import { openCenterFile, pinCenterFile, type CenterFiles } from "./tabs";
+  import { reviewTab, type CenterReview } from "./centerTabs";
   import { agentLook } from "./agentState";
   import { consoleChip } from "./sidebar";
   import { absolutePath, askReveal, closeFiles, closeQuestion, fileTabTitle, filterRows, listRows, onMoved, pathsUnder, rovingIndex, stripOrder, type StripTab } from "./tabStrip";
@@ -24,6 +25,9 @@
     strip,
     dirty,
     activeConsoleId,
+    review = null,
+    reviewCount = null,
+    onclosereview,
     tip,
     onpick,
     onfile,
@@ -49,6 +53,12 @@
     /** Unsaved files, keyed `<space id>\n<path>`. */
     dirty: Record<string, true>;
     activeConsoleId: string | null;
+    /** The review tab open in the centre (the changed files or a pull request), after the file tabs. */
+    review?: CenterReview | null;
+    /** How many files are changed, for the "Changes N" label; null while it is not known. */
+    reviewCount?: number | null;
+    /** Closes the review tab (its ×), returning to the console. */
+    onclosereview?: () => void;
     tip: (a: AgentInfo, now: number, id: string) => string;
     onpick: (id: string) => void;
     onfile: (c: CenterFiles) => void;
@@ -98,7 +108,7 @@
   let dirtySet = $derived(new Set(strip.files.filter((p) => dirty[`${space.id}\n${p}`])));
   let order = $derived(stripOrder(space.consoles.map((c) => c.id), strip));
   const keyOf = (t: StripTab) => ("file" in t ? `f:${t.file}` : `c:${t.console}`);
-  let activeKey = $derived(strip.file !== null ? `f:${strip.file}` : `c:${activeConsoleId}`);
+  let activeKey = $derived(review ? "r:review" : strip.file !== null ? `f:${strip.file}` : `c:${activeConsoleId}`);
   /** The tab that holds the strip's one tab stop (roving tabindex): the one on screen until arrows move it. */
   let focusKey = $state<string | null>(null);
   let stop = $derived(order.some((t) => keyOf(t) === focusKey) ? focusKey : activeKey);
@@ -225,6 +235,8 @@
   }
 
   function pick(t: StripTab) {
+    // Picking a console or a file tab shows it: the centre's review tab gives way to it.
+    onclosereview?.();
     if ("file" in t) onfile(openCenterFile(strip, t.file, true));
     else onpick(t.console);
   }
@@ -499,8 +511,7 @@
           {/if}
         </div>
       {/each}
-      {#each strip.files as path, i (path)}
-        {@const t = { file: path }}
+      {#each strip.files as path, i (path)}        {@const t = { file: path }}
         {@const on = keyOf(t) === activeKey}
         {@const preview = strip.preview === path}
         {@const unsaved = dirtySet.has(path)}
@@ -532,6 +543,17 @@
           </button>
         </div>
       {/each}
+      {#if review}
+        {@const rt = reviewTab(review, reviewCount)}
+        <!-- The changed files or the pull request, in the centre in place of the console (sidebar-redesign S3): one at a
+             time, after the file tabs; its × or Esc returns to the console. -->
+        <div class="tab review" class:active={activeKey === "r:review"} role="presentation">
+          <button role="tab" id="tab-review" data-key="r:review" aria-selected={activeKey === "r:review"} aria-controls="center-panel" tabindex={-1} title={rt.title}>
+            <Icon name={rt.icon} size={16} /><span class="t">{rt.label}</span>
+          </button>
+          <button class="x" tabindex={-1} title={rt.closeLabel} aria-label={rt.closeLabel} onclick={() => onclosereview?.()}><Icon name="i-close" size={16} /></button>
+        </div>
+      {/if}
     </div>
   </div>
   {#if cut && !phone}

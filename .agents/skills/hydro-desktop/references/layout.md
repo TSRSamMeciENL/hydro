@@ -34,26 +34,47 @@ Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` (sidebar-redesign S
   text, then the activity `· <elapsedShort(activity.since)>` on one line with an ellipsis ("15s", "2m", "1h", "3d").
   The row's tooltip carries the hook tip and the whole activity.
 
-## Console status line (`ui/src/lib/ConsoleStatus.svelte`, lazy)
+## Context bar (`ui/src/lib/ConsoleStatus.svelte`, lazy; model in `contextBar.ts`)
 
-- Lives in the console frame: App renders `<div class="cstatus">` (absolute, `--status` 24 px) before the console layer,
-  whose `top` is `--status`, so the terminal never resizes when the chunk arrives or a file tab opens (the file layer
-  covers both).
-- Segments split by hairlines: branch + `±n` changed files (`changedLabel`), the console's agent (icon, label, dot +
-  state text) or its title, activity `· elapsed`, a spacer, "✓ hooks reporting" / "hooks not reporting" (from the lazy
-  `hooks.ts`, only when known), `machine › project` (title = cwd).
-- It fetches `git/status` of the active space itself: on a space change, when the agent's state changes (not on every
-  reported tool call, which would run git once per call), and every 30 s while the page is visible.
-- Only the activity shrinks (`flex: 0 1000 auto`, min 40 px), then the breadcrumb; names are capped in `ch`. The frame is
-  a size container: ≤ 860 px drops the hooks segment and caps the branch at 16 ch, ≤ 560 px drops the breadcrumb.
+Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` cases 1 and 5-6 (sidebar-redesign S3).
+
+- 32 px (`--row`): on a wide window it is the console's status line inside the frame (App's `.cstatus`, the console
+  layer's `top` is `--row`); on a narrow desktop window it is its own `.ctxbar` row above the centre, so the mode switch
+  stays reachable while a review view replaces the console. The phone's 26 px line over the key bar is unchanged.
+- Case 1: branch (`branchLabel`, mono) | a "3 changes" button only while the tree has changed files (count in
+  `--waiting`) | a "#42 open" button ("#42 draft" for a draft) only while the branch's own PR is open | the agent icon,
+  dot and state (tooltip: agent, state, hook health) | the activity `· elapsed`, the only segment that gives way. The
+  artboard has no hooks or `machine › project` segments, so the bar's `title` names the machine and project instead.
+- `contextModel` decides both buttons; `openPr` matches `head === branch` with `state === "open"` (drafts included) in
+  `GET /spaces/{id}/github/prs?state=open`. One effect fetches `git/status` and that PR list on a space change, on an
+  agent state change and every 30 s while visible, so nothing polls twice; a failed PR fetch (no GitHub remote, no
+  token) just hides the button.
+- The buttons open the centre's review tabs; the bar reports `{changed, pr}` up (`oncontext`) so App can label them.
+- Narrow window (`narrow`): the two buttons are hidden and the Terminal · Files · Changes N · History · PRs N switch
+  (`modeEntries`, no zero badges) sits at the right end; the agent and the activity are hidden while the left panel is
+  open (`tight`), as cases 5-6 draw it. The frame is a size container: ≤ 860 px caps the branch at 16 ch.
+
+## Centre review tabs (artboard 01 cases 3-4; `ui/src/lib/centerTabs.ts`)
+
+- One at a time per space, in state only (not saved): `{view: "changes"}` or `{view: "pr", number}`; `openReview`
+  returns the same object when that tab is already open.
+- `TabStrip.svelte` draws it after the file tabs (`review`, `reviewCount`, `onclosereview`): "Changes 3" (`reviewTab`;
+  count unknown → "Changes") or "#42". Its × or Esc closes it and shows the console again (App's `shortcutKey`, before
+  the console's own keys); picking a console or file tab closes it too (`pick`). The console stays mounted and `inert`
+  under the review layer, which starts below the context bar.
+- The body is lazy: `CenterChanges.svelte` wraps `Changes.svelte` + `DiffView.svelte` (list, diff, unified/split; no
+  commit box, there is no commit API), `CenterPr.svelte` wraps `PrView.svelte` (title, state, head → base, author,
+  GitHub link, conversation with the Markdown body, files + diff; the first file is selected, the body under
+  Conversation). The right panel's four views are unchanged.
 
 ## Tab strip (`ui/src/lib/TabStrip.svelte`, lazy; logic in `tabs.ts` + `tabStrip.ts`)
 
 Artboard 06 and 08 states 15-17. App's `consoleTabs` snippet renders it in a slot that keeps its height while it loads
 (`.strip-wait`: `--strip`, 44 px on the phone, the title bar's middle in the desktop app), so nothing moves.
 
-- One strip: consoles, then files after a 6 px gap (`stripOrder`); each file tab has its `fileIcons.ts` icon, the name
-  ellipsized at 200 px, the full path in `title`. `+` New console at the right; the old project name+path button is gone.
+- One strip: consoles, then files after a 6 px gap (`stripOrder`), then the centre's review tab; each file tab has its
+  `fileIcons.ts` icon, the name ellipsized at 200 px, the full path in `title`. `+` New console at the right; the old
+  project name+path button is gone.
 - Preview: a single click in Files opens `openCenterFile(c, path, true)`; the next one replaces that tab in place
   (`CenterFiles.preview`, italic). A double click on the tab or the tree row, the menu's Keep open, or the editor's first
   unsaved change (`FileTab` `ondirty` → App `setDirty` → `pinCenterFile`) keeps it. Opening an open file only focuses

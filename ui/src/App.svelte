@@ -6,6 +6,7 @@
   import { bounds, clampWidth, DEFAULTS, desktopClass, dragWidth, keyResize, LEFT_RAIL, loadCollapsed, loadLeftCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveLeftCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { orderConsoles, moveBy } from "./lib/consoleTabs";
+  import { changesTab, escapeReview, openReview, prTab, type CenterReview } from "./lib/centerTabs";
   import { viewedMessages } from "./lib/viewed";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
@@ -69,6 +70,9 @@
   const loadReview = () => import("./lib/ReviewPanel.svelte");
   const loadBanner = () => import("./lib/WaitingBanner.svelte");
   const loadQuick = () => import("./lib/QuickOpen.svelte");
+  // The centre's review tabs (sidebar-redesign S3): the changed files and a pull request, each in its own chunk.
+  const loadCenterChanges = () => import("./lib/CenterChanges.svelte");
+  const loadCenterPr = () => import("./lib/CenterPr.svelte");
   // The update notice is its own lazy chunk, fetched only once GET /api/updates says there is something to tell.
   const loadUpdateNotice = () => import("./lib/UpdateNotice.svelte");
   import Terminal from "./lib/Terminal.svelte";
@@ -104,6 +108,10 @@
   let settingsOpen = $state(false);
   /** Desktop: quick open (the Go to file shortcut) over the centre. */
   let quick = $state(false);
+  /** Desktop: the review tab open in each space's centre (the changed files or a pull request), if any. */
+  let reviews = $state<Record<string, CenterReview>>({});
+  /** What the context bar knows per space (changed files, the branch's pull request): the review tabs' labels. */
+  let contexts = $state<Record<string, { changed: number | null; pr: number | null }>>({});
   /** The desktop shortcuts: their own chunk, so the first load only holds the call below (`keydown`). */
   let shortcuts: typeof import("./lib/shortcuts") | null = null;
   $effect(() => {
@@ -131,6 +139,12 @@
 
   /** Every desktop key press: one combination, one action, and no browser default on a bound key. */
   function shortcutKey(e: KeyboardEvent) {
+    // Esc on a centre review tab returns to the console; the terminal is not the focus then, so it is this handler's.
+    if (!e.defaultPrevented && e.key === "Escape" && !phone && centerReview && escapeReview(centerReview).closed) {
+      e.preventDefault();
+      closeReview();
+      return;
+    }
     if (shortcuts && !phone && shortcuts.keydown(e, localStorage, document.activeElement, shortcutHost)) e.preventDefault();
   }
 
@@ -465,6 +479,7 @@
   function openConsole(spaceId: string, consoleId: string) {
     activeSpaceId = spaceId;
     activeConsoleId = consoleId;
+    closeReview(spaceId);
     if (center[spaceId]?.file) setCenter(spaceId, pickCenterConsole(center[spaceId]));
     mode = "terminal";
     page = "console";
@@ -474,6 +489,7 @@
 
   function pickConsole(id: string | null) {
     activeConsoleId = id;
+    closeReview();
     if (strip.file) setCenter(activeSpaceId, pickCenterConsole(strip));
     focusConsole();
   }
@@ -487,7 +503,54 @@
   /** A file picked in the explorer (desktop): a center tab next to the consoles; a single click there previews it. */
   function openFile(path: string, how?: "preview") {
     setCenter(activeSpaceId, openCenterFile(strip, path, how === "preview"));
+    closeReview();
     mode = "terminal";
+  }
+
+  /** The review tab of the space on screen (the changed files or a pull request), shown instead of the console. */
+  let centerReview = $derived(activeSpaceId ? (reviews[activeSpaceId] ?? null) : null);
+  let reviewContext = $derived(activeSpaceId ? contexts[activeSpaceId] : undefined);
+  let reviewPr = $derived(centerReview?.view === "pr" ? centerReview.number : 0);
+
+  /** Opens Changes or a PR in the centre (the context bar's two buttons), replacing the review tab on screen. */
+  function openReviewTab(next: CenterReview) {
+    const id = activeSpaceId;
+    if (!id) return;
+    const current = reviews[id] ?? null;
+    const tab = openReview(current, next);
+    if (tab === current) return;
+    reviews = { ...reviews, [id]: tab };
+  }
+
+  function openChanges() {
+    openReviewTab(changesTab());
+  }
+
+  function openPr(number: number) {
+    openReviewTab(prTab(number));
+  }
+
+  /** Back to the console: the tab's × or Esc. */
+  function closeReview(spaceId = activeSpaceId) {
+    if (!spaceId || !reviews[spaceId]) return;
+    const { [spaceId]: _, ...rest } = reviews;
+    reviews = rest;
+  }
+
+  /** The context bar reports what it knows; the same answer is not stored twice. */
+  function setContext(c: { changed: number | null; pr: number | null }) {
+    const id = activeSpaceId;
+    if (!id) return;
+    const before = contexts[id];
+    if (before && before.changed === c.changed && before.pr === c.pr) return;
+    contexts = { ...contexts, [id]: c };
+  }
+
+  /** The narrow window's mode switch: a review view replaces the console, so the centre tab closes first. */
+  function switchMode(m: "terminal" | View) {
+    closeReview();
+    if (m === "terminal") mode = "terminal";
+    else openView(m);
   }
 
   function setDirty(path: string, on: boolean) {
@@ -1109,16 +1172,27 @@
     {/if}
 
     <section class="main">
-      <!-- The project's name and path sit beside the console tabs; this row only switches views in narrow windows. -->
+      <!-- Narrow desktop (761-999 px): the context bar over the centre carries branch, the mode switch and the counts
+           (sidebar-redesign S3), since the review panel is not on screen there. -->
       {#if activeSpace && !wide && onConsole}
-        <header class="appbar">
-          <div class="segmented modes">
-            <button class:on={mode === "terminal"} onclick={() => (mode = "terminal")}>Terminal</button>
-            {#each views as [v, label]}
-              <button class:on={mode === v} onclick={() => openView(v)}>{label}</button>
-            {/each}
-          </div>
-        </header>
+        <div class="ctxbar">
+          {#await loadStatus() then view}
+            <view.default
+              token={token!}
+              space={activeSpace}
+              consoleId={activeConsoleId}
+              machine={machines[0]?.name}
+              {now}
+              {hooks}
+              narrow
+              tight={!leftRail}
+              {mode}
+              review={centerReview?.view ?? null}
+              onmode={switchMode}
+              oncontext={setContext}
+            />
+          {:catch e}{@render chunkFail(e)}{/await}
+        </div>
       {/if}
       {#if activeSpace && consoleShown && !chrome}{@render consoleTabs(activeSpace)}{/if}
       {#if error}<div class="error">{error}</div>{/if}
@@ -1140,11 +1214,22 @@
           <!-- The status line keeps its height while it loads, so the terminal never resizes for it. -->
           <div class="cstatus">
             {#await loadStatus() then view}
-              <view.default token={token!} space={activeSpace} consoleId={activeConsoleId} machine={machines[0]?.name} {now} {hooks} />
+              <view.default
+                token={token!}
+                space={activeSpace}
+                consoleId={activeConsoleId}
+                machine={machines[0]?.name}
+                {now}
+                {hooks}
+                review={centerReview?.view ?? null}
+                onchanges={openChanges}
+                onpr={openPr}
+                oncontext={setContext}
+              />
             {:catch e}{@render chunkFail(e)}{/await}
           </div>
-          <!-- Kept running under a file tab; inert so typing never reaches the hidden console. -->
-          <div class="layer con" inert={!!fileOn}>{@render terminalView()}</div>
+          <!-- Kept running under a file or review tab; inert so typing never reaches the hidden console. -->
+          <div class="layer con" inert={!!fileOn || !!centerReview}>{@render terminalView()}</div>
         {:else if activeSpace}
           <div class="placeholder"><button class="btn tonal" onclick={() => newConsole()}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
         {:else}
@@ -1162,6 +1247,19 @@
                 <view.default token={token!} spaceId={activeSpace.id} path={fileOn} onopen={openFile} onback={() => pickConsole(activeConsoleId)} ondirty={setDirty} />
               {/await}
             </div>
+          </div>
+        {/if}
+        {#if activeSpace && centerReview?.view === "changes"}
+          <div class="layer reviewon">
+            {#await loadCenterChanges() then view}
+              <view.default token={token!} space={activeSpace} />
+            {:catch e}{@render chunkFail(e)}{/await}
+          </div>
+        {:else if activeSpace && centerReview?.view === "pr"}
+          <div class="layer reviewon">
+            {#await loadCenterPr() then view}
+              <view.default token={token!} space={activeSpace} number={reviewPr} onclose={() => closeReview()} />
+            {:catch e}{@render chunkFail(e)}{/await}
           </div>
         {/if}
         {#if quick && activeSpace}
@@ -1223,7 +1321,7 @@
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
-    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={() => newConsole()} onnewmenu={(a: HTMLElement) => newConsole(a)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} review={centerReview} reviewCount={reviewContext?.changed ?? null} onclosereview={() => closeReview()} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={() => newConsole()} onnewmenu={(a: HTMLElement) => newConsole(a)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
@@ -1313,9 +1411,8 @@
 
   /* Center */
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
-  .appbar { display: flex; align-items: center; justify-content: flex-end; min-height: 36px; padding: 0 6px; min-width: 0; background: var(--surface-low); border-bottom: var(--hair); }
-  .modes { flex-shrink: 0; }
-  .modes button { padding: 0 10px; white-space: nowrap; }
+  /* The narrow window's context bar over the centre; the console frame below it has no status line of its own. */
+  .ctxbar { flex: none; }
   /* The tab strip (lazy TabStrip.svelte) and the file tab's breadcrumbs keep their height while they load. */
   .strip-wait { height: var(--strip); flex: none; background: var(--surface-low); border-bottom: var(--hair); }
   :global(.titlebar) .strip-wait { flex: 1; height: 100%; background: transparent; border-bottom: 0; }
@@ -1328,8 +1425,12 @@
   .fileon { display: flex; flex-direction: column; }
   .crumbs { height: var(--status); flex: none; }
   .fbody { position: relative; flex: 1; min-height: 0; }
-  .cstatus { position: absolute; inset: 0 0 auto; height: var(--status); }
-  .layer.con { top: var(--status); }
+  .cstatus { position: absolute; inset: 0 0 auto; height: var(--row); }
+  /* The 32 px context bar sits inside the console frame on a wide window only; under it is the terminal, then a file
+     or review tab over both. */
+  .shell.wide .layer.con { top: var(--row); }
+  .layer.reviewon { display: flex; flex-direction: column; background: var(--surface-lowest); }
+  .shell.wide .layer.reviewon { top: var(--row); }
   /* Key bar (artboard 03): 40×36 keys, 4 px gaps, essential keys first. */
   .keys { display: none; align-items: center; gap: 4px; min-height: var(--p-keys); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-container); border-top: var(--hair); overflow-x: auto; scrollbar-width: none; flex: none; }
   .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--mono); }

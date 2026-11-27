@@ -42,6 +42,11 @@ test("the update notice's lazy chunk shows an error when it fails to load", () =
   check(src, ["loadUpdateNotice"]);
 });
 
+// The centre's Changes and PR views (sidebar-redesign S3) load on first use; a failed chunk must say so, not blank.
+test("the centre's Changes and PR views show an error when their chunk fails to load", () => {
+  check(src, ["loadCenterChanges", "loadCenterPr"]);
+});
+
 function check(text: string, names: string[], file = "App.svelte") {
   const blocks = awaitBlocks(text);
   for (const name of names) {
