@@ -834,6 +834,12 @@ async fn collect_before_replay(
                             resized = true;
                             deadline = tokio::time::Instant::now() + repaint_grace;
                         }
+                        // The console had this size already, but its last full frame may be trimmed off the scrollback:
+                        // the program repaints at its own size and the replay waits for it (console-repaint S1).
+                        Ok(false) if matches!(client.repaint_trimmed(), Ok(true)) => {
+                            resized = true;
+                            deadline = tokio::time::Instant::now() + repaint_grace;
+                        }
                         // The size was not this device's to apply, or the console had it already: no repaint to wait for.
                         Ok(false) | Err(_) => return true,
                     },

@@ -35,3 +35,9 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - **Open, not fixed** (phase 18 L7): hydrod serves `index.html` with `last-modified` and no `cache-control`, so a
   browser (or a WebView) can keep running the previous UI until a hard reload. Candidate for a small static-UI fix;
   until then see `static_ui` tests and remember it when a browser check shows old code.
+- **A trimmed scrollback replays only diffs** (console-repaint L4): a TUI (Pi with live subagent widgets) repaints only
+  what changed, so once its last full frame fell out of the 512 KiB scrollback, switching back to the console (the UI
+  recreates xterm per switch) painted a mosaic of fragments; a same-size attach made no program repaint. An in-use
+  client attaching at the console's size now nudges a trimmed, running console (rows-1, then back,
+  `Console::repaint`) and the replay waits for the answer (`api.rs` `collect_before_replay`). Filling a test console
+  on Windows needs VT repaints (`ESC[H ESC[2K`): ConPTY coalesces plain lines and the scrollback never fills.

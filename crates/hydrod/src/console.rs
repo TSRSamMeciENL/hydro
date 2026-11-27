@@ -104,6 +104,17 @@ impl Client {
         Ok(false)
     }
 
+    /// As it attaches at the size the console already has: when this client is the one in use and the console's oldest
+    /// output was trimmed off, makes the program repaint (see [`Console::repaint`]). Returns whether it did, so the
+    /// attach waits for the repaint before the replay.
+    pub fn repaint_trimmed(&self) -> anyhow::Result<bool> {
+        let sizes = self.console.sizes.lock().unwrap();
+        if sizes.active != Some(self.id) {
+            return Ok(false);
+        }
+        self.console.repaint()
+    }
+
     /// Writes what the client sent. The user typing or clicking makes it the client in use, and its size is applied
     /// first; terminal replies change nothing, nor does a client that never sent its size.
     pub fn input(&self, data: &[u8]) -> std::io::Result<()> {
@@ -369,6 +380,27 @@ impl Console {
         Ok(applied?)
     }
 
+    /// Makes a running program whose last full frame may be gone from the scrollback repaint, at the size it has: one
+    /// row less, then back. A TUI redraws only what changed, so a replay without that frame is a mosaic of redraws on
+    /// a blank screen (console-repaint S1). Returns whether it resized; a scrollback that never lost output changes
+    /// nothing.
+    fn repaint(&self) -> anyhow::Result<bool> {
+        {
+            let shared = self.shared.lock().unwrap();
+            if shared.exit.is_some() || !shared.scrollback.cut {
+                return Ok(false);
+            }
+        }
+        let size = self.size.lock().unwrap();
+        let Some((cols, rows)) = *size else { return Ok(false) };
+        let master = self.master.lock().unwrap();
+        let Some(pty) = master.as_ref() else { return Ok(false) };
+        let other = if rows > MIN_ROWS { rows - 1 } else { rows + 1 };
+        pty.resize(PtySize { rows: other, cols, pixel_width: 0, pixel_height: 0 })?;
+        pty.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
+        Ok(true)
+    }
+
     pub fn kill(&self) {
         if !self.exited() {
             let _ = self.killer.lock().unwrap().kill();
@@ -404,12 +436,15 @@ impl Console {
 struct Scrollback {
     bytes: VecDeque<u8>,
     trimmed: crate::modes::Modes,
+    /// Whether any output was trimmed off: the replay may then miss the program's last full frame.
+    cut: bool,
 }
 
 impl Scrollback {
     fn push(&mut self, data: &[u8]) {
         self.bytes.extend(data);
         let excess = self.bytes.len().saturating_sub(SCROLLBACK_BYTES);
+        self.cut |= excess > 0;
         let trimmed: Vec<u8> = self.bytes.drain(..excess).collect();
         self.trimmed.feed(&trimmed);
         // A sequence cut in two goes whole, so a replay neither misses it nor starts with its tail.
