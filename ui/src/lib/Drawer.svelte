@@ -9,6 +9,7 @@
   import { agentLook } from "./agentState";
   import { wslDistro } from "./wsl";
   import { branchLabel, elapsedShort, groupSpaces, projectAvatar, spaceBadge } from "./sidebar";
+  import { agentsHeading, agentRowDetail, showGroupHeading } from "./drawerRows";
   import { consoleLabel } from "./consoleTabs";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
@@ -66,11 +67,13 @@
 <div class="scroll">
   <div class="section"><span>PROJECTS</span><button class="icon-btn sm mini" title="Open project" aria-label="Open project" onclick={oncreate}><Icon name="i-add" size={16} /></button></div>
   {#each groups as g (g.distro ?? "")}
-    <div class="grp">
-      {#if g.distro}<span class="wsl">WSL</span>{:else}<Icon name="i-terminal" size={16} />{/if}
-      <span class="gl">{g.label}</span>
-      <span class="n" title={plural(g.spaces.length, "project")}>{g.spaces.length}</span>
-    </div>
+    {#if showGroupHeading(groups.length, g.distro)}
+      <div class="grp">
+        {#if g.distro}<span class="wsl">WSL</span>{:else}<Icon name="i-terminal" size={16} />{/if}
+        <span class="gl">{g.label}</span>
+        <span class="n" title={plural(g.spaces.length, "project")}>{g.spaces.length}</span>
+      </div>
+    {/if}
     <ul class="spaces">
       {#each g.spaces as space (space.id)}
         {@const on = space.id === activeSpaceId && page === "console"}
@@ -94,23 +97,26 @@
     <p class="hint">No projects yet. Use + to open a project folder.</p>
   {/each}
   <div class="divider"></div>
-  <div class="section"><span>AGENTS · THIS COMPUTER</span>{#if agents.length}<span class="n">{agents.length}</span>{/if}</div>
+  <div class="section"><span>{agentsHeading(groups.length)}</span>{#if agents.length}<span class="n">{agents.length}</span>{/if}</div>
   <div class="agents">
     {#each byProject(agents) as p (p.space.id)}
       <div class="pj">{p.space.name}</div>
       {#each p.agents as a (a.console.id)}
         {@const ago = a.agent.activity ? elapsedShort(a.agent.activity.since, now) : ""}
+        {@const row = agentRowDetail(a.agent.activity, consoleLabel(a.console), ago)}
         <button
           class="nav-item compact"
           class:active={a.console.id === activeConsoleId && page === "console"}
           onclick={() => onopen(a.space.id, a.console.id)}
           title="{tip(a.agent, now, a.console.id)}
-{a.space.name} / {consoleLabel(a.console)}"
+{a.space.name} / {consoleLabel(a.console)}
+{row.title}"
         >
-          <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
+          <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={16} />
           <span class="text" class:nohooks={hooks?.silent(a.agent, a.console.id, now)}>
             <b>{a.agent.label}</b>
-            <span class="act"><span class="at">{a.agent.activity?.text ?? consoleLabel(a.console)}</span>{#if ago}<span class="ago">· {ago}</span>{/if}{#if a.console.wsl}<span class="wsl">WSL</span>{/if}</span>
+            <span class="det" title={row.title}>{row.detail}</span>
+            {#if a.console.wsl}<span class="wsl">WSL</span>{/if}
           </span>
           <span class="chip status {a.agent.state}"><span class="dot {a.agent.state}"></span>{agentLook(a.agent.state).label}</span>
         </button>
@@ -140,17 +146,17 @@
   :global(.chrome) .brand { display: none; }
   .conn { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font: 11px/14px var(--mono); color: var(--outline); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* One scroll for projects and agents (06); the foot stays. */
-  .scroll { flex: 1; min-height: 0; overflow: auto; padding: 4px 0 8px; }
+  .scroll { flex: 1; min-height: 0; overflow: auto; padding: 2px 0 6px; }
   /* Section labels: monospace caps, --outline (5.41:1 on the sidebar); a count or a small button at the right. */
-  .section { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px 0 12px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); }
+  .section { display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 6px 0 12px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); }
   .section > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .section .n, .grp .n { font-weight: 500; letter-spacing: 0; }
   .mini { width: 20px; height: 20px; color: var(--outline); }
   .mini:hover { color: var(--on-surface); }
   .mini :global(svg) { width: 14px; height: 14px; }
-  /* Group headings: Windows ("This computer") and each WSL distro. */
-  .grp { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 12px; font: 600 11px/14px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--on-surface-variant); }
-  .grp + .spaces + .grp { margin-top: 4px; }
+  /* Group headings: Windows ("This computer", dropped while it is the only group) and each WSL distro. */
+  .grp { display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px 0 12px; font: 600 11px/14px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--on-surface-variant); }
+  .grp + .spaces + .grp { margin-top: 2px; }
   .grp > :global(svg) { width: 14px; height: 14px; color: var(--outline); flex: none; }
   .grp .gl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .grp .n { color: var(--outline); }
@@ -160,8 +166,8 @@
   .nav-item.active::before { left: -6px; }
   /* The group heading says WSL; the rows skip app.css's cwd-keyed badge. */
   .spaces .nav-item::after { display: none; }
-  /* A project row (26 px): avatar chip, name, waiting badge, branch dimmed at the right. */
-  .spaces .nav-item { gap: 8px; }
+  /* A project row (--row-tight, 22 px, compact standard): avatar chip, name, waiting badge, branch dimmed at the right. */
+  .spaces .nav-item { min-height: var(--row-tight); padding: 2px 8px; gap: 8px; }
   .spaces .text b { font-weight: 400; }
   .av { width: 20px; height: 16px; flex: none; display: grid; place-items: center; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/1 var(--mono); }
   .nav-item.active .av { background: var(--primary-container); color: var(--on-primary-container); }
@@ -172,22 +178,23 @@
   .spaces .del { position: absolute; right: 4px; top: 50%; translate: 0 -50%; width: 20px; height: 20px; opacity: 0; }
   .spaces .del :global(svg) { width: 14px; height: 14px; }
   .spaces li:hover .del, .spaces .del:focus-visible { opacity: 1; }
-  .spaces li:hover .br, .spaces li:has(.del:focus-visible) .br { visibility: hidden; }
-  .divider { height: 1px; background: var(--outline-variant); margin: 6px 12px; }
+  /* The branch stays readable while the delete button shows: the row makes room for it and the branch truncates with
+     an ellipsis (its title carries the whole name). Never hidden. */
+  .spaces li:hover .nav-item, .spaces li:has(.del:focus-visible) .nav-item { padding-right: 26px; }
+  .spaces li:hover .br, .spaces li:has(.del:focus-visible) .br { max-width: 64px; }
+  .divider { height: 1px; background: var(--outline-variant); margin: 4px 12px; }
   .agents { padding: 0 6px; }
-  .agents .pj { padding: 4px 6px 2px 8px; font: 11px/14px var(--mono); color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* An agent row (40 px): icon, name and state (dot + text, no chip) on the first line, its activity and how long
-     ago it said so below. */
-  .agents .nav-item { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-rows: 16px 14px; column-gap: 8px; align-items: center; padding: 4px 8px; }
-  .agents .nav-item > :global(.agent-ring) { grid-row: 1 / 3; }
+  .agents .pj { padding: 2px 6px 1px 8px; font: 11px/14px var(--mono); color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* An agent row (--row-tight, 22 px, one line): icon, name, the short detail, then the state chip at the right. The
+     detail truncates with an ellipsis; its own title and the row's carry the whole text. */
+  .agents .nav-item { min-height: var(--row-tight); padding: 2px 8px; gap: 6px; }
+  .agents .nav-item .text { flex-direction: row; align-items: baseline; gap: 6px; }
+  .agents .nav-item .text b { flex: 0 1 auto; max-width: 50%; }
+  .agents .det { flex: 1 1 0; min-width: 0; }
+  .agents .nav-item .wsl { line-height: 12px; }
+  .agents .chip.status { flex: none; height: 16px; padding: 0; background: transparent; }
+  .agents .nav-item :global(.agent-ring) { flex: none; }
   .agents .nav-item :global(.agent-ring svg) { width: 16px; height: 16px; }
-  .agents .text { display: contents; }
-  .agents .text b { grid-column: 2; grid-row: 1; }
-  .agents .act { grid-column: 2 / 4; grid-row: 2; display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .agents .act .at { flex: 0 1 auto; min-width: 0; }
-  .agents .act .ago { flex: none; font-family: var(--mono); }
-  .agents .act .wsl { line-height: 12px; }
-  .agents .chip.status { grid-column: 3; grid-row: 1; height: 16px; padding: 0; background: transparent; }
   .agents .chip.status.waiting { color: var(--waiting); }
   .agents .chip.status.idle, .agents .chip.status.starting { color: var(--on-surface-variant); }
   /* Not reporting through hooks: a muted dot after the name; the row's tooltip says why. */

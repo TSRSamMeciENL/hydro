@@ -51,6 +51,8 @@
   --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, Menlo, monospace;
   /* Density: desktop rows, the tab/title strip and status lines; the phone's bars, rows and key bar. */
   --row: 26px;
+  /* The desktop drawer's compact rows (projects and the one-line agent rows, S3): 22 px, still a mouse-sized target. */
+  --row-tight: 22px;
   --strip: 32px;
   --status: 24px;
   --p-top: 48px;
