@@ -66,7 +66,7 @@ identifiers, comments, commit messages and docs stay English (AGENTS.md rule 9 c
 ## Tasks
 
 T1 (S6) Plain click on "+" opens the default console, Windows default when none is saved. Route: worker. Commit: 0de8601.
-T2 (S4, S5) Type scale, font C and density tokens; standard overlays. Route: worker. Commit: —.
+T2 (S4, S5) Type scale, font C and density tokens; standard overlays. Route: worker. Commit: 6182cd7.
 T3 (S1, S2) Left panel redesign, collapse button and 52 px rail on wide and narrow desktop, Ctrl+Shift+B. Route: worker
 (after T1, T2). Commit: —.
 T4 (S3) Context bar with Changes and PR buttons; Changes and PR as centre tabs; narrow-desktop mode switch in the bar.
@@ -113,3 +113,4 @@ L7. Decision (ask): the "+" left-click problem is "Me pregunta Windows/WSL en ve
 L8. T1 (worker mwzir240-2-g1av): `clickShell(shells, saved)` in consoleMenu.ts (saved default while offered, else the first non-WSL kind, else `{}` = the daemon default for an older daemon); App.svelte plain click uses it, no `/wsl/distros` fetch. RED (missing export) then GREEN: ui 534/534, svelte-check 0/0, first load 120.949 KiB. Phone still asks (not in S6). hydro-desktop skill line updated by the parent.
 L9. User: "Recuerda que en settings debes colocar la opcion para elegir consola predeterminada entre ellas wsl, adicional cambia el idioma a español a todo el sistema, por defecto y nativo".
 L10. Decisions (ask): "Solo español (Recomendado)"; scope: "Interfaz de escritorio y teléfono", "Notificaciones nativas y push", "Mensajes del daemon y del CLI" (not tray/installer/title bar). T5 (verification) moves after T7.
+L11. T2 (worker mwzir248-3-vor6): app.css type tokens (--t-title/body/meta/label), --row 32, --strip 36, --shadow-dialog/--shadow-pop/--scrim; review views on the scale; one recipe per overlay layer; shared `isTopLayer` (last [data-layer]) so Escape in the capture phase closes only the top layer; Ask has a 48 px header with ×. New ui/tests/overlays.test.ts + style.test.ts (RED 13/15 on a base copy, GREEN 15/15). Parent updated the pinned density in tokens.test.ts (26→32, 32→36, S4) and trimmed the hydro-desktop skill line under its 950-word cap. ui 549/549, svelte-check 0/0, first load 120.990 KiB (10 bytes left): T3 must free budget (lazy Sheet/drawer). Browser (ego lite, scratch daemon): fonts, 32 px rows, dialog recipe, one Escape closes only Ask over Settings, phone 390x844 no page scroll. Not checked: 761-999 px, Android WebView; MachineMenu rows 64 px.
