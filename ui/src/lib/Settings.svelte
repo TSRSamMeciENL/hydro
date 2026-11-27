@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { MachineInfo } from "./machines";
-  import { api, errorMessage, getPreferences, onPreferences, setPreferences, type Space } from "./api";
+  import { api, errorMessage, getPreferences, onPreferences, setPreferences, type Shell, type Space } from "./api";
   import { hookHealth, hookTip, hookWords } from "./hooks";
   import { loadAutosave, saveAutosave } from "./autosave";
   import Shortcuts from "./Shortcuts.svelte";
   import AgentIcon from "./AgentIcon.svelte";
+  import type { DefaultChoice } from "./consoleMenu";
 
   /** General (panels, connection) and, for the owner on desktop, Devices; a large modal on desktop, a page on phones
    * (artboard design/hydro-compact/03 screen 9: this phone, then the machine the preference is saved on). */
@@ -75,6 +76,46 @@
   /** This device's autosave switch (on unless turned off), kept in localStorage like the panel widths. */
   let autosave = $state(loadAutosave(localStorage));
 
+  /** S8: the console kinds the machine serving the UI can start, `null` while they load. */
+  let consoleKinds = $state<Shell[] | null>(null);
+  /** The id this device saved for that machine, or `null` for its Windows default console (S6). */
+  let savedConsole = $state<string | null>(null);
+  /** consoleMenu's helpers, in their own chunk (they are shared with the "+" menu and its dialog chunk). */
+  let menu = $state<typeof import("./consoleMenu") | null>(null);
+
+  /** The same per-device key the new-console "+" menu uses: on desktop the machine serving the UI is the origin. */
+  const defaultConsoleKey = () => location.origin;
+
+  $effect(() => {
+    const t = token;
+    // Desktop only: the phone asks Windows/WSL when it starts a console, and its kind is the machine's own.
+    if (phone || !t) return;
+    let live = true;
+    (async () => {
+      const m = await import("./consoleMenu");
+      const w = await import("./wslConsole");
+      if (!live) return;
+      menu = m;
+      savedConsole = m.savedDefault(localStorage, defaultConsoleKey());
+      // `GET /api/shells`, and today's two kinds on a daemon without that route (`shellsOrToday`).
+      consoleKinds = await m.shellsOrToday(t, api, w.distros);
+    })();
+    return () => {
+      live = false;
+    };
+  });
+
+  let consoleChoice = $derived<{ items: DefaultChoice[]; selected: string | null } | null>(
+    menu && consoleKinds ? menu.defaultConsoleChoices(consoleKinds, savedConsole) : null,
+  );
+
+  /** Stores this device's default console for this machine, the key the "+" menu reads back. */
+  async function chooseConsole(id: string | null) {
+    const m = menu ?? (await import("./consoleMenu"));
+    m.chooseDefault(localStorage, defaultConsoleKey(), id);
+    savedConsole = m.savedDefault(localStorage, defaultConsoleKey());
+  }
+
   function toggleAutosave() {
     autosave = !autosave;
     saveAutosave(localStorage, autosave);
@@ -117,6 +158,22 @@
         <span class="text"><b>Side panels</b><span>{panels}, saved on this device</span></span>
         <button class="btn outlined sm" onclick={onreset}>Reset sizes</button>
       </div>
+      <!-- S8: this device's default console, the key the new-console "+" menu reads and writes, so both stay in sync. -->
+      <div class="lbl">Default console</div>
+      {#if consoleChoice}
+        <div class="kinds" role="radiogroup" aria-label="Default console">
+          {#each consoleChoice.items as item (item.id ?? "none")}
+            <button class="kind" role="radio" aria-checked={consoleChoice.selected === item.id} onclick={() => chooseConsole(item.id)}>
+              <span class="mark" aria-hidden="true"></span>
+              <span class="t">{item.label}</span>
+              {#if consoleChoice.selected === item.id}<span class="default">default</span>{/if}
+            </button>
+          {/each}
+        </div>
+        <p class="note">The + button opens this console on this device, and the new-console menu shows it checked.</p>
+      {:else}
+        <p class="note">Reading this machine's consoles…</p>
+      {/if}
       <!-- The desktop's keymap (desktop-ux-batch S6): one row per action, recorded here and kept on this device. -->
       <div class="lbl">Shortcuts</div>
       <Shortcuts />
@@ -206,13 +263,23 @@
   .setting .text span { font: var(--t-meta); color: var(--on-surface-variant); }
   .setting.hooks .text { gap: 4px; }
   /* Phone: label-caps section titles, agent hook rows with their word at the right (ok in green, silent in amber). */
-  .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: var(--t-label); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
+  .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: var(--t-label); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; flex: none; }
   .settings.phone .setting.top { align-items: flex-start; border-bottom: 0; }
   .hook { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 16px; font: var(--t-body); }
   .hook .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hw { flex: none; font: var(--t-meta); color: var(--done); }
   .hw.silent { color: var(--waiting); }
   .note { margin: 16px 16px 0; padding: 0; font: var(--t-meta); color: var(--outline); }
+  /* S8: the default console choice, one 32 px radio row per kind over "None" (the Windows default of S6). */
+  .kinds { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 2px; flex: none; }
+  .kinds + .note { margin-top: 6px; }
+  .kind { display: flex; align-items: center; gap: 10px; height: var(--row); padding: 0 10px; background: transparent; border-radius: var(--r-xs); text-align: left; font: var(--t-body); font-weight: 400; color: var(--on-surface-variant); }
+  .kind:hover, .kind:focus-visible { background: var(--row-on); box-shadow: none; color: var(--on-surface); }
+  .kind .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kind[aria-checked="true"] { color: var(--on-surface); }
+  .kind .mark { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--outline); box-sizing: border-box; }
+  .kind[aria-checked="true"] .mark { border-color: var(--primary); background: radial-gradient(circle, var(--primary) 0 3.5px, transparent 3.5px); }
+  .kind .default { flex: none; font: var(--t-meta); color: var(--outline); }
   .setting .agent b { color: var(--on-surface); }
   .setting .agent.silent, .setting .off { color: var(--waiting); }
 </style>

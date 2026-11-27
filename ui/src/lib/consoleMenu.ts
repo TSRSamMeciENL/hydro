@@ -74,6 +74,47 @@ export function defaultShell(shells: Shell[], saved: string | null): Shell | nul
   return saved ? shells.find((s) => s.id === saved) ?? null : null;
 }
 
+/** One row of Settings' "Default console" choice (S8): a console kind, or `id: null` for the Windows default of S6. */
+export interface DefaultChoice {
+  /** The kind's own id, or `null` for "None": nothing saved, so the machine's Windows default console opens. */
+  id: string | null;
+  label: string;
+}
+
+/**
+ * Settings' "Default console" choice with its current selection: "None" (the Windows default of S6) first, then every
+ * kind the machine offers, in the daemon's own order and with its own labels. `selected` is the row to check, the same
+ * one the new-console menu marks `default`; a saved kind the machine no longer offers leaves `selected` on "None".
+ */
+export function defaultConsoleChoices(shells: readonly Shell[], saved: string | null): { items: DefaultChoice[]; selected: string | null } {
+  const items: DefaultChoice[] = [{ id: null, label: "Windows default console" }, ...shells.map((s) => ({ id: s.id, label: s.label }))];
+  return { items, selected: defaultShell([...shells], saved)?.id ?? null };
+}
+
+/**
+ * Applies a choice of Settings' "Default console" row: this device's default for `machine`, the very key the
+ * new-console menu reads and writes, so both stay in sync. `null` forgets it, back to the Windows default of S6.
+ */
+export function chooseDefault(store: Store, machine: string, id: string | null): void {
+  saveDefault(store, machine, id);
+}
+
+/**
+ * The kinds a machine offers, and today's two kinds when its daemon has no `GET /api/shells` (404, one older than this
+ * feature): the Windows console plus, on a machine with WSL, the default distro's. `listDistros` is the caller's
+ * `distros` from wslConsole, passed in so this module runs without importing anything (the node tests import it).
+ */
+export async function shellsOrToday(
+  token: string,
+  api: Api,
+  listDistros: (token: string, api: Api) => Promise<{ name: string; default: boolean }[]>,
+): Promise<Shell[]> {
+  const kinds = await machineShells(token, api);
+  if (kinds) return kinds;
+  const list = await listDistros(token, api);
+  return todayKinds(list.length ? (list.find((d) => d.default) ?? list[0]).name : null);
+}
+
 /**
  * The kind a plain left click on the new-console "+" opens (S6, L7): this device's saved default while the machine
  * offers it, and otherwise the machine's Windows default console at once — never the Windows/WSL question. `shells`
