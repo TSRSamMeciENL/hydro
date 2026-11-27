@@ -67,12 +67,29 @@ export function saveDefault(store: Store, machine: string, id: string | null): v
 }
 
 /**
- * The kind to open on a plain click: the one saved for this machine while the machine still offers it. `null` when
- * none was chosen, or when the chosen one is gone (a Git Bash that was uninstalled), which falls back to asking as
- * the client always did.
+ * The kind the menu shows as this device's default: the one saved for this machine while the machine still offers it.
+ * `null` when none was chosen, or when the chosen one is gone (a Git Bash that was uninstalled): nothing is checked.
  */
 export function defaultShell(shells: Shell[], saved: string | null): Shell | null {
   return saved ? shells.find((s) => s.id === saved) ?? null : null;
+}
+
+/**
+ * The kind a plain left click on the new-console "+" opens (S6, L7): this device's saved default while the machine
+ * offers it, and otherwise the machine's Windows default console at once — never the Windows/WSL question. `shells`
+ * is `null` on a daemon without `GET /api/shells`, and the Windows console opens then too.
+ */
+export function clickShell(shells: Shell[] | null, saved: string | null): Shell {
+  return (shells && defaultShell(shells, saved)) || windowsShell(shells);
+}
+
+/**
+ * The machine's Windows default console: the first kind the daemon lists (it puts its own default first), a kind that
+ * is not a WSL distro. On a daemon without the route, today's Windows console, whose body `{}` starts the daemon's
+ * default shell.
+ */
+function windowsShell(shells: Shell[] | null): Shell {
+  return shells?.find((s) => !s.wsl && typeof s.id === "string") ?? todayKinds(null)[0];
 }
 
 /** The body that starts `shell`: its own command, or the `{wsl: true}` body WSL consoles always took. */

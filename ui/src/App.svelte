@@ -755,8 +755,8 @@
   }
 
   /**
-   * The strip's "+" (phone too). A plain click opens this device's default console kind, and until one is chosen the
-   * question the app always asked (Windows or WSL, on a machine with WSL). `anchor` is a right click (Shift+F10, the
+   * The strip's "+" (phone too). A plain click opens this device's default console kind, and with none chosen the
+   * machine's Windows default console at once (no Windows/WSL question, S6). `anchor` is a right click (Shift+F10, the
    * menu key): it asks which kind to start instead, from the machine's own list.
    */
   async function newConsole(anchor?: HTMLElement) {
@@ -771,8 +771,8 @@
       const pick = await k.pickConsoleKind(await consoleKinds(), machineKey(), anchor);
       return pick ? startConsole(s, m.consoleBody(pick.shell)) : undefined;
     }
-    const def = m.defaultShell(await consoleKinds(), m.savedDefault(localStorage, machineKey()));
-    return startConsole(s, def ? m.consoleBody(def) : await (await loadDialog()).consoleKind(session!, s));
+    const shells = await m.machineShells(session!, api);
+    return startConsole(s, m.consoleBody(m.clickShell(shells, m.savedDefault(localStorage, machineKey()))));
   }
 
   async function closeConsole(id: string) {

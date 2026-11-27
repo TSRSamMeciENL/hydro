@@ -56,7 +56,7 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
   space never asks (`wslConsole.ts`). On desktop the "+" opens the device's default kind (localStorage
   `hydro.shellDefault.<machine origin>`), and right click, Shift+F10 or the menu key opens `ConsoleMenu.svelte` with the
   kinds of `GET /api/shells` (PowerShell, Command Prompt, Git Bash when installed, the default WSL distro) and a
-  per-kind "set as default" (`consoleMenu.ts`); without a default, or on an older daemon, it asks as above
+  per-kind "set as default" (`consoleMenu.ts`); without a default, or on an older daemon, a plain click opens the Windows default console at once (`clickShell`, sidebar-redesign S6); the phone still asks as above
   (desktop-ux-batch S4). WSL spaces and consoles get a CSS "WSL" badge.
 
 ## Hard rules
