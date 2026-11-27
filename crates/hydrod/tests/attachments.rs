@@ -11,7 +11,7 @@ use reqwest::multipart::{Form, Part};
 use serde_json::json;
 
 const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 3];
-const ONLY_IMAGES: &str = "only images can be attached (png, jpg, gif, webp)";
+const ONLY_IMAGES: &str = "solo se pueden adjuntar imágenes (png, jpg, gif, webp)";
 
 struct Setup {
     _d: tempfile::TempDir,
@@ -140,7 +140,7 @@ async fn an_unknown_console_is_not_found() {
         .send()
         .await
         .unwrap();
-    assert_error(res, 404, "console not found").await;
+    assert_error(res, 404, "consola no encontrada").await;
     assert!(files_under(&attachments(&s)).is_empty());
 }
 
@@ -149,9 +149,9 @@ async fn attaching_needs_a_key() {
     let s = setup().await;
     let url = s.srv.url(&format!("/api/consoles/{}/attachments", s.console));
     let res = s.srv.client().post(&url).multipart(image("shot.png", PNG)).send().await.unwrap();
-    assert_error(res, 401, "unauthorized").await;
+    assert_error(res, 401, "no autorizado").await;
     let res = s.srv.client().post(&url).bearer_auth("wrong-key-1234").multipart(image("shot.png", PNG)).send().await.unwrap();
-    assert_error(res, 401, "unauthorized").await;
+    assert_error(res, 401, "no autorizado").await;
     assert!(files_under(&attachments(&s)).is_empty());
 }
 
@@ -207,12 +207,12 @@ async fn a_paired_device_can_attach() {
 async fn exactly_one_part_named_file_is_accepted() {
     let s = setup().await;
     let none = Form::new().text("note", "hello");
-    assert_error(attach(&s, none).await, 400, "attach one image in a part named \"file\"").await;
-    assert_error(attach(&s, Form::new()).await, 400, "attach one image in a part named \"file\"").await;
+    assert_error(attach(&s, none).await, 400, "adjunta una imagen en una parte llamada \"file\"").await;
+    assert_error(attach(&s, Form::new()).await, 400, "adjunta una imagen en una parte llamada \"file\"").await;
     let two = image("a.png", PNG).part("file", Part::bytes(PNG.to_vec()).file_name("b.png"));
-    assert_error(attach(&s, two).await, 400, "attach one image at a time").await;
+    assert_error(attach(&s, two).await, 400, "adjunta una imagen a la vez").await;
     let extra = image("a.png", PNG).text("note", "hello");
-    assert_error(attach(&s, extra).await, 400, "attach one image at a time").await;
+    assert_error(attach(&s, extra).await, 400, "adjunta una imagen a la vez").await;
     let res = s
         .srv
         .post(&format!("/api/consoles/{}/attachments", s.console))
@@ -228,7 +228,7 @@ async fn exactly_one_part_named_file_is_accepted() {
 async fn images_over_20_mib_are_rejected_and_nothing_is_written() {
     let s = setup().await;
     let big = vec![7u8; 20 * 1024 * 1024 + 1];
-    assert_error(attach(&s, image("big.png", &big)).await, 413, "image too large (max 20 MiB)").await;
+    assert_error(attach(&s, image("big.png", &big)).await, 413, "imagen demasiado grande (máximo 20 MiB)").await;
     assert!(files_under(&attachments(&s)).is_empty());
 }
 

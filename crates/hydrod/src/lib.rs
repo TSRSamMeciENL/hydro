@@ -357,13 +357,13 @@ impl Daemon {
         if found.subagents > 0 && state != AgentState::Waiting {
             state = AgentState::Working;
             let plural = if found.subagents == 1 { "" } else { "s" };
-            let text = format!("{} subagent{plural} running", found.subagents);
+            let text = format!("{} subagente{plural} en marcha", found.subagents);
             activity = Some(AgentActivity { text, since: found.subagents_since });
         } else if found.jobs > 0 && state != AgentState::Waiting {
             // Pi's own registry (`bash_background`, `monitor`) is background work of this agent, not a subagent.
             state = AgentState::Working;
             let plural = if found.jobs == 1 { "" } else { "s" };
-            let text = format!("{} background job{plural} running", found.jobs);
+            let text = format!("{} tarea{plural} en segundo plano en marcha", found.jobs);
             activity = Some(AgentActivity { text, since: found.jobs_since });
         }
         Some(AgentInfo { kind: found.kind.id.into(), label: found.kind.label.into(), pid: found.pid, state, activity, source, hooks })
@@ -722,12 +722,12 @@ impl Daemon {
     /// Notifies that the console's main agent `kind` waits for the user or finished, named by its detected kind.
     fn notify(&self, console: &Console, kind: agents::Kind, state: AgentState, text: Option<String>, space: Option<String>) {
         let (what, fallback) = if state == AgentState::Waiting {
-            ("is waiting", "Waiting for your input")
+            ("te espera", "Esperando tu respuesta")
         } else {
-            ("finished", "Finished its turn")
+            ("ha terminado", "Terminó su turno")
         };
         let title = match space {
-            Some(name) => format!("{} {what} in {name}", kind.label),
+            Some(name) => format!("{} {what} en {name}", kind.label),
             None => format!("{} {what}", kind.label),
         };
         let body = text.unwrap_or_else(|| fallback.into());
@@ -1205,11 +1205,11 @@ impl Daemon {
             tailscale::Status::Stopped => {
                 let cli = Arc::clone(&self.inner.tailscale);
                 let up = tokio::task::spawn_blocking(move || cli.up()).await;
-                match up.unwrap_or_else(|_| tailscale::Up::Failed("tailscale up failed".into())) {
+                match up.unwrap_or_else(|_| tailscale::Up::Failed("tailscale up falló".into())) {
                     tailscale::Up::NeedsLogin(url) => return Enabled::NeedsLogin(url),
                     tailscale::Up::Failed(why) => {
                         audit(json!({ "event": "failed", "reason": why }));
-                        return Enabled::Failed(format!("tailscale did not start: {why}"));
+                        return Enabled::Failed(format!("Tailscale no se pudo iniciar: {why}"));
                     }
                     tailscale::Up::Started => audit(json!({ "event": "started" })),
                 }
@@ -1224,14 +1224,14 @@ impl Daemon {
             }
         }
         let tailscale::Status::Running { ip: tailnet_ip, .. } = status else {
-            let why = "tailscale started but has no address";
+            let why = "Tailscale arrancó pero no tiene dirección";
             audit(json!({ "event": "failed", "reason": why }));
-            return Enabled::Failed(format!("tailscale did not start: {why}"));
+            return Enabled::Failed(format!("Tailscale no se pudo iniciar: {why}"));
         };
         if !self.listens_on(tailnet_ip) {
             let addr = SocketAddr::new(tailnet_ip, self.port());
             if let Err(e) = self.listen_also(addr).await {
-                let why = format!("cannot listen on {addr}: {e}");
+                let why = format!("no se puede escuchar en {addr}: {e}");
                 audit(json!({ "event": "failed", "reason": why }));
                 return Enabled::Failed(why);
             }

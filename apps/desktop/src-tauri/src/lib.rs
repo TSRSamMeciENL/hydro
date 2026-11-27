@@ -342,7 +342,7 @@ fn show_error(app: &AppHandle, message: &str) {
 
 fn hydrod() -> Result<Hydrod, String> {
     let state_dir = plan::state_dir(std::env::var_os("HYDRO_STATE_DIR"), dirs::data_dir())
-        .ok_or("no data directory for hydrod; set HYDRO_STATE_DIR")?;
+        .ok_or("no hay carpeta de datos para hydrod; define HYDRO_STATE_DIR")?;
     Hydrod::beside_app(state_dir).map_err(|e| e.to_string())
 }
 
@@ -355,9 +355,9 @@ fn boot(app: &AppHandle) -> Result<(), String> {
         let ui_dir = app.path().resource_dir().ok().map(|d| plan::plain_path(&d.join("ui").join("dist"))).filter(|d| d.join("index.html").is_file());
         hydrod.start(&plan::start_args(port, &hydrod.state_dir, ui_dir.as_deref()))?;
     }
-    let base = hydrod.run_file().as_deref().and_then(plan::daemon_url).ok_or("hydrod wrote no run file")?;
+    let base = hydrod.run_file().as_deref().and_then(plan::daemon_url).ok_or("hydrod no escribió el archivo de ejecución")?;
     daemon::wait_healthy(&base, Duration::from_secs(20))?;
-    let token = hydrod.token().ok_or("hydrod has no owner token")?;
+    let token = hydrod.token().ok_or("hydrod no tiene token de propietario")?;
     let url = plan::app_url(&base, &token);
     // The launch that a toast click started already names its console: the UI opens it from the hash once it is up.
     let opening = app.state::<Opening>().0.lock().ok().and_then(|mut open| open.take());

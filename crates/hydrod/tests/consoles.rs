@@ -92,7 +92,7 @@ async fn invalid_console_requests_are_rejected_and_nothing_is_created() {
         .await
         .unwrap();
     assert_eq!(res.status(), 404);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "space not found");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "espacio no encontrado");
 
     let res = srv
         .post(&format!("/api/spaces/{}/consoles", space.id))
@@ -101,7 +101,7 @@ async fn invalid_console_requests_are_rejected_and_nothing_is_created() {
         .await
         .unwrap();
     assert_eq!(res.status(), 400);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "command must not be empty");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "el comando no puede estar vacío");
 
     assert!(srv.spaces().await[0].consoles.is_empty());
 }
@@ -169,7 +169,7 @@ async fn delete_console_removes_it() {
 
     let res = srv.delete(&format!("/api/consoles/{}", c.id)).send().await.unwrap();
     assert_eq!(res.status(), 404);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "console not found");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "consola no encontrada");
     let res = srv.get(&format!("/api/consoles/{}/ws", c.id)).send().await.unwrap();
     assert_eq!(res.status(), 404);
 }

@@ -102,9 +102,9 @@ async fn bad_paths_are_rejected() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
     std::fs::write(dir.join("file.txt"), "x").unwrap();
-    assert_eq!(error(browse(&srv, Some(Path::new("relative/dir"))).await).await, (StatusCode::BAD_REQUEST, "path must be absolute".into()));
-    assert_eq!(error(browse(&srv, Some(&dir.join("missing"))).await).await, (StatusCode::NOT_FOUND, "path not found".into()));
-    assert_eq!(error(browse(&srv, Some(&dir.join("file.txt"))).await).await, (StatusCode::BAD_REQUEST, "not a directory".into()));
+    assert_eq!(error(browse(&srv, Some(Path::new("relative/dir"))).await).await, (StatusCode::BAD_REQUEST, "la ruta debe ser absoluta".into()));
+    assert_eq!(error(browse(&srv, Some(&dir.join("missing"))).await).await, (StatusCode::NOT_FOUND, "ruta no encontrada".into()));
+    assert_eq!(error(browse(&srv, Some(&dir.join("file.txt"))).await).await, (StatusCode::BAD_REQUEST, "no es una carpeta".into()));
 }
 
 #[tokio::test]

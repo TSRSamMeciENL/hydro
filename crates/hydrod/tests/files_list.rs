@@ -161,11 +161,11 @@ async fn with_all_an_ignored_folder_never_crowds_out_the_projects_own_files() {
 async fn unknown_spaces_are_404_and_the_token_is_required() {
     let (_d, srv, space, _) = project().await;
     let res = srv.get(&format!("/api/spaces/{}/files", uuid::Uuid::new_v4())).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "space not found".into()));
+    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "espacio no encontrado".into()));
 
     let url = srv.url(&format!("/api/spaces/{}/files", space.id));
     let res = srv.client().get(&url).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::UNAUTHORIZED, "unauthorized".into()));
+    assert_eq!(error(res).await, (StatusCode::UNAUTHORIZED, "no autorizado".into()));
     let res = srv.client().get(&url).bearer_auth("not-a-key").send().await.unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 

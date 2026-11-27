@@ -37,10 +37,10 @@ impl From<GhErr> for ApiErr {
     fn from(e: GhErr) -> Self {
         match e {
             GhErr::Missing => {
-                ApiErr(StatusCode::BAD_GATEWAY, "gh CLI not found; install it from https://cli.github.com".into())
+                ApiErr(StatusCode::BAD_GATEWAY, "no se encontró el CLI gh; instálalo desde https://cli.github.com".into())
             }
-            GhErr::NotLoggedIn => ApiErr(StatusCode::BAD_GATEWAY, "gh is not logged in; run `gh auth login`".into()),
-            GhErr::NotFound => ApiErr(StatusCode::NOT_FOUND, "not found on GitHub".into()),
+            GhErr::NotLoggedIn => ApiErr(StatusCode::BAD_GATEWAY, "gh no tiene sesión iniciada; ejecuta `gh auth login`".into()),
+            GhErr::NotFound => ApiErr(StatusCode::NOT_FOUND, "no encontrado en GitHub".into()),
             GhErr::Invalid(msg) => ApiErr(StatusCode::BAD_REQUEST, msg),
             GhErr::Failed(msg) => ApiErr(StatusCode::BAD_GATEWAY, msg),
         }
@@ -77,10 +77,10 @@ async fn gh(command: &[String], args: &[String], input: Option<Vec<u8>>) -> Resu
     };
     let out = match crate::wsl::while_running(tokio::time::timeout(TIMEOUT, run)).await {
         // Never outlived the daemon: a gh call for a WSL space (whose remotes come from a WSL git) ends with it.
-        None => return Err(GhErr::Failed("the daemon is stopping".into())),
-        Some(Err(_)) => return Err(GhErr::Failed("GitHub request timed out".into())),
+        None => return Err(GhErr::Failed("el daemon se está deteniendo".into())),
+        Some(Err(_)) => return Err(GhErr::Failed("GitHub tardó demasiado en responder".into())),
         Some(Ok(Err(e))) if e.kind() == std::io::ErrorKind::NotFound => return Err(GhErr::Missing),
-        Some(Ok(Err(e))) => return Err(GhErr::Failed(format!("cannot run gh: {e}"))),
+        Some(Ok(Err(e))) => return Err(GhErr::Failed(format!("no se puede ejecutar gh: {e}"))),
         Some(Ok(Ok(out))) => out,
     };
     if out.status.success() {
@@ -97,7 +97,7 @@ fn classify(stdout: &[u8], stderr: &str) -> GhErr {
     if stderr.contains("(HTTP 404)") {
         return GhErr::NotFound;
     }
-    let first_line = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("gh failed");
+    let first_line = stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("gh falló");
     let first_line = redact(first_line.strip_prefix("gh: ").unwrap_or(first_line));
     if stderr.contains("(HTTP 422)") || stderr.contains("(HTTP 400)") {
         let body: Value = serde_json::from_slice(stdout).unwrap_or(Value::Null);
@@ -178,7 +178,7 @@ async fn gh_repo(d: &Daemon, space: Uuid) -> Result<GhRepo, ApiErr> {
     remotes
         .iter()
         .find_map(|(_, url)| parse_github_url(url))
-        .ok_or_else(|| bad("no GitHub remote"))
+        .ok_or_else(|| bad("no hay remoto de GitHub"))
 }
 
 async fn run(d: &Daemon, args: &[&str], input: Option<Value>) -> Result<Vec<u8>, ApiErr> {
@@ -188,7 +188,7 @@ async fn run(d: &Daemon, args: &[&str], input: Option<Value>) -> Result<Vec<u8>,
 }
 
 fn parse_json(bytes: &[u8]) -> Result<Value, ApiErr> {
-    serde_json::from_slice(bytes).map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, format!("unexpected gh output: {e}")))
+    serde_json::from_slice(bytes).map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, format!("respuesta inesperada de gh: {e}")))
 }
 
 fn text(v: &Value, key: &str) -> String {
@@ -243,7 +243,7 @@ fn flatten_pages(v: Value) -> Vec<Value> {
 
 fn pr_number(n: u64) -> Result<String, ApiErr> {
     if n == 0 {
-        return Err(bad("invalid pull request number"));
+        return Err(bad("número de pull request inválido"));
     }
     Ok(n.to_string())
 }
@@ -260,7 +260,7 @@ pub async fn list_prs(
 ) -> Result<Json<PullList>, ApiErr> {
     let state = q.state.as_deref().unwrap_or("open");
     if !matches!(state, "open" | "closed" | "all") {
-        return Err(bad("invalid state"));
+        return Err(bad("estado inválido"));
     }
     let repo = gh_repo(&d, space).await?;
     let state_field = format!("state={state}");
@@ -346,21 +346,21 @@ async fn submit_comment(
     body: Result<Json<NewComment>, JsonRejection>,
 ) -> Result<(GhRepo, PrComment), ApiErr> {
     let number = pr_number(n)?;
-    let Json(req) = body.map_err(|_| bad("invalid request body"))?;
+    let Json(req) = body.map_err(|_| bad("cuerpo de la petición inválido"))?;
     if req.body.trim().is_empty() {
-        return Err(bad("comment must not be empty"));
+        return Err(bad("el comentario no puede estar vacío"));
     }
     if req.body.chars().count() > BODY_LIMIT {
-        return Err(bad("comment is too long"));
+        return Err(bad("el comentario es demasiado largo"));
     }
     // Exactly one kind of comment per request: a reply, a line comment, or a PR comment.
     let line_fields = req.path.is_some() || req.line.is_some() || req.side.is_some();
     if let Some(id) = req.in_reply_to {
         if line_fields {
-            return Err(bad("a reply takes no path, line or side"));
+            return Err(bad("una respuesta no lleva path, line ni side"));
         }
         if id == 0 {
-            return Err(bad("invalid comment id"));
+            return Err(bad("id de comentario inválido"));
         }
         let repo = gh_repo(d, space).await?;
         let endpoint = repo.endpoint(&format!("pulls/{number}/comments/{id}/replies"));
@@ -368,16 +368,16 @@ async fn submit_comment(
     }
     if line_fields {
         let Some(path) = &req.path else {
-            return Err(bad("path is required for a line comment"));
+            return Err(bad("path es obligatorio en un comentario de línea"));
         };
         let (Some(line @ 1..), Some(side)) = (req.line, req.side.as_deref()) else {
-            return Err(bad("line and side are required for a line comment"));
+            return Err(bad("line y side son obligatorios en un comentario de línea"));
         };
         if !matches!(side, "LEFT" | "RIGHT") {
-            return Err(bad("side must be LEFT or RIGHT"));
+            return Err(bad("side debe ser LEFT o RIGHT"));
         }
         if !valid_repo_path(path) {
-            return Err(bad("invalid path"));
+            return Err(bad("ruta inválida"));
         }
         let repo = gh_repo(d, space).await?;
         // Anchor the comment on the PR's current head, as GitHub's own UI does.
@@ -461,7 +461,7 @@ mod tests {
         let ended = tokio::time::timeout(std::time::Duration::from_secs(5), call).await;
         crate::wsl::resume();
         let err = ended.expect("the gh call ended with the daemon").unwrap().expect_err("not a success");
-        assert!(matches!(err, GhErr::Failed(ref why) if why.contains("stopping")), "{err:?}");
+        assert!(matches!(err, GhErr::Failed(ref why) if why.contains("deteniendo")), "{err:?}");
     }
 
     #[test]

@@ -12,7 +12,7 @@ async fn requests_without_or_with_wrong_token_are_rejected_without_side_effects(
     let res = c.get(srv.url("/api/spaces")).send().await.unwrap();
     assert_eq!(res.status(), 401);
     let body: ApiError = res.json().await.unwrap();
-    assert_eq!(body.error, "unauthorized");
+    assert_eq!(body.error, "no autorizado");
 
     let res = c
         .post(srv.url("/api/spaces"))
@@ -73,7 +73,7 @@ async fn invalid_space_input_is_rejected_and_nothing_is_stored() {
         .await
         .unwrap();
     assert_eq!(res.status(), 400);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "name must not be empty");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "el nombre no puede estar vacío");
 
     let missing = dir.join("does-not-exist");
     let res = srv
@@ -83,7 +83,7 @@ async fn invalid_space_input_is_rejected_and_nothing_is_stored() {
         .await
         .unwrap();
     assert_eq!(res.status(), 400);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "cwd is not a directory");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "cwd no es una carpeta");
 
     assert!(srv.spaces().await.is_empty());
 }
@@ -111,7 +111,7 @@ async fn rename_space() {
         .await
         .unwrap();
     assert_eq!(res.status(), 404);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "space not found");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "espacio no encontrado");
 }
 
 #[tokio::test]
@@ -177,7 +177,7 @@ async fn relative_cwd_is_rejected() {
     for cwd in [".", ".."] {
         let res = srv.post("/api/spaces").json(&json!({ "name": "x", "cwd": cwd })).send().await.unwrap();
         assert_eq!(res.status(), 400);
-        assert_eq!(res.json::<ApiError>().await.unwrap().error, "cwd must be an absolute path");
+        assert_eq!(res.json::<ApiError>().await.unwrap().error, "cwd debe ser una ruta absoluta");
     }
     assert!(srv.spaces().await.is_empty());
 }
@@ -190,7 +190,7 @@ async fn weak_or_unsafe_token_files_refuse_to_start() {
         let err = hydrod::Daemon::open(common::config(&dir)).await.err().expect("must refuse");
         assert_eq!(
             err.to_string(),
-            "token file must hold at least 32 characters from [A-Za-z0-9_-]"
+            "el archivo token debe tener al menos 32 caracteres de [A-Za-z0-9_-]"
         );
     }
     let (_d, dir) = common::tempdir();

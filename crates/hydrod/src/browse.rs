@@ -24,20 +24,20 @@ pub struct DirsQuery {
 pub async fn dirs(State(d): State<Daemon>, Query(q): Query<DirsQuery>) -> Result<Json<DirListing>, ApiErr> {
     let path = match q.path.filter(|p| !p.trim().is_empty()) {
         Some(p) => PathBuf::from(p),
-        None => dirs::home_dir().ok_or_else(|| bad(StatusCode::BAD_REQUEST, "path must be absolute"))?,
+        None => dirs::home_dir().ok_or_else(|| bad(StatusCode::BAD_REQUEST, "la ruta debe ser absoluta"))?,
     };
     if !path.is_absolute() {
-        return Err(bad(StatusCode::BAD_REQUEST, "path must be absolute"));
+        return Err(bad(StatusCode::BAD_REQUEST, "la ruta debe ser absoluta"));
     }
-    let meta = tokio::fs::metadata(&path).await.map_err(|_| bad(StatusCode::NOT_FOUND, "path not found"))?;
+    let meta = tokio::fs::metadata(&path).await.map_err(|_| bad(StatusCode::NOT_FOUND, "ruta no encontrada"))?;
     if !meta.is_dir() {
-        return Err(bad(StatusCode::BAD_REQUEST, "not a directory"));
+        return Err(bad(StatusCode::BAD_REQUEST, "no es una carpeta"));
     }
     let listed = path.clone();
     let entries = tokio::task::spawn_blocking(move || list(&listed))
         .await
         .map_err(ApiErr::internal)?
-        .map_err(|_| bad(StatusCode::BAD_REQUEST, "cannot read directory"))?;
+        .map_err(|_| bad(StatusCode::BAD_REQUEST, "no se puede leer la carpeta"))?;
     let git = is_repo(&path);
     let roots = roots(&d.distros().await);
     let (suggested_name, name_source) = match git.then_some(()).and(repo_name(&path, &d.inner.wsl_command).await) {

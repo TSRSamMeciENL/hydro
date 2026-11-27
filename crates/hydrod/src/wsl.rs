@@ -236,7 +236,7 @@ pub fn running_list(wsl: &[String]) -> Result<Vec<String>, String> {
             Ok(decode(&out.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
         }
         Some(_) => Ok(Vec::new()),
-        None => Err(format!("wsl.exe did not answer within {} s", CALL_TIMEOUT.as_secs())),
+        None => Err(format!("wsl.exe no respondió en {} s", CALL_TIMEOUT.as_secs())),
     }
 }
 

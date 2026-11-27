@@ -73,12 +73,12 @@ async fn an_unknown_or_closed_console_answers_404_and_tells_nobody() {
 
     let res = srv.post(&format!("/api/consoles/{}/focus", Uuid::new_v4())).send().await.unwrap();
     assert_eq!(res.status(), 404);
-    assert_eq!(res.text().await.unwrap(), r#"{"error":"console not found"}"#);
+    assert_eq!(res.text().await.unwrap(), r#"{"error":"consola no encontrada"}"#);
 
     assert_eq!(srv.delete(&format!("/api/consoles/{}", console.id)).send().await.unwrap().status(), 204);
     let res = srv.post(&format!("/api/consoles/{}/focus", console.id)).send().await.unwrap();
     assert_eq!(res.status(), 404);
-    assert_eq!(res.text().await.unwrap(), r#"{"error":"console not found"}"#);
+    assert_eq!(res.text().await.unwrap(), r#"{"error":"consola no encontrada"}"#);
 
     // Neither a console that never existed nor a closed one is streamed as focus (the close itself streams `spaces`).
     let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
@@ -98,7 +98,7 @@ async fn focusing_needs_a_key_and_a_device_may_focus_too() {
 
     let res = srv.client().post(srv.url(&format!("/api/consoles/{}/focus", console.id))).send().await.unwrap();
     assert_eq!(res.status(), 401);
-    assert_eq!(res.text().await.unwrap(), r#"{"error":"unauthorized"}"#);
+    assert_eq!(res.text().await.unwrap(), r#"{"error":"no autorizado"}"#);
 
     // A paired machine focuses with its device key, like the owner; the audit names the device.
     let (device, key) = srv.daemon.register_device("Demo app", "windows").await.unwrap();

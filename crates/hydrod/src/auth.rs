@@ -110,7 +110,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Owner {
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, ApiErr> {
         match parts.extensions.get::<Principal>() {
             Some(Principal::Owner) => Ok(Owner),
-            Some(Principal::Device { .. }) => Err(ApiErr::forbidden("owner only")),
+            Some(Principal::Device { .. }) => Err(ApiErr::forbidden("solo el propietario")),
             None => Err(ApiErr::unauthorized()),
         }
     }

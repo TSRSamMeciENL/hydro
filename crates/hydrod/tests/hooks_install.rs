@@ -122,10 +122,10 @@ fn installs_into_every_agent_found() {
     assert_eq!(
         stdout(&o),
         lines(&[
-            ("claude", "installed", &h.claude()),
-            ("codex", "installed", &h.codex()),
-            ("codex notify", "installed", &h.codex_config()),
-            ("pi", "installed", &h.pi()),
+            ("claude", "instalado", &h.claude()),
+            ("codex", "instalado", &h.codex()),
+            ("codex notify", "instalado", &h.codex_config()),
+            ("pi", "instalado", &h.pi()),
         ])
     );
     assert_eq!(read_json(&h.claude()), json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS, |_| claude_handler(exe())) }));
@@ -137,10 +137,10 @@ fn installs_into_every_agent_found() {
         assert!(!backup(&p).exists(), "{}", p.display());
     }
     assert_eq!(stdout(&h.run("status")), lines(&[
-        ("claude", "installed", &h.claude()),
-        ("codex", "installed", &h.codex()),
-        ("codex notify", "installed", &h.codex_config()),
-        ("pi", "installed", &h.pi()),
+        ("claude", "instalado", &h.claude()),
+        ("codex", "instalado", &h.codex()),
+        ("codex notify", "instalado", &h.codex_config()),
+        ("pi", "instalado", &h.pi()),
     ]));
 }
 
@@ -152,9 +152,9 @@ fn the_pi_extension_goes_where_gentle_shell_and_pi_load_it() {
     let pi = h.path(".pi/agent/extensions/hydro-hooks.js");
     let o = h.run("install");
     assert_eq!(stdout(&o), lines(&[
-        ("claude", "skipped, not installed", &h.path(".claude")),
-        ("codex", "skipped, not installed", &h.path(".codex")),
-        ("pi", "installed", &pi),
+        ("claude", "omitido, no instalado", &h.path(".claude")),
+        ("codex", "omitido, no instalado", &h.path(".codex")),
+        ("pi", "instalado", &pi),
     ]));
     assert_eq!(std::fs::read_to_string(&pi).unwrap(), PI_EXTENSION);
     assert!(!h.path(".gentle-shell/agent").exists(), "a linked gentle-shell has no home of its own");
@@ -207,10 +207,10 @@ fn installing_again_changes_nothing() {
     let before: Vec<Vec<u8>> = files.iter().map(|p| read(p)).collect();
     let o = h.run("install");
     assert_eq!((o.status.code(), stdout(&o)), (Some(0), lines(&[
-        ("claude", "up to date", &h.claude()),
-        ("codex", "up to date", &h.codex()),
-        ("codex notify", "up to date", &h.codex_config()),
-        ("pi", "up to date", &h.pi()),
+        ("claude", "al día", &h.claude()),
+        ("codex", "al día", &h.codex()),
+        ("codex notify", "al día", &h.codex_config()),
+        ("pi", "al día", &h.pi()),
     ])));
     let after: Vec<Vec<u8>> = files.iter().map(|p| read(p)).collect();
     assert_eq!(before, after);
@@ -225,18 +225,18 @@ fn an_install_from_before_session_start_gets_it_once() {
     old["hooks"]["SessionStart"] = json!([mine]);
     h.write(".claude/settings.json", &old.to_string());
     assert_eq!(stdout(&h.run("status")), lines(&[
-        ("claude", "outdated", &h.claude()),
-        ("codex", "skipped, not installed", &h.path(".codex")),
-        ("pi", "skipped, not installed", &h.path(".gentle-shell/agent")),
+        ("claude", "desactualizado", &h.claude()),
+        ("codex", "omitido, no instalado", &h.path(".codex")),
+        ("pi", "omitido, no instalado", &h.path(".gentle-shell/agent")),
     ]));
     let o = h.run("install");
     assert_eq!(o.status.code(), Some(0));
-    assert!(stdout(&o).starts_with(&lines(&[("claude", "updated", &h.claude())])), "{}", stdout(&o));
+    assert!(stdout(&o).starts_with(&lines(&[("claude", "actualizado", &h.claude())])), "{}", stdout(&o));
     let got = read_json(&h.claude());
     assert_eq!(got["hooks"]["SessionStart"], json!([mine, { "hooks": [claude_handler(exe())] }]), "the user's hook stays first");
     assert_eq!(got["hooks"].as_object().unwrap().len(), CLAUDE_EVENTS.len());
     let o = h.run("install");
-    assert!(stdout(&o).starts_with(&lines(&[("claude", "up to date", &h.claude())])), "{}", stdout(&o));
+    assert!(stdout(&o).starts_with(&lines(&[("claude", "al día", &h.claude())])), "{}", stdout(&o));
 }
 
 #[test]
@@ -253,10 +253,10 @@ fn a_moved_hydrod_is_updated_in_place() {
 
     let o = h.run("install");
     assert_eq!((o.status.code(), stdout(&o)), (Some(0), lines(&[
-        ("claude", "updated", &h.claude()),
-        ("codex", "updated", &h.codex()),
-        ("codex notify", "updated", &h.codex_config()),
-        ("pi", "updated", &h.pi()),
+        ("claude", "actualizado", &h.claude()),
+        ("codex", "actualizado", &h.codex()),
+        ("codex notify", "actualizado", &h.codex_config()),
+        ("pi", "actualizado", &h.pi()),
     ])));
     assert_eq!(read_json(&h.claude()), json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS, |_| claude_handler(exe())) }));
     assert_eq!(read_json(&h.codex()), json!({ "hooks": hydro_hooks(&CODEX_EVENTS, |e| codex_handler(exe(), e)) }));
@@ -278,7 +278,7 @@ fn a_file_is_backed_up_once_before_the_first_change() {
     // The user removes Hydro's hooks by hand; installing again changes the file but keeps the first backup.
     h.write(".claude/settings.json", "{ \"theme\": \"light\" }");
     let o = h.run("install");
-    assert!(stdout(&o).starts_with(&lines(&[("claude", "installed", &h.claude())])), "{}", stdout(&o));
+    assert!(stdout(&o).starts_with(&lines(&[("claude", "instalado", &h.claude())])), "{}", stdout(&o));
     assert_eq!(std::fs::read_to_string(backup(&h.claude())).unwrap(), original);
     assert_eq!(read_json(&h.claude())["theme"], "light");
 }
@@ -292,10 +292,10 @@ fn files_that_cannot_be_parsed_are_left_untouched() {
     let o = h.run("install");
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(stdout(&o), lines(&[
-        ("claude", "cannot parse it, left untouched", &h.claude()),
-        ("codex", "cannot parse it, left untouched", &h.codex()),
-        ("codex notify", "cannot parse it, left untouched", &h.codex_config()),
-        ("pi", "installed", &h.pi()),
+        ("claude", "no se puede leer, se dejó intacto", &h.claude()),
+        ("codex", "no se puede leer, se dejó intacto", &h.codex()),
+        ("codex notify", "no se puede leer, se dejó intacto", &h.codex_config()),
+        ("pi", "instalado", &h.pi()),
     ]));
     assert_eq!(std::fs::read_to_string(h.claude()).unwrap(), "{ not json");
     assert_eq!(std::fs::read_to_string(h.codex()).unwrap(), "[1, 2]");
@@ -319,11 +319,11 @@ fn uninstall_removes_only_hydros_entries() {
 
     let o = h.run("uninstall");
     assert_eq!((o.status.code(), stdout(&o)), (Some(0), lines(&[
-        ("claude", "removed", &h.claude()),
-        ("codex", "removed", &h.codex()),
-        ("codex notify", "removed", &h.codex_config()),
-        ("pi", "removed", &h.pi()),
-        ("pi", "removed", &h.path(".pi/agent/extensions/hydro-hooks.js")),
+        ("claude", "quitado", &h.claude()),
+        ("codex", "quitado", &h.codex()),
+        ("codex notify", "quitado", &h.codex_config()),
+        ("pi", "quitado", &h.pi()),
+        ("pi", "quitado", &h.path(".pi/agent/extensions/hydro-hooks.js")),
     ])));
     assert_eq!(std::fs::read_to_string(h.claude()).unwrap(), claude);
     assert!(!h.codex().exists(), "Hydro created hooks.json, so uninstall removes it");
@@ -334,11 +334,11 @@ fn uninstall_removes_only_hydros_entries() {
 
     let o = h.run("uninstall");
     assert_eq!(stdout(&o), lines(&[
-        ("claude", "not installed", &h.claude()),
-        ("codex", "not installed", &h.codex()),
-        ("codex notify", "not installed", &h.codex_config()),
-        ("pi", "not installed", &h.pi()),
-        ("pi", "not installed", &h.path(".pi/agent/extensions/hydro-hooks.js")),
+        ("claude", "no instalado", &h.claude()),
+        ("codex", "no instalado", &h.codex()),
+        ("codex notify", "no instalado", &h.codex_config()),
+        ("pi", "no instalado", &h.pi()),
+        ("pi", "no instalado", &h.path(".pi/agent/extensions/hydro-hooks.js")),
     ]));
 }
 
@@ -371,7 +371,7 @@ fn a_file_hydro_did_not_write_is_kept() {
     h.write(".gentle-shell/agent/extensions/hydro-hooks.js", "// someone else's\n");
     for action in ["install", "uninstall"] {
         let o = h.run(action);
-        assert!(stdout(&o).ends_with(&lines(&[("pi", "kept, not written by Hydro", &h.pi())])), "{}", stdout(&o));
+        assert!(stdout(&o).ends_with(&lines(&[("pi", "se conservó, no lo escribió Hydro", &h.pi())])), "{}", stdout(&o));
         assert_eq!(std::fs::read_to_string(h.pi()).unwrap(), "// someone else's\n");
     }
 }
@@ -382,9 +382,9 @@ fn agents_that_are_not_installed_are_skipped() {
     for action in ["status", "install", "uninstall"] {
         let o = h.run(action);
         assert_eq!((o.status.code(), stdout(&o)), (Some(0), lines(&[
-            ("claude", "skipped, not installed", &h.path(".claude")),
-            ("codex", "skipped, not installed", &h.path(".codex")),
-            ("pi", "skipped, not installed", &h.path(".gentle-shell/agent")),
+            ("claude", "omitido, no instalado", &h.path(".claude")),
+            ("codex", "omitido, no instalado", &h.path(".codex")),
+            ("pi", "omitido, no instalado", &h.path(".gentle-shell/agent")),
         ])), "{action}");
     }
     assert_eq!(std::fs::read_dir(&h.home).unwrap().count(), 0, "nothing is created");
@@ -397,13 +397,13 @@ fn an_existing_codex_notify_is_kept() {
     h.write(".codex/config.toml", config);
     let o = h.run("install");
     assert_eq!(o.status.code(), Some(0));
-    assert!(stdout(&o).contains(&lines(&[("codex notify", "kept your own notify program", &h.codex_config())])), "{}", stdout(&o));
+    assert!(stdout(&o).contains(&lines(&[("codex notify", "se conservó tu propio programa notify", &h.codex_config())])), "{}", stdout(&o));
     assert_eq!(std::fs::read_to_string(h.codex_config()).unwrap(), config);
     assert!(!backup(&h.codex_config()).exists());
     // Its Stop hook still reports the end of a turn.
     assert_eq!(read_json(&h.codex())["hooks"]["Stop"], json!([{ "hooks": [codex_handler(exe(), "Stop")] }]));
     let o = h.run("uninstall");
-    assert!(stdout(&o).contains(&lines(&[("codex notify", "kept your own notify program", &h.codex_config())])), "{}", stdout(&o));
+    assert!(stdout(&o).contains(&lines(&[("codex notify", "se conservó tu propio programa notify", &h.codex_config())])), "{}", stdout(&o));
     assert_eq!(std::fs::read_to_string(h.codex_config()).unwrap(), config);
 }
 
@@ -414,10 +414,10 @@ fn status_reports_missing_and_outdated_hooks() {
     let before = read(&h.claude());
     let o = h.run("status");
     assert_eq!((o.status.code(), stdout(&o)), (Some(0), lines(&[
-        ("claude", "outdated", &h.claude()),
-        ("codex", "not installed", &h.codex()),
-        ("codex notify", "not installed", &h.codex_config()),
-        ("pi", "not installed", &h.pi()),
+        ("claude", "desactualizado", &h.claude()),
+        ("codex", "no instalado", &h.codex()),
+        ("codex notify", "no instalado", &h.codex_config()),
+        ("pi", "no instalado", &h.pi()),
     ])));
     assert_eq!(read(&h.claude()), before, "status changes nothing");
     assert!(!h.codex().exists() && !h.pi().exists());
@@ -489,17 +489,17 @@ async fn hydrod_installs_its_hooks_when_it_starts() {
     let event = event.expect("audited");
     assert_eq!(event.detail, json!({ "files": [{ "agent": "claude", "path": h.claude(), "change": "installed" }] }));
     let log = std::fs::read_to_string(h.state.join(hydrod::service::LOG_FILE)).unwrap();
-    assert!(log.contains(&format!("hooks: claude: installed: {}", h.claude().display())), "{log}");
+    assert!(log.contains(&format!("hooks: claude: instalado: {}", h.claude().display())), "{log}");
 }
 
 #[test]
 fn help_describes_the_hooks_commands() {
     let o = Command::new(exe()).arg("--help").output().unwrap();
     let help = stdout(&o);
-    assert!(help.contains("hooks") && help.contains("Install, remove or check Hydro's hooks"), "{help}");
+    assert!(help.contains("hooks") && help.contains("Instala, quita o revisa los hooks de Hydro"), "{help}");
     let o = Command::new(exe()).args(["hooks", "--help"]).output().unwrap();
     let help = stdout(&o);
-    for text in ["status", "install", "uninstall", "Claude Code", "Codex", "gentle-shell", "when it starts", ".hydro-backup"] {
+    for text in ["status", "install", "uninstall", "Claude Code", "Codex", "gentle-shell", "al arrancar", ".hydro-backup"] {
         assert!(help.contains(text), "{text}: {help}");
     }
 }

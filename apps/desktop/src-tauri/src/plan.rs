@@ -39,7 +39,7 @@ pub fn port(env: Option<&str>) -> Result<u16, String> {
             .parse::<u16>()
             .ok()
             .filter(|p| *p != 0)
-            .ok_or_else(|| format!("HYDRO_PORT must be a port number (1-65535), got {:?}", env.unwrap_or_default())),
+            .ok_or_else(|| format!("HYDRO_PORT debe ser un número de puerto (1-65535), no {:?}", env.unwrap_or_default())),
     }
 }
 
@@ -56,8 +56,8 @@ pub fn plan(status_code: Option<i32>) -> Result<Plan, String> {
     match status_code {
         Some(0) => Ok(Plan::Attach),
         Some(3) => Ok(Plan::Start),
-        Some(code) => Err(format!("`hydrod status` failed (exit code {code})")),
-        None => Err("`hydrod status` did not finish".into()),
+        Some(code) => Err(format!("`hydrod status` falló (código de salida {code})")),
+        None => Err("`hydrod status` no terminó".into()),
     }
 }
 
@@ -197,7 +197,7 @@ pub fn toast_xml(title: &str, body: &str, console_id: Option<&str>) -> String {
     xml.push_str(r#"</binding></visual><audio silent="true"/>"#);
     if let Some(url) = &launch {
         xml.push_str(&format!(
-            r#"<actions><action content="View console" activationType="protocol" arguments="{}"/></actions>"#,
+            r#"<actions><action content="Ver consola" activationType="protocol" arguments="{}"/></actions>"#,
             xml_text(url)
         ));
     }
@@ -404,7 +404,7 @@ mod tests {
                 r#"<visual><binding template="ToastGeneric">"#,
                 "<text>Claude needs input</text><text>Allow Bash: npm test?</text>",
                 r#"</binding></visual><audio silent="true"/>"#,
-                r#"<actions><action content="View console" activationType="protocol" "#,
+                r#"<actions><action content="Ver consola" activationType="protocol" "#,
                 r#"arguments="hydro://console/0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21"/></actions>"#,
                 "</toast>",
             ),
@@ -582,8 +582,8 @@ mod tests {
         assert_eq!(port(None), Ok(7420));
         assert_eq!(port(Some("")), Ok(7420));
         assert_eq!(port(Some(" 7521 ")), Ok(7521));
-        assert_eq!(port(Some("http")), Err("HYDRO_PORT must be a port number (1-65535), got \"http\"".into()));
-        assert_eq!(port(Some("0")), Err("HYDRO_PORT must be a port number (1-65535), got \"0\"".into()));
+        assert_eq!(port(Some("http")), Err("HYDRO_PORT debe ser un número de puerto (1-65535), no \"http\"".into()));
+        assert_eq!(port(Some("0")), Err("HYDRO_PORT debe ser un número de puerto (1-65535), no \"0\"".into()));
         assert!(port(Some("70000")).is_err());
     }
 
@@ -591,8 +591,8 @@ mod tests {
     fn attaches_when_status_says_running_and_starts_when_not() {
         assert_eq!(plan(Some(0)), Ok(Plan::Attach));
         assert_eq!(plan(Some(3)), Ok(Plan::Start));
-        assert_eq!(plan(Some(1)), Err("`hydrod status` failed (exit code 1)".into()));
-        assert_eq!(plan(None), Err("`hydrod status` did not finish".into()));
+        assert_eq!(plan(Some(1)), Err("`hydrod status` falló (código de salida 1)".into()));
+        assert_eq!(plan(None), Err("`hydrod status` no terminó".into()));
     }
 
     #[test]

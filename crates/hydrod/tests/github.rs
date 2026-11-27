@@ -120,7 +120,7 @@ async fn state_filter_is_passed_and_validated() {
     assert!(gh.calls()[0].0.contains(&"state=closed".to_string()));
 
     let res = gh.srv.get(&gh.url("/prs?state=bogus")).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid state".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "estado inválido".into()));
     assert_eq!(gh.calls().len(), 1, "an invalid state never reaches gh");
 }
 
@@ -142,14 +142,14 @@ async fn github_remote_is_found_in_any_supported_url_form() {
 async fn spaces_without_a_github_remote_are_rejected() {
     let gh = setup_with(&[("origin", "https://gitlab.com/octo/hello.git")], None).await;
     let res = gh.srv.get(&gh.url("/prs")).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no GitHub remote".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no hay remoto de GitHub".into()));
     assert!(gh.calls().is_empty());
 
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
     let plain = srv.create_space("plain", &dir).await;
     let res = srv.get(&format!("/api/spaces/{}/github/prs", plain.id)).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "not a git repository".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no es un repositorio git".into()));
 }
 
 #[tokio::test]
@@ -171,7 +171,7 @@ async fn pr_detail_includes_the_parsed_diff() {
     assert!(gh.calls().iter().any(|(a, _)| a.iter().any(|x| x.eq_ignore_ascii_case("Accept: application/vnd.github.diff"))));
 
     let res = gh.srv.get(&gh.url("/prs/0")).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid pull request number".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "número de pull request inválido".into()));
 }
 
 #[tokio::test]
@@ -258,13 +258,13 @@ async fn invalid_comments_never_reach_github() {
     let gh = setup().await;
     let long = "x".repeat(65_537);
     let cases = [
-        (json!({ "body": "   " }), "comment must not be empty"),
-        (json!({ "body": long }), "comment is too long"),
-        (json!({ "body": "x", "path": "src/a.rs" }), "line and side are required for a line comment"),
-        (json!({ "body": "x", "path": "src/a.rs", "line": 0, "side": "RIGHT" }), "line and side are required for a line comment"),
-        (json!({ "body": "x", "path": "src/a.rs", "line": 1, "side": "UP" }), "side must be LEFT or RIGHT"),
-        (json!({ "body": "x", "path": "../a.rs", "line": 1, "side": "LEFT" }), "invalid path"),
-        (json!({ "body": "x", "path": "/etc/a", "line": 1, "side": "LEFT" }), "invalid path"),
+        (json!({ "body": "   " }), "el comentario no puede estar vacío"),
+        (json!({ "body": long }), "el comentario es demasiado largo"),
+        (json!({ "body": "x", "path": "src/a.rs" }), "line y side son obligatorios en un comentario de línea"),
+        (json!({ "body": "x", "path": "src/a.rs", "line": 0, "side": "RIGHT" }), "line y side son obligatorios en un comentario de línea"),
+        (json!({ "body": "x", "path": "src/a.rs", "line": 1, "side": "UP" }), "side debe ser LEFT o RIGHT"),
+        (json!({ "body": "x", "path": "../a.rs", "line": 1, "side": "LEFT" }), "ruta inválida"),
+        (json!({ "body": "x", "path": "/etc/a", "line": 1, "side": "LEFT" }), "ruta inválida"),
     ];
     for (body, message) in cases {
         let res = gh.srv.post(&gh.url("/prs/7/comments")).json(&body).send().await.unwrap();
@@ -278,11 +278,11 @@ async fn gh_failures_are_mapped_to_clear_errors() {
     let gh = setup().await;
     gh.respond(json!({ "__fail": { "stderr": "To get started with GitHub CLI, please run:  gh auth login\n", "code": 4 } }));
     let res = gh.srv.get(&gh.url("/prs")).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_GATEWAY, "gh is not logged in; run `gh auth login`".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_GATEWAY, "gh no tiene sesión iniciada; ejecuta `gh auth login`".into()));
 
     gh.respond(json!({}));
     let res = gh.srv.get(&gh.url("/prs/42")).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "not found on GitHub".into()));
+    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "no encontrado en GitHub".into()));
 
     gh.respond(json!({
         "GET repos/octo/hello/pulls/7": { "body": pr_json(7, false) },
@@ -305,7 +305,7 @@ async fn gh_failures_are_mapped_to_clear_errors() {
     let res = missing.srv.get(&missing.url("/prs")).send().await.unwrap();
     assert_eq!(
         error(res).await,
-        (StatusCode::BAD_GATEWAY, "gh CLI not found; install it from https://cli.github.com".into())
+        (StatusCode::BAD_GATEWAY, "no se encontró el CLI gh; instálalo desde https://cli.github.com".into())
     );
 }
 
@@ -326,10 +326,10 @@ async fn github_endpoints_require_the_token() {
 async fn ambiguous_or_malformed_comment_requests_are_rejected() {
     let gh = setup().await;
     for (body, message) in [
-        (json!({ "body": "x", "line": 3, "side": "RIGHT" }), "path is required for a line comment"),
-        (json!({ "body": "x", "side": "LEFT" }), "path is required for a line comment"),
-        (json!({ "body": "x", "in_reply_to": 5, "path": "a.rs", "line": 1, "side": "LEFT" }), "a reply takes no path, line or side"),
-        (json!({ "body": "x", "in_reply_to": 0 }), "invalid comment id"),
+        (json!({ "body": "x", "line": 3, "side": "RIGHT" }), "path es obligatorio en un comentario de línea"),
+        (json!({ "body": "x", "side": "LEFT" }), "path es obligatorio en un comentario de línea"),
+        (json!({ "body": "x", "in_reply_to": 5, "path": "a.rs", "line": 1, "side": "LEFT" }), "una respuesta no lleva path, line ni side"),
+        (json!({ "body": "x", "in_reply_to": 0 }), "id de comentario inválido"),
     ] {
         let res = gh.srv.post(&gh.url("/prs/7/comments")).json(&body).send().await.unwrap();
         assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, message.into()), "{body}");
@@ -343,10 +343,10 @@ async fn ambiguous_or_malformed_comment_requests_are_rejected() {
             .send()
             .await
             .unwrap();
-        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid request body".into()), "{raw}");
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "cuerpo de la petición inválido".into()), "{raw}");
     }
     let res = gh.srv.post(&gh.url("/prs/7/comments")).body(r#"{"body":"x"}"#).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid request body".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "cuerpo de la petición inválido".into()));
     assert!(gh.calls().is_empty());
 }
 

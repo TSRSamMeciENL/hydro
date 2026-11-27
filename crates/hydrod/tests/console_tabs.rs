@@ -125,10 +125,10 @@ async fn a_name_holds_at_most_64_characters() {
     assert_eq!(console_json(&srv, space.id, c.id).await["name"], fits.as_str());
 
     let res = rename(&srv, c.id, json!({ "name": "é".repeat(65) })).await;
-    error(res, 400, "a console name has at most 64 characters").await;
+    error(res, 400, "el nombre de la consola tiene como máximo 64 caracteres").await;
 
     let res = rename(&srv, c.id, json!({ "name": "a".repeat(65) })).await;
-    error(res, 400, "a console name has at most 64 characters").await;
+    error(res, 400, "el nombre de la consola tiene como máximo 64 caracteres").await;
     // The refused name changed nothing.
     assert_eq!(console_json(&srv, space.id, c.id).await["name"], fits.as_str());
 }
@@ -143,7 +143,7 @@ async fn control_characters_are_refused_and_change_nothing() {
 
     for bad in ["a\tb", "a\nb", "a\rb", "a\u{0}b", "a\u{7f}b", "\u{1b}[31mred"] {
         let res = rename(&srv, c.id, json!({ "name": bad })).await;
-        error(res, 400, "a console name cannot contain control characters").await;
+        error(res, 400, "el nombre de la consola no puede tener caracteres de control").await;
         assert_eq!(console_json(&srv, space.id, c.id).await["name"], "kept", "{bad:?} changed the name");
     }
 }
@@ -153,7 +153,7 @@ async fn renaming_an_unknown_console_is_404() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir).await;
     let res = rename(&srv, Uuid::new_v4(), json!({ "name": "ghost" })).await;
-    error(res, 404, "console not found").await;
+    error(res, 404, "consola no encontrada").await;
 }
 
 #[tokio::test]
@@ -257,7 +257,7 @@ async fn an_order_that_is_not_a_permutation_is_refused_and_changes_nothing() {
         assert_eq!(res.status(), 400, "{what}");
         assert_eq!(
             body(res).await["error"],
-            "the order must list each console of the space once",
+            "el orden debe listar cada consola del espacio una vez",
             "{what}"
         );
         assert_eq!(listed(&srv, space.id).await, before, "{what} changed the order");
@@ -272,7 +272,7 @@ async fn reordering_an_unknown_space_is_404() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir).await;
     let res = order(&srv, Uuid::new_v4(), &[]).await;
-    error(res, 404, "space not found").await;
+    error(res, 404, "espacio no encontrado").await;
 }
 
 #[tokio::test]

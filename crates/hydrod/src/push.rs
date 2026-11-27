@@ -109,18 +109,18 @@ pub struct ServiceAccount {
 impl ServiceAccount {
     /// Checks a service account key file. Errors never quote the file.
     pub fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
-        let file: Value = serde_json::from_slice(bytes).ok().filter(Value::is_object).context("not a JSON service account file")?;
+        let file: Value = serde_json::from_slice(bytes).ok().filter(Value::is_object).context("no es un archivo JSON de cuenta de servicio")?;
         let field = |name: &str| file.get(name).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
-        anyhow::ensure!(field("type") == Some("service_account"), "\"type\" must be \"service_account\"");
-        let project_id = field("project_id").context("missing \"project_id\"")?;
+        anyhow::ensure!(field("type") == Some("service_account"), "\"type\" debe ser \"service_account\"");
+        let project_id = field("project_id").context("falta \"project_id\"")?;
         // It goes into the send URL.
         let safe = project_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b':');
-        anyhow::ensure!(safe, "\"project_id\" is not a Firebase project id");
-        let client_email = field("client_email").context("missing \"client_email\"")?;
-        let private_key = field("private_key").context("missing \"private_key\"")?;
+        anyhow::ensure!(safe, "\"project_id\" no es un id de proyecto de Firebase");
+        let client_email = field("client_email").context("falta \"client_email\"")?;
+        let private_key = field("private_key").context("falta \"private_key\"")?;
         let key = pem_der(private_key)
             .and_then(|der| RsaKeyPair::from_pkcs8(&der).ok())
-            .context("\"private_key\" is not an RSA private key in PKCS#8 PEM")?;
+            .context("\"private_key\" no es una clave privada RSA en PEM PKCS#8")?;
         Ok(Self { project_id: project_id.into(), client_email: client_email.into(), key })
     }
 
@@ -307,7 +307,7 @@ impl Push {
                 }
                 _ => {}
             }
-            let read = std::fs::read(&path).map_err(|e| format!("cannot read it: {e}")).and_then(|bytes| match source {
+            let read = std::fs::read(&path).map_err(|e| format!("no se puede leer: {e}")).and_then(|bytes| match source {
                 Source::Protected => unprotect(&bytes).map_err(|e| format!("{e:#}")),
                 Source::Plain => Ok(bytes),
             });
@@ -430,20 +430,20 @@ impl Push {
 /// DPAPI on Windows and readable by this user only where the platform allows; audited as `push.configured`. Returns
 /// the Firebase project id and where it was saved. A running daemon uses it from its next notification on.
 pub fn setup(state_dir: &Path, source: &Path) -> anyhow::Result<(String, PathBuf)> {
-    let bytes = std::fs::read(source).with_context(|| format!("cannot read {}", source.display()))?;
+    let bytes = std::fs::read(source).with_context(|| format!("no se puede leer {}", source.display()))?;
     let account = ServiceAccount::parse(&bytes)?;
-    std::fs::create_dir_all(state_dir).with_context(|| format!("creating state dir {}", state_dir.display()))?;
+    std::fs::create_dir_all(state_dir).with_context(|| format!("creando la carpeta de estado {}", state_dir.display()))?;
     // Windows keeps the key DPAPI-protected; elsewhere the plain file is all the platform offers.
     #[cfg(windows)]
     let (path, saved) = (
         state_dir.join(PROTECTED_FILE),
-        protect(&bytes).context("protecting the service account with DPAPI")?,
+        protect(&bytes).context("no se puede proteger la cuenta de servicio con DPAPI")?,
     );
     #[cfg(not(windows))]
     let (path, saved) = (state_dir.join(SERVICE_ACCOUNT_FILE), bytes);
     let tmp = path.with_extension("tmp");
-    crate::dpapi::write_private(&tmp, &saved).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
+    crate::dpapi::write_private(&tmp, &saved).with_context(|| format!("escribiendo {}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).with_context(|| format!("reemplazando {}", path.display()))?;
     // A legacy plain file is superseded by this one: the key never stays readable on disk.
     #[cfg(windows)]
     {
@@ -465,11 +465,11 @@ fn adopt(state_dir: &Path, plain_path: &Path, plain: &[u8]) {
     let tmp = path.with_extension("dpapi.tmp");
     let migrated = (|| -> anyhow::Result<()> {
         let sealed = protect(plain)?;
-        crate::dpapi::write_private(&tmp, &sealed).with_context(|| format!("writing {}", tmp.display()))?;
-        let back = std::fs::read(&tmp).with_context(|| format!("reading back {}", tmp.display()))?;
-        anyhow::ensure!(unprotect(&back)? == plain, "the protected copy does not read back");
-        std::fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
-        std::fs::remove_file(plain_path).with_context(|| format!("removing {}", plain_path.display()))?;
+        crate::dpapi::write_private(&tmp, &sealed).with_context(|| format!("escribiendo {}", tmp.display()))?;
+        let back = std::fs::read(&tmp).with_context(|| format!("releyendo {}", tmp.display()))?;
+        anyhow::ensure!(unprotect(&back)? == plain, "la copia protegida no se puede releer");
+        std::fs::rename(&tmp, &path).with_context(|| format!("reemplazando {}", path.display()))?;
+        std::fs::remove_file(plain_path).with_context(|| format!("quitando {}", plain_path.display()))?;
         Ok(())
     })();
     match migrated {
@@ -537,7 +537,7 @@ fn read_local(state_dir: &Path) -> Local {
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Local::Invalid { path, why: format!("cannot read it: {e}") },
+            Err(e) => return Local::Invalid { path, why: format!("no se puede leer: {e}") },
         };
         let plain = match source {
             Source::Protected => match unprotect(&bytes) {
@@ -606,16 +606,16 @@ fn build_sealed() -> Option<(&'static [u8], &'static [u8])> {
 
 /// Decrypts and checks a sealed credential. Errors never quote the key or the file.
 fn open_sealed(key: &[u8], sealed: &[u8]) -> anyhow::Result<ServiceAccount> {
-    anyhow::ensure!(key.len() == KEY_LEN, "its key must be {KEY_LEN} bytes, not {}", key.len());
-    anyhow::ensure!(sealed.len() >= SEALED_MIN, "it must be at least {SEALED_MIN} bytes, not {}", sealed.len());
+    anyhow::ensure!(key.len() == KEY_LEN, "su clave debe tener {KEY_LEN} bytes, no {}", key.len());
+    anyhow::ensure!(sealed.len() >= SEALED_MIN, "debe tener al menos {SEALED_MIN} bytes, no {}", sealed.len());
     let (nonce, body) = sealed.split_at(SEALED_NONCE);
-    let unbound = UnboundKey::new(&AES_256_GCM, key).map_err(|_| anyhow::anyhow!("its key is not usable for AES-256-GCM"))?;
+    let unbound = UnboundKey::new(&AES_256_GCM, key).map_err(|_| anyhow::anyhow!("su clave no sirve para AES-256-GCM"))?;
     let key = LessSafeKey::new(unbound);
     let nonce = Nonce::assume_unique_for_key(nonce.try_into().expect("a 12-byte nonce"));
     let mut plain = body.to_vec();
     let buf = key
         .open_in_place(nonce, Aad::from(SEALED_AAD), &mut plain)
-        .map_err(|_| anyhow::anyhow!("it cannot be decrypted: wrong key, or the file is damaged"))?;
+        .map_err(|_| anyhow::anyhow!("no se puede descifrar: clave equivocada o archivo dañado"))?;
     let account = ServiceAccount::parse(buf)?;
     Ok(account)
 }
@@ -629,13 +629,13 @@ fn protect(plain: &[u8]) -> anyhow::Result<Vec<u8>> {
 #[cfg(windows)]
 fn unprotect(sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
     use anyhow::Context;
-    crate::dpapi::unprotect(sealed).context("DPAPI cannot unprotect the service account")
+    crate::dpapi::unprotect(sealed).context("DPAPI no puede desproteger la cuenta de servicio")
 }
 
 /// Only a Windows build writes [`PROTECTED_FILE`], so only Windows reads one.
 #[cfg(not(windows))]
 fn unprotect(_sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
-    anyhow::bail!("{} is a Windows-only credential file", PROTECTED_FILE)
+    anyhow::bail!("{} es un archivo de credencial solo de Windows", PROTECTED_FILE)
 }
 
 #[cfg(test)]

@@ -457,7 +457,7 @@ async fn real_hydrod_hooks_status_and_uninstall_cover_a_running_distro() {
     let status = run("status");
     let printed = String::from_utf8_lossy(&status.stdout).into_owned();
     assert!(status.status.success(), "{printed}");
-    assert!(printed.contains(&format!("wsl: installed: {}", home.script())), "{printed}");
+    assert!(printed.contains(&format!("wsl: instalado: {}", home.script())), "{printed}");
     assert!(exists(&distro, &home.script()));
     let uninstall = run("uninstall");
     assert!(uninstall.status.success(), "{}", String::from_utf8_lossy(&uninstall.stderr));
@@ -575,7 +575,7 @@ fn a_hung_wsl_is_killed_and_never_holds_up_install_status_or_uninstall() {
         });
         assert!(outcomes.iter().any(|o| o.failed()), "{op:?}: {outcomes:?}");
         let why = outcomes.iter().find_map(|o| o.detail()).unwrap_or_default().to_string();
-        assert!(why.contains("did not answer"), "{op:?}: {why}");
+        assert!(why.contains("no respondió"), "{op:?}: {why}");
         let pid: u32 = std::fs::read_to_string(dir.join("wsl").join("hang.pid")).unwrap().trim().parse().unwrap();
         for _ in 0..50 {
             if !alive(pid) {
@@ -676,7 +676,7 @@ async fn real_a_large_hook_event_from_a_distro_still_reports() {
     let console: Console = res.json().await.unwrap();
     let waiting = until(&srv, console.id, "a 100 KiB event waiting", |a| a.state == AgentState::Waiting).await;
     let text = waiting.activity.map(|a| a.text).unwrap_or_default();
-    assert!(text.starts_with("Permission: Bash: aaa"), "{text}");
+    assert!(text.starts_with("Permiso: Bash: aaa"), "{text}");
     assert!(text.chars().count() <= 200, "the activity text is capped: {} characters", text.chars().count());
     assert_eq!(srv.delete(&format!("/api/consoles/{}", console.id)).send().await.unwrap().status(), 204);
 }
@@ -766,7 +766,7 @@ async fn real_a_symlinked_config_in_a_distro_is_written_through_only_inside_its_
     let outcomes = home.run(Op::Install);
     let claude = outcomes.iter().find(|o| o.agent == "claude").expect("claude is reported");
     assert!(claude.failed(), "a link out of the home is refused: {claude:?}");
-    assert!(claude.detail().unwrap_or_default().contains("outside"), "{claude:?}");
+    assert!(claude.detail().unwrap_or_default().contains("fuera de"), "{claude:?}");
     assert_eq!(cat(&distro, &outside).unwrap(), "{\n  \"permissions\": {}\n}\n", "the target is untouched");
     assert!(is_link(&distro, &link), "the link is left as it was");
 }
@@ -1082,7 +1082,7 @@ fn a_hung_distro_is_asked_once_and_reported_as_not_answering() {
         assert!(started.elapsed() < Duration::from_secs(15), "{op:?}: one timeout, not one per file: {:?}", started.elapsed());
         assert_eq!(outcomes.len(), 1, "{op:?}: one line for the distro: {outcomes:?}");
         let why = outcomes[0].detail().unwrap_or_default().to_string();
-        assert!(why.contains("did not answer"), "{op:?}: {why}");
+        assert!(why.contains("no respondió"), "{op:?}: {why}");
         std::fs::remove_file(dir.join("wsl").join("hang.pid")).ok();
     }
 }
@@ -1336,7 +1336,7 @@ fn a_hung_distro_list_is_reported_instead_of_leaving_wsl_out() {
     let why = within(Duration::from_secs(45), "a hung wsl.exe -l --running -q", move || {
         hydrod::hooks::wsl::covered_distros_with(&fake).unwrap_err()
     });
-    assert!(why.contains("did not answer"), "{why}");
+    assert!(why.contains("no respondió"), "{why}");
     assert!(started.elapsed() < Duration::from_secs(30), "answered after {:?}", started.elapsed());
 }
 
@@ -1345,15 +1345,15 @@ fn hydrod_hooks_status_says_so_when_the_running_distros_cannot_be_listed() {
     // R5: the same from the command line: one failed `wsl: …` line and the exit code every other failure gives. A
     // child process resolves `wsl.exe` with *this* process's PATH, so the command itself is run by hand (reported
     // with this round); what it prints and its exit code come from this outcome (`main.rs`, `hooks`).
-    let outcome = hydrod::hooks::wsl::coverage_failure("wsl.exe did not answer within 20 s".into());
+    let outcome = hydrod::hooks::wsl::coverage_failure("wsl.exe no respondió en 20 s".into());
     assert!(outcome.failed(), "{outcome:?}");
-    assert_eq!(outcome.to_string(), "wsl: failed: the running distros");
-    assert_eq!(outcome.detail(), Some("wsl.exe did not answer within 20 s"));
+    assert_eq!(outcome.to_string(), "wsl: falló: las distros en marcha");
+    assert_eq!(outcome.detail(), Some("wsl.exe no respondió en 20 s"));
 }
 
 #[test]
 fn hydrod_hooks_without_wsl_covers_no_distro_and_does_not_fail() {
-    // A machine without WSL answers "not installed" (the fake without `list.txt`), and so does one with no distro
+    // A machine without WSL answers "no instalado" (the fake without `list.txt`), and so does one with no distro
     // running: no distro to cover, not a failure. Only a list that does not answer is one.
     let (_d, dir) = common::tempdir();
     let fake = fake_wsl(&dir.join("wsl"), None);

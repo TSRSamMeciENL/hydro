@@ -22,7 +22,7 @@ fn dpapi(input: &[u8], encrypt: bool) -> anyhow::Result<Vec<u8>> {
     use anyhow::Context;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN};
-    let len = u32::try_from(input.len()).context("the file is too big to protect")?;
+    let len = u32::try_from(input.len()).context("el archivo es demasiado grande para protegerlo")?;
     let from = CRYPT_INTEGER_BLOB { cbData: len, pbData: input.as_ptr() as *mut u8 };
     let mut to = CRYPT_INTEGER_BLOB::default();
     // SAFETY: `from` borrows `input` for the length of the call; DPAPI allocates `to.pbData`, freed with LocalFree

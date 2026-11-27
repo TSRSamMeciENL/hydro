@@ -153,7 +153,7 @@ fn token_of(state: &Path, id: Uuid) -> Option<String> {
 }
 
 fn notice(console_id: Uuid, space_id: Uuid, body: &str) -> DaemonEvent {
-    DaemonEvent::Notify { console_id, space_id, kind: "pi".into(), title: "Pi finished in perseo_hoteles".into(), body: body.into() }
+    DaemonEvent::Notify { console_id, space_id, kind: "pi".into(), title: "Pi ha terminado en perseo_hoteles".into(), body: body.into() }
 }
 
 /// Waits until `n` messages were sent, then a little longer to see no more come.
@@ -179,7 +179,7 @@ async fn audit(srv: &common::TestServer) -> Vec<AuditEvent> {
 fn expected(token: &str, device: Uuid, console: Uuid, space: Uuid, body: &str) -> Value {
     json!({ "message": {
         "token": token,
-        "notification": { "title": "Pi finished in perseo_hoteles", "body": body },
+        "notification": { "title": "Pi ha terminado en perseo_hoteles", "body": body },
         "android": { "priority": "HIGH", "ttl": "3600s", "notification": { "channel_id": "agents", "tag": console.to_string() } },
         "data": { "console_id": console.to_string(), "space_id": space.to_string(), "device_id": device.to_string() },
     } })
@@ -224,10 +224,10 @@ async fn only_devices_register_push_tokens_and_bad_tokens_are_refused() {
 
     let res = put_token(&srv, &srv.token, json!({ "token": "owner" })).send().await.unwrap();
     assert_eq!(res.status(), 403);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "owner cannot register a push token");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "el propietario no puede registrar un token de notificaciones");
     let res = srv.delete("/api/devices/self/push").send().await.unwrap();
     assert_eq!(res.status(), 403);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "owner cannot register a push token");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "el propietario no puede registrar un token de notificaciones");
     let res = srv.client().put(srv.url("/api/devices/self/push")).json(&json!({ "token": "x" })).send().await.unwrap();
     assert_eq!(res.status(), 401);
 
@@ -239,7 +239,7 @@ async fn only_devices_register_push_tokens_and_bad_tokens_are_refused() {
         assert_eq!(res.status(), 400, "{body}");
         let error = res.json::<ApiError>().await.unwrap().error;
         if body["token"].is_string() {
-            assert_eq!(error, "invalid push token", "{body}");
+            assert_eq!(error, "token de notificaciones inválido", "{body}");
         }
     }
     let res = srv.client().put(srv.url("/api/devices/self/push")).bearer_auth(&key).header("content-type", "application/json").body("not json").send().await.unwrap();
@@ -459,7 +459,7 @@ fn setup_protects_the_service_account_with_dpapi_and_writes_no_plain_file() {
     let (stdout, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
     let saved = state.join(PROTECTED_FILE);
-    assert_eq!(stdout, format!("push notifications on for Firebase project {PROJECT}\nservice account saved to {}\n", saved.display()));
+    assert_eq!(stdout, format!("notificaciones activadas para el proyecto de Firebase {PROJECT}\ncuenta de servicio guardada en {}\n", saved.display()));
     assert!(saved.is_file(), "the credential is protected with DPAPI");
     assert!(!state.join(FILE).exists(), "the plain key file is never written");
     assert_opaque(&std::fs::read(&saved).unwrap(), PROTECTED_FILE);
@@ -467,7 +467,7 @@ fn setup_protects_the_service_account_with_dpapi_and_writes_no_plain_file() {
     let out = hydrod(&["push", "status", "--state-dir", state.to_str().unwrap()]);
     let (stdout, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
-    assert_eq!(stdout, format!("push: configured (Firebase project {PROJECT})\ndevices with push tokens: 0\n"));
+    assert_eq!(stdout, format!("push: configurado (proyecto de Firebase {PROJECT})\ndispositivos con token de notificaciones: 0\n"));
     assert!(!stdout.contains(EMAIL) && !stderr.contains(EMAIL), "{stdout}{stderr}");
 }
 
@@ -485,7 +485,7 @@ fn a_migration_that_cannot_write_keeps_the_plain_file_untouched() {
     let out = hydrod(&["push", "status", "--state-dir", state.to_str().unwrap()]);
     let (stdout, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
-    assert!(stdout.starts_with(&format!("push: configured (Firebase project {PROJECT})\n")), "{stdout}{stderr}");
+    assert!(stdout.starts_with(&format!("push: configurado (proyecto de Firebase {PROJECT})\n")), "{stdout}{stderr}");
     assert_eq!(std::fs::read(state.join(FILE)).unwrap(), bytes, "the plain file is untouched");
     assert!(!state.join(PROTECTED_FILE).exists(), "no protected copy was left behind");
 }
@@ -501,7 +501,7 @@ fn a_damaged_protected_file_is_invalid_and_quotes_nothing() {
     assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
     let path = dir.join(PROTECTED_FILE);
     assert!(
-        stdout.starts_with(&format!("push: invalid {}: DPAPI cannot unprotect the service account", path.display())),
+        stdout.starts_with(&format!("push: inválido {}: DPAPI no puede desproteger la cuenta de servicio", path.display())),
         "{stdout}{stderr}"
     );
     assert!(!stdout.contains("PRIVATE KEY") && !stderr.contains("PRIVATE KEY"), "{stdout}{stderr}");
@@ -524,7 +524,7 @@ fn a_leftover_plain_file_matching_the_protected_one_is_removed() {
     let out = hydrod(&["push", "status", "--state-dir", state.to_str().unwrap()]);
     let (stdout, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
-    assert!(stdout.starts_with(&format!("push: configured (Firebase project {PROJECT})\n")), "{stdout}{stderr}");
+    assert!(stdout.starts_with(&format!("push: configurado (proyecto de Firebase {PROJECT})\n")), "{stdout}{stderr}");
     assert!(!state.join(FILE).exists(), "the leftover plain file is removed");
     assert!(state.join(PROTECTED_FILE).is_file());
 }
@@ -546,7 +546,7 @@ fn a_leftover_plain_file_that_differs_is_kept_and_the_protected_one_is_used() {
     let out = hydrod(&["push", "status", "--state-dir", state.to_str().unwrap()]);
     let (stdout, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
-    assert!(stdout.starts_with(&format!("push: configured (Firebase project {PROJECT})\n")), "the protected one is reported: {stdout}{stderr}");
+    assert!(stdout.starts_with(&format!("push: configurado (proyecto de Firebase {PROJECT})\n")), "the protected one is reported: {stdout}{stderr}");
     assert!(state.join(FILE).is_file(), "a plain file holding a different key is kept");
     assert!(state.join(PROTECTED_FILE).is_file());
 }
@@ -638,14 +638,14 @@ fn push_setup_validates_the_service_account_and_copies_it_into_the_state_dir() {
     let mut wrong_type = service_account();
     wrong_type["type"] = json!("authorized_user");
     let mut cases = vec![
-        ("not-json.json", b"{ nope".to_vec(), "error: not a JSON service account file".to_string()),
-        ("wrong-type.json", serde_json::to_vec(&wrong_type).unwrap(), "error: \"type\" must be \"service_account\"".to_string()),
-        ("bad-key.json", serde_json::to_vec(&bad_key).unwrap(), "error: \"private_key\" is not an RSA private key in PKCS#8 PEM".to_string()),
+        ("not-json.json", b"{ nope".to_vec(), "error: no es un archivo JSON de cuenta de servicio".to_string()),
+        ("wrong-type.json", serde_json::to_vec(&wrong_type).unwrap(), "error: \"type\" debe ser \"service_account\"".to_string()),
+        ("bad-key.json", serde_json::to_vec(&bad_key).unwrap(), "error: \"private_key\" no es una clave privada RSA en PEM PKCS#8".to_string()),
     ];
     for field in ["project_id", "client_email", "private_key"] {
         let mut missing = service_account();
         missing.as_object_mut().unwrap().remove(field);
-        cases.push(("missing.json", serde_json::to_vec(&missing).unwrap(), format!("error: missing \"{field}\"")));
+        cases.push(("missing.json", serde_json::to_vec(&missing).unwrap(), format!("error: falta \"{field}\"")));
     }
     for (name, bytes, error) in cases {
         let path = src.join(name);
@@ -659,7 +659,7 @@ fn push_setup_validates_the_service_account_and_copies_it_into_the_state_dir() {
     }
     let out = hydrod(&["push", "setup", src.join("absent.json").to_str().unwrap(), "--state-dir", state_arg]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out).1.starts_with("error: cannot read "), "{}", text(&out).1);
+    assert!(text(&out).1.starts_with("error: no se puede leer "), "{}", text(&out).1);
 
     let path = src.join("service-account.json");
     let bytes = serde_json::to_vec_pretty(&service_account()).unwrap();
@@ -669,7 +669,7 @@ fn push_setup_validates_the_service_account_and_copies_it_into_the_state_dir() {
     assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
     // Windows keeps the key DPAPI-protected, everywhere else as the plain file it was given.
     let saved = state.join(if cfg!(windows) { PROTECTED_FILE } else { FILE });
-    assert_eq!(stdout, format!("push notifications on for Firebase project {PROJECT}\nservice account saved to {}\n", saved.display()));
+    assert_eq!(stdout, format!("notificaciones activadas para el proyecto de Firebase {PROJECT}\ncuenta de servicio guardada en {}\n", saved.display()));
     assert!(!stdout.contains(&key_body()) && !stdout.contains(EMAIL) && !stdout.contains(KEY_ID));
     #[cfg(not(windows))]
     assert_eq!(std::fs::read(&saved).unwrap(), bytes);
@@ -686,7 +686,7 @@ async fn push_status_counts_devices_with_tokens_and_never_prints_secrets() {
     let out = hydrod(&["push", "status", "--state-dir", &state_arg]);
     let (stdout, _) = text(&out);
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(stdout, "push: not configured (run `hydrod push setup <service-account.json>`)\ndevices with push tokens: 0\n");
+    assert_eq!(stdout, "push: sin configurar (ejecuta `hydrod push setup <service-account.json>`)\ndispositivos con token de notificaciones: 0\n");
 
     let fake = Arc::new(Fake::default());
     let srv = start(&dir, &fake).await;
@@ -701,7 +701,7 @@ async fn push_status_counts_devices_with_tokens_and_never_prints_secrets() {
     let out = hydrod(&["push", "status", "--state-dir", &state_arg]);
     let (stdout, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
-    assert_eq!(stdout, format!("push: configured (Firebase project {PROJECT})\ndevices with push tokens: 2\n"));
+    assert_eq!(stdout, format!("push: configurado (proyecto de Firebase {PROJECT})\ndispositivos con token de notificaciones: 2\n"));
     for secret in [key_body(), EMAIL.to_string(), KEY_ID.to_string(), "token-a".into(), key] {
         assert!(!stdout.contains(&secret) && !stderr.contains(&secret), "{secret}");
     }
@@ -712,8 +712,8 @@ async fn push_status_counts_devices_with_tokens_and_never_prints_secrets() {
     let out = hydrod(&["push", "status", "--state-dir", &state_arg]);
     assert_eq!(out.status.code(), Some(1));
     let (stdout, stderr) = text(&out);
-    assert!(stdout.starts_with(&format!("push: invalid {}: ", invalid.display())), "{stdout}{stderr}");
-    assert!(stdout.ends_with("\ndevices with push tokens: 2\n"), "{stdout}");
+    assert!(stdout.starts_with(&format!("push: inválido {}: ", invalid.display())), "{stdout}{stderr}");
+    assert!(stdout.ends_with("\ndispositivos con token de notificaciones: 2\n"), "{stdout}");
     assert!(!stdout.contains(EMAIL) && !stderr.contains(EMAIL), "{stdout}{stderr}");
 }
 
