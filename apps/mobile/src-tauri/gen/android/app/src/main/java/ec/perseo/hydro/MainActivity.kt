@@ -2,6 +2,7 @@ package ec.perseo.hydro
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,9 @@ import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
   private var downloads: Downloads? = null
+  // A notification tap's ids reach the page through this bridge (PushClicks.kt), also when the tap launched the app.
+  private val pushClicks = PushClicks()
+  private var clickBridged = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Light status and navigation icons over the UI's dark surface, whatever the system theme.
@@ -31,6 +35,23 @@ class MainActivity : TauriActivity() {
     webView.overScrollMode = View.OVER_SCROLL_NEVER
     addDownloads(webView)
     addExternalLinks(webView)
+    addPushClicks(webView)
+  }
+
+  // `window.hydroPushClick` opens the console a notification was about. The intent that launched the app is read once:
+  // a WebView created later (a reload) must not open that console again.
+  private fun addPushClicks(webView: WebView) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+    WebViewCompat.addWebMessageListener(webView, PushClicks.NAME, setOf(APP_ORIGIN), pushClicks)
+    if (clickBridged) return
+    clickBridged = true
+    pushClicks.offer(intent)
+  }
+
+  // A tap while the app is in the background reaches the existing activity here (singleTask in AndroidManifest.xml).
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    pushClicks.offer(intent)
   }
 
   // `window.hydroFiles` saves downloads into Downloads (Downloads.kt). Only the bundled UI's origin gets it: a page

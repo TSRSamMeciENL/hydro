@@ -79,15 +79,54 @@ export async function forgetPush(entry: PairedEntry, store: Store, del: Del): Pr
   store.setItem(SENT, JSON.stringify(rest));
 }
 
-type PushData = { console_id?: unknown; device_id?: unknown };
+type PushData = Record<string, unknown>;
+
+/**
+ * One data field of a tap, as the notifications plugin posts it (`{data: {console_id}}`), as the app's own
+ * `hydroPushClick` bridge posts it (the flat object), or in camelCase; trimmed, and only ever a string.
+ */
+function field(d: PushData | null, name: string): string | null {
+  const camel = name.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+  const v = d?.[name] ?? d?.[camel];
+  const text = typeof v === "string" ? v.trim() : "";
+  return text || null;
+}
 
 /** The paired machine and console a tapped notification opens (its data comes from hydrod's push), else null. */
 export function clickTarget(payload: unknown, paired: readonly PairedEntry[]): { machine: string; console: string } | null {
-  const d = (payload as { data?: PushData } | null)?.data;
-  const machine = d?.device_id;
-  const id = d?.console_id;
-  if (typeof machine !== "string" || typeof id !== "string" || !/^[\w-]{1,64}$/.test(id)) return null;
+  const box = payload as { data?: unknown } | null;
+  const raw = box && typeof box === "object" && box.data && typeof box.data === "object" ? box.data : payload;
+  const d = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as PushData) : null;
+  const machine = field(d, "device_id");
+  const id = field(d, "console_id");
+  if (!machine || !id || !/^[\w-]{1,64}$/.test(id)) return null;
   return paired.some((e) => e.device_id === machine) ? { machine, console: id } : null;
+}
+
+/** The console a tap from the app's own `hydroPushClick` bridge names (its message is JSON), else null. */
+export function bridgeClick(text: unknown, paired: readonly PairedEntry[]): { machine: string; console: string } | null {
+  if (typeof text !== "string") return null;
+  try {
+    return clickTarget(JSON.parse(text), paired);
+  } catch {
+    return null;
+  }
+}
+
+/** The action type the app's own notifications carry, and its one action (the plugin's `actionTypeId`/`actions`). */
+export const VIEW_CONSOLE = "hydro-console";
+export const VIEW_CONSOLE_ACTION = "open";
+
+/** The actions a notification the app shows offers; the plugin's `register_action_types` takes this shape. */
+export function consoleActions() {
+  return [{ id: VIEW_CONSOLE, actions: [{ id: VIEW_CONSOLE_ACTION, title: "View console" }] }];
+}
+
+/** The page's end of the app's `hydroPushClick` bridge (MainActivity/PushClicks.kt); null without it. */
+export function pushClicks(w: unknown): { postMessage: (m: string) => void; onmessage: ((e: { data: string }) => void) | null } | null {
+  const b = (w as { hydroPushClick?: { postMessage?: unknown; onmessage?: unknown } } | null)?.hydroPushClick;
+  if (!b || typeof b.postMessage !== "function") return null;
+  return b as { postMessage: (m: string) => void; onmessage: ((e: { data: string }) => void) | null };
 }
 
 /** Android notification ids: one per console, so its next notification replaces the last one (like the push's tag). */
@@ -105,7 +144,16 @@ export function pushNotice(payload: unknown) {
   const p = payload as { source?: string; title?: string; body?: string; extra?: PushData & Record<string, unknown> } | null;
   if (p?.source !== "push" || !p.title) return null;
   const extra = p.extra ?? {};
-  return { options: { id: noticeId(String(extra.console_id ?? p.title)), title: p.title, body: p.body ?? "", channelId: "agents", autoCancel: true, extra } };
+  return {
+    options: {
+      id: noticeId(String(extra.console_id ?? p.title)),
+      title: p.title,
+      body: p.body ?? "",
+      channelId: "agents",
+      autoCancel: true,
+      extra,
+    },
+  };
 }
 
 export interface AppHooks {
@@ -153,7 +201,8 @@ export function start(w: unknown, store: Store, hooks: AppHooks) {
   }).catch(ignore);
   listen(w, "notifications", "notification", (p) => {
     const n = pushNotice(p);
-    if (n) invoke(`${notify}notify`, n).catch(ignore);
+    // A tap and its "View console" action both carry the same data, so either one opens the same console.
+    if (n) invoke(`${notify}notify`, { options: { ...n.options, actionTypeId: VIEW_CONSOLE } }).catch(ignore);
   }).catch(ignore);
   // A tap that launched the app waits in the plugin until a click listener says it is there.
   listen(w, "notifications", "notificationClicked", (p) => {
@@ -162,6 +211,18 @@ export function start(w: unknown, store: Store, hooks: AppHooks) {
   })
     .then(() => invoke(`${notify}set_click_listener_active`, { active: true }))
     .catch(ignore);
+  // The tap that launched the app also reaches the page through the app's own bridge, which reads the intent itself:
+  // the console opens on a cold start whatever the plugin's click bookkeeping comes to (PushClicks.kt). The message the
+  // page posts first is what gives native a way to answer, so the click waiting there comes back on it.
+  invoke(`${notify}register_action_types`, { types: consoleActions() }).catch(ignore);
+  const bridge = pushClicks(w);
+  if (bridge) {
+    bridge.onmessage = (e) => {
+      const t = bridgeClick(e?.data, hooks.paired());
+      if (t) hooks.open(t.machine, t.console);
+    };
+    bridge.postMessage(JSON.stringify({ ready: true }));
+  }
   const app = {
     ready: register(),
     register: () => (app.ready = register()),
