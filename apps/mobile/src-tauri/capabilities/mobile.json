@@ -18,6 +18,7 @@
     "notifications:allow-remove-listener",
     "notifications:allow-set-click-listener-active",
     "notifications:allow-notify",
+    "notifications:allow-register-action-types",
     "core:app:allow-version"
   ]
 }

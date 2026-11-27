@@ -9,6 +9,13 @@ A lightweight workspace for coding agents: spaces, several consoles per space, c
 - `crates/hydro-proto` — wire types shared with clients.
 - `ui/` — web UI (Svelte + xterm.js), served by the daemon; later wrapped by Tauri 2 (desktop + Android).
 
+## Outside integrations
+
+Hydro's HTTP/WebSocket API is what its own UI uses: an outside app (a notification widget, a chat bot, an editor
+extension, a script) can follow the agents' alerts and ask Hydro to open a console. See
+[docs/integrations.md](docs/integrations.md) for the routes, the event shapes, the auth model and a minimal example
+client.
+
 ## Development
 
 ```sh

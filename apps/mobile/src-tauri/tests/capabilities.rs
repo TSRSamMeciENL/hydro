@@ -25,6 +25,7 @@ fn the_local_ui_gets_only_the_scanner_push_and_version_commands() {
             "core:app:allow-version",
             "notifications:allow-is-permission-granted",
             "notifications:allow-notify",
+            "notifications:allow-register-action-types",
             "notifications:allow-register-for-push-notifications",
             "notifications:allow-register-listener",
             "notifications:allow-remove-listener",

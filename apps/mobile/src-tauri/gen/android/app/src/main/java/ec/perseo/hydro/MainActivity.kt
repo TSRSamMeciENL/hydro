@@ -2,6 +2,7 @@ package ec.perseo.hydro
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -16,11 +17,17 @@ import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
   private var downloads: Downloads? = null
+  // A notification tap's ids reach the page through this bridge (PushClicks.kt), also when the tap launched the app.
+  private val pushClicks = PushClicks()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Light status and navigation icons over the UI's dark surface, whatever the system theme.
     enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
+    // Only the launch that started this activity offers its click: an activity recreated for a configuration change
+    // (its state is restored) is handed the same launch intent again and must not reopen the console, nor replay it
+    // after the user has navigated elsewhere. A tap that arrives while the app runs goes through `onNewIntent`.
+    if (savedInstanceState == null) pushClicks.offer(intent)
     window.decorView.setBackgroundColor(SURFACE)
     fitWebView()
     createAgentsChannel()
@@ -31,6 +38,20 @@ class MainActivity : TauriActivity() {
     webView.overScrollMode = View.OVER_SCROLL_NEVER
     addDownloads(webView)
     addExternalLinks(webView)
+    addPushClicks(webView)
+  }
+
+  // `window.hydroPushClick` opens the console a notification was about. The launch intent was read once in onCreate,
+  // so a WebView created later (a reload) must not open that console again.
+  private fun addPushClicks(webView: WebView) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+    WebViewCompat.addWebMessageListener(webView, PushClicks.NAME, setOf(APP_ORIGIN), pushClicks)
+  }
+
+  // A tap while the app is in the background reaches the existing activity here (singleTask in AndroidManifest.xml).
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    pushClicks.offer(intent)
   }
 
   // `window.hydroFiles` saves downloads into Downloads (Downloads.kt). Only the bundled UI's origin gets it: a page

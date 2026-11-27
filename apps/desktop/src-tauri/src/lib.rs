@@ -1,6 +1,13 @@
 //! Hydro for Windows: hydrod's web UI in a window that hides to the tray, starts at login, and turns hydrod's
-//! `notify` events into native notifications. Quitting from the tray stops hydrod and its consoles. The window is
+//! `notify` events into native notifications. Each toast carries its console in a `launch` URL:
+//! `hydro://console/<id>`, a protocol the app registers for this user, so a click on it -- on screen or, later, in the
+//! Action Center -- re-launches the app with the console it was shown for, and the app opens that console. The toast's
+//! "View console" button opens the same URL. Quitting from the tray stops hydrod and its consoles. The window is
 //! frameless: hydrod's UI draws the title bar, with only the window commands of `capabilities/window.json`.
+//!
+//! A `hydro://` URL is the only command line the app acts on, and only when it names a UUID-shaped console: a second
+//! launch, a web page that opens `hydro://console/<id>`, or anything else on the command line can at most bring that
+//! console's view forward.
 //!
 //! A link that asks the webview for a new window (`target="_blank"`, `window.open`) never opens one: an `https://` URL
 //! goes to the system default browser and anything else is refused (odd/tasks/updates.md S8).
@@ -11,6 +18,7 @@
 pub mod daemon;
 pub mod plan;
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -20,7 +28,6 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as _;
-use tauri_plugin_notification::NotificationExt as _;
 
 use daemon::Hydrod;
 use plan::Plan;
@@ -32,31 +39,43 @@ const AUTOSTART_MARKER: &str = "autostart-configured";
 
 struct Quitting(AtomicBool);
 
-/// Console of the last toast shown; a click on a toast carries no data, so it opens this one.
-struct LastToast(Mutex<Option<String>>);
+/// The console a toast click asked for before the window existed: the first launch of a click on a toast that had
+/// moved to the Action Center starts the app through `hydro://console/<id>`, and the UI is told once it is up.
+struct Opening(Mutex<Option<String>>);
+
+/// The AppUserModelID the app shows its toasts with (`plan::app_id`).
+struct ToastAppId(String);
 
 pub fn run() {
-    let minimized = std::env::args().any(|a| a == "--minimized");
+    // A toast click launches the app through the `hydro://` protocol with the console it was about; the first launch
+    // keeps it until the UI is up, and a launch while the app runs hands it to the single-instance handler.
+    let args: Vec<String> = std::env::args().collect();
+    let minimized = args.iter().any(|a| a == "--minimized");
+    let opening = plan::console_from_args(args.iter().map(String::as_str));
+    // The exe decides two things: whether this is the installed app (`plan::installed`) and what the `hydro://`
+    // protocol runs.
+    let exe = std::env::current_exe().unwrap_or_default();
+    let exe_dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     // Tauri creates the windows declared in `tauri.conf.json` before the setup hook, and only a builder can carry the
     // new-window handler: leave the declared window to `main_window`, which builds it from that same config.
     let mut context = tauri::generate_context!();
     for window in &mut context.config_mut().app.windows {
         window.create = false;
     }
+    let toast_app_id = plan::app_id(&context.config().identifier, &exe_dir);
     tauri::Builder::default()
-        // First: a second launch only brings this one's window forward.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        // First: a second launch (a toast click, an Action Center click) brings this one's window forward, on the
+        // console its `hydro://` URL names.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| open_activation(app, &args)))
         .plugin(tauri_plugin_autostart::Builder::new().app_name(AUTOSTART_NAME).arg("--minimized").build())
-        .plugin(tauri_plugin_notification::init())
         .manage(Quitting(AtomicBool::new(false)))
-        .manage(LastToast(Mutex::new(None)))
+        .manage(Opening(Mutex::new(opening)))
+        .manage(ToastAppId(toast_app_id))
         .setup(move |app| {
             main_window(app)?;
             build_tray(app)?;
-            let handle = app.handle().clone();
-            // A click on a toast still on screen; one in the Action Center relaunches the app, which lands in the
-            // single-instance handler.
-            app.notification().on_action(move |_| open_last_toast(&handle))?;
+            // Windows must know what runs `hydro://` for a click on a toast that already left the screen.
+            register_protocol(&exe, &exe_dir);
             if !minimized {
                 show_main(app.handle());
             }
@@ -181,13 +200,133 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-/// Shows the window on the console of the last toast, through the UI's `#console=<id>` hash.
-fn open_last_toast(app: &AppHandle) {
+/// Shows the window on the console a `hydro://console/<id>` activation names; a plain second launch (no such URL)
+/// only shows it.
+fn open_activation(app: &AppHandle, args: &[String]) {
     show_main(app);
-    let console = app.state::<LastToast>().0.lock().ok().and_then(|c| c.clone());
+    let console = plan::console_from_args(args.iter().map(String::as_str));
     if let (Some(script), Some(window)) = (console.as_deref().and_then(plan::focus_console_script), app.get_webview_window("main")) {
         let _ = window.eval(script);
     }
+}
+
+/// Shows the toast of a `notify` event, written here (`plan::toast_xml`) so that it carries the console it is about:
+/// a click on the toast or on its "View console" button opens `hydro://console/<id>`, which brings that console
+/// forward -- the one the toast was about, also after the toast moved to the Action Center and the app was closed.
+fn show_toast(app: &AppHandle, toast: plan::Toast) {
+    let app_id = &app.state::<ToastAppId>().0;
+    show_windows_toast(app_id, &plan::toast_xml(&toast.title, &toast.body, plan::toast_console(toast.console_id.as_deref())));
+}
+
+/// Shows a toast of the app's own: the notification plugin gives a toast no `launch` URL, and without one Windows
+/// re-launches the app with no idea which console it was about, so the app writes the toast XML itself.
+#[cfg(windows)]
+fn show_windows_toast(app_id: &str, xml: &str) {
+    use windows::core::HSTRING;
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+
+    // Windows copies the toast into the Action Center, `launch` URL and button included, so nothing has to be held
+    // once it is shown.
+    let shown = (|| -> windows::core::Result<()> {
+        let document = XmlDocument::new()?;
+        document.LoadXml(&HSTRING::from(xml))?;
+        let toast = ToastNotification::CreateToastNotification(&document)?;
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id))?.Show(&toast)?;
+        Ok(())
+    })();
+    let _ = shown;
+}
+
+/// Hydro ships for Windows; elsewhere there is no toast to show.
+#[cfg(not(windows))]
+fn show_windows_toast(_app_id: &str, _xml: &str) {}
+
+/// Registers `hydro://` for this user, so Windows knows what opens a toast's `launch` URL after the toast moved to the
+/// Action Center and the app had been closed. Only the installed app does: a development run would take the protocol
+/// away from it.
+#[cfg(windows)]
+fn register_protocol(exe: &Path, exe_dir: &Path) {
+    // Without its own path (current_exe failed) the app would register a command that runs nothing.
+    if exe.as_os_str().is_empty() || !plan::installed(exe_dir) {
+        return;
+    }
+    let command = plan::protocol_command(&plan::plain_path(exe));
+    if !plan::protocol_needs_write(registered_protocol_command().as_deref(), &command) {
+        return;
+    }
+    write_protocol(&command);
+}
+
+/// Hydro ships for Windows; elsewhere nothing registers a protocol.
+#[cfg(not(windows))]
+fn register_protocol(_exe: &Path, _exe_dir: &Path) {}
+
+/// The command `hydro://` currently runs, `None` when the protocol is not registered.
+#[cfg(windows)]
+fn registered_protocol_command() -> Option<String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ};
+
+    let subkey = wide(plan::PROTOCOL_COMMAND_KEY);
+    let mut key = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), None, KEY_READ, &mut key) } != ERROR_SUCCESS {
+        return None;
+    }
+    let name = wide("");
+    let read = (|| {
+        // The default value, in bytes: `REG_SZ` is UTF-16 with a terminating NUL.
+        let (mut kind, mut size) = (REG_SZ, 0u32);
+        if unsafe { RegQueryValueExW(key, PCWSTR(name.as_ptr()), None, Some(&mut kind), None, Some(&mut size)) } != ERROR_SUCCESS || size == 0 {
+            return None;
+        }
+        if kind != REG_SZ {
+            return None;
+        }
+        let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+        if unsafe { RegQueryValueExW(key, PCWSTR(name.as_ptr()), None, None, Some(buffer.as_mut_ptr() as *mut u8), Some(&mut size)) } != ERROR_SUCCESS {
+            return None;
+        }
+        let end = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
+        Some(String::from_utf16_lossy(&buffer[..end]))
+    })();
+    let _ = unsafe { RegCloseKey(key) };
+    read
+}
+
+/// Writes the protocol and the command it runs, for this user only; the console id travels in the URL, never here.
+#[cfg(windows)]
+fn write_protocol(command: &str) {
+    set_registry_string(plan::PROTOCOL_KEY, "", plan::PROTOCOL_DESCRIPTION);
+    // What makes Windows treat the key as a protocol instead of a file class.
+    set_registry_string(plan::PROTOCOL_KEY, "URL Protocol", "");
+    set_registry_string(plan::PROTOCOL_COMMAND_KEY, "", command);
+}
+
+/// Puts one string value under `HKCU\<subkey>`, creating the key; a local, per-user setting, so no elevation.
+#[cfg(windows)]
+fn set_registry_string(subkey: &str, name: &str, value: &str) {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegCloseKey, RegCreateKeyW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_SZ};
+
+    let (subkey, name) = (wide(subkey), wide(name));
+    let mut key = HKEY::default();
+    // `RegCreateKeyW` is `RegCreateKeyExW` with full access and no security attributes, which is what a value of the
+    // current user needs.
+    if unsafe { RegCreateKeyW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), &mut key) } != ERROR_SUCCESS {
+        return;
+    }
+    let mut bytes: Vec<u8> = wide(value).into_iter().flat_map(u16::to_le_bytes).collect();
+    let _ = unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), None, REG_SZ, Some(&mut bytes)) };
+    let _ = unsafe { RegCloseKey(key) };
+}
+
+/// `text` as a NUL-terminated UTF-16 string for the Win32 and registry calls.
+#[cfg(windows)]
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// Shows why the app could not reach hydrod, in the window it would have loaded; that page has no title bar of its
@@ -219,7 +358,14 @@ fn boot(app: &AppHandle) -> Result<(), String> {
     let base = hydrod.run_file().as_deref().and_then(plan::daemon_url).ok_or("hydrod wrote no run file")?;
     daemon::wait_healthy(&base, Duration::from_secs(20))?;
     let token = hydrod.token().ok_or("hydrod has no owner token")?;
-    let url = plan::app_url(&base, &token).parse::<tauri::Url>().map_err(|e| e.to_string())?;
+    let url = plan::app_url(&base, &token);
+    // The launch that a toast click started already names its console: the UI opens it from the hash once it is up.
+    let opening = app.state::<Opening>().0.lock().ok().and_then(|mut open| open.take());
+    let url = match opening.as_deref() {
+        Some(console) => plan::with_console_hash(&url, console),
+        None => url,
+    };
+    let url = url.parse::<tauri::Url>().map_err(|e| e.to_string())?;
     if let Some(window) = app.get_webview_window("main") {
         window.navigate(url).map_err(|e| e.to_string())?;
     }
@@ -247,7 +393,8 @@ fn setup_autostart(app: &AppHandle, hydrod: &Hydrod) {
     }
 }
 
-/// Follows `/api/events` and shows each `notify` event; reconnects with backoff while hydrod lacks the endpoint or
+/// Follows `/api/events`: each `notify` event becomes a native notification, and each `focus` event (an outside app
+/// asking for a console) raises the window on that console. Reconnects with backoff while hydrod lacks the endpoint or
 /// restarts.
 fn listen(app: &AppHandle, url: &str) {
     let mut failures = 0u32;
@@ -260,11 +407,14 @@ fn listen(app: &AppHandle, url: &str) {
             while let Ok(message) = socket.read() {
                 match message {
                     tungstenite::Message::Text(text) => {
-                        if let Some(toast) = plan::toast(text.as_str()) {
-                            if let Ok(mut last) = app.state::<LastToast>().0.lock() {
-                                *last = toast.console_id.clone();
+                        let text = text.as_str();
+                        if let Some(script) = plan::focus_script(text) {
+                            show_main(app);
+                            if let Some(window) = app.get_webview_window("main") {
+                                let _ = window.eval(script);
                             }
-                            let _ = app.notification().builder().title(toast.title).body(toast.body).show();
+                        } else if let Some(toast) = plan::toast(text) {
+                            show_toast(app, toast);
                         }
                     }
                     tungstenite::Message::Close(_) => break,

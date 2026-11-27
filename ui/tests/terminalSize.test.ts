@@ -2,7 +2,7 @@
 // daemon whether it is in use with each size, and never sends a size from a hidden or collapsed container.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inUse, sizeToSend, usable, SHOWN_GRACE } from "../src/lib/terminalSize.ts";
+import { fits, inUse, mergeFit, sizeToSend, usable, SHOWN_GRACE, type Fit } from "../src/lib/terminalSize.ts";
 
 test("a hidden or collapsed terminal has no usable size", () => {
   assert.equal(usable(undefined), false, "fit cannot measure a hidden element");
@@ -71,4 +71,73 @@ test("attaching or the window coming back sends the size again, so this device t
   const last = { cols: 137, rows: 56 };
   assert.deepEqual(sizeToSend({ cols: 137, rows: 56 }, last, true), { cols: 137, rows: 56 });
   assert.deepEqual(sizeToSend({ cols: 150, rows: 56 }, last, true), { cols: 150, rows: 56 });
+});
+
+// Fitting is not free (xterm re-measures its host and a resize frame goes to the daemon), and a mount asks for it
+// several times before the layout, the socket and the renderer settle (phase 21, S3): the asks of one animation frame
+// are one fit, made after the frame that changed the host.
+const fakeFrames = () => {
+  const waiting: (() => void)[] = [];
+  const stopped: number[] = [];
+  let next = 1;
+  return {
+    request: (run: () => void) => {
+      waiting.push(run);
+      return next++;
+    },
+    stop: (id: number) => {
+      stopped.push(id);
+    },
+    runFrame: () => {
+      waiting.shift()?.();
+    },
+    waiting,
+    stopped,
+  };
+};
+
+test("the fits a mount asks for in one frame are one fit, and a forced one stays forced", () => {
+  const frames = fakeFrames();
+  const ran: Fit[] = [];
+  const schedule = fits(frames.request, frames.stop, (fit) => ran.push(fit));
+  schedule.ask("fit"); // mounted
+  schedule.ask("fit"); // the resize observer
+  schedule.ask("force"); // the socket opened
+  schedule.ask("fit"); // the renderer loaded
+  assert.deepEqual(ran, [], "no fit runs before the frame it waits for");
+  assert.equal(frames.waiting.length, 1, "one frame gathers every ask");
+  frames.runFrame();
+  assert.deepEqual(ran, ["force"], "one fit, which still asserts the size");
+  assert.deepEqual(frames.waiting, [], "and no second frame waits");
+});
+
+test("a fit asked for after that frame runs asks for another one", () => {
+  const frames = fakeFrames();
+  const ran: Fit[] = [];
+  const schedule = fits(frames.request, frames.stop, (fit) => ran.push(fit));
+  schedule.ask("fit");
+  frames.runFrame();
+  schedule.ask("fit");
+  frames.runFrame();
+  assert.deepEqual(ran, ["fit", "fit"], "the second host size is measured on its own frame");
+});
+
+test("a fit whose terminal was disposed before its frame never runs", () => {
+  const frames = fakeFrames();
+  const ran: Fit[] = [];
+  const schedule = fits(frames.request, frames.stop, (fit) => ran.push(fit));
+  schedule.ask("force");
+  schedule.cancel();
+  assert.deepEqual(frames.stopped, [1], "the frame is dropped");
+  frames.runFrame();
+  assert.deepEqual(ran, [], "a disposed terminal is never fitted");
+});
+
+test("merging asks keeps the strongest one", () => {
+  assert.equal(mergeFit("none", "fit"), "fit");
+  assert.equal(mergeFit("none", "force"), "force");
+  assert.equal(mergeFit("fit", "force"), "force");
+  assert.equal(mergeFit("force", "fit"), "force", "a plain fit does not downgrade a forced one");
+  assert.equal(mergeFit("force", "force"), "force");
+  assert.equal(mergeFit("none", "none"), "none");
 });

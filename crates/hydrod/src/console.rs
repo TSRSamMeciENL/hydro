@@ -74,11 +74,13 @@ impl Client {
     /// Keeps the client's size, applied while it is the one in use. A size sent `in_use` (the user is on that device)
     /// makes it the one in use; without `in_use`, its first size does (the console opened on that device). Other
     /// sizes of a client not in use are only kept, and sizes too small to use are ignored.
-    pub fn resize(&self, cols: u16, rows: u16, in_use: Option<bool>) -> anyhow::Result<()> {
+    /// Returns whether the console took a new size: a size it already had changes nothing, and no program repaints for
+    /// it, so an attaching client need not wait for its answer before the replay.
+    pub fn resize(&self, cols: u16, rows: u16, in_use: Option<bool>) -> anyhow::Result<bool> {
         let mut sizes = self.console.sizes.lock().unwrap();
         if cols < MIN_COLS || rows < MIN_ROWS {
             self.log_size(cols, rows, false, "too small");
-            return Ok(());
+            return Ok(false);
         }
         let mut first = false;
         if let Some(c) = sizes.clients.iter_mut().find(|c| c.0 == self.id) {
@@ -97,9 +99,9 @@ impl Client {
         };
         self.log_size(cols, rows, applied, reason);
         if applied {
-            self.console.resize(cols, rows)?;
+            return self.console.resize(cols, rows);
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Writes what the client sent. The user typing or clicking makes it the client in use, and its size is applied
@@ -163,6 +165,8 @@ pub struct Console {
     clock: Arc<Clock>,
     shared: Mutex<Shared>,
     sizes: Mutex<Sizes>,
+    /// The size the terminal has, so a size it already has is not set (and repainted) again.
+    size: Mutex<Option<(u16, u16)>>,
     events: broadcast::Sender<Event>,
     writer: Mutex<Box<dyn Write + Send>>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -237,6 +241,7 @@ impl Console {
             clock: req.clock,
             shared: Mutex::new(Shared { scrollback: Scrollback::default(), exit: None }),
             sizes: Mutex::new(Sizes::default()),
+            size: Mutex::new(Some((req.cols, req.rows))),
             events,
             writer: Mutex::new(writer),
             master: Mutex::new(Some(pair.master)),
@@ -346,11 +351,22 @@ impl Console {
         w.flush()
     }
 
-    pub fn resize(&self, cols: u16, rows: u16) -> anyhow::Result<()> {
-        if let Some(master) = self.master.lock().unwrap().as_ref() {
-            master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
+    /// Resizes the terminal; returns whether it took a new size. A size the terminal already has changes nothing and
+    /// makes no program repaint, so a client need not wait for one.
+    pub fn resize(&self, cols: u16, rows: u16) -> anyhow::Result<bool> {
+        let previous = self.size.lock().unwrap().replace((cols, rows));
+        if previous == Some((cols, rows)) {
+            return Ok(false);
         }
-        Ok(())
+        let applied = match self.master.lock().unwrap().as_ref() {
+            Some(pty) => pty.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map(|()| true),
+            None => Ok(false),
+        };
+        // A size the terminal did not take is not remembered, so the same size is tried again next time.
+        if !matches!(applied, Ok(true)) {
+            *self.size.lock().unwrap() = previous;
+        }
+        Ok(applied?)
     }
 
     pub fn kill(&self) {

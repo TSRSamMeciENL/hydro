@@ -55,6 +55,8 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 | `PATCH /api/consoles/{id}` | `{name: "<text>" \| null}` → 200 `Console`; trimmed, empty after trimming or `null` clears it back to `title`; at most 64 characters; an exited console can be renamed | 400 `a console name has at most 64 characters`, 400 `a console name cannot contain control characters` (nothing changes); 404 `console not found` | `api.rs` `rename_console` |
 | `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:272-280` |
 | `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:527-547` |
+| `POST /api/consoles/{id}/focus` | → 204 (empty); audits `console.focused` `{console_id, space_id, title}` and broadcasts a `focus` event (the desktop app raises its window and opens that console); for outside apps (phase 19; public guide `docs/integrations.md`) | 404 `console not found`; 401 `unauthorized` | `api.rs` |
+| `GET /api/consoles/viewed` | → `{console_ids: string[]}`: distinct consoles a UI client shows right now while visible and focused (UUID-sorted, may be `[]`) | 401 `unauthorized` | `api.rs` |
 
 `Console.agent` = `AgentInfo` `{kind, label, pid, state, activity?: {text, since}, source: "hook"|"terminal",
 hooks?: "reporting"|"silent"}`; `state` ∈ `working | waiting | starting | idle`; `kind` ∈ `pi, claude, codex,
@@ -294,14 +296,22 @@ tokens, codes, comment text or file contents.
 
 ## Events WebSocket — `GET /api/events` (any; `?token=`)
 
-Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:117-136`, `api.rs:589-626`); client frames ignored; revoked
-device → close 1008.
+Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:117-136`, `api.rs:589-626`); revoked device → close 1008. No
+snapshot on connect (read `GET /api/spaces` and `GET /api/consoles/viewed`) and no heartbeat.
+
+Client frames (phase 19): `{"type":"viewed","console_id":"…"|null}` reports the console this UI shows while its
+document is visible and focused (`null` otherwise); the daemon keeps one entry per socket and drops it when the
+socket closes. Any other client frame is ignored (no disconnect).
 
 ```json
 {"type":"agent","console_id":"…","space_id":"…","kind":"pi","label":"Pi","state":"working",
  "activity":{"text":"Bash: npm test","since":"2026-…Z"},"source":"hook","hooks":"reporting"}
 {"type":"notify","console_id":"…","space_id":"…","kind":"pi","title":"Pi is waiting in <space>","body":"…"}
+{"type":"focus","console_id":"…","space_id":"…"}
+{"type":"viewed","console_ids":["…"]}
 ```
+
+`focus` follows `POST /api/consoles/{id}/focus`; `viewed` is sent whenever the set of viewed consoles changes.
 
 `agent` fields other than the ids are `null` when the console has no agent; `hooks` is omitted for agents without
 hooks. Notify titles: `<Label> is waiting in <space>` / `<Label> finished in <space>`; default bodies
