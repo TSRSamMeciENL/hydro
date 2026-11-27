@@ -9,6 +9,16 @@ use std::time::Duration;
 pub const DEFAULT_PORT: u16 = 7420;
 /// Longest notification body shown; agent messages can be long.
 pub const MAX_BODY: usize = 240;
+/// The identifier a toast reports for a click on itself.
+pub const TAP_ACTION: &str = "tap";
+/// The identifier of the toast's one button, "View console": a click on it opens the same console as a click on the
+/// toast.
+pub const VIEW_CONSOLE: &str = "view-console";
+/// The action type every toast is shown with, so Windows gives it that button.
+pub const TOAST_ACTIONS: &str = "hydro-console";
+/// The extra field of a toast that names the console it was about; it comes back with the action, so a click opens
+/// its own console and not the last one shown.
+pub const CONSOLE_KEY: &str = "console_id";
 
 /// `HYDRO_STATE_DIR` when set, else hydrod's default `<data dir>/hydro`.
 pub fn state_dir(env: Option<OsString>, data_dir: Option<PathBuf>) -> Option<PathBuf> {
@@ -128,9 +138,27 @@ pub fn toast(message: &str) -> Option<Toast> {
 /// Script that opens a console in the UI through its `#console=<id>` hash; only UUID-shaped ids, so nothing from an
 /// event can inject code.
 pub fn focus_console_script(console_id: &str) -> Option<String> {
-    let groups: Vec<&str> = console_id.split('-').collect();
-    let shaped = groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()));
-    shaped.then(|| format!("location.hash='console={console_id}'"))
+    uuid_shaped(console_id).then(|| format!("location.hash='console={console_id}'"))
+}
+
+/// Whether `id` is a console id as hydrod writes them: eight, four, four, four and twelve hexadecimal digits. Checked
+/// before any id reaches the UI, since a notification's payload is data, not code.
+pub fn uuid_shaped(id: &str) -> bool {
+    let groups: Vec<&str> = id.split('-').collect();
+    groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The console a toast is about: what the toast carries so a click on it (or on its "View console" button) opens that
+/// console and not another one. Only UUID-shaped ids travel with the toast.
+pub fn toast_console(console_id: Option<&str>) -> Option<&str> {
+    console_id.filter(|id| uuid_shaped(id))
+}
+
+/// The script an action on a toast asks for: a click on the toast itself (`tap`) or its "View console" button, both
+/// carrying the console that toast was shown for. Every other action, and a missing or wrong id, opens nothing.
+pub fn toast_action_script(action_id: &str, console_id: Option<&str>) -> Option<String> {
+    matches!(action_id, TAP_ACTION | VIEW_CONSOLE).then_some(())?;
+    toast_console(console_id).and_then(focus_console_script)
 }
 
 /// The script that opens the console a `focus` event asks for (an outside app); other events, a broken message and
@@ -177,6 +205,45 @@ mod tests {
         assert_eq!(focus_console_script(""), None);
         assert_eq!(focus_console_script("x';alert(1);'"), None);
         assert_eq!(focus_console_script("0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a2"), None);
+    }
+
+    #[test]
+    fn only_uuid_shaped_ids_are_console_ids() {
+        assert!(uuid_shaped("0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21"));
+        assert!(uuid_shaped("0B6C1E2A-5D4F-4C3B-9A8E-7F6D5C4B3A21"));
+        for refused in ["", "c1", "0b6c1e2a5d4f4c3b9a8e7f6d5c4b3a21", "0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a2", "x';alert(1);'"] {
+            assert!(!uuid_shaped(refused), "{refused:?} is not a console id");
+        }
+    }
+
+    #[test]
+    fn a_toast_carries_only_a_uuid_shaped_console() {
+        let id = "0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
+        assert_eq!(toast_console(Some(id)), Some(id));
+        assert_eq!(toast_console(None), None);
+        assert_eq!(toast_console(Some("")), None);
+        assert_eq!(toast_console(Some("c1")), None);
+        assert_eq!(toast_console(Some("x';alert(1);'")), None);
+    }
+
+    #[test]
+    fn a_click_or_its_button_opens_the_console_the_toast_carried() {
+        let id = "0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
+        let script = Some(format!("location.hash='console={id}'"));
+        assert_eq!(toast_action_script(TAP_ACTION, Some(id)), script);
+        assert_eq!(toast_action_script(VIEW_CONSOLE, Some(id)), script);
+        // Nothing to open, or an action that never opens a console.
+        for (action, console) in [
+            (TAP_ACTION, None),
+            (VIEW_CONSOLE, None),
+            (TAP_ACTION, Some("c1")),
+            (TAP_ACTION, Some("x';alert(1);'")),
+            (VIEW_CONSOLE, Some("")),
+            ("dismiss", Some(id)),
+            ("", Some(id)),
+        ] {
+            assert_eq!(toast_action_script(action, console), None, "{action:?} {console:?} opens nothing");
+        }
     }
 
     #[test]

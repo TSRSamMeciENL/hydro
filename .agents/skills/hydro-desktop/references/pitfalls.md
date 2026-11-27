@@ -36,8 +36,13 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   730 ms) while that file opens, never while typing or scrolling. Accepted deliberately; a Worker tokenizer was the
   rejected alternative (phase 18 L17).
 - Env dumps leaked a token twice (phase 10 L15, phase 12 L10).
-- Action Center toast clicks relaunch → single-instance handler only shows the window, not the
-  console (`lib.rs:38,46-48`).
+- Action Center toast clicks relaunch → the single-instance handler only showed the window, not
+  the console (`lib.rs:38,46-48`); it now opens the console of the last toast (prs-and-notifications T2).
+- A toast click carried no identity, so any click opened the *last* toast's console: the console id now travels in the
+  toast's payload (`extra`) and the toast gets a "View console" button (prs-and-notifications T2, `tauri-app.md`).
+- Toast clicks (and the button) are reported only while the toast is on screen; from the Action Center Windows
+  re-launches the app with no arguments, so only the last toast's console can be opened there (prs-and-notifications
+  T2).
 - A `target="_blank"` link did nothing in the desktop app: WebView2 asks the webview host for a new window and drops
   the navigation when nothing answers. The app now builds its one window in `setup` with `create = false` in the
   config and answers `on_new_window` (https only → default browser, everything else denied); still unobserved in a

@@ -1,6 +1,8 @@
 //! Hydro for Windows: hydrod's web UI in a window that hides to the tray, starts at login, and turns hydrod's
-//! `notify` events into native notifications. Quitting from the tray stops hydrod and its consoles. The window is
-//! frameless: hydrod's UI draws the title bar, with only the window commands of `capabilities/window.json`.
+//! `notify` events into native notifications. Each toast carries its console and a "View console" button, so a click on
+//! it opens that console; a click on a toast that already left the screen relaunches the app, which opens the console of
+//! the last toast. Quitting from the tray stops hydrod and its consoles. The window is frameless: hydrod's UI draws the
+//! title bar, with only the window commands of `capabilities/window.json`.
 //!
 //! A link that asks the webview for a new window (`target="_blank"`, `window.open`) never opens one: an `https://` URL
 //! goes to the system default browser and anything else is refused (odd/tasks/updates.md S8).
@@ -20,7 +22,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as _;
-use tauri_plugin_notification::NotificationExt as _;
+use tauri_plugin_notification::{Action, ActionType, NotificationExt as _};
 
 use daemon::Hydrod;
 use plan::Plan;
@@ -32,7 +34,8 @@ const AUTOSTART_MARKER: &str = "autostart-configured";
 
 struct Quitting(AtomicBool);
 
-/// Console of the last toast shown; a click on a toast carries no data, so it opens this one.
+/// Console of the last toast shown; a click on a toast that already left the screen launches the app again, which
+/// carries no data, so the window opens this one.
 struct LastToast(Mutex<Option<String>>);
 
 pub fn run() {
@@ -44,8 +47,9 @@ pub fn run() {
         window.create = false;
     }
     tauri::Builder::default()
-        // First: a second launch only brings this one's window forward.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        // First: a second launch brings this one's window forward, on the console of the toast that was clicked (an
+        // Action Center click relaunches the app with no arguments, so the toast's own id cannot travel).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_last_toast(app)))
         .plugin(tauri_plugin_autostart::Builder::new().app_name(AUTOSTART_NAME).arg("--minimized").build())
         .plugin(tauri_plugin_notification::init())
         .manage(Quitting(AtomicBool::new(false)))
@@ -53,10 +57,26 @@ pub fn run() {
         .setup(move |app| {
             main_window(app)?;
             build_tray(app)?;
+            // One action type for every toast, so Windows gives it the "View console" button; the console itself
+            // travels in the toast's payload (`plan::CONSOLE_KEY`), not in the action.
+            let view_console = ActionType::builder(plan::TOAST_ACTIONS)
+                .actions(vec![Action::builder(plan::VIEW_CONSOLE, "View console").build()])
+                .build();
+            app.notification().register_action_types(vec![view_console])?;
             let handle = app.handle().clone();
-            // A click on a toast still on screen; one in the Action Center relaunches the app, which lands in the
-            // single-instance handler.
-            app.notification().on_action(move |_| open_last_toast(&handle))?;
+            // A click on a toast still on screen, or on its button, names the console it was shown for. One in the
+            // Action Center relaunches the app, which lands in the single-instance handler instead.
+            app.notification().on_action(move |performed| {
+                // Any action on a toast brings the app forward; the console opens when the toast that was clicked
+                // carried its own.
+                show_main(&handle);
+                let carried = performed.notification().and_then(|n| n.extra().get(plan::CONSOLE_KEY)).and_then(|id| id.as_str());
+                if let (Some(script), Some(window)) =
+                    (plan::toast_action_script(performed.action_id(), carried), handle.get_webview_window("main"))
+                {
+                    let _ = window.eval(script);
+                }
+            })?;
             if !minimized {
                 show_main(app.handle());
             }
@@ -190,6 +210,16 @@ fn open_last_toast(app: &AppHandle) {
     }
 }
 
+/// Shows the toast of a `notify` event. A console that is UUID-shaped travels in the toast's payload and shows the
+/// "View console" button, so a click on the toast or its button opens that console.
+fn show_toast(app: &AppHandle, toast: plan::Toast) {
+    let mut notification = app.notification().builder().title(toast.title).body(toast.body);
+    if let Some(console) = plan::toast_console(toast.console_id.as_deref()) {
+        notification = notification.extra(plan::CONSOLE_KEY, console).action_type_id(plan::TOAST_ACTIONS);
+    }
+    let _ = notification.show();
+}
+
 /// Shows why the app could not reach hydrod, in the window it would have loaded; that page has no title bar of its
 /// own, so the window gets the system one back.
 fn show_error(app: &AppHandle, message: &str) {
@@ -271,7 +301,7 @@ fn listen(app: &AppHandle, url: &str) {
                             if let Ok(mut last) = app.state::<LastToast>().0.lock() {
                                 *last = toast.console_id.clone();
                             }
-                            let _ = app.notification().builder().title(toast.title).body(toast.body).show();
+                            show_toast(app, toast);
                         }
                     }
                     tungstenite::Message::Close(_) => break,

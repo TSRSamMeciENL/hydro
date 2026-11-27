@@ -67,6 +67,32 @@ notes, the APK) opens in the system default browser instead of nowhere:
 - Not yet observed in a real WebView2 build (phase updates L13): the rule and the URL filter are unit-tested, the
   window and the browser launch are not.
 
+## Notifications that open their console (S5, prs-and-notifications T2)
+
+A `notify` event on `/api/events` becomes a native toast (`show_toast`, `lib.rs`); `plan::toast` cuts the body to
+`MAX_BODY` and the toast carries its console so a click opens *that* console:
+
+- `setup` registers one action type (`plan::TOAST_ACTIONS`, `hydro-console`) whose single action is
+the `plan::VIEW_CONSOLE` button "View console" (`ActionType::builder`/`Action::builder`); `show_toast` sets
+`.action_type_id` on every toast that names a UUID-shaped console, and Windows draws the button.
+- The console id travels in the toast payload, not in the action: `.extra(plan::CONSOLE_KEY, id)`. It comes back in the
+`ActionPerformed` the plugin hands to `on_action` (`performed.notification().extra()`), so a click on the toast (`tap`)
+and a click on the button both name the toast that was clicked — several toasts never open each other's console.
+- `plan::toast_action_script(action_id, console_id)` is the rule (unit-tested): only `tap` and `view-console`, and only
+a UUID-shaped id (`plan::uuid_shaped`, shared with `focus_console_script`). The script is the UI's `#console=<id>`
+hash; the handler raises the window first (`show_main`).
+- Buttons and clicks are only reported **while the toast is on screen**. `tauri-plugin-notification` 2.8.1 reports them
+in-process through `notify-rust`/`tauri-winrt-notification`, whose `Activated` handler lives on the `ToastNotification`
+the notifier holds; once the toast moves to the Action Center Windows instead re-launches the app (the plugin documents
+this: "a click is only reported while the toast is on screen, not once it moved to the Action Center"). That launch
+carries no arguments (the toast has no `launch` attribute; the plugin exposes none), so it lands in the
+single-instance handler, which calls `open_last_toast`: the window comes forward on the console of the **last** toast.
+- Per-toast from the Action Center would need a `launch="…"` attribute plus an `INotificationActivationCallback` COM
+activator registered in the registry (the `windows` crate is already in `Cargo.lock`), or a `hydro://` protocol
+handler; neither exists today and the user asked for no new dependency.
+- Not verified in a real Windows build: the button, the payload round-trip and the Action Center relaunch are
+unit-tested decisions plus a reading of the plugin's source; only clicking a toast of the installed app proves them.
+
 ## Capability and its tests
 
 `capabilities/window.json`: `windows ["main"]`, `local false`, `remote.urls ["http://127.0.0.1:*"]`, permissions
