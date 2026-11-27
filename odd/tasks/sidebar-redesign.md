@@ -51,6 +51,17 @@ unchanged.
 S7. User: "apruebo los mockup asi como estan haras tal cual incluso como se ve tal cual". The desktop UI matches
 artboard 01 (with the font of S4) and the overlays match artboard 03, checked side by side in ego lite at 1440×900 and
 960×1000.
+S8. User: "Recuerda que en settings debes colocar la opcion para elegir consola predeterminada entre ellas wsl". Settings
+(desktop) has a "Consola predeterminada" choice listing the kinds of `GET /api/shells` (PowerShell, Command Prompt, Git
+Bash when installed, the WSL distro) plus "ninguna" (back to the Windows default of S6); it reads and writes the same
+per-device default the "+" menu uses (`hydro.shellDefault.<machine>`), so both stay in sync.
+S9. User: "adicional cambia el idioma a español a todo el sistema, por defecto y nativo". Decisions (L10): "Solo español
+(Recomendado)" — no language switch; scope "Interfaz de escritorio y teléfono", "Notificaciones nativas y push",
+"Mensajes del daemon y del CLI" (the tray menu, the installer and Tauri's native strings stay as they are). Every
+user-facing string of the UI (desktop and phone: screens, dialogs, menus, agent states, shortcuts, errors, toasts), the
+native and push notification texts and the daemon's API error messages and CLI help/output are Spanish (natural,
+neutral Spanish; product names, file paths, git terms such as branch names and commands stay as they are). Code,
+identifiers, comments, commit messages and docs stay English (AGENTS.md rule 9 covers artifacts, not UI copy).
 
 ## Tasks
 
@@ -62,6 +73,9 @@ T4 (S3) Context bar with Changes and PR buttons; Changes and PR as centre tabs; 
 Route: worker (after T3). Commit: —.
 T5 (S7) Side-by-side browser verification against artboards 01 and 03, budget and full UI suite. Route: gentle-ai-verify.
 Commit: —.
+T6 (S8) Default console choice in Settings, shared with the "+" menu. Route: worker (after T2). Commit: —.
+T7 (S9) Spanish UI copy, desktop and phone, after T4 so it covers the new views. Route: worker. Commit: —.
+T8 (S9) Spanish daemon API errors, CLI help/output and notification/push texts. Route: worker (now, disjoint from ui/). Commit: —.
 
 ## Log
 
@@ -97,3 +111,5 @@ first-load path.
 L6. Decision: font option "C" (Segoe UI Variable Text for the interface, Cascadia for data).
 L7. Decision (ask): the "+" left-click problem is "Me pregunta Windows/WSL en vez de abrir directo".
 L8. T1 (worker mwzir240-2-g1av): `clickShell(shells, saved)` in consoleMenu.ts (saved default while offered, else the first non-WSL kind, else `{}` = the daemon default for an older daemon); App.svelte plain click uses it, no `/wsl/distros` fetch. RED (missing export) then GREEN: ui 534/534, svelte-check 0/0, first load 120.949 KiB. Phone still asks (not in S6). hydro-desktop skill line updated by the parent.
+L9. User: "Recuerda que en settings debes colocar la opcion para elegir consola predeterminada entre ellas wsl, adicional cambia el idioma a español a todo el sistema, por defecto y nativo".
+L10. Decisions (ask): "Solo español (Recomendado)"; scope: "Interfaz de escritorio y teléfono", "Notificaciones nativas y push", "Mensajes del daemon y del CLI" (not tray/installer/title bar). T5 (verification) moves after T7.
