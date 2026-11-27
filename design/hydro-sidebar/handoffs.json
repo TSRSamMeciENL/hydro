@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-rail-and-context-bar.html",
+  "handoffs": {
+    "01-rail-and-context-bar.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-11-27T21:52:07.116Z",
+      "startedAt": "2026-11-27T21:53:16.452Z",
+      "implementedAt": null,
+      "note": "Tracked in odd/tasks/sidebar-redesign.md (T1-T5), font option C"
+    }
+  }
+}

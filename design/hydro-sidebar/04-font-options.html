@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1520">
+<title>Hydro · 04 Font options (less square)</title>
+<style>
+/* Palette unchanged from ui/src/app.css. Each option only swaps --ui (rows, names, buttons, titles) and --data
+   (branches, paths, counters); the terminal and the editor stay on Cascadia in every option. System fonts only. */
+:root {
+  --primary: #9ecaff; --on-primary: #003258; --primary-container: #00497d; --on-primary-container: #d1e4ff;
+  --secondary-container: #3b4858; --on-secondary-container: #d7e3f8;
+  --surface: #111418; --surface-lowest: #0b0e12; --surface-low: #191c20; --surface-high: #272a2f; --surface-highest: #32353a;
+  --on-surface: #e1e2e8; --on-surface-variant: #c3c7cf; --outline: #8d9199; --outline-variant: #43474e;
+  --working: #9ecaff; --waiting: #ffb951; --on-waiting: #2a1800; --on-waiting-container: #ffddb3; --waiting-tint: rgba(255, 185, 81, 0.08);
+  --done: #7ddb9a; --hover: rgba(225, 226, 232, 0.08); --row-on: rgba(158, 202, 255, 0.14);
+  --r-xs: 4px; --r-sm: 8px; --hair: 1px solid var(--outline-variant);
+  --cascadia: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #07090c; color: var(--on-surface); }
+body { width: 1520px; padding: 32px 40px 56px; font: 14px/20px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+h1 { font: 600 22px/30px "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; margin: 0 0 6px; }
+.lead { margin: 0 0 24px; color: var(--on-surface-variant); max-width: 1180px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+.opt { border: var(--hair); border-radius: var(--r-sm); background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
+.opt.rec { border-color: var(--primary); }
+.oh { padding: 12px 16px 10px; border-bottom: var(--hair); background: var(--surface-low); }
+.oh h2 { margin: 0; font: 600 15px/22px "Segoe UI Variable Text", "Segoe UI", sans-serif; display: flex; align-items: center; gap: 8px; }
+.oh h2 .tag { font: 600 11px/16px "Segoe UI", sans-serif; padding: 1px 8px; border-radius: 999px; background: var(--primary-container); color: var(--on-primary-container); }
+.oh h2 .tag.warn { background: #4a3400; color: var(--on-waiting-container); }
+.oh code { display: block; margin-top: 4px; font: 11.5px/16px var(--cascadia); color: var(--primary); white-space: normal; }
+.oh p { margin: 6px 0 0; font: 12.5px/18px "Segoe UI", sans-serif; color: var(--on-surface-variant); }
+
+/* the specimen: a slice of the left panel, the context bar and right-panel rows */
+.sp { font: var(--ui-w, 400) var(--ui-size, 14px)/20px var(--ui); color: var(--on-surface); padding: 6px 0 10px; }
+.big { padding: 10px 16px 6px; font: 600 26px/32px var(--ui); letter-spacing: var(--ui-track, 0); }
+.alpha { padding: 0 16px 10px; color: var(--on-surface-variant); font: 15px/22px var(--ui); letter-spacing: var(--ui-track, 0); }
+.alpha .d { font-family: var(--data); color: var(--outline); }
+.lbl { padding: 8px 14px 4px; font: 600 11.5px/16px var(--data); letter-spacing: .08em; text-transform: uppercase; color: var(--outline); }
+.lbl b { letter-spacing: 0; font-weight: 500; color: var(--on-surface-variant); margin-left: 6px; }
+.row { display: flex; align-items: center; gap: 12px; height: 40px; margin: 0 6px 2px; padding: 0 10px; border-radius: var(--r-sm); letter-spacing: var(--ui-track, 0); }
+.row.on { background: var(--surface-high); }
+.av { width: 28px; height: 26px; border-radius: 6px; display: grid; place-items: center; background: var(--surface-highest); color: var(--on-surface-variant); font: 600 12px/1 var(--data); flex: none; }
+.row.on .av { background: var(--primary-container); color: var(--on-primary-container); }
+.nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.br { font: 12px/16px var(--data); color: var(--outline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+.chg { font: 600 12px/16px var(--data); color: var(--waiting); }
+.ag { display: grid; grid-template-columns: 26px 1fr auto; grid-template-rows: 22px 18px; column-gap: 10px; align-items: center; margin: 0 6px 4px; padding: 8px 10px; border-radius: var(--r-sm); letter-spacing: var(--ui-track, 0); }
+.ag.on { background: var(--row-on); } .ag.w { background: var(--waiting-tint); }
+.ag i { grid-row: 1 / 3; width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center; font: 700 13px/1 var(--cascadia); font-style: normal; }
+.ag i.pi { background: #2d3f5c; color: #bcd6ff; } .ag i.cl { background: #5a3624; color: #ffcfb0; }
+.ag b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ag b small { font: 12px var(--data); color: var(--outline); margin-left: 6px; font-weight: 400; }
+.st { font: 500 12px/16px var(--ui); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.st::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.st.wk { color: var(--working); } .st.wt { color: var(--waiting); }
+.act { grid-column: 2 / 4; font: 12px/18px var(--data); color: var(--outline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ag.w .act { color: var(--on-waiting-container); }
+.ctx { display: flex; align-items: center; gap: 8px; margin: 8px 14px; padding: 6px 8px; border: var(--hair); border-radius: var(--r-xs); font: 12px/16px var(--data); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; }
+.pill { padding: 2px 8px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); font: 12px/16px var(--ui); }
+.pill b { color: var(--waiting); font-family: var(--data); }
+.btns { display: flex; gap: 8px; padding: 4px 14px 6px; }
+.btn { height: 32px; padding: 0 16px; border-radius: var(--r-xs); font: 600 13px/32px var(--ui); letter-spacing: var(--ui-track, 0); }
+.btn.f { background: var(--primary); color: var(--on-primary); } .btn.t { color: var(--primary); }
+.term { margin: 6px 14px 0; padding: 8px 10px; border-radius: var(--r-xs); background: var(--surface-lowest); font: 13px/19px var(--cascadia); color: #d4d6dc; white-space: pre; overflow: hidden; }
+.term .c1 { color: var(--primary); } .term .c2 { color: var(--outline); } .term .c4 { color: var(--waiting); }
+.notes { margin-top: 26px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.notes div { border: var(--hair); border-radius: var(--r-sm); padding: 10px 12px; color: var(--on-surface-variant); font-size: 13px; line-height: 19px; }
+.notes b { display: block; color: var(--on-surface); margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>04 · Tipografía: propuestas menos cuadradas</h1>
+  <p class="lead">El mismo trozo de la app con cada opción: el panel izquierdo, la barra de contexto, los botones y la consola. Todas son fuentes del sistema (sin fuentes web). En todas las opciones, la consola y el editor siguen en Cascadia; solo cambian la letra de la interfaz (--ui) y la de los datos: ramas, rutas y contadores (--data).</p>
+</header>
+<main class="grid" id="grid"></main>
+<section class="notes">
+  <div><b>Por qué la mono se ve cuadrada</b>En una monoespaciada todas las letras ocupan el mismo ancho. La «i» y la «m» miden igual, así que los nombres se ven como bloques parejos. Las letras de ancho variable (opciones C, D y E) agrupan mejor las palabras y entran unos 25 % más caracteres por fila.</div>
+  <div><b>Recomendación: C</b>Segoe UI Variable a 14 px para la interfaz y Cascadia para los datos. Es la más suave de las que vienen con Windows, en el teléfono cae a Roboto (la fuente de Android) y deja la mono donde sí ayuda: ramas, ±, rutas y la consola.</div>
+  <div><b>Coherencia</b>Sea cual sea la opción, se usa la misma en los tres paneles y en los diálogos, con la escala del 03: 16/22 títulos, 14/20 filas, 12/16 datos y 11.5/16 etiquetas.</div>
+</section>
+<script>
+const OPTS = [
+  { id: "A", name: "Cascadia Code (todo mono)", tag: "lo del mockup", ui: "var(--cascadia)", data: "var(--cascadia)",
+    p: "Es la propuesta actual de los artboards 01 y 02. Muy pareja y técnica, pero cuadrada: es lo que se quiere cambiar." },
+  { id: "B", name: "Consolas (todo mono)", ui: "Consolas, 'Cascadia Mono', monospace", data: "Consolas, 'Cascadia Mono', monospace", size: "15px",
+    p: "Es más angosta y tiene curvas más suaves que Cascadia, y viene con Windows. Sigue siendo mono: se ve menos cuadrada, pero no deja de ser parejita. Necesita 15 px para leerse como Cascadia a 14 px." },
+  { id: "C", name: "Segoe UI Variable + Cascadia", tag: "recomendada", rec: true, ui: "'Segoe UI Variable Text', 'Segoe UI', Roboto, system-ui, sans-serif", data: "var(--cascadia)",
+    p: "La interfaz en la sans de Windows 11, más grande que hoy (14 px en vez de 12.5 px), y los datos en mono. Es lo más suave sin perder el aire técnico en ramas, ± y rutas." },
+  { id: "D", name: "Segoe UI Variable Display (todo sans)", ui: "'Segoe UI Variable Display', 'Segoe UI', Roboto, system-ui, sans-serif", data: "'Segoe UI Variable Small', 'Segoe UI', Roboto, sans-serif", track: "0.005em",
+    p: "Todo en sans, sin mono fuera de la consola. Es la más suave y moderna, pero en las ramas y rutas se pierde la alineación de la mono, y «l», «I» y «1» se parecen más." },
+  { id: "E", name: "Bahnschrift + Cascadia", ui: "Bahnschrift, 'Segoe UI', sans-serif", data: "var(--cascadia)", track: "0.01em",
+    p: "La DIN de Windows: angosta y técnica, con letras redondeadas, y combina bien con la consola. Es menos cálida que la C y en el teléfono cae a Roboto, así que se ve distinta en cada dispositivo." },
+  { id: "F", name: "Ubuntu Sans Mono", tag: "solo en esta PC", warn: true, ui: "'Ubuntu Sans Mono', 'Cascadia Mono', monospace", data: "'Ubuntu Sans Mono', 'Cascadia Mono', monospace",
+    p: "Mono con formas redondeadas, más amable que Cascadia. Está instalada en esta PC pero no viene con Windows ni con Android: en otras máquinas y en el teléfono caería a Cascadia o a la mono del sistema." },
+];
+const SPEC = (o) => `
+  <div class="big">Hydro · Projects</div>
+  <div class="alpha">perseo_hoteles proyect-hydro <span class="d">feat/migracion-laravel-11 ±14</span><br>Il1 O0 rn m · áéíóú ñ ¿Abrir proyecto?</div>
+  <div class="lbl">Projects<b>3</b></div>
+  <div class="row on"><span class="av">ph</span><span class="nm">proyect-hydro</span><span class="chg">±7</span><span class="br">feat/left-sidebar</span></div>
+  <div class="row"><span class="av">pw</span><span class="nm">perseo-web</span><span class="chg">±3</span><span class="br">feat/migracion-laravel-11</span></div>
+  <div class="row"><span class="av">ph</span><span class="nm">perseo_hoteles</span><span class="br">francisco</span></div>
+  <div class="lbl">Agents<b>2</b></div>
+  <div class="ag on"><i class="pi">π</i><b>proyect-hydro<small>console 1</small></b><span class="st wk">Working</span><span class="act">Editing ui/src/App.svelte</span></div>
+  <div class="ag w"><i class="cl">✳</i><b>perseo-web<small>console 2</small></b><span class="st wt">Needs you</span><span class="act">Allow: php artisan migrate --force?</span></div>
+  <div class="ctx">feat/left-sidebar <span class="pill"><b>7</b> changes</span><span class="pill"><b>#42</b> open</span></div>
+  <div class="btns"><span class="btn t">Cancel</span><span class="btn f">Open project</span></div>
+  <div class="term"><span class="c2">~/proyect-hydro</span> <span class="c1">feat/left-sidebar</span> <span class="c4">±7</span>
+● Editing ui/src/App.svelte</div>`;
+document.getElementById("grid").innerHTML = OPTS.map((o) => `
+  <section class="opt${o.rec ? " rec" : ""}" style="--ui:${o.ui};--data:${o.data};${o.size ? `--ui-size:${o.size};` : ""}${o.track ? `--ui-track:${o.track};` : ""}" aria-label="Option ${o.id}">
+    <div class="oh"><h2>${o.id} · ${o.name}${o.tag ? `<span class="tag${o.warn ? " warn" : ""}">${o.tag}</span>` : ""}</h2>
+      <code>--ui: ${o.ui.replace(/'/g, "")}<br>--data: ${o.data.replace(/'/g, "")}</code><p>${o.p}</p></div>
+    <div class="sp">${SPEC(o)}</div>
+  </section>`).join("");
+</script>
+</body>
+</html>
