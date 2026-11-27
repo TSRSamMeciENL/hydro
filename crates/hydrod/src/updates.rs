@@ -57,6 +57,8 @@ const REFRESH_MARGIN: Duration = Duration::from_secs(5 * 60);
 const SLOW_DOWN: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// GitHub answers 403 to every request without a User-Agent, so both clients name this hydrod.
+const USER_AGENT: &str = concat!("hydrod/", env!("CARGO_PKG_VERSION"));
 /// Answers every `POST /api/updates/sign-in`, `DELETE …`, `…/check`, `…/request` and `…/install` refusal a device
 /// key gets.
 const OWNER_ONLY: &str = "only the PC's owner can do this";
@@ -191,8 +193,9 @@ impl Updates {
             web: web.trim_end_matches('/').to_string(),
             launcher,
             clock,
-            client: reqwest::Client::builder().timeout(TIMEOUT).build().unwrap_or_default(),
+            client: reqwest::Client::builder().user_agent(USER_AGENT).timeout(TIMEOUT).build().unwrap_or_default(),
             download: reqwest::Client::builder()
+                .user_agent(USER_AGENT)
                 .timeout(DOWNLOAD_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none())
                 .build()

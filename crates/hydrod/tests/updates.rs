@@ -64,6 +64,7 @@ struct Call {
     query: String,
     auth: Option<String>,
     accept: Option<String>,
+    user_agent: Option<String>,
     body: String,
 }
 
@@ -166,13 +167,14 @@ async fn handle(mut socket: tokio::net::TcpStream, state: Arc<Mutex<FakeState>>)
         Some((path, query)) => (path.to_string(), query.to_string()),
         None => (target, String::new()),
     };
-    let (mut auth, mut accept, mut length) = (None, None, 0usize);
+    let (mut auth, mut accept, mut user_agent, mut length) = (None, None, None, 0usize);
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };
         let value = value.trim().to_string();
         match name.trim().to_ascii_lowercase().as_str() {
             "authorization" => auth = Some(value),
             "accept" => accept = Some(value),
+            "user-agent" => user_agent = Some(value),
             "content-length" => length = value.parse().unwrap_or(0),
             _ => {}
         }
@@ -188,11 +190,22 @@ async fn handle(mut socket: tokio::net::TcpStream, state: Arc<Mutex<FakeState>>)
     }
     body.truncate(length);
     let key = format!("{method} {path}");
-    let call = Call { method, path, query, auth, accept, body: String::from_utf8_lossy(&body).into_owned() };
+    // The real GitHub refuses every request without a User-Agent with this 403, before it looks at the token.
+    let anonymous = user_agent.as_deref().is_none_or(str::is_empty);
+    let call = Call { method, path, query, auth, accept, user_agent, body: String::from_utf8_lossy(&body).into_owned() };
     let answer = {
         let mut state = state.lock().unwrap();
         state.calls.push(call);
-        state.queue.get_mut(&key).and_then(VecDeque::pop_front).or_else(|| state.routes.get(&key).cloned())
+        if anonymous {
+            Some(
+                Answer::json(json!({
+                    "message": "Request forbidden by administrative rules. Please make sure your request has a User-Agent header"
+                }))
+                .code(403),
+            )
+        } else {
+            state.queue.get_mut(&key).and_then(VecDeque::pop_front).or_else(|| state.routes.get(&key).cloned())
+        }
     };
     let answer = answer.unwrap_or_else(|| Answer::json(json!({ "message": "Not Found" })).code(404));
     if let Some(delay) = answer.delay {
@@ -833,6 +846,45 @@ async fn install_downloads_checks_and_launches_without_the_token_on_the_redirect
     assert_eq!(events.len(), 1, "{audit}");
     assert_eq!(events[0]["detail"], json!({}));
     assert!(!audit.to_string().contains(ACCESS_TOKEN), "{audit}");
+}
+
+#[tokio::test]
+async fn every_github_request_names_hydrod_in_its_user_agent() {
+    // GitHub answers 403 to a request without a User-Agent, so a missing one left a signed-in machine unable to read
+    // its account or any release.
+    let (_tmp, dir) = common::tempdir();
+    let fake = Fake::start().await;
+    let assets = Fake::start().await;
+    signed_in_routes(&fake);
+    let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
+    sign_in(&srv, &fake).await;
+
+    let name = format!("Hydro_{LATEST}_x64-setup.exe");
+    let installer = b"MZ this is the fake installer".to_vec();
+    let sums = format!("{}  {name}\n", sha256(&installer));
+    fake.answer("GET /repos/Hydro-APP/hydro/releases/latest", Answer::json(release_json(LATEST, &fake.base)));
+    refuse_browser_downloads(&fake, LATEST);
+    fake.answer(&asset_api(ASSET_EXE), Answer::redirect(&format!("{}/{name}", assets.base)));
+    fake.answer(&asset_api(ASSET_SUMS), Answer::text(&sums));
+    assets.answer(&format!("GET /{name}"), Answer::bytes(installer));
+
+    let checked = check_now(&srv).await;
+    assert_eq!(checked["access"], "granted", "{checked}");
+    assert_eq!(checked["account"], json!({ "login": "octo" }));
+    assert!(checked["error"].is_null(), "{checked}");
+    accept_install(&srv).await;
+    let done = wait_for_install(&srv, "launching").await;
+    assert!(done["install"].get("error").is_none(), "{done}");
+
+    let expected = format!("hydrod/{}", env!("CARGO_PKG_VERSION"));
+    let calls: Vec<Call> = fake.calls().into_iter().chain(assets.calls()).collect();
+    for key in ["POST /login/device/code", "POST /login/oauth/access_token", "GET /user"] {
+        assert!(calls.iter().any(|c| c.key() == key), "{key} was never asked: {calls:?}");
+    }
+    assert!(calls.iter().any(|c| c.key() == format!("GET /{name}")), "the redirected download ran: {calls:?}");
+    for call in &calls {
+        assert_eq!(call.user_agent.as_deref(), Some(&*expected), "{}", call.key());
+    }
 }
 
 #[tokio::test]
