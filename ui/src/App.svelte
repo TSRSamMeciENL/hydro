@@ -3,7 +3,7 @@
   import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Shell, type Space } from "./lib/api";
   import type { UpdateStatus } from "./lib/updates";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, refreshesSpaces, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
-  import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
+  import { bounds, clampWidth, DEFAULTS, desktopClass, dragWidth, keyResize, LEFT_RAIL, loadCollapsed, loadLeftCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveLeftCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { orderConsoles, moveBy } from "./lib/consoleTabs";
   import { viewedMessages } from "./lib/viewed";
@@ -24,10 +24,8 @@
     type MachineState,
     type PairedEntry,
   } from "./lib/machines";
-  import Sheet from "./lib/Sheet.svelte";
   import Sprite from "./lib/Sprite.svelte";
   import Icon from "./lib/Icon.svelte";
-  import AgentIcon from "./lib/AgentIcon.svelte";
   import { agentLook } from "./lib/agentState";
   // Review modes load on first use, so opening a console only downloads the terminal.
   const loadFiles = () => import("./lib/Files.svelte");
@@ -59,7 +57,9 @@
   const loadToasts = () => import("./lib/Toasts.svelte");
   const loadFileTab = () => import("./lib/FileTab.svelte");
   const loadTitleBar = () => import("./lib/TitleBar.svelte");
-  const loadDrawer = () => import("./lib/Drawer.svelte");
+  // The left panel and the overlays' sheet load on demand: the first load keeps only the shell around them.
+  const loadSidebar = () => import("./lib/Sidebar.svelte");
+  const loadSheet = () => import("./lib/Sheet.svelte");
   const loadStatus = () => import("./lib/ConsoleStatus.svelte");
   const loadTabs = () => import("./lib/TabStrip.svelte");
   const loadCrumbs = () => import("./lib/Breadcrumbs.svelte");
@@ -94,7 +94,6 @@
   /** The console each space was left on this session, so switching back to it restores that one, not the last. */
   let consoleMemory = $state<ConsoleMemory>({});
   let error = $state<string | null>(null);
-  let drawerOpen = $state(false);
   let creating = $state(false);
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);
   /** Phones and narrow windows: one view at a time. */
@@ -110,8 +109,8 @@
   $effect(() => {
     if (!phone && !shortcuts) import("./lib/shortcuts").then((m) => (shortcuts = m), () => {});
   });
-  /** Wide windows: the left panel folded away (Ctrl+B); narrower ones slide the drawer instead. */
-  let leftHidden = $state(false);
+  /** The left panel folded to its 52 px rail (Ctrl+Shift+B), on a wide window and on a half one; a phone has none. */
+  let leftRail = $state(loadLeftCollapsed(localStorage, desktopClass(window.innerWidth) ?? "wide"));
 
   /** What a shortcut may do here: the live state it reads and the actions it calls (the rules live in shortcuts.ts). */
   const shortcutHost: import("./lib/shortcuts").Host = {
@@ -127,7 +126,7 @@
     },
     quick: () => (quick = true),
     pick: pickConsole,
-    panel: () => (wide ? (leftHidden = !leftHidden) : (drawerOpen = !drawerOpen)),
+    panel: () => setLeftRail(!leftRail),
   };
 
   /** Every desktop key press: one combination, one action, and no browser default on a bound key. */
@@ -243,6 +242,8 @@
     await api(token, "POST", "/updates/install");
   }
   let branches = $state<Record<string, string | null>>({});
+  /** How many files each space has changed, for the project rows' ±N (S1); absent until `git/status` answers. */
+  let changed = $state<Record<string, number>>({});
   let menu = $state<"machine" | "project" | null>(null);
   let review = $state<"changes" | "prs">("changes");
   /** The phone keyboard is up while the console's keyboard field has focus; the bottom navigation steps aside. */
@@ -294,8 +295,11 @@
   async function loadBranches(ids: string[]) {
     if (!session) return;
     const t = session;
-    const found = await Promise.all(ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => s.branch, () => null)));
-    branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]])) };
+    const found = await Promise.all(
+      ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => ({ branch: s.branch, changed: s.files.length }), () => null)),
+    );
+    branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]?.branch ?? null])) };
+    changed = { ...changed, ...Object.fromEntries(ids.flatMap((id, i) => (found[i] ? [[id, found[i]!.changed]] : []))) };
   }
 
   /** Name, OS and address of this machine from `GET /api/machine`; until it answers the card shows the page's host. */
@@ -317,6 +321,7 @@
       shownSession = s;
       spaces = [];
       branches = {};
+      changed = {};
       activeSpaceId = null;
       activeConsoleId = null;
       consoleMemory = {};
@@ -368,7 +373,27 @@
   /** Widths as the user left them; what is shown is clamped to the current window. */
   let widths = $state(loadWidths(localStorage));
   let viewport = $state(window.innerWidth);
-  let leftWidth = $derived(clampWidth("left", widths.left, viewport, bounds("right", viewport, 0).min));
+  // The review panel is not on screen in a narrow window, so the left panel only has to leave the console its minimum.
+  let leftWidth = $derived(clampWidth("left", widths.left, viewport, wide ? bounds("right", viewport, 0).min : 0));
+  /** What the left column takes: the rail's 52 px, or the panel's saved width. */
+  let sidebarWidth = $derived(leftRail ? LEFT_RAIL : leftWidth);
+  /** The panel class the left panel's saved state belongs to; a phone has none (panels.ts). */
+  let panelClass = $derived(desktopClass(viewport));
+  let classShown = untrack(() => panelClass);
+  // Crossing 1000 px swaps to that class's own state: open full screen, folded at half screen, as the user left it.
+  $effect(() => {
+    const c = panelClass;
+    if (!c || c === classShown) return;
+    classShown = c;
+    untrack(() => (leftRail = loadLeftCollapsed(localStorage, c)));
+  });
+
+  /** Folds or unfolds the left panel and saves the choice for this width class. */
+  function setLeftRail(rail: boolean) {
+    if (rail === leftRail) return;
+    leftRail = rail;
+    if (panelClass) saveLeftCollapsed(localStorage, panelClass, rail);
+  }
   let rightWidth = $derived(clampWidth("right", widths.right, viewport, leftWidth));
   let dragging = $state<Side | null>(null);
   const shown = (side: Side) => (side === "left" ? leftWidth : rightWidth);
@@ -698,20 +723,17 @@
     if (leaving && leaving !== id && leavingConsole) consoleMemory = rememberConsole(consoleMemory, leaving, leavingConsole);
     activeSpaceId = id;
     activeConsoleId = recallConsole(consoleMemory, id, spaces.find((s) => s.id === id)?.consoles.map((c) => c.id) ?? []);
-    drawerOpen = false;
     focusConsole();
   }
 
   function openPage(p: "processes") {
     page = page === p ? "console" : p;
     creating = false;
-    drawerOpen = false;
   }
 
   function openSettings() {
     settingsOpen = true;
     creating = false;
-    drawerOpen = false;
   }
 
   function closeSettings() {
@@ -1054,35 +1076,37 @@
     {#if creating && !linking}{@render openProject(navMachine?.name ?? machines[0].name)}{/if}
   </div>
 {:else}
-  <div class="shell" class:wide class:drawer-open={drawerOpen} class:left-hidden={wide && leftHidden} class:dragging={dragging !== null}>
-    <nav class="drawer" aria-label="Projects and agents" style:width={wide ? `${leftWidth}px` : null}>
-      {#await loadDrawer() then view}
+  <div class="shell" class:wide class:dragging={dragging !== null}>
+    <!-- The frame, its width and its background stay here; the panel itself arrives in its own chunk. -->
+    <nav class="drawer" class:rail={leftRail} aria-label="Projects and agents" style:width="{sidebarWidth}px">
+      {#await loadSidebar() then view}
         <view.default
+          rail={leftRail}
+          ontoggle={() => setLeftRail(!leftRail)}
           {spaces}
           {branches}
+          {changed}
           agents={allAgents}
           {activeSpaceId}
           {activeConsoleId}
           {page}
           {settingsOpen}
-          {owner}
           {error}
           {now}
           {hooks}
           tip={agentTip}
-          oncreate={() => { creating = true; drawerOpen = false; }}
+          oncreate={() => (creating = true)}
           onselect={selectSpace}
           ondelete={deleteSpace}
-          onopen={(s: string, c: string) => { openConsole(s, c); drawerOpen = false; }}
+          onopen={(s: string, c: string) => openConsole(s, c)}
           onprocesses={() => openPage("processes")}
           onsettings={openSettings}
         />
       {:catch e}{@render chunkFail(e)}{/await}
     </nav>
-    {#if wide && !leftHidden}
+    {#if wide && !leftRail}
       {@render handle("left", "Resize spaces panel")}
     {/if}
-    <button class="scrim" aria-label="Close menu" onclick={() => (drawerOpen = false)}></button>
 
     <section class="main">
       <!-- The project's name and path sit beside the console tabs; this row only switches views in narrow windows. -->
@@ -1159,7 +1183,9 @@
     {/if}
     {#if creating}{@render openProject(location.hostname)}{/if}
     {#if settingsOpen}
-      <Sheet title="Settings" dialog large onclose={closeSettings}>{@render settings()}</Sheet>
+      {#await loadSheet() then view}
+        <view.default title="Settings" dialog large onclose={closeSettings}>{@render settings()}</view.default>
+      {:catch e}{@render chunkFail(e)}{/await}
     {/if}
   </div>
 {/if}
@@ -1185,11 +1211,13 @@
 {/if}
 
 {#snippet openProject(machine: string)}
-  <Sheet title="Open project" dialog onclose={closeCreating}>
-    {#await loadNewSpace() then view}
-      <view.default token={session!} {machine} oncreated={spaceCreated} oncancel={closeCreating} />
-    {/await}
-  </Sheet>
+  {#await loadSheet() then sheet}
+    <sheet.default title="Open project" dialog onclose={closeCreating}>
+      {#await loadNewSpace() then view}
+        <view.default token={session!} {machine} oncreated={spaceCreated} oncancel={closeCreating} />
+      {/await}
+    </sheet.default>
+  {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
 {#snippet consoleTabs(space: Space)}
@@ -1266,12 +1294,10 @@
   .shell.dragging { cursor: col-resize; user-select: none; }
   .logo { width: 28px; height: 28px; border-radius: 7px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
 
-  /* Navigation drawer: a flat sidebar, its rows and labels draw the structure (Drawer.svelte); the resize handle's
-     hairline is its edge on wide windows. */
-  .drawer { width: 260px; flex-shrink: 0; background: var(--surface-low); border-right: var(--hair); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  .shell.left-hidden .drawer { display: none; }
-  .shell.wide .drawer { border-right: 0; }
-  .scrim { display: none; }
+  /* The left column (Sidebar.svelte, lazy): a flat panel or its 52 px rail; on wide windows the resize handle draws the
+     edge, so the panel itself has none there. */
+  .drawer { flex-shrink: 0; background: var(--surface-low); border-right: var(--hair); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .shell.wide .drawer:not(.rail) { border-right: 0; }
 
   /* Resize handles: a hairline against their panel; the grip shows on hover, focus and drag. */
   .handle { position: relative; width: 6px; flex-shrink: 0; cursor: col-resize; display: grid; place-items: center; touch-action: none; }
@@ -1316,10 +1342,7 @@
   .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); }
   .panel.collapsed { border-left: var(--hair); }
 
-  /* Windows narrower than the three columns: the drawer stays, review views replace the console. */
-  @media (max-width: 999px) {
-    .drawer { width: 240px; }
-  }
+  /* Windows narrower than the three columns: same panel and rail, review views replace the console. */
   @media (pointer: coarse) { .keys { display: flex; } }
 
   /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03). */

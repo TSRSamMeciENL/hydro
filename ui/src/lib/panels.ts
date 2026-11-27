@@ -8,11 +8,13 @@ type Store = Pick<Storage, "getItem" | "setItem">;
 export const CENTER_MIN = 320;
 /** Width of each resize handle. */
 export const HANDLE = 6;
-export const DEFAULTS = { left: 272, right: 540 };
+export const DEFAULTS = { left: 296, right: 540 };
 /** The collapsed review panel: a slim rail of small icons. */
 export const RAIL = 46;
 export const RAIL_ICON = 18;
-const LIMITS = { left: { min: 220, max: 400 }, right: { min: 360, max: Infinity } };
+/** The left panel folded to its rail (sidebar-redesign S2): project avatars on top, agent icons at the bottom. */
+export const LEFT_RAIL = 52;
+const LIMITS = { left: { min: 240, max: 420 }, right: { min: 360, max: Infinity } };
 const KEYS: Record<Side, string> = { left: "hydro.leftWidth", right: "hydro.panelWidth" };
 const VIEWS: View[] = ["files", "changes", "history", "prs"];
 
@@ -80,4 +82,29 @@ export function loadCollapsed(store: Pick<Storage, "getItem">): boolean {
 /** Saved beside the width, which stays as it was for when the panel expands. */
 export function saveCollapsed(store: Store, collapsed: boolean): void {
   store.setItem(COLLAPSED, collapsed ? "1" : "0");
+}
+
+// The left panel's collapse (sidebar-redesign S2): a desktop window keeps one state for the wide layout and another for a
+// half window, so the panel can be open full screen and folded at half. A phone (≤ 760 px) has no such panel at all.
+
+/** The two desktop width classes that each remember their own panel state. */
+export type DesktopClass = "wide" | "half";
+
+/** The panel class of a window: wide from 1000 px, half from 761 px (App.svelte's own breakpoints), none on a phone. */
+export function desktopClass(viewport: number): DesktopClass | null {
+  if (viewport >= 1000) return "wide";
+  if (viewport >= 761) return "half";
+  return null;
+}
+
+const leftKey = (c: DesktopClass) => `hydro.sidebar.${c}`;
+
+/** Whether that class left the panel folded to the rail: open unless it saved "1". */
+export function loadLeftCollapsed(store: Pick<Storage, "getItem">, c: DesktopClass): boolean {
+  return store.getItem(leftKey(c)) === "1";
+}
+
+/** Saved per class, beside nothing else: the other class's entry is never touched. */
+export function saveLeftCollapsed(store: Store, c: DesktopClass, collapsed: boolean): void {
+  store.setItem(leftKey(c), collapsed ? "1" : "0");
 }

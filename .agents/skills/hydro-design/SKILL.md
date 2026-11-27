@@ -19,7 +19,7 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
    font (phase 8 S1). Only `color-scheme: dark` exists; keep the approved palette ("el color y
    temas dejalos tal cual", phase 8 L2/L6). The look is "Material ligero" drawn **compact**
    (`design/hydro-compact/05-system.html`, phase 18 T3): 1 px hairlines (`--hair`), monospace chrome labels, rows of
-   26 px.
+   32 px.
 2. **Use tokens, never raw hex.** Colors come from `var(--…)` roles (`ui/src/app.css:5-43`), radii from `--r-*`
    (`:44-49`), fonts from `--font`/`--mono` (`:50-51`), density from `--row`/`--strip`/`--status`/`--p-*` (`:54-62`),
    the editor's own (`:65-73`). Raw hex only for brand assets and the documented exceptions (reference §1). Never

@@ -70,6 +70,47 @@ export function changedLabel(n: number | undefined): { text: string; title: stri
   return n ? { text: `±${n}`, title: `${n} changed file${n === 1 ? "" : "s"}` } : null;
 }
 
+// The left panel's rows (sidebar-redesign S1, artboard design/hydro-sidebar/01): one flat agents list read top to
+// bottom, the project filter that appears once the list gets long, and the Agents header's counter.
+
+/** The agents list's filter: the artboard draws it from 9 projects on, and not with the 3 of its first case. */
+export function showsProjectFilter(projects: number): boolean {
+  return projects > 8;
+}
+
+/** Whether a project matches the filter box: its name or its path, ignoring case; an empty box shows everything. */
+export function matchesProject(space: Space, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  return !q || space.name.toLowerCase().includes(q) || space.cwd.toLowerCase().includes(q);
+}
+
+/** The Agents header's amber counter, in words that agree with the number; nothing while no agent waits. */
+export function needYou(n: number): string {
+  return n ? `${n} need${n === 1 ? "s" : ""} you` : "";
+}
+
+/** One row of the left panel's agents list: always two lines (project and console, then the activity on one line). */
+export interface SidebarAgentRow {
+  /** The console's id: what the row opens, and its key in the list. */
+  key: string;
+  project: string;
+  console: string;
+  state: AgentState;
+  /** What it is doing and how long ago it said so, else the console's label; "" when neither is known. */
+  activity: string;
+  /** The row's tooltip: the activity, since the row truncates it with an ellipsis. */
+  title: string;
+}
+
+/** The agents list, in the order it is handed (top to bottom: the first agent sits right under the header, never
+ * reversed and never regrouped, S1: "Los agentes deben estar de arriba hacia abajo"). */
+export function agentRows(agents: readonly { space: Space; console: Console; agent: AgentInfo }[], now: number): SidebarAgentRow[] {
+  return agents.map(({ space, console, agent }) => {
+    const activity = agent.activity ? activityAgo(agent.activity, now) : "";
+    return { key: console.id, project: space.name, console: consoleName(console), state: agent.state, activity, title: activity };
+  });
+}
+
 // The phone (phase 18 T6, artboard design/hydro-compact/03): what its rows, console chips and the lines around the
 // terminal say. Only what the daemon reports: an agent's state and `activity`, the space's consoles and branch.
 

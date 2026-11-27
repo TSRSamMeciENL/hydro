@@ -4,24 +4,35 @@ Artboards `design/hydro-compact/06-desktop-workspace-vscode.html` (chosen, phase
 (same sidebar, shows the console status line) and `08-editor.html`. Phase 18 T4-T7. Only data Hydro has: no model,
 context, cost or subagent counts, and no machine switcher (S6).
 
-## Sidebar (`ui/src/lib/Drawer.svelte`, lazy; the `<nav class="drawer">` frame and its width stay in `App.svelte`)
+## Sidebar (`ui/src/lib/Sidebar.svelte`, lazy: its shell with the brand row and the collapse button, `Drawer.svelte` for
+the open panel, `SidebarRail.svelte` for the 52 px rail; the `<nav class="drawer">` frame and its width stay in
+`App.svelte`)
 
-- Brand row (hidden in the desktop app, whose title bar carries it), then one scroll area, then the foot (Processes,
-  Settings).
-- `PROJECTS` label with a 20 px `+` (Open project; the old full-width button is gone).
-- Groups from `groupSpaces(spaces, wslDistro)` (`sidebar.ts`): Windows spaces under "This computer", then one group per
-  WSL distro in first-seen order (`Space.wsl.distro`, else the distro read from the cwd for older daemons); empty groups
-  are left out. Each heading shows its project count; WSL headings carry the WSL chip, so the rows hide app.css's
-  cwd-keyed WSL badge.
-- Project row (`--row` 26 px): `projectAvatar` chip (2 letters, lowercase; the open project's chip on
-  `--primary-container`), name (regular weight), `spaceBadge` (amber dot + count of agents waiting, else a working dot,
-  words from `machineStatus`), branch dimmed at the right (`branchLabel`: "—" for no repository or a detached HEAD,
-  max 92 px). Title = cwd + console count. The delete ✕ shows on hover/focus over the branch.
-- Branches come from `App.svelte` `branches` (`GET /spaces/{id}/git/status` per space), fetched on desktop and on the
-  phone's projects screen whenever the list of spaces changes (not on a checkout made later).
-- `AGENTS · THIS COMPUTER` + count; agents grouped by project (`byProject`); each row: icon, name, state as dot + text,
-  then the activity text and `· <elapsedShort(activity.since)>` ("15s", "2m", "1h", "3d"; only when the agent reported
-  an activity), and a WSL chip for a WSL console.
+Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` (sidebar-redesign S1-S2).
+
+- Width: 296 px by default, resizable 240-420 px on a wide window only (`panels.ts`: `DEFAULTS.left`, `LEFT_RAIL` 52);
+  a half window (761-999 px) gets the same 296 px and no handle.
+- Brand row (`--strip`): mark, name, connection dot + host, then the collapse button at the right (hidden mark/name/host
+  in the desktop app, whose title bar carries them). Folded, the row holds only the expand button.
+- Collapse: the button or Ctrl+Shift+B (`shortcuts.ts` `toggleSidebar`, a Ctrl+Shift key so a focused console keeps its
+  plain Ctrl+letter); the state is saved per width class in `hydro.sidebar.wide` / `hydro.sidebar.half`
+  (`loadLeftCollapsed`/`saveLeftCollapsed`), so the panel can be open full screen and folded at half.
+- Rail: 52 px, project avatars on top (24x22 in 40x36 buttons, the amber count over an avatar whose agents wait), the
+  agents with their state ring at the bottom, then Processes and Settings; every button has `aria-label` + `title`.
+- Open panel: two sections, each `max-height: 50%` with its own scroll; the agents block is anchored at the bottom at
+  40-50 % of the panel even with two agents (S1: nothing passes half, everything scrolls inside).
+- `PROJECTS` + count + a 26 px `+` (Open project); a "Filter projects" field from 9 projects
+  (`showsProjectFilter`, name or path, `matchesProject`).
+- Project row (40 px): `projectAvatar` chip 28x26 (2 letters, lowercase; the open project's chip on
+  `--primary-container`), name 14 px/500, then the amber waiting badge (`spaceBadge`), `±n` changed files
+  (`changedLabel`) and the mono branch (`branchLabel`: "—" for no repository or a detached HEAD, max 84 px). Title = cwd
+  + console count, so app.css's cwd-keyed WSL badge still marks a WSL project. The delete ✕ shows on hover/focus.
+- Branches and changed counts come from `App.svelte` `branches`/`changed` (`GET /spaces/{id}/git/status` per space),
+  fetched on desktop and on the phone's projects screen whenever the list of spaces changes (not after a checkout).
+- `AGENTS` + count + "N need you" (waiting only, `needYou`); one flat list read top to bottom (`agentRows`), never
+  reversed: always two-line 56 px rows — agent icon 24 px, project 14/500 with the console label in mono, state as dot +
+  text, then the activity `· <elapsedShort(activity.since)>` on one line with an ellipsis ("15s", "2m", "1h", "3d").
+  The row's tooltip carries the hook tip and the whole activity.
 
 ## Console status line (`ui/src/lib/ConsoleStatus.svelte`, lazy)
 

@@ -18,14 +18,15 @@ export const ACTIONS: readonly { id: Action; label: string }[] = [
   { id: "filesSearch", label: "Search in Files" },
 ];
 
-/** The user's choice (L2): the VS Code set. A new device starts here. */
+/** The user's choice (L2): the VS Code set, except the left panel's Ctrl+Shift+B (sidebar-redesign S2: a console owns
+ * every plain Ctrl+letter, so folding the panel has to be a Ctrl+Shift one). A new device starts here. */
 export const DEFAULTS: Readonly<Record<Action, string>> = {
   newConsole: "ctrl+shift+`",
   newFile: "ctrl+alt+n",
   gotoFile: "ctrl+p",
   nextConsole: "ctrl+tab",
   prevConsole: "ctrl+shift+tab",
-  toggleSidebar: "ctrl+b",
+  toggleSidebar: "ctrl+shift+b",
   filesSearch: "ctrl+shift+f",
 };
 

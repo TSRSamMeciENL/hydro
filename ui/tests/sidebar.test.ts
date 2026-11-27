@@ -2,7 +2,7 @@
 // branch labels, waiting badges and the short elapsed time of an agent's activity.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { branchLabel, changedLabel, consoleChip, elapsedShort, groupSpaces, projectAvatar, projectRow, questionBar, spaceBadge, statusText } from "../src/lib/sidebar.ts";
+import { agentRows, branchLabel, changedLabel, consoleChip, elapsedShort, groupSpaces, matchesProject, needYou, projectAvatar, projectRow, questionBar, showsProjectFilter, spaceBadge, statusText } from "../src/lib/sidebar.ts";
 import { wslDistro } from "../src/lib/wsl.ts";
 import { machineStatus } from "../src/lib/machines.ts";
 import type { AgentState, Console, Space } from "../src/lib/api.ts";
@@ -97,6 +97,52 @@ test("the status line's changed count: ±n with its tooltip, nothing when clean 
   assert.deepEqual(changedLabel(1), { text: "±1", title: "1 changed file" });
   assert.equal(changedLabel(0), null);
   assert.equal(changedLabel(undefined), null);
+});
+
+// The redesign (odd/tasks/sidebar-redesign.md S1): a flat agents list read top to bottom, the filter that appears from
+// 9 projects, and the "N need you" counter of the Agents header.
+const ref = (project: string, console: string, state: AgentState, text?: string, since = "2026-11-25T11:58:00Z") => ({
+  space: space(project),
+  console: { ...con(console, state), title: console },
+  agent: { kind: "pi", label: "Pi", pid: 2, state, activity: text ? { text, since } : null },
+});
+
+test("the agents row model keeps the daemon's order, top to bottom, with project, console and activity", () => {
+  const rows = agentRows([ref("hydro", "console 1", "working", "Editing App.svelte"), ref("web", "api tests", "waiting", "Allow: migrate?")], NOW);
+  assert.deepEqual(
+    rows.map((r) => [r.project, r.console, r.state, r.activity]),
+    [
+      ["hydro", "console 1", "working", "Editing App.svelte · 2m"],
+      ["web", "api tests", "waiting", "Allow: migrate? · 2m"],
+    ],
+    "the first agent in is the first row under the header, never reversed",
+  );
+  assert.equal(rows[0].key, "console 1", "the console id keys the row");
+  assert.match(rows[0].title, /Editing App.svelte · 2m/);
+});
+
+test("an agent without activity and a console without a name fall back to what there is", () => {
+  const nameless = { space: space("hydro"), console: { ...con("c1", "idle"), title: "pwsh" }, agent: { kind: "pi", label: "Pi", pid: 2, state: "idle" as AgentState } };
+  assert.deepEqual(agentRows([nameless], NOW).map((r) => [r.console, r.activity]), [["pwsh", ""]]);
+  assert.deepEqual(agentRows([], NOW), []);
+});
+
+test("the filter appears from 9 projects and matches a project's name or its path, ignoring case", () => {
+  assert.equal(showsProjectFilter(0), false);
+  assert.equal(showsProjectFilter(8), false, "case 1 of the artboard draws no filter with 3 projects");
+  assert.equal(showsProjectFilter(9), true, "case 2 (18 projects) filters");
+  const p = space("proyect-hydro", "C:\\dev\\Proyect-Hydro");
+  assert.equal(matchesProject(p, ""), true);
+  assert.equal(matchesProject(p, "hydro"), true);
+  assert.equal(matchesProject(p, "PROYECT"), true);
+  assert.equal(matchesProject(p, "c:\\dev"), true, "the path matches too");
+  assert.equal(matchesProject(p, "nothing"), false);
+});
+
+test("the Agents header's 'N need you' counts waiting agents only, in words that agree with the number", () => {
+  assert.equal(needYou(0), "");
+  assert.equal(needYou(1), "1 needs you");
+  assert.equal(needYou(2), "2 need you");
 });
 
 // The phone (phase 18 T6, artboard design/hydro-compact/03): project rows, console chips, the status line above the

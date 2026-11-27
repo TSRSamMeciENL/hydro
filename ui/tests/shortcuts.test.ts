@@ -57,7 +57,7 @@ test("the default keymap is the VS Code set the user chose", () => {
     gotoFile: "ctrl+p",
     nextConsole: "ctrl+tab",
     prevConsole: "ctrl+shift+tab",
-    toggleSidebar: "ctrl+b",
+    toggleSidebar: "ctrl+shift+b",
     filesSearch: "ctrl+shift+f",
   });
   assert.deepEqual(
@@ -104,10 +104,10 @@ test("a combination needs Ctrl, Alt or an F-key", () => {
 });
 
 test("overrides merge over the defaults; unknown and broken entries are ignored", () => {
-  const store = memory({ [STORAGE_KEY]: JSON.stringify({ toggleSidebar: "ctrl+shift+b", nope: "ctrl+k", newFile: "k", gotoFile: 5 }) });
-  assert.deepEqual(overrides(store), { toggleSidebar: "ctrl+shift+b" });
+  const store = memory({ [STORAGE_KEY]: JSON.stringify({ toggleSidebar: "ctrl+alt+b", nope: "ctrl+k", newFile: "k", gotoFile: 5 }) });
+  assert.deepEqual(overrides(store), { toggleSidebar: "ctrl+alt+b" });
   const map = current(store);
-  assert.equal(map.toggleSidebar, "ctrl+shift+b");
+  assert.equal(map.toggleSidebar, "ctrl+alt+b");
   assert.equal(map.newFile, DEFAULTS.newFile);
   assert.equal(map.newConsole, DEFAULTS.newConsole);
   assert.deepEqual(current(memory({ [STORAGE_KEY]: "{not json" })), DEFAULTS);
@@ -117,10 +117,10 @@ test("overrides merge over the defaults; unknown and broken entries are ignored"
 
 test("a combination used by another action is refused, names it and stores nothing", () => {
   const store = memory({});
-  const r = assign(store, "newFile", "ctrl+b");
+  const r = assign(store, "newFile", "ctrl+shift+b");
   assert.equal(r.map.newFile, DEFAULTS.newFile);
   assert.equal(store.getItem(STORAGE_KEY), null);
-  assert.match(r.error!, /Ctrl \+ B is already used by "Toggle the left panel"/);
+  assert.match(r.error!, /Ctrl \+ Shift \+ B is already used by "Toggle the left panel"/);
 });
 
 test("a combination with no modifier is refused with a reason", () => {
@@ -133,13 +133,13 @@ test("a combination with no modifier is refused with a reason", () => {
 
 test("an assigned combination is the only thing stored, and a reset brings the default back", () => {
   const store = memory({});
-  const r = assign(store, "toggleSidebar", "ctrl+shift+b");
+  const r = assign(store, "toggleSidebar", "ctrl+alt+b");
   assert.equal(r.error, null);
-  assert.equal(r.map.toggleSidebar, "ctrl+shift+b");
-  assert.deepEqual(JSON.parse(store.getItem(STORAGE_KEY)!), { toggleSidebar: "ctrl+shift+b" });
-  assert.equal(current(store).toggleSidebar, "ctrl+shift+b");
+  assert.equal(r.map.toggleSidebar, "ctrl+alt+b");
+  assert.deepEqual(JSON.parse(store.getItem(STORAGE_KEY)!), { toggleSidebar: "ctrl+alt+b" });
+  assert.equal(current(store).toggleSidebar, "ctrl+alt+b");
   const back = clear(store, "toggleSidebar");
-  assert.equal(back.toggleSidebar, "ctrl+b");
+  assert.equal(back.toggleSidebar, "ctrl+shift+b");
   assert.equal(store.getItem(STORAGE_KEY), null, "no override left: the device keeps no entry at all");
   assert.deepEqual(clear(memory({}), "newFile"), DEFAULTS, "a reset on a default is a no-op");
 });
@@ -152,7 +152,7 @@ test("assigning an action its own default keeps no override at all", () => {
 });
 
 test("reset all removes every override", () => {
-  const store = memory({ [STORAGE_KEY]: JSON.stringify({ toggleSidebar: "ctrl+shift+b", newFile: "ctrl+alt+g" }) });
+  const store = memory({ [STORAGE_KEY]: JSON.stringify({ toggleSidebar: "ctrl+alt+b", newFile: "ctrl+alt+g" }) });
   assert.deepEqual(clearAll(store), DEFAULTS);
   assert.equal(store.getItem(STORAGE_KEY), null);
 });
@@ -166,8 +166,9 @@ test("a plain Ctrl+letter goes to the shell in a console; Ctrl+Shift, Ctrl+Alt, 
   assert.equal(actionFor(defaults, key("Tab", { ctrlKey: true }), "console"), "nextConsole");
   assert.equal(actionFor(defaults, key("Tab", { ctrlKey: true, shiftKey: true }), "console"), "prevConsole");
   assert.equal(actionFor(defaults, key("F", { ctrlKey: true, shiftKey: true }), "console"), "filesSearch");
-  assert.equal(actionFor(defaults, key("b", { ctrlKey: true }), "other"), "toggleSidebar");
-  assert.equal(actionFor(defaults, key("b", { ctrlKey: true, shiftKey: true }), "other"), null, "an unbound key stays unbound");
+  assert.equal(actionFor(defaults, key("B", { ctrlKey: true, shiftKey: true }), "console"), "toggleSidebar", "S2: the panel folds with a console focused");
+  assert.equal(actionFor(defaults, key("b", { ctrlKey: true }), "other"), null, "Ctrl+B is the shell's own letter again");
+  assert.equal(actionFor(defaults, key("B", { ctrlKey: true, shiftKey: true }), "other"), "toggleSidebar");
 });
 
 test("inside a console Ctrl+Shift+P still opens Go to file while Go to file is Ctrl+P, as it does anywhere else", () => {
@@ -251,11 +252,12 @@ function host(over: Partial<Record<"ids" | "active" | "space" | "console" | "blo
 
 test("a bound key runs its action and is taken from the page; a plain Ctrl+letter in a console is not", () => {
   const h = host();
-  assert.equal(keydown(key("b", { ctrlKey: true }), memory({}), null, h), true);
+  assert.equal(keydown(key("b", { ctrlKey: true }), memory({}), null, h), false, "Ctrl+B is not bound any more");
+  assert.equal(keydown(key("B", { ctrlKey: true, shiftKey: true }), memory({}), null, h), true);
   assert.deepEqual(h.calls, ["panel"]);
-  assert.equal(keydown(key("b", { ctrlKey: true }), memory({}), at(".xterm"), h), false);
+  assert.equal(keydown(key("B", { ctrlKey: true, shiftKey: true }), memory({}), at(".xterm"), h), true, "S2: it reaches a console too");
   assert.equal(keydown(key("N", { ctrlKey: true, altKey: true }), memory({}), at(".xterm"), h), true);
-  assert.deepEqual(h.calls, ["panel", "files:newfile"]);
+  assert.deepEqual(h.calls, ["panel", "panel", "files:newfile"]);
 });
 
 test("a bound key is still taken from the page when its action has nothing to do, so Ctrl+P never prints", () => {
@@ -269,7 +271,7 @@ test("a bound key is still taken from the page when its action has nothing to do
 
 test("a sheet on screen takes every shortcut key", () => {
   const h = host({ blocked: () => true });
-  assert.equal(keydown(key("b", { ctrlKey: true }), memory({}), null, h), false);
+  assert.equal(keydown(key("B", { ctrlKey: true, shiftKey: true }), memory({}), null, h), false);
   assert.deepEqual(h.calls, []);
 });
 
@@ -287,6 +289,7 @@ test("next and previous pick the neighbouring console, and the settings' keymap 
 
 test("a key bound to an action is never sent to the shell, while Ctrl+Shift+P stays Go to file", () => {
   assert.equal(terminalKey(key("P", { ctrlKey: true, shiftKey: true }), memory({})), true);
+  assert.equal(terminalKey(key("B", { ctrlKey: true, shiftKey: true }), memory({})), true, "the panel's own key is not the shell's");
   assert.equal(terminalKey(key("b", { ctrlKey: true }), memory({})), false);
   assert.equal(terminalKey(key("p", { ctrlKey: true }), memory({})), false);
 });
