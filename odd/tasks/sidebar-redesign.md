@@ -54,7 +54,7 @@ artboard 01 (with the font of S4) and the overlays match artboard 03, checked si
 
 ## Tasks
 
-T1 (S6) Plain click on "+" opens the default console, Windows default when none is saved. Route: worker. Commit: —.
+T1 (S6) Plain click on "+" opens the default console, Windows default when none is saved. Route: worker. Commit: 0de8601.
 T2 (S4, S5) Type scale, font C and density tokens; standard overlays. Route: worker. Commit: —.
 T3 (S1, S2) Left panel redesign, collapse button and 52 px rail on wide and narrow desktop, Ctrl+Shift+B. Route: worker
 (after T1, T2). Commit: —.
@@ -96,3 +96,4 @@ centre Changes/PR views must ship in lazy chunks (`{#await}` with `{:catch}`), a
 first-load path.
 L6. Decision: font option "C" (Segoe UI Variable Text for the interface, Cascadia for data).
 L7. Decision (ask): the "+" left-click problem is "Me pregunta Windows/WSL en vez de abrir directo".
+L8. T1 (worker mwzir240-2-g1av): `clickShell(shells, saved)` in consoleMenu.ts (saved default while offered, else the first non-WSL kind, else `{}` = the daemon default for an older daemon); App.svelte plain click uses it, no `/wsl/distros` fetch. RED (missing export) then GREEN: ui 534/534, svelte-check 0/0, first load 120.949 KiB. Phone still asks (not in S6). hydro-desktop skill line updated by the parent.
