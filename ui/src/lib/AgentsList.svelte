@@ -35,7 +35,7 @@
     {@const look = machineState(g.state)}
     <div class="ph label-s">
       <span class="dot {look.dot}"></span><span class="mn">{g.machine.name}</span>
-      <span class="n">{g.state === "online" ? g.agents.length : `${look.text.toLowerCase()} · agents unknown`}</span>
+      <span class="n">{g.state === "online" ? g.agents.length : `${look.text.toLowerCase()} · agentes desconocidos`}</span>
     </div>
     {#each byProject(g.agents) as p (p.space.id)}
       <div class="pj" title={p.space.cwd}>{p.space.name}{#if p.space.wsl || wslDistro(p.space.cwd)}<span class="wsl">WSL</span>{/if}</div>
@@ -53,7 +53,7 @@
     {/each}
   {/each}
   {#if none}
-    <p class="hint">Agents you start in a Hydro console (gentle-shell, claude, codex…) on any linked machine show up here.</p>
+    <p class="hint">Los agentes que inicies en una consola de Hydro (gentle-shell, claude, codex…) en cualquier equipo vinculado aparecen aquí.</p>
   {/if}
 </div>
 

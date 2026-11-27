@@ -46,8 +46,8 @@ export function forgetShells(token: string) {
 /** What the menu offers a daemon older than `GET /api/shells`: today's two options — the Windows console (the
  * daemon's own default shell) and, on a machine with WSL, the WSL console of `distro`. */
 export function todayKinds(distro: string | null): Shell[] {
-  const kinds: Shell[] = [{ id: "powershell", label: "Windows console" }];
-  if (distro) kinds.push({ id: "wsl", label: `WSL console (${distro})`, wsl: true });
+  const kinds: Shell[] = [{ id: "powershell", label: "Consola de Windows" }];
+  if (distro) kinds.push({ id: "wsl", label: `Consola WSL (${distro})`, wsl: true });
   return kinds;
 }
 
@@ -87,7 +87,7 @@ export interface DefaultChoice {
  * one the new-console menu marks `default`; a saved kind the machine no longer offers leaves `selected` on "None".
  */
 export function defaultConsoleChoices(shells: readonly Shell[], saved: string | null): { items: DefaultChoice[]; selected: string | null } {
-  const items: DefaultChoice[] = [{ id: null, label: "Windows default console" }, ...shells.map((s) => ({ id: s.id, label: s.label }))];
+  const items: DefaultChoice[] = [{ id: null, label: "Consola predeterminada de Windows" }, ...shells.map((s) => ({ id: s.id, label: s.label }))];
   return { items, selected: defaultShell([...shells], saved)?.id ?? null };
 }
 

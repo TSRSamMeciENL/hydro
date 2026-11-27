@@ -9,13 +9,13 @@ export type Action = "newConsole" | "newFile" | "gotoFile" | "nextConsole" | "pr
 
 /** What each action does, in the order Settings lists it: the two the user asked to start with, then the rest. */
 export const ACTIONS: readonly { id: Action; label: string }[] = [
-  { id: "newConsole", label: "New console" },
-  { id: "newFile", label: "New file" },
-  { id: "gotoFile", label: "Go to file" },
-  { id: "nextConsole", label: "Next console" },
-  { id: "prevConsole", label: "Previous console" },
-  { id: "toggleSidebar", label: "Toggle the left panel" },
-  { id: "filesSearch", label: "Search in Files" },
+  { id: "newConsole", label: "Nueva consola" },
+  { id: "newFile", label: "Nuevo archivo" },
+  { id: "gotoFile", label: "Ir a un archivo" },
+  { id: "nextConsole", label: "Consola siguiente" },
+  { id: "prevConsole", label: "Consola anterior" },
+  { id: "toggleSidebar", label: "Mostrar u ocultar el panel izquierdo" },
+  { id: "filesSearch", label: "Buscar en Archivos" },
 ];
 
 /** The user's choice (L2): the VS Code set, except the left panel's Ctrl+Shift+B (sidebar-redesign S2: a console owns
@@ -207,7 +207,7 @@ export function conflictOf(map: Keymap, combo: string, except: Action): Action |
   return null;
 }
 
-export const NO_MODIFIER = "Add Ctrl, Alt or an F-key: a plain key has to keep reaching the page.";
+export const NO_MODIFIER = "Añade Ctrl, Alt o una tecla F: una tecla sola tiene que seguir llegando a la página.";
 
 /**
  * Records `combo` for `action`. A combination another action already runs is refused with a message that names it, so
@@ -217,7 +217,7 @@ export function assign(store: Store, action: Action, combo: string): { map: Keym
   const now = current(store);
   if (!valid(combo)) return { map: now, error: NO_MODIFIER };
   const other = conflictOf(now, combo, action);
-  if (other) return { map: now, error: `${label(combo)} is already used by "${labelOf(other)}". Choose another combination.` };
+  if (other) return { map: now, error: `${label(combo)} ya lo usa "${labelOf(other)}". Elige otra combinación.` };
   const ov = { ...overrides(store) };
   if (combo === DEFAULTS[action]) delete ov[action];
   else ov[action] = combo;

@@ -35,15 +35,15 @@
 
 <svelte:window onkeydowncapture={onKey} />
 {#if question}
-  <button class="scrim" aria-label="Cancel" onclick={() => answer(false)}></button>
+  <button class="scrim" aria-label="Cancelar" onclick={() => answer(false)}></button>
   <div class="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby="ask-message" tabindex="-1" data-layer bind:this={box}>
     <div class="head">
       <h2 id="ask-title">{question.title}</h2>
-      <button class="icon-btn sm" aria-label="Cancel" title="Cancel · Esc" onclick={() => answer(false)}><Icon name="i-close" size={18} /></button>
+      <button class="icon-btn sm" aria-label="Cancelar" title="Cancelar · Esc" onclick={() => answer(false)}><Icon name="i-close" size={18} /></button>
     </div>
     {#if question.message}<p id="ask-message">{question.message}</p>{/if}
     <div class="actions">
-      <button class="btn text" onclick={() => answer(false)}>Cancel</button>
+      <button class="btn text" onclick={() => answer(false)}>Cancelar</button>
       <button class="btn filled" class:danger={question.danger} onclick={() => answer(true)}>{question.confirm}</button>
     </div>
   </div>

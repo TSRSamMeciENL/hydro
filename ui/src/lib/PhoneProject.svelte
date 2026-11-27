@@ -141,34 +141,34 @@
     onmove(c.id, delta);
   }
   const projectTabs: [ProjectTab, string, string][] = [
-    ["consoles", "Consoles", "i-terminal"],
-    ["agents", "Agents", "i-agent"],
-    ["review", "Review", "i-diff"],
-    ["files", "Files", "i-files"],
-    ["history", "History", "i-history"],
+    ["consoles", "Consolas", "i-terminal"],
+    ["agents", "Agentes", "i-agent"],
+    ["review", "Revisión", "i-diff"],
+    ["files", "Archivos", "i-files"],
+    ["history", "Historial", "i-history"],
   ];
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 </script>
 
 <header class="ptop">
-  <button class="icon-btn" aria-label="Back to projects" onclick={onback}><Icon name="i-back" /></button>
+  <button class="icon-btn" aria-label="Volver a proyectos" onclick={onback}><Icon name="i-back" /></button>
   {#if agent}<AgentIcon kind={agent.kind} label={agent.label} state={agent.state} size={24} />{/if}
   <span class="t" class:gap={!!agent}>
     <b>{agent ? agent.label : tab === "consoles" ? here.name : projectTabs.find(([t]) => t === tab)?.[1]}</b>
     <span>{projectLine(machineName, here.name)}</span>
   </span>
   {#if agent?.state === "waiting"}
-    <button class="chip status waiting" onclick={onfocus}><span class="dot waiting"></span>Needs you</button>
+    <button class="chip status waiting" onclick={onfocus}><span class="dot waiting"></span>Te necesita</button>
   {:else if agent}
     <span class="chip status {agent.state}"><span class="dot {agent.state}"></span>{agentLook(agent.state).label}</span>
   {/if}
   {#if tab === "review"}
     <div class="segmented">
-      <button class:on={review === "changes"} onclick={() => onreview("changes")}>Changes</button>
+      <button class:on={review === "changes"} onclick={() => onreview("changes")}>Cambios</button>
       <button class:on={review === "prs"} onclick={() => onreview("prs")}>PRs</button>
     </div>
   {/if}
-  <button class="icon-btn" aria-label="Project menu" title="Project menu" onclick={() => openMenu(null)}><Icon name="i-more" /></button>
+  <button class="icon-btn" aria-label="Menú del proyecto" title="Menú del proyecto" onclick={() => openMenu(null)}><Icon name="i-more" /></button>
 </header>
 {#if error}<div class="error">{error}</div>{/if}
 <div class="pbody">
@@ -183,7 +183,7 @@
       {#if activeConsoleId}
         {@render terminalView()}
       {:else}
-        <div class="placeholder"><button class="btn tonal" onclick={onnewconsole}><Icon name="i-add" size={18} />Open a console in {here.name}</button></div>
+        <div class="placeholder"><button class="btn tonal" onclick={onnewconsole}><Icon name="i-add" size={18} />Abrir una consola en {here.name}</button></div>
       {/if}
     </div>
     {#if activeConsoleId}
@@ -204,7 +204,7 @@
   {:else}
     {#key `${tab}:${review}`}
       {#await loaders[tab === "review" ? review : tab]()}
-        <div class="placeholder">Loading…</div>
+        <div class="placeholder">Cargando…</div>
       {:then view}
         <div class="viewport"><view.default token={session} space={here} compact={true} /></div>
       {:catch e}
@@ -214,7 +214,7 @@
   {/if}
 </div>
 {#if !typing}
-  <nav class="pnav" aria-label="Project">
+  <nav class="pnav" aria-label="Proyecto">
     {#each projectTabs as [t, label, icon]}
       {@const waits = t === "agents" ? waitingAll : 0}
       <button class:on={tab === t} aria-current={tab === t ? "page" : undefined} onclick={() => ontab(t)}>
@@ -226,16 +226,16 @@
 {#if menu === "project"}
   <Sheet title={here.name} onclose={() => onmenu(null)}>
     <p class="sheet-sub">{here.cwd}</p>
-    <button class="opt" onclick={() => { ontab("consoles"); onnewconsole(); }}><Icon name="i-add" /><span class="tx"><b>New console</b><span>A shell in this project</span></span></button>
+    <button class="opt" onclick={() => { ontab("consoles"); onnewconsole(); }}><Icon name="i-add" /><span class="tx"><b>Nueva consola</b><span>Una shell en este proyecto</span></span></button>
     {#if target}
       {@const c = target}
       {@const bounds = moveBounds(here.consoles.map((k) => k.id), c.id)}
-      <button class="opt" onclick={() => startRename(c)}><Icon name="i-tune" /><span class="tx"><b>Rename</b><span>{consoleLabel(c)}</span></span></button>
-      <button class="opt" disabled={!bounds.left} onclick={() => moveConsole(c, -1)}><Icon name="i-back" /><span class="tx"><b>Move left</b><span>{bounds.left ? "One place earlier" : "Already first"}</span></span></button>
-      <button class="opt" disabled={!bounds.right} onclick={() => moveConsole(c, 1)}><Icon name="i-chev" /><span class="tx"><b>Move right</b><span>{bounds.right ? "One place later" : "Already last"}</span></span></button>
-      <button class="opt" onclick={() => { onmenu(null); onkill(c.id); }}><Icon name="i-terminal" /><span class="tx"><b>Close console {consoleLabel(c)}</b><span>{c.agent ? `Ends ${c.agent.label} and its processes` : "Ends its processes"}</span></span></button>
+      <button class="opt" onclick={() => startRename(c)}><Icon name="i-tune" /><span class="tx"><b>Renombrar</b><span>{consoleLabel(c)}</span></span></button>
+      <button class="opt" disabled={!bounds.left} onclick={() => moveConsole(c, -1)}><Icon name="i-back" /><span class="tx"><b>Mover a la izquierda</b><span>{bounds.left ? "Una posición antes" : "Ya es la primera"}</span></span></button>
+      <button class="opt" disabled={!bounds.right} onclick={() => moveConsole(c, 1)}><Icon name="i-chev" /><span class="tx"><b>Mover a la derecha</b><span>{bounds.right ? "Una posición después" : "Ya es la última"}</span></span></button>
+      <button class="opt" onclick={() => { onmenu(null); onkill(c.id); }}><Icon name="i-terminal" /><span class="tx"><b>Cerrar la consola {consoleLabel(c)}</b><span>{c.agent ? `Termina ${c.agent.label} y sus procesos` : "Termina sus procesos"}</span></span></button>
     {/if}
-    <button class="opt danger" onclick={() => ondelete(here)}><Icon name="i-close" /><span class="tx"><b>Delete project</b><span>Closes its {plural(here.consoles.length, "console")}</span></span></button>
+    <button class="opt danger" onclick={() => ondelete(here)}><Icon name="i-close" /><span class="tx"><b>Eliminar proyecto</b><span>Cierra sus {plural(here.consoles.length, "consola")}</span></span></button>
   </Sheet>
 {/if}
 {#if renaming}

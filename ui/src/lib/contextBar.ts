@@ -27,15 +27,15 @@ export function openPr(prs: readonly PullRequest[] | null, branch: string | null
 /** "7 changes": only while the tree has changed files (a clean tree has no button). */
 export function changesButton(n: number | null | undefined): ChangesButton | null {
   if (!n || n < 1) return null;
-  const files = `${n} file${n === 1 ? "" : "s"}`;
-  return { count: n, text: `${n} change${n === 1 ? "" : "s"}`, label: `Changes: ${files}, open in the centre` };
+  const files = `${n} archivo${n === 1 ? "" : "s"}`;
+  return { count: n, text: `${n} cambio${n === 1 ? "" : "s"}`, label: `Cambios: ${files}, abrir en el centro` };
 }
 
 /** "#42 open" (or "#42 draft"). */
 export function prButton(pr: PullRequest | null): PrButton | null {
   if (!pr) return null;
   const state = pr.draft ? "draft" : "open";
-  return { number: pr.number, state, text: `#${pr.number} ${state}`, label: `Pull request ${pr.number}, ${state}` };
+  return { number: pr.number, state, text: `#${pr.number} ${state === "draft" ? "borrador" : "abierto"}`, label: `PR #${pr.number}, ${state === "draft" ? "borrador" : "abierto"}` };
 }
 
 export interface ContextModel {
@@ -75,9 +75,9 @@ const badge = (n: number | null | undefined): number | null => (n && n > 0 ? n :
 export function modeEntries(changed: number | null | undefined, prs: number | null | undefined): ModeEntry[] {
   return [
     { key: "terminal", label: "Terminal", count: null },
-    { key: "files", label: "Files", count: null },
-    { key: "changes", label: "Changes", count: badge(changed) },
-    { key: "history", label: "History", count: null },
+    { key: "files", label: "Archivos", count: null },
+    { key: "changes", label: "Cambios", count: badge(changed) },
+    { key: "history", label: "Historial", count: null },
     { key: "prs", label: "PRs", count: badge(prs) },
   ];
 }

@@ -640,8 +640,8 @@
 
   function gotoHint(): string {
     if (target && "error" in target) return target.error;
-    if (target) return `Go to line ${target.line}${target.col ? `, column ${target.col}` : ""} of ${lines}. Enter goes, Esc returns.`;
-    return `Type a line from 1 to ${lines}, or line:column · now at ${cur.line}:${cur.col}.`;
+    if (target) return `Ir a la línea ${target.line}${target.col ? `, columna ${target.col}` : ""} de ${lines}. Enter va, Esc vuelve.`;
+    return `Escribe una línea de 1 a ${lines}, o línea:columna · ahora en ${cur.line}:${cur.col}.`;
   }
 
   /** Replaces the whole text (a reload, a revert, a dropped draft); typing never goes through here. */
@@ -795,7 +795,7 @@
     try {
       const v = await api<FileView>(token, "GET", `/spaces/${spaceId}/file/view?${new URLSearchParams({ path })}`);
       if (v.content.kind !== "text" || v.editable === false) {
-        error = "The file is no longer text Hydro can edit.";
+        error = "El archivo ya no es texto que Hydro pueda editar.";
         return;
       }
       forgetDraft();
@@ -818,11 +818,11 @@
 
   /** Keeps the text on screen: takes the file's new mtime, then saves over it once the user confirms. */
   async function keepMine() {
-    if (!(await ask({ title: `Overwrite ${name} on disk?`, message: "The version on disk is replaced with yours.", confirm: "Overwrite", danger: true }))) return;
+    if (!(await ask({ title: `¿Sobrescribir ${name} en disco?`, message: "La versión en disco se reemplaza por la tuya.", confirm: "Sobrescribir", danger: true }))) return;
     busy = true;
     try {
       const v = await api<FileView>(token, "GET", `/spaces/${spaceId}/file/view?${new URLSearchParams({ path })}`);
-      if (v.modified === undefined) throw new Error("This daemon does not report when the file changed; reload instead.");
+      if (v.modified === undefined) throw new Error("Este daemon no informa de cuándo cambió el archivo; recarga en su lugar.");
       seen = v.modified;
       stale = false;
     } catch (e) {
@@ -846,7 +846,7 @@
 
   /** Revert asks first: it throws away everything typed since the file was read. */
   async function revert() {
-    if (dirty && !(await ask({ title: "Discard changes?", message: `${name} keeps what is on disk.`, confirm: "Discard", danger: true }))) return;
+    if (dirty && !(await ask({ title: "¿Descartar los cambios?", message: `${name} conserva lo que hay en disco.`, confirm: "Descartar", danger: true }))) return;
     discardDraft();
   }
 
@@ -996,18 +996,18 @@
     {@render crumbs?.()}
     <span class="acts">
       {#if markdown}
-        <span class="seg" role="group" aria-label="Markdown view">
-          <button aria-pressed={shown === "code"} onclick={() => setMode("code")}>Code</button>
-          {#if wide}<button aria-pressed={shown === "split"} onclick={() => setMode("split")}>Split</button>{/if}
-          <button aria-pressed={shown === "preview"} onclick={() => setMode("preview")}>Preview</button>
+        <span class="seg" role="group" aria-label="Vista Markdown">
+          <button aria-pressed={shown === "code"} onclick={() => setMode("code")}>Código</button>
+          {#if wide}<button aria-pressed={shown === "split"} onclick={() => setMode("split")}>Dividida</button>{/if}
+          <button aria-pressed={shown === "preview"} onclick={() => setMode("preview")}>Vista previa</button>
         </span>
       {/if}
       {#if shown !== "preview"}
-        <button class="ib" aria-pressed={finding} aria-label="Find" title="Find (Ctrl+F)" onclick={() => (finding ? closeFind() : openFind())}><Icon name="i-search" size={16} /></button>
+        <button class="ib" aria-pressed={finding} aria-label="Buscar" title="Buscar (Ctrl+F)" onclick={() => (finding ? closeFind() : openFind())}><Icon name="i-search" size={16} /></button>
       {/if}
       {#if editable}
-        <button class="tbtn revert" class:clean={!dirty} onclick={revert} disabled={busy || !dirty}>Revert</button>
-        <button class="fbtn save" class:clean={!dirty} onclick={save} disabled={busy || !dirty} title="Save (Ctrl+S)">{busy ? "Saving…" : "Save"}<kbd>Ctrl S</kbd></button>
+        <button class="tbtn revert" class:clean={!dirty} onclick={revert} disabled={busy || !dirty}>Revertir</button>
+        <button class="fbtn save" class:clean={!dirty} onclick={save} disabled={busy || !dirty} title="Guardar (Ctrl+S)">{busy ? "Guardando…" : "Guardar"}<kbd>Ctrl S</kbd></button>
       {/if}
       {@render tools?.()}
     </span>
@@ -1016,21 +1016,21 @@
     <div class="ban ro" role="status"><span class="grow"><b>{headBanner(size)}</b></span>{@render download?.()}</div>
   {:else if body === "readonly"}
     <div class="ban ro" role="status">
-      <span class="grow"><b>Read-only:</b> this file is not UTF-8. Characters Hydro cannot read show as �; saving would change those bytes.</span>
+      <span class="grow"><b>Solo lectura:</b> este archivo no es UTF-8. Los caracteres que Hydro no puede leer se ven como �; guardar cambiaría esos bytes.</span>
       {@render download?.()}
     </div>
   {/if}
   {#if restored}
     <div class="ban info" role="status">
-      <span class="grow"><b>Restored your unsaved changes.</b>{#if stale}{" "}The file changed on disk since then; saving asks you to reload first.{/if}</span>
-      <button class="tbtn" onclick={discardDraft} disabled={busy}>Discard</button>
+      <span class="grow"><b>Se recuperaron tus cambios sin guardar.</b>{#if stale}{" "}El archivo cambió en disco desde entonces; al guardar se te pedirá recargar primero.{/if}</span>
+      <button class="tbtn" onclick={discardDraft} disabled={busy}>Descartar</button>
     </div>
   {/if}
   {#if conflict}
     <div class="ban warn" role="alert">
-      <span class="grow"><b>{name}</b> changed on disk after you opened it. Nothing was saved.</span>
-      <button class="tbtn" onclick={reload} disabled={busy}>Reload</button>
-      <button class="tbtn" onclick={keepMine} disabled={busy}>Keep mine</button>
+      <span class="grow"><b>{name}</b> cambió en disco después de abrirlo. No se guardó nada.</span>
+      <button class="tbtn" onclick={reload} disabled={busy}>Recargar</button>
+      <button class="tbtn" onclick={keepMine} disabled={busy}>Conservar el mío</button>
     </div>
   {:else if error}
     <div class="ban err" role="alert"><span class="grow">{error}</span></div>
@@ -1075,7 +1075,7 @@
         onpointerup={() => schedule()}
         onkeyup={() => schedule()}
         style:padding-left="{padLeft}px"
-        aria-label="Text of {path}"
+        aria-label="Texto de {path}"
         autocapitalize="off"
         autocomplete="off"
         spellcheck="false"
@@ -1101,23 +1101,23 @@
                   step(ev.shiftKey);
                 }
               }}
-              placeholder="Find"
-              aria-label="Find in {name}"
+              placeholder="Buscar"
+              aria-label="Buscar en {name}"
               autocapitalize="off"
               autocomplete="off"
               spellcheck="false"
             />
-            <button class="opt" aria-pressed={matchCase} aria-label="Match case" title="Match case" onclick={() => ((matchCase = !matchCase), onquery())}>Aa</button>
-            <button class="opt word" aria-pressed={wholeWord} aria-label="Whole word" title="Whole word" onclick={() => ((wholeWord = !wholeWord), onquery())}>ab</button>
+            <button class="opt" aria-pressed={matchCase} aria-label="Distinguir mayúsculas" title="Distinguir mayúsculas" onclick={() => ((matchCase = !matchCase), onquery())}>Aa</button>
+            <button class="opt word" aria-pressed={wholeWord} aria-label="Palabra completa" title="Palabra completa" onclick={() => ((wholeWord = !wholeWord), onquery())}>ab</button>
           </span>
           <span class="cnt" aria-live="polite">{findLabel(hit, total, FIND_LIMIT, query)}</span>
-          <button class="ib up" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!total} onclick={() => step(true)}><Icon name="i-chev" size={16} /></button>
-          <button class="ib down" aria-label="Next match" title="Next match (Enter)" disabled={!total} onclick={() => step(false)}><Icon name="i-chev" size={16} /></button>
-          <button class="ib" aria-label="Close find" title="Close (Escape)" onclick={closeFind}><Icon name="i-close" size={16} /></button>
+          <button class="ib up" aria-label="Coincidencia anterior" title="Coincidencia anterior (Shift+Enter)" disabled={!total} onclick={() => step(true)}><Icon name="i-chev" size={16} /></button>
+          <button class="ib down" aria-label="Siguiente coincidencia" title="Siguiente coincidencia (Enter)" disabled={!total} onclick={() => step(false)}><Icon name="i-chev" size={16} /></button>
+          <button class="ib" aria-label="Cerrar la búsqueda" title="Cerrar (Escape)" onclick={closeFind}><Icon name="i-close" size={16} /></button>
         </div>
       {/if}
       {#if going}
-        <div class="qo" role="dialog" aria-label="Go to line" onfocusout={() => setTimeout(() => going && !root.querySelector(".qo")?.contains(document.activeElement) && (going = false))}>
+        <div class="qo" role="dialog" aria-label="Ir a la línea" onfocusout={() => setTimeout(() => going && !root.querySelector(".qo")?.contains(document.activeElement) && (going = false))}>
           <span class="in">
             <input
               bind:this={gotoInput}
@@ -1132,8 +1132,8 @@
                   goTo();
                 }
               }}
-              placeholder="Line, or line:column"
-              aria-label="Line, or line:column"
+              placeholder="Línea, o línea:columna"
+              aria-label="Línea, o línea:columna"
               autocomplete="off"
             />
           </span>
@@ -1153,10 +1153,10 @@
   </div>
   <footer class="sbar">
     {#if dirty}
-      <span class="uns">Unsaved<span class="fold">{conflict ? " · conflict" : restored ? " · restored" : ""}</span></span>
-      <span class="fold keyhint">Ctrl+S saves</span>
+      <span class="uns">Sin guardar<span class="fold">{conflict ? " · conflicto" : restored ? " · restaurado" : ""}</span></span>
+      <span class="fold keyhint">Ctrl+S guarda</span>
     {:else if !editable}
-      <span class="ro">Read-only{body === "head" ? " · first 2 MiB" : ""}</span>
+      <span class="ro">Solo lectura{body === "head" ? " · primeros 2 MiB" : ""}</span>
     {/if}
     {#if plan.note}
       <span class="plain" title={plan.note}>{plan.note}</span>
@@ -1165,12 +1165,12 @@
       <span class="git"><span class="st {git.tone}">{git.letter}</span>{#if git.additions || git.deletions}<span class="plus">+{git.additions}</span><span class="minus">−{git.deletions}</span>{/if}</span>
     {/if}
     <span class="grow"></span>
-    <button class="sb" title="Go to line (Ctrl+G)" onclick={openGoto}>{parts[0]}</button>
+    <button class="sb" title="Ir a la línea (Ctrl+G)" onclick={openGoto}>{parts[0]}</button>
     <span class="fold">{parts[1]}</span>
     <span class:fold={body !== "readonly"} class:warn={body === "readonly"}>{parts[2]}</span>
     <span class="fold">{parts[3]}</span>
     <span class="lang">{parts[4]}</span>
-    <button class="sb" aria-pressed={wrap} title="Soft wrap (Alt+Z)" onclick={toggleWrap}>{parts[5]}</button>
+    <button class="sb" aria-pressed={wrap} title="Ajuste de línea (Alt+Z)" onclick={toggleWrap}>{parts[5]}</button>
     <span class="fold">{parts[6]}</span>
   </footer>
 </div>

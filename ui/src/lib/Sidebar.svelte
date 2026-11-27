@@ -70,7 +70,7 @@
 
 {#if rail}
   <div class="brand rail">
-    <button class="icon-btn rail-toggle" aria-label="Expand sidebar (Ctrl+Shift+B)" title="Expand sidebar · Ctrl+Shift+B" onclick={ontoggle}>
+    <button class="icon-btn rail-toggle" aria-label="Expandir el panel lateral (Ctrl+Shift+B)" title="Expandir el panel lateral · Ctrl+Shift+B" onclick={ontoggle}>
       {@render fold(false)}
     </button>
   </div>
@@ -79,8 +79,8 @@
   <div class="brand">
     <span class="logo"><Icon name="i-hydro" size={18} /></span>
     <span class="name">Hydro</span>
-    <span class="conn" title={error ? `Error: ${error}` : "Connected"}><span class="dot {error ? 'error' : 'done'}"></span>{location.hostname}</span>
-    <button class="icon-btn rail-toggle" aria-label="Collapse sidebar (Ctrl+Shift+B)" title="Collapse sidebar · Ctrl+Shift+B" onclick={ontoggle}>
+    <span class="conn" title={error ? `Error: ${error}` : "Conectado"}><span class="dot {error ? 'error' : 'done'}"></span>{location.hostname}</span>
+    <button class="icon-btn rail-toggle" aria-label="Contraer el panel lateral (Ctrl+Shift+B)" title="Contraer el panel lateral · Ctrl+Shift+B" onclick={ontoggle}>
       {@render fold(true)}
     </button>
   </div>

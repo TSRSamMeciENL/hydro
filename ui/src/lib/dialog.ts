@@ -22,22 +22,22 @@ export { consoleKind } from "./consoleKind";
 type Question = Parameters<typeof show>[0];
 
 export const forgetMachine = (name: string): Question => ({
-  title: `Forget ${name}?`,
-  message: `This phone deletes its key for it; link it again with a new code to come back. To revoke the key on ${name} too, use Settings › Devices there.`,
-  confirm: "Forget",
+  title: `¿Olvidar ${name}?`,
+  message: `Este teléfono borra su clave; vuelve a vincularlo con un código nuevo para regresar. Para revocar también la clave en ${name}, usa Ajustes › Dispositivos allí.`,
+  confirm: "Olvidar",
   danger: true,
 });
 
 export const deleteSpace = (name: string, consoles: number): Question => ({
-  title: `Delete space "${name}"?`,
-  message: `Closes its ${consoles} console${consoles === 1 ? "" : "s"}.`,
-  confirm: "Delete",
+  title: `¿Eliminar el proyecto "${name}"?`,
+  message: `Cierra su${consoles === 1 ? "" : "s"} ${consoles} consola${consoles === 1 ? "" : "s"}.`,
+  confirm: "Eliminar",
   danger: true,
 });
 
 export const disconnect: Question = {
-  title: "Disconnect?",
-  message: "Forgets the token on this device. You will need the URL printed by hydrod to connect again.",
-  confirm: "Disconnect",
+  title: "¿Desconectar?",
+  message: "Olvida el token en este dispositivo. Necesitarás la URL que imprime hydrod para volver a conectar.",
+  confirm: "Desconectar",
   danger: true,
 };

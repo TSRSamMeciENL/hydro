@@ -66,12 +66,12 @@ test("parseGoto reads a line or line:column and says when it is out of range", (
   assert.deepEqual(parseGoto(" 43:12 ", 59), { line: 43, col: 12 });
   assert.deepEqual(parseGoto("43,12", 59), { line: 43, col: 12 }, "a comma works like a colon");
   assert.deepEqual(parseGoto("59", 59), { line: 59, col: null }, "the last line");
-  assert.deepEqual(parseGoto("60", 59), { error: "Line 60 is out of range: 1 to 59." });
-  assert.deepEqual(parseGoto("0", 59), { error: "Line 0 is out of range: 1 to 59." });
-  assert.deepEqual(parseGoto("12:0", 59), { error: "Column 0 is out of range: 1 or more." });
-  assert.deepEqual(parseGoto("abc", 59), { error: "Type a line number, or line:column." });
-  assert.deepEqual(parseGoto("1.5", 59), { error: "Type a line number, or line:column." });
-  assert.deepEqual(parseGoto("12:", 59), { error: "Type a line number, or line:column." });
+  assert.deepEqual(parseGoto("60", 59), { error: "La línea 60 está fuera de rango: de 1 a 59." });
+  assert.deepEqual(parseGoto("0", 59), { error: "La línea 0 está fuera de rango: de 1 a 59." });
+  assert.deepEqual(parseGoto("12:0", 59), { error: "La columna 0 está fuera de rango: 1 o más." });
+  assert.deepEqual(parseGoto("abc", 59), { error: "Escribe un número de línea, o línea:columna." });
+  assert.deepEqual(parseGoto("1.5", 59), { error: "Escribe un número de línea, o línea:columna." });
+  assert.deepEqual(parseGoto("12:", 59), { error: "Escribe un número de línea, o línea:columna." });
   assert.deepEqual(parseGoto("1", 1), { line: 1, col: null }, "a one-line file");
 });
 
@@ -95,14 +95,14 @@ test("findAll with whole word skips matches inside a longer word, accents and di
 test("findAll stops at its limit, so a 2 MiB file never builds an unbounded list", () => {
   const found = findAll("a".repeat(50), "a", { caseSensitive: true, wholeWord: false }, 10);
   assert.equal(found.length, 10);
-  assert.equal(findLabel(0, found.length, 10, "a"), "1 of 10+");
+  assert.equal(findLabel(0, found.length, 10, "a"), "1 de 10+");
 });
 
 test("findLabel says n of m, No results, or nothing before a query", () => {
   assert.equal(findLabel(-1, 0, 20000, ""), "");
-  assert.equal(findLabel(-1, 0, 20000, "x"), "No results");
-  assert.equal(findLabel(5, 8, 20000, "x"), "6 of 8");
-  assert.equal(findLabel(-1, 8, 20000, "x"), "8 found");
+  assert.equal(findLabel(-1, 0, 20000, "x"), "Sin resultados");
+  assert.equal(findLabel(5, 8, 20000, "x"), "6 de 8");
+  assert.equal(findLabel(-1, 8, 20000, "x"), "8 encontrados");
 });
 
 test("stepMatch moves to the next or previous match and wraps around", () => {
@@ -146,8 +146,8 @@ test("detectIndent finds tabs or the space step the file uses, and defaults to 4
   assert.deepEqual(detectIndent("fn x() {\n    if y {\n        z\n    }\n}\n"), { tabs: false, size: 4 });
   assert.deepEqual(detectIndent("x\n\ty\n\t\tz\n"), { tabs: true, size: 4 });
   assert.deepEqual(detectIndent("/**\n * doc\n */\nx {\n  y\n}\n"), { tabs: false, size: 2 }, "a doc comment's single space is not the step");
-  assert.equal(indentLabel({ tabs: false, size: 2 }), "Spaces: 2");
-  assert.equal(indentLabel({ tabs: true, size: 4 }), "Tab Size: 4");
+  assert.equal(indentLabel({ tabs: false, size: 2 }), "Espacios: 2");
+  assert.equal(indentLabel({ tabs: true, size: 4 }), "Tabulación: 4");
 });
 
 test("languageName names the language from the file name", () => {
@@ -159,8 +159,8 @@ test("languageName names the language from the file name", () => {
   assert.equal(languageName("Dockerfile"), "Dockerfile");
   assert.equal(languageName("Cargo.lock"), "TOML");
   assert.equal(languageName(".gitignore"), "Ignore");
-  assert.equal(languageName("notes"), "Plain Text");
-  assert.equal(languageName("x.unknownext"), "Plain Text");
+  assert.equal(languageName("notes"), "Texto sin formato");
+  assert.equal(languageName("x.unknownext"), "Texto sin formato");
 });
 
 test("humanSize and headBanner describe sizes the way the rest of the app does", () => {
@@ -168,16 +168,16 @@ test("humanSize and headBanner describe sizes the way the rest of the app does",
   assert.equal(humanSize(2150), "2.1 KB");
   assert.equal(humanSize(18 * 1024), "18 KB");
   assert.equal(humanSize(14 * 1024 * 1024), "14 MB");
-  assert.equal(headBanner(14 * 1024 * 1024), "Showing the first 2 MiB of 14 MB — read only");
+  assert.equal(headBanner(14 * 1024 * 1024), "Mostrando los primeros 2 MiB de 14 MB — solo lectura");
 });
 
 test("cursorLabel and statusParts build the editor status bar", () => {
-  assert.equal(cursorLabel(7, 43, 0), "Ln 7, Col 43");
-  assert.equal(cursorLabel(33, 24, 7), "Ln 33, Col 24 (7 selected)");
+  assert.equal(cursorLabel(7, 43, 0), "Lín. 7, Col. 43");
+  assert.equal(cursorLabel(33, 24, 7), "Lín. 33, Col. 24 (7 seleccionados)");
   const parts = statusParts({ line: 7, col: 43, selected: 0, indent: { tabs: false, size: 2 }, utf8: true, eol: "LF", language: "TypeScript", wrap: false, size: 2150 });
-  assert.deepEqual(parts, ["Ln 7, Col 43", "Spaces: 2", "UTF-8", "LF", "TypeScript", "Wrap: off", "2.1 KB"]);
+  assert.deepEqual(parts, ["Lín. 7, Col. 43", "Espacios: 2", "UTF-8", "LF", "TypeScript", "Ajuste: no", "2.1 KB"]);
   const ro = statusParts({ line: 3, col: 1, selected: 0, indent: { tabs: false, size: 4 }, utf8: false, eol: "CRLF", language: "CSV", wrap: true, size: 2458 });
-  assert.deepEqual(ro, ["Ln 3, Col 1", "Spaces: 4", "Not UTF-8", "CRLF", "CSV", "Wrap: on", "2.4 KB"]);
+  assert.deepEqual(ro, ["Lín. 3, Col. 1", "Espacios: 4", "No UTF-8", "CRLF", "CSV", "Ajuste: sí", "2.4 KB"]);
 });
 
 type View = Parameters<typeof bodyKind>[0];
@@ -236,7 +236,7 @@ test("changedLines finds the lines an edit touched, so a wrapped 2 MiB file re-m
 test("colourPlan colours a file in a known language up to COLOUR_LIMIT and says why a bigger one is plain", () => {
   const base = { path: "src/a.ts", composing: false, coarse: false, focused: true, drift: false };
   assert.deepEqual(colourPlan({ ...base, length: COLOUR_LIMIT }), { load: true, show: true, note: null });
-  assert.deepEqual(colourPlan({ ...base, length: COLOUR_LIMIT + 1 }), { load: false, show: false, note: "Plain text: file too large for colours" });
+  assert.deepEqual(colourPlan({ ...base, length: COLOUR_LIMIT + 1 }), { load: false, show: false, note: "Texto sin formato: archivo demasiado grande para los colores" });
   assert.deepEqual(colourPlan({ ...base, path: "notes.txt", length: 10 }), { load: false, show: false, note: null }, "no language: no note either");
   assert.deepEqual(colourPlan({ ...base, path: "big.txt", length: COLOUR_LIMIT * 4 }), { load: false, show: false, note: null });
 });
@@ -246,7 +246,7 @@ test("colourPlan shows the textarea's own text while an IME composes, and on tou
   assert.deepEqual(colourPlan({ ...base, composing: true }), { load: true, show: false, note: null }, "composed text is never invisible");
   assert.deepEqual(colourPlan({ ...base, coarse: true, focused: true }), { load: true, show: false, note: null }, "touch: handles, magnifier and keyboard see real text");
   assert.deepEqual(colourPlan({ ...base, coarse: true, focused: false }), { load: true, show: true, note: null }, "touch: colours while reading");
-  assert.deepEqual(colourPlan({ ...base, drift: true }), { load: true, show: false, note: "Plain text: colours off, the line layout differs" });
+  assert.deepEqual(colourPlan({ ...base, drift: true }), { load: true, show: false, note: "Texto sin formato: colores desactivados, el diseño de líneas no coincide" });
 });
 
 test("colourable is true only where the status bar names a language", () => {

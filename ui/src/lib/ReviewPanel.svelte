@@ -32,7 +32,7 @@
   } = $props();
 </script>
 
-<div class="ptabs" class:rail={collapsed} role="tablist" aria-label="Review" aria-orientation={collapsed ? "vertical" : "horizontal"}>
+<div class="ptabs" class:rail={collapsed} role="tablist" aria-label="Revisión" aria-orientation={collapsed ? "vertical" : "horizontal"}>
   {#each views as [v, label, icon]}
     {@const open = panel === v && !collapsed}
     <button
@@ -41,7 +41,7 @@
       role="tab"
       aria-selected={panel === v}
       aria-expanded={panel === v ? !collapsed : undefined}
-      title={open ? `Collapse panel (${label})` : collapsed ? `Show ${label}` : label}
+      title={open ? `Contraer el panel (${label})` : collapsed ? `Mostrar ${label}` : label}
       onclick={() => onpick(v)}
     >
       <span class="pill"><Icon name={icon} size={collapsed ? RAIL_ICON : 20} /></span>{label}
@@ -53,7 +53,7 @@
     {#if space}
       {#key panel}
         {#await loaders[panel]()}
-          <div class="placeholder">Loading…</div>
+          <div class="placeholder">Cargando…</div>
         {:then view}
           <view.default {token} {space} compact={width < 760} {onopen} {opened} />
         {:catch e}
@@ -61,7 +61,7 @@
         {/await}
       {/key}
     {:else}
-      <div class="placeholder">Open a project to review its files and changes here.</div>
+      <div class="placeholder">Abre un proyecto para revisar aquí sus archivos y cambios.</div>
     {/if}
   </div>
 {/if}

@@ -176,14 +176,14 @@ test("closing the review tab, with its × or Esc, returns to the console; nothin
 
 test("the tab is labelled Changes N next to the consoles, and #N for a pull request", () => {
   assert.deepEqual(reviewTab(changesTab(), 7), {
-    label: "Changes 7",
-    title: "Changes: 7 changed files",
+    label: "Cambios 7",
+    title: "Cambios: 7 archivos modificados",
     icon: "i-diff",
-    closeLabel: "Close Changes",
+    closeLabel: "Cerrar cambios",
   });
-  assert.deepEqual(reviewTab(changesTab(), 1), { label: "Changes 1", title: "Changes: 1 changed file", icon: "i-diff", closeLabel: "Close Changes" });
-  assert.deepEqual(reviewTab(changesTab(), null), { label: "Changes", title: "Changes: changed files", icon: "i-diff", closeLabel: "Close Changes" }, "the count may not be known yet");
-  assert.deepEqual(reviewTab(prTab(42), 7), { label: "#42", title: "Pull request #42", icon: "i-pr", closeLabel: "Close pull request #42" });
+  assert.deepEqual(reviewTab(changesTab(), 1), { label: "Cambios 1", title: "Cambios: 1 archivo modificado", icon: "i-diff", closeLabel: "Cerrar cambios" });
+  assert.deepEqual(reviewTab(changesTab(), null), { label: "Cambios", title: "Cambios: archivos modificados", icon: "i-diff", closeLabel: "Cerrar cambios" }, "the count may not be known yet");
+  assert.deepEqual(reviewTab(prTab(42), 7), { label: "#42", title: "PR #42", icon: "i-pr", closeLabel: "Cerrar el PR #42" });
   assert.equal(reviewTab(prTab(42), null).label, "#42", "the PR label does not depend on the changed files");
 });
 

@@ -66,19 +66,25 @@ export function withAddress(base: string, address: string): string | null {
   return u.origin;
 }
 
-/** What the daemon's errors mean to the person linking; unknown errors are shown as they come. */
+/** What the daemon's errors mean to the person linking; unknown errors are shown as they come. The daemon answers in
+ * Spanish; the English keys stay for a daemon built before its messages were translated. */
 export function pairError(message: string): string {
   switch (message) {
     case "invalid or expired code":
-      return "Invalid or expired code. A code works once and expires after 5 minutes: create a new one on the computer.";
+    case "código inválido o caducado":
+      return "Código inválido o caducado. Un código sirve una vez y caduca a los 5 minutos: crea uno nuevo en el ordenador.";
     case "name too long":
-      return `Name too long: ${MAX} characters at most.`;
+    case "nombre demasiado largo":
+      return `Nombre demasiado largo: ${MAX} caracteres como máximo.`;
     case "platform too long":
-      return `Platform too long: ${MAX} characters at most.`;
+    case "plataforma demasiado larga":
+      return `Plataforma demasiado larga: ${MAX} caracteres como máximo.`;
     case "too many attempts, try again later":
-      return "Too many attempts, try again later (in 5 minutes).";
+    case "demasiados intentos, inténtalo más tarde":
+      return "Demasiados intentos; vuelve a probar más tarde (en 5 minutos).";
     case "owner only":
-      return "Only the computer's owner can do this.";
+    case "solo el propietario":
+      return "Solo el propietario del ordenador puede hacer esto.";
     default:
       return message;
   }
@@ -95,7 +101,7 @@ export async function pairWith(fetcher: typeof fetch, url: string, code: string,
       credentials: "omit",
     });
   } catch {
-    throw new Error(`Can't reach ${url}. Check the address and that this phone is on the same network or tailnet.`);
+    throw new Error(`No se puede llegar a ${url}. Revisa la dirección y que este teléfono esté en la misma red o tailnet.`);
   }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(pairError(body.error ?? res.statusText));
@@ -115,14 +121,14 @@ export function deviceLabel(ua: string): { name: string; platform: string } {
   else if (/CrOS/.test(ua)) [device, os] = ["Chromebook", "ChromeOS"];
   else if (/Linux/.test(ua)) [device, os] = ["Linux", "Linux"];
   const browser = /Edg(A|iOS)?\//.test(ua) ? "Edge" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "";
-  const name = browser && device ? `${browser} on ${device}` : browser || device || "Browser";
-  return { name: name.slice(0, MAX), platform: (os ? `${os} · browser` : "browser").slice(0, MAX) };
+  const name = browser && device ? `${browser} en ${device}` : browser || device || "Navegador";
+  return { name: name.slice(0, MAX), platform: (os ? `${os} · navegador` : "navegador").slice(0, MAX) };
 }
 
 /** The Android app links as "Hydro app" on "Android 14 · app". */
 export function appLabel(ua: string): { name: string; platform: string } {
   const v = /Android ([\d.]+)/.exec(ua)?.[1];
-  return { name: "Hydro app", platform: `Android${v ? ` ${v}` : ""} · app` };
+  return { name: "App de Hydro", platform: `Android${v ? ` ${v}` : ""} · app` };
 }
 
 /** "4:32" until the code expires, then null. */

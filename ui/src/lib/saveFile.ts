@@ -63,7 +63,7 @@ export async function saveToDevice(bridge: FilesBridge, blob: Blob, name: string
   const id = `${Date.now().toString(36)}-${++nextId}`;
   const step = async (message: object) => {
     const r = await request(bridge, { ...message, id });
-    if (!r.ok) throw new Error(r.error || "Could not save the file");
+    if (!r.ok) throw new Error(r.error || "No se pudo guardar el archivo");
     return r;
   };
   await step({ op: "begin", name, mime: mime || blob.type || "application/octet-stream" });

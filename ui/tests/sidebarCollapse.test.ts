@@ -58,16 +58,16 @@ test("the phone path is unchanged: no width class, and no collapse control in th
   assert.equal(desktopClass(760), null);
   assert.equal(desktopClass(360), null);
   for (const file of ["PhoneMachines.svelte", "PhoneProjects.svelte", "PhoneProject.svelte"]) {
-    assert.doesNotMatch(src(file), /Collapse sidebar|Expand sidebar/, `${file} is a phone screen`);
+    assert.doesNotMatch(src(file), /Contraer el panel lateral|Expandir el panel lateral/, `${file} is a phone screen`);
   }
 });
 
 test("the panel's collapse button and the rail's expand button name themselves for a screen reader", () => {
   const sidebar = src("Sidebar.svelte");
-  assert.match(sidebar, /aria-label="Collapse sidebar \(Ctrl\+Shift\+B\)"/);
-  assert.match(sidebar, /aria-label="Expand sidebar \(Ctrl\+Shift\+B\)"/);
-  assert.match(sidebar, /title="Collapse sidebar · Ctrl\+Shift\+B"/);
-  assert.match(sidebar, /title="Expand sidebar · Ctrl\+Shift\+B"/);
+  assert.match(sidebar, /aria-label="Contraer el panel lateral \(Ctrl\+Shift\+B\)"/);
+  assert.match(sidebar, /aria-label="Expandir el panel lateral \(Ctrl\+Shift\+B\)"/);
+  assert.match(sidebar, /title="Contraer el panel lateral · Ctrl\+Shift\+B"/);
+  assert.match(sidebar, /title="Expandir el panel lateral · Ctrl\+Shift\+B"/);
 });
 
 test("every rail button carries an aria-label and a title, so an avatar is never an unlabelled glyph", () => {

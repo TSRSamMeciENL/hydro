@@ -38,10 +38,10 @@
   }
 </script>
 
-<Sheet title="Rename console" onclose={onclose}>
+<Sheet title="Renombrar consola" onclose={onclose}>
   <div class="rn">
     <label class="fld">
-      <span>Name</span>
+      <span>Nombre</span>
       <input
         bind:this={field}
         bind:value={text}
@@ -58,12 +58,12 @@
       />
     </label>
     {#if error}<p class="err" id="rn-error" role="alert">{error}</p>{/if}
-    <p class="hint" id="rn-hint">Leave it empty to keep the automatic name ({c.title}).</p>
+    <p class="hint" id="rn-hint">Déjalo vacío para mantener el nombre automático ({c.title}).</p>
     <div class="row">
-      <button class="btn text" onclick={() => onsave(null)}>Use automatic name</button>
+      <button class="btn text" onclick={() => onsave(null)}>Usar el nombre automático</button>
       <span class="grow"></span>
-      <button class="btn text" onclick={onclose}>Cancel</button>
-      <button class="btn filled" onclick={save}>Save</button>
+      <button class="btn text" onclick={onclose}>Cancelar</button>
+      <button class="btn filled" onclick={save}>Guardar</button>
     </div>
   </div>
 </Sheet>

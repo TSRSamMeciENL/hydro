@@ -37,7 +37,7 @@
 
 <div class="pscroll">
   <NeedsYouCard items={waiting} {now} {onmore} onopen={(w: { machine: Machine | null; ref: AgentRef }) => onopen(w.machine!.id, w.ref.console.id)} />
-  <div class="ph label-s"><span>MACHINES</span><span class="n">{machines.length}</span></div>
+  <div class="ph label-s"><span>EQUIPOS</span><span class="n">{machines.length}</span></div>
   {#each machines as m (m.id)}
     {@const probe = m.current ? null : probes[m.id]}
     {@const st = m.current ? (reachable ? "online" : "offline") : (probe?.state ?? "checking")}
@@ -60,7 +60,7 @@
       {/if}
     </button>
   {/each}
-  <button class="btn tonal linkbtn" onclick={onlink}><Icon name="i-add" size={18} />{machines.length ? "Link a machine" : "Link your first machine"}</button>
+  <button class="btn tonal linkbtn" onclick={onlink}><Icon name="i-add" size={18} />{machines.length ? "Vincular un equipo" : "Vincula tu primer equipo"}</button>
 </div>
 
 <style>

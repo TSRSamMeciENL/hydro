@@ -48,12 +48,13 @@ export function fromStart(body: unknown): NetState | null {
 /** The network checked again after turning Tailscale on: never a second start. */
 export function afterStart(n: Network): NetState {
   const state = fromNetwork(n);
-  return state.kind === "starting" ? { kind: "error", message: "Tailscale is on, but hydrod is not listening on it yet. Check again in a moment." } : state;
+  return state.kind === "starting" ? { kind: "error", message: "Tailscale está activo, pero hydrod aún no escucha en él. Vuelve a comprobar en un momento." } : state;
 }
 
-/** A failed request: 404 is a daemon without `/api/network`; anything else is shown as hydrod said it. */
+/** A failed request: 404 is a daemon without `/api/network`; anything else is shown as hydrod said it. The daemon
+ * answers in Spanish ("no encontrado"); the English wording stays for a daemon built before that. */
 export function fromError(message: string): NetState {
-  if (message === "not found" || /^HTTP 404\b/.test(message)) return { kind: "unknown" };
+  if (/^(not found|no encontrado)$/i.test(message.trim()) || /^HTTP 404\b/.test(message)) return { kind: "unknown" };
   return { kind: "error", message };
 }
 
@@ -61,8 +62,8 @@ export function fromError(message: string): NetState {
 export function networkLine(n: Network | null): string | null {
   if (!n) return null;
   const t = n.tailscale;
-  if (!t.installed) return "Tailscale not installed: phones cannot reach this computer yet";
-  if (!t.running) return "Tailscale stopped: it turns on when you link a phone";
+  if (!t.installed) return "Tailscale no está instalado: los teléfonos aún no pueden llegar a este ordenador";
+  if (!t.running) return "Tailscale detenido: se enciende al vincular un teléfono";
   const url = tailscaleUrl(n);
-  return t.listening && url ? `Reachable on Tailscale at ${url}` : "Tailscale on, not listening yet: it starts when you link a phone";
+  return t.listening && url ? `Accesible por Tailscale en ${url}` : "Tailscale activo, aún sin escuchar: se inicia al vincular un teléfono";
 }

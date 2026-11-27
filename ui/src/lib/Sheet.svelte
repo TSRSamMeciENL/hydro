@@ -33,12 +33,12 @@
 </script>
 
 <svelte:window onkeydowncapture={onKey} />
-<button class="scrim" aria-label="Close" title="Close" onclick={onclose}></button>
+<button class="scrim" aria-label="Cerrar" title="Cerrar" onclick={onclose}></button>
 <div class="sheet" class:dialog class:large role="dialog" aria-modal="true" aria-label={title} tabindex="-1" data-layer bind:this={box}>
   <div class="grip"></div>
   <div class="title">
     <span>{title}</span>
-    <button class="icon-btn sm x" aria-label="Close" title="Close · Esc" onclick={onclose}><Icon name="i-close" /></button>
+    <button class="icon-btn sm x" aria-label="Cerrar" title="Cerrar · Esc" onclick={onclose}><Icon name="i-close" /></button>
   </div>
   <div class="body">{@render children()}</div>
 </div>

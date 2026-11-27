@@ -22,13 +22,13 @@
   } = $props();
 
   let list = $derived(alerts ?? loadAlerts(localStorage));
-  const machineName = (id: string) => machines.find((m) => m.id === id)?.name ?? "A forgotten machine";
+  const machineName = (id: string) => machines.find((m) => m.id === id)?.name ?? "Un equipo olvidado";
 
   function ago(at: number): string {
     const s = (now - at) / 1000;
-    if (s < 60) return "just now";
-    if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-    if (s < 86_400) return `${Math.floor(s / 3600)}h ago`;
+    if (s < 60) return "ahora mismo";
+    if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+    if (s < 86_400) return `hace ${Math.floor(s / 3600)} h`;
     return new Date(at).toLocaleDateString();
   }
 
@@ -40,8 +40,8 @@
 
 <div class="alerts">
   <div class="ph label-s">
-    <span>ALERTS{list.length ? ` · ${list.length}` : ""}</span>
-    {#if list.length}<button class="btn text sm" onclick={clear}>Clear</button>{/if}
+    <span>ALERTAS{list.length ? ` · ${list.length}` : ""}</span>
+    {#if list.length}<button class="btn text sm" onclick={clear}>Borrar</button>{/if}
   </div>
   {#each list as a (`${a.at}:${a.machine}:${a.console_id}`)}
     <button class="nav-item compact" onclick={() => onopen(a.machine, a.console_id)}>
@@ -50,9 +50,9 @@
       <Icon name="i-chev" size={18} />
     </button>
   {:else}
-    <p class="hint"><Icon name="i-bell" size={24} /><span>When an agent waits for you or finishes, it shows up here.</span></p>
+    <p class="hint"><Icon name="i-bell" size={24} /><span>Cuando un agente te espera o termina, aparece aquí.</span></p>
   {/each}
-  {#if list.length}<p class="note">Alerts live on this phone only. A tap opens that console on its machine.</p>{/if}
+  {#if list.length}<p class="note">Las alertas viven solo en este teléfono. Al tocar una se abre esa consola en su equipo.</p>{/if}
 </div>
 
 <style>

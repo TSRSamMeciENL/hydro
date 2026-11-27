@@ -54,9 +54,9 @@
   }
 
   const states: [typeof prState, string][] = [
-    ["open", "Open"],
-    ["closed", "Closed"],
-    ["all", "All"],
+    ["open", "Abiertos"],
+    ["closed", "Cerrados"],
+    ["all", "Todos"],
   ];
 </script>
 
@@ -65,14 +65,14 @@
 {:else}
   <div class="pulls">
     <div class="toolbar">
-      <div class="segmented" role="group" aria-label="Pull request state">
+      <div class="segmented" role="group" aria-label="Estado de los PR">
         {#each states as [s, label]}
           <button class:on={prState === s} aria-pressed={prState === s} onclick={() => (prState = s)}>{label}</button>
         {/each}
       </div>
       <span class="grow"></span>
       {#if list?.repo}<span class="chip repo" title={list.repo}><Icon name="i-pr" size={16} /><span>{list.repo}</span></span>{/if}
-      <button class="icon-btn sm" onclick={load} disabled={loading} title="Refresh" aria-label="Refresh">{loading ? "…" : "↻"}</button>
+      <button class="icon-btn sm" onclick={load} disabled={loading} title="Actualizar" aria-label="Actualizar">{loading ? "…" : "↻"}</button>
     </div>
     {#if error}
       <div class="alert">{error}</div>
@@ -88,11 +88,11 @@
             <Icon name="i-chev" size={16} />
           </button>
         {:else}
-          <div class="empty">No {prState === "all" ? "" : prState} pull requests.</div>
+          <div class="empty">No hay PR{prState === "all" ? "" : prState === "open" ? " abiertos" : " cerrados"}.</div>
         {/each}
       </div>
     {:else}
-      <div class="empty">Loading…</div>
+      <div class="empty">Cargando…</div>
     {/if}
   </div>
 {/if}

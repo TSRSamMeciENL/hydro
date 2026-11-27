@@ -47,7 +47,7 @@
   }
 </script>
 
-<div class="railsec" aria-label="Projects">
+<div class="railsec" aria-label="Proyectos">
   {#each spaces as space (space.id)}
     {@const on = space.id === activeSpaceId && page === "console"}
     {@const badge = spaceBadge(space, machineStatus)}
@@ -58,7 +58,7 @@
   {/each}
 </div>
 
-<div class="railsec foot" aria-label="Agents">
+<div class="railsec foot" aria-label="Agentes">
   {#each agents as a (a.console.id)}
     {@const on = a.console.id === activeConsoleId && page === "console"}
     {@const look = agentLook(a.agent.state).label}
@@ -72,10 +72,10 @@
       <AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={24} />
     </button>
   {/each}
-  <button class="railbtn tiny" class:on={page === "processes"} aria-label="Processes" title="Processes" onclick={onprocesses}>
+  <button class="railbtn tiny" class:on={page === "processes"} aria-label="Procesos" title="Procesos" onclick={onprocesses}>
     <Icon name="i-cpu" size={18} />
   </button>
-  <button class="railbtn tiny" class:on={settingsOpen} aria-label="Settings" title="Settings" onclick={onsettings}>
+  <button class="railbtn tiny" class:on={settingsOpen} aria-label="Ajustes" title="Ajustes" onclick={onsettings}>
     <Icon name="i-tune" size={18} />
   </button>
 </div>

@@ -104,14 +104,14 @@
 
 {#snippet num(line: DiffLine, value: number | null)}
   {#if onpick && value != null && line.kind !== "no_newline"}
-    <button class="lnbtn" title="Comment on this line" onclick={() => onpick(line, sideOf(line))}>{value}</button>
+    <button class="lnbtn" title="Comentar esta línea" onclick={() => onpick(line, sideOf(line))}>{value}</button>
   {:else}{value ?? ""}{/if}
 {/snippet}
 
 {#if file.binary}
-  <div class="notice">Binary file changed.</div>
+  <div class="notice">El archivo binario cambió.</div>
 {:else if file.hunks.length === 0}
-  <div class="notice">No content changes{file.old_path ? ` (renamed from ${file.old_path})` : ""}.</div>
+  <div class="notice">Sin cambios de contenido{file.old_path ? ` (renombrado desde ${file.old_path})` : ""}.</div>
 {:else}
   <div class="diff">
     <table class:split>

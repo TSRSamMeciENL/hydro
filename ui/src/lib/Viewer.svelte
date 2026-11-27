@@ -236,9 +236,9 @@
   async function copyPath() {
     try {
       await navigator.clipboard.writeText(shownPath);
-      note("Path copied.");
+      note("Ruta copiada.");
     } catch {
-      note("This browser did not allow copying the path.", true);
+      note("Este navegador no permitió copiar la ruta.", true);
     }
   }
 
@@ -253,7 +253,7 @@
 {/snippet}
 
 {#snippet pathCrumbs()}
-  <button class="icon-btn sm back" onclick={onback} aria-label="Back to files"><Icon name="i-back" size={18} /></button>
+  <button class="icon-btn sm back" onclick={onback} aria-label="Volver a los archivos"><Icon name="i-back" size={18} /></button>
   <span class="crumbs" title={shownPath}>
     {#each crumbs as part, i}
       {#if i < crumbs.length - 1}<span class="dir">{part}</span><span class="sep" aria-hidden="true">›</span>{:else}<b>{part}</b>{/if}
@@ -263,20 +263,20 @@
 
 {#snippet tools()}
   {#if doc}
-    <button class="ib marks" aria-pressed={showChanges} aria-label="Mark changed lines" title="Mark changed lines" onclick={toggleMarks}><Icon name="i-diff" size={16} /></button>
+    <button class="ib marks" aria-pressed={showChanges} aria-label="Marcar las líneas cambiadas" title="Marcar las líneas cambiadas" onclick={toggleMarks}><Icon name="i-diff" size={16} /></button>
   {/if}
-  <a class="ib download" href={downloadUrl(token, spaceId, shownPath)} onclick={download} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
+  <a class="ib download" href={downloadUrl(token, spaceId, shownPath)} onclick={download} download title="Descargar" aria-label="Descargar"><Icon name="i-upload" size={16} /></a>
 {/snippet}
 
 {#snippet getIt()}
-  <a class="act" href={downloadUrl(token, spaceId, shownPath)} onclick={download} download>Download</a>
+  <a class="act" href={downloadUrl(token, spaceId, shownPath)} onclick={download} download>Descargar</a>
 {/snippet}
 
 <div class="viewer">
   {#if doc}
     {#await loadEditor()}
       <header class="crumbbar">{@render crumbbar()}</header>
-      <div class="notice">Loading…</div>
+      <div class="notice">Cargando…</div>
     {:then ed}
       {#key doc.n}
         <ed.default
@@ -311,24 +311,24 @@
     {#if error}
       <div class="notice error">{error}</div>
     {:else if !view}
-      <div class="notice">Loading…</div>
+      <div class="notice">Cargando…</div>
     {:else}
       <!-- Binary, or over 2 MiB and not text the daemon can cut (design/hydro-compact 08, states 07 and 08). -->
       <div class="void">
         <Icon name="i-files" size={24} />
         {#if view.content.kind === "binary"}
-          <h3>Binary file · {formatSize(view.size)}</h3>
-          <p>Hydro opens text only. Download it to open it with another program.</p>
+          <h3>Archivo binario · {formatSize(view.size)}</h3>
+          <p>Hydro solo abre texto. Descárgalo para abrirlo con otro programa.</p>
         {:else}
-          <h3>Too large to open · {formatSize(view.size)}</h3>
-          <p>Hydro opens and edits files up to 2 MiB. Download it, or open it from a console.</p>
+          <h3>Demasiado grande para abrirlo · {formatSize(view.size)}</h3>
+          <p>Hydro abre y edita archivos de hasta 2 MiB. Descárgalo, o ábrelo desde una consola.</p>
         {/if}
         <div class="row">
           {@render getIt()}
-          <button class="act" onclick={copyPath}>Copy path</button>
+          <button class="act" onclick={copyPath}>Copiar ruta</button>
         </div>
       </div>
-      <footer class="sbar"><span>Read-only · {view.content.kind === "binary" ? "binary" : "too large"}</span><span class="grow"></span><span>{formatSize(view.size)}</span></footer>
+      <footer class="sbar"><span>Solo lectura · {view.content.kind === "binary" ? "binario" : "demasiado grande"}</span><span class="grow"></span><span>{formatSize(view.size)}</span></footer>
     {/if}
   {/if}
   {#if saved}<div class="saved" class:failed={saved.failed} role="status">{saved.text}</div>{/if}

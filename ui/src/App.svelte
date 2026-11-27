@@ -34,9 +34,9 @@
   const loadPulls = () => import("./lib/Pulls.svelte");
   const loadHistory = () => import("./lib/History.svelte");
   const views: [View, string, string][] = [
-    ["files", "Files", "i-files"],
-    ["changes", "Changes", "i-diff"],
-    ["history", "History", "i-history"],
+    ["files", "Archivos", "i-files"],
+    ["changes", "Cambios", "i-diff"],
+    ["history", "Historial", "i-history"],
     ["prs", "PRs", "i-pr"],
   ];
   const loaders = { files: loadFiles, changes: loadChanges, history: loadHistory, prs: loadPulls };
@@ -252,7 +252,7 @@
 
   /** The notice's Install: hydrod downloads, checks and starts the installer (its progress shows in Settings). */
   async function installUpdate() {
-    if (!token) throw new Error("Only the PC's owner can install an update");
+    if (!token) throw new Error("Solo el propietario del PC puede instalar una actualización");
     await api(token, "POST", "/updates/install");
   }
   let branches = $state<Record<string, string | null>>({});
@@ -263,10 +263,10 @@
   /** The phone keyboard is up while the console's keyboard field has focus; the bottom navigation steps aside. */
   let typing = $state(false);
   const sections: [Section, string, string][] = [
-    ["machines", "Machines", "i-home"],
-    ["agents", "Agents", "i-agent"],
-    ["alerts", "Alerts", "i-bell"],
-    ["settings", "Settings", "i-tune"],
+    ["machines", "Equipos", "i-home"],
+    ["agents", "Agentes", "i-agent"],
+    ["alerts", "Alertas", "i-bell"],
+    ["settings", "Ajustes", "i-tune"],
   ];
 
   $effect(() => saveNav(localStorage, nav));
@@ -964,7 +964,7 @@
       const path = await attachImage(session, id, file, remote(session), credentials(session));
       // A slow upload may finish after the user moved to another console: never type into that one.
       if (activeConsoleId === id) terminal?.sendKey(promptPath(path));
-      else attachNote = "Image sent; its console is no longer open";
+      else attachNote = "Imagen enviada; su consola ya no está abierta";
     } catch (e) {
       attachNote = errorMessage(e);
     } finally {
@@ -1019,7 +1019,7 @@
 <Sprite />
 <svelte:window onkeydown={shortcutKey} />
 {#snippet chunkFail(e: unknown)}
-  <div class="alert chunk-fail" role="alert">{errorMessage(e)} <button class="btn tonal sm" onclick={() => location.reload()}>Reload</button></div>
+  <div class="alert chunk-fail" role="alert">{errorMessage(e)} <button class="btn tonal sm" onclick={() => location.reload()}>Recargar</button></div>
 {/snippet}
 {#if chrome}
 {#await loadTitleBar() then bar}
@@ -1077,9 +1077,9 @@
       {@const m = navMachine}
       {@const look = machineState(!m.current && probes[m.id]?.state === "revoked" ? "revoked" : reachable ? "online" : "offline")}
       <header class="ptop">
-        <button class="icon-btn" aria-label="Back to machines" onclick={goBack}><Icon name="i-back" /></button>
+        <button class="icon-btn" aria-label="Volver a equipos" onclick={goBack}><Icon name="i-back" /></button>
         <span class="t"><b>{m.name}</b><span><span class="dot {look.dot}"></span> {look.text}{m.os ? ` · ${m.os}` : ""}</span></span>
-        <button class="icon-btn" aria-label="Machine menu" onclick={() => (menu = "machine")}><Icon name="i-more" /></button>
+        <button class="icon-btn" aria-label="Menú del equipo" onclick={() => (menu = "machine")}><Icon name="i-more" /></button>
       </header>
       {#if error}<div class="error">{error}</div>{/if}
       <div class="pbody">
@@ -1110,7 +1110,7 @@
       <header class="ptop">
         <span class="logo"><Icon name="i-hydro" size={18} /></span>
         <span class="t gap"><b>{section === "machines" ? "Hydro" : sections.find((x) => x[0] === section)?.[1]}</b><span>{homeSubtitle(machines.length, everyWaiting)}</span></span>
-        {#if section === "machines"}<button class="icon-btn" aria-label="Link a machine" title="Link a machine" onclick={() => (linking = { url: "" })}><Icon name="i-add" /></button>{/if}
+        {#if section === "machines"}<button class="icon-btn" aria-label="Vincular un equipo" title="Vincular un equipo" onclick={() => (linking = { url: "" })}><Icon name="i-add" /></button>{/if}
       </header>
       {#if error && section !== "settings"}<div class="error">{error}</div>{/if}
       <div class="pbody">
@@ -1141,7 +1141,7 @@
 {:else}
   <div class="shell" class:wide class:dragging={dragging !== null}>
     <!-- The frame, its width and its background stay here; the panel itself arrives in its own chunk. -->
-    <nav class="drawer" class:rail={leftRail} aria-label="Projects and agents" style:width="{sidebarWidth}px">
+    <nav class="drawer" class:rail={leftRail} aria-label="Proyectos y agentes" style:width="{sidebarWidth}px">
       {#await loadSidebar() then view}
         <view.default
           rail={leftRail}
@@ -1168,7 +1168,7 @@
       {:catch e}{@render chunkFail(e)}{/await}
     </nav>
     {#if wide && !leftRail}
-      {@render handle("left", "Resize spaces panel")}
+      {@render handle("left", "Redimensionar el panel de proyectos")}
     {/if}
 
     <section class="main">
@@ -1204,7 +1204,7 @@
           {/await}
         {:else if activeSpace && !wide && mode !== "terminal"}
           {#await loaders[mode]()}
-            <div class="placeholder">Loading…</div>
+            <div class="placeholder">Cargando…</div>
           {:then view}
             <view.default token={token!} space={activeSpace} compact={narrowScreen} onopen={openFile} opened={strip} />
           {:catch e}
@@ -1231,9 +1231,9 @@
           <!-- Kept running under a file or review tab; inert so typing never reaches the hidden console. -->
           <div class="layer con" inert={!!fileOn || !!centerReview}>{@render terminalView()}</div>
         {:else if activeSpace}
-          <div class="placeholder"><button class="btn tonal" onclick={() => newConsole()}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
+          <div class="placeholder"><button class="btn tonal" onclick={() => newConsole()}><Icon name="i-add" size={18} />Abrir una consola en {activeSpace.name}</button></div>
         {:else}
-          <div class="placeholder"><button class="btn tonal" onclick={() => (creating = true)}><Icon name="i-add" size={18} />Open a project folder</button></div>
+          <div class="placeholder"><button class="btn tonal" onclick={() => (creating = true)}><Icon name="i-add" size={18} />Abrir una carpeta de proyecto</button></div>
         {/if}
         {#if fileOn && activeSpace}
           <div class="layer fileon">
@@ -1272,8 +1272,8 @@
     </section>
 
     {#if wide}
-      {#if !collapsed}{@render handle("right", "Resize review panel")}{/if}
-      <aside class="panel" class:collapsed aria-label="Review" style:width="{collapsed ? RAIL : rightWidth}px">
+      {#if !collapsed}{@render handle("right", "Redimensionar el panel de revisión")}{/if}
+      <aside class="panel" class:collapsed aria-label="Revisión" style:width="{collapsed ? RAIL : rightWidth}px">
         {#await loadReview() then view}
           <view.default {views} {panel} {collapsed} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} />
         {:catch e}{@render chunkFail(e)}{/await}
@@ -1282,7 +1282,7 @@
     {#if creating}{@render openProject(location.hostname)}{/if}
     {#if settingsOpen}
       {#await loadSheet() then view}
-        <view.default title="Settings" dialog large onclose={closeSettings}>{@render settings()}</view.default>
+        <view.default title="Ajustes" dialog large onclose={closeSettings}>{@render settings()}</view.default>
       {:catch e}{@render chunkFail(e)}{/await}
     {/if}
   </div>
@@ -1310,7 +1310,7 @@
 
 {#snippet openProject(machine: string)}
   {#await loadSheet() then sheet}
-    <sheet.default title="Open project" dialog onclose={closeCreating}>
+    <sheet.default title="Abrir proyecto" dialog onclose={closeCreating}>
       {#await loadNewSpace() then view}
         <view.default token={session!} {machine} oncreated={spaceCreated} oncancel={closeCreating} />
       {/await}
@@ -1340,11 +1340,11 @@
 {#snippet keyBar()}
   <div class="keys">
     <!-- pointerdown default would move focus off the keyboard field and close the keyboard. -->
-    {#if touch}<button class="kbd" class:on={typing} aria-pressed={typing} onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Keyboard" aria-label="Keyboard"><Icon name="i-keyboard" size={18} /></button>{/if}
+    {#if touch}<button class="kbd" class:on={typing} aria-pressed={typing} onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Teclado" aria-label="Teclado"><Icon name="i-keyboard" size={18} /></button>{/if}
     {#each keys as [label, seq]}
       <button onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.sendKey(seq)}>{label}</button>
     {/each}
-    <button onpointerdown={(e) => e.preventDefault()} onclick={() => attachPicker?.click()} disabled={attaching} title={attaching ? "Sending image…" : "Send an image to the agent"} aria-label="Send an image to the agent"><Icon name="i-attach" size={18} /></button>
+    <button onpointerdown={(e) => e.preventDefault()} onclick={() => attachPicker?.click()} disabled={attaching} title={attaching ? "Enviando la imagen…" : "Enviar una imagen al agente"} aria-label="Enviar una imagen al agente"><Icon name="i-attach" size={18} /></button>
     <input type="file" accept="image/*" hidden bind:this={attachPicker} onchange={onAttach} />
     {#if attachNote}<span class="attach-note" role="alert">{attachNote}</span>{/if}
   </div>
@@ -1352,12 +1352,12 @@
 
 {#snippet settings()}
   {#await loadSettings() then view}
-    <view.default token={settingsToken!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
+    <view.default token={settingsToken!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Proyectos {leftWidth} px · revisión {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
   {/await}
 {/snippet}
 
 {#snippet homeNav(on: Section)}
-  <nav class="pnav" aria-label="Main">
+  <nav class="pnav" aria-label="Principal">
     {#each sections as [s, label, icon]}
       <button class:on={on === s} aria-current={on === s ? "page" : undefined} onclick={() => go(home(s))}>
         <span class="pill"><Icon name={icon} />{#if s === "agents" && everyWaiting}<span class="app-badge waiting">{everyWaiting}</span>{/if}</span>{label}
@@ -1383,7 +1383,7 @@
     onpointerdown={(e) => startResize(side, e)}
     onkeydown={(e) => resizeKey(side, e)}
   >
-    {#if dragging === side}<span class="tip {side}">↔ {shown(side)} px · saved on release</span>{/if}
+    {#if dragging === side}<span class="tip {side}">↔ {shown(side)} px · se guarda al soltar</span>{/if}
   </div>
 {/snippet}
 

@@ -93,10 +93,10 @@
     sel = !typed && strip.file !== null && rows[0]?.path === strip.file && rows[1]?.recent ? 1 : 0;
   }
   let count = $derived.by(() => {
-    if (!listing) return loading ? "Loading files…" : "";
+    if (!listing) return loading ? "Cargando archivos…" : "";
     const n = result.matches;
-    const shown = n > rows.length ? `, first ${rows.length} shown` : "";
-    return footer(listing.files.length, listing.truncated) + (typed ? ` · ${n} ${n === 1 ? "match" : "matches"}${shown}` : "");
+    const shown = n > rows.length ? `, se muestran los primeros ${rows.length}` : "";
+    return footer(listing.files.length, listing.truncated) + (typed ? ` · ${n} ${n === 1 ? "coincidencia" : "coincidencias"}${shown}` : "");
   });
   $effect(() => {
     void rows;
@@ -160,10 +160,10 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="qo" role="dialog" aria-modal="true" aria-label="Go to file in {space.name}" tabindex="-1" bind:this={box} onkeydown={trap}>
+<div class="qo" role="dialog" aria-modal="true" aria-label="Ir a un archivo en {space.name}" tabindex="-1" bind:this={box} onkeydown={trap}>
   <label class="in">
     <Icon name="i-search" size={16} />
-    <span class="sr">File name</span>
+    <span class="sr">Nombre de archivo</span>
     <input
       bind:this={input}
       bind:value={query}
@@ -172,38 +172,38 @@
       aria-controls="qo-list"
       aria-autocomplete="list"
       aria-activedescendant={rows[sel] ? `qo-${sel}` : undefined}
-      placeholder="Go to a file in {space.name}"
+      placeholder="Ir a un archivo en {space.name}"
       spellcheck="false"
       autocomplete="off"
       onkeydown={keys}
     />
   </label>
   {#if error}
-    <div class="alert" role="alert"><span>{error}</span><button class="btn tonal sm" onclick={retry}>Retry</button></div>
+    <div class="alert" role="alert"><span>{error}</span><button class="btn tonal sm" onclick={retry}>Reintentar</button></div>
   {/if}
   <!-- Rows are never focused: the field keeps the focus and points at the picked row (aria-activedescendant). -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <ul id="qo-list" role="listbox" aria-label="Files" bind:this={list} onpointerdown={(e) => e.preventDefault()}>
+  <ul id="qo-list" role="listbox" aria-label="Archivos" bind:this={list} onpointerdown={(e) => e.preventDefault()}>
     {#each rows as row, i (row.path)}
       {@const p = splitPath(row.path)}
       {#if !typed && (i === 0 ? row.recent : rows[i - 1].recent && !row.recent)}
-        <li class="sec" aria-hidden="true">{row.recent ? "Recently opened" : "Files"}</li>
+        <li class="sec" aria-hidden="true">{row.recent ? "Abiertos hace poco" : "Archivos"}</li>
       {/if}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <li id="qo-{i}" role="option" aria-selected={i === sel} title={row.path} onclick={(e) => open(row.path, e.altKey || e.ctrlKey || e.metaKey)} onpointermove={() => (sel = i)}>
         <Icon name={fileIcon(row.path)} size={16} />
         <span class="nm">{#each pieces(p.name, row.ranges, p.start) as s}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
         <span class="pa">{#each pieces(p.folder, row.ranges, 0) as s}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
-        {#if row.recent && !typed}<span class="sr">, recently opened</span>{/if}
+        {#if row.recent && !typed}<span class="sr">, abierto hace poco</span>{/if}
       </li>
     {/each}
   </ul>
   {#if !rows.length && !error}
-    <div class="none">{loading || all === null ? "Loading files…" : typed ? "No file matches." : "No files in this project."}</div>
+    <div class="none">{loading || all === null ? "Cargando archivos…" : typed ? "Ningún archivo coincide." : "Este proyecto no tiene archivos."}</div>
   {/if}
   <div class="hint">
     <span role="status">{count}</span>
-    <span class="keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> preview · <kbd>{mac ? "⌥" : "Alt+"}Enter</kbd> keep open · <kbd>Esc</kbd> close</span>
+    <span class="keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> elegir · <kbd>Enter</kbd> vista previa · <kbd>{mac ? "⌥" : "Alt+"}Enter</kbd> mantener abierto · <kbd>Esc</kbd> cerrar</span>
   </div>
 </div>
 

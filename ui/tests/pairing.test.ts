@@ -33,11 +33,11 @@ test("a typed code is uppercased and dashed; anything else is not a code", () =>
 });
 
 test("daemon errors are recognised by their exact text", () => {
-  assert.equal(pairError("invalid or expired code"), "Invalid or expired code. A code works once and expires after 5 minutes: create a new one on the computer.");
-  assert.equal(pairError("name too long"), "Name too long: 64 characters at most.");
-  assert.equal(pairError("platform too long"), "Platform too long: 64 characters at most.");
-  assert.equal(pairError("too many attempts, try again later"), "Too many attempts, try again later (in 5 minutes).");
-  assert.equal(pairError("owner only"), "Only the computer's owner can do this.");
+  assert.equal(pairError("código inválido o caducado"), "Código inválido o caducado. Un código sirve una vez y caduca a los 5 minutos: crea uno nuevo en el ordenador.");
+  assert.equal(pairError("nombre demasiado largo"), "Nombre demasiado largo: 64 caracteres como máximo.");
+  assert.equal(pairError("platform too long"), "Plataforma demasiado larga: 64 caracteres como máximo.");
+  assert.equal(pairError("too many attempts, try again later"), "Demasiados intentos; vuelve a probar más tarde (en 5 minutos).");
+  assert.equal(pairError("owner only"), "Solo el propietario del ordenador puede hacer esto.");
   assert.equal(pairError("something new"), "something new");
 });
 
@@ -48,36 +48,36 @@ test("linking calls the machine's POST /api/pair cross-origin, without credentia
     const body = { device_id: "d1", key: "secret-key", machine: { name: "home-server", os: "linux", version: "0.9.0", url: "http://100.88.12.4:7420" } };
     return new Response(JSON.stringify(body), { status: 201 });
   };
-  const entry = await pairWith(ok as typeof fetch, "http://100.88.12.4:7420", "HYD-7K2P-91QX", "Chrome on Android", "Android 14 · browser");
+  const entry = await pairWith(ok as typeof fetch, "http://100.88.12.4:7420", "HYD-7K2P-91QX", "Chrome en Android", "Android 14 · navegador");
   assert.deepEqual(entry, { url: "http://100.88.12.4:7420", device_id: "d1", key: "secret-key", name: "home-server" });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "http://100.88.12.4:7420/api/pair");
   assert.equal(calls[0].init.method, "POST");
   assert.equal(calls[0].init.credentials, "omit");
-  assert.deepEqual(JSON.parse(calls[0].init.body as string), { code: "HYD-7K2P-91QX", name: "Chrome on Android", platform: "Android 14 · browser" });
+  assert.deepEqual(JSON.parse(calls[0].init.body as string), { code: "HYD-7K2P-91QX", name: "Chrome en Android", platform: "Android 14 · navegador" });
 
-  const bad = async () => new Response(JSON.stringify({ error: "invalid or expired code" }), { status: 400 });
-  await assert.rejects(pairWith(bad as typeof fetch, "http://a:1", "HYD-7K2P-91QX", "n", "p"), { message: pairError("invalid or expired code") });
+  const bad = async () => new Response(JSON.stringify({ error: "código inválido o caducado" }), { status: 400 });
+  await assert.rejects(pairWith(bad as typeof fetch, "http://a:1", "HYD-7K2P-91QX", "n", "p"), { message: pairError("código inválido o caducado") });
   const locked = async () => new Response(JSON.stringify({ error: "too many attempts, try again later" }), { status: 429 });
   await assert.rejects(pairWith(locked as typeof fetch, "http://a:1", "HYD-7K2P-91QX", "n", "p"), { message: pairError("too many attempts, try again later") });
   const down = async () => {
     throw new TypeError("Failed to fetch");
   };
   await assert.rejects(pairWith(down as typeof fetch, "http://a:1", "HYD-7K2P-91QX", "n", "p"), {
-    message: "Can't reach http://a:1. Check the address and that this phone is on the same network or tailnet.",
+    message: "No se puede llegar a http://a:1. Revisa la dirección y que este teléfono esté en la misma red o tailnet.",
   });
 });
 
 test("the phone names itself after its browser and system, 64 characters at most", () => {
   const android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
-  assert.deepEqual(deviceLabel(android), { name: "Chrome on Android", platform: "Android 14 · browser" });
+  assert.deepEqual(deviceLabel(android), { name: "Chrome en Android", platform: "Android 14 · navegador" });
   const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
-  assert.deepEqual(deviceLabel(iphone), { name: "Safari on iPhone", platform: "iOS 18.1 · browser" });
+  assert.deepEqual(deviceLabel(iphone), { name: "Safari en iPhone", platform: "iOS 18.1 · navegador" });
   const edge = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0";
-  assert.deepEqual(deviceLabel(edge), { name: "Edge on Windows", platform: "Windows · browser" });
+  assert.deepEqual(deviceLabel(edge), { name: "Edge en Windows", platform: "Windows · navegador" });
   const odd = deviceLabel("x".repeat(300));
   assert.ok(odd.name.length <= 64 && odd.platform.length <= 64);
-  assert.deepEqual(odd, { name: "Browser", platform: "browser" });
+  assert.deepEqual(odd, { name: "Navegador", platform: "navegador" });
 });
 
 test("a pairing address on loopback is one a phone cannot reach", () => {

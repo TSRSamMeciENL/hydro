@@ -41,12 +41,12 @@ export function parseGoto(input: string, lines: number): Goto | null {
   const s = input.trim();
   if (!s) return null;
   const m = /^(\d+)(?:[:,](\d+))?$/.exec(s);
-  if (!m) return { error: "Type a line number, or line:column." };
+  if (!m) return { error: "Escribe un número de línea, o línea:columna." };
   const line = Number(m[1]);
-  if (line < 1 || line > lines) return { error: `Line ${line} is out of range: 1 to ${lines}.` };
+  if (line < 1 || line > lines) return { error: `La línea ${line} está fuera de rango: de 1 a ${lines}.` };
   if (m[2] === undefined) return { line, col: null };
   const col = Number(m[2]);
-  if (col < 1) return { error: `Column ${col} is out of range: 1 or more.` };
+  if (col < 1) return { error: `La columna ${col} está fuera de rango: 1 o más.` };
   return { line, col };
 }
 
@@ -84,9 +84,9 @@ export function findAll(text: string, query: string, opts: FindOptions, limit = 
 /** "6 of 8", "1 of 20000+", "No results", or nothing before a query is typed. */
 export function findLabel(index: number, total: number, limit: number, query: string): string {
   if (!query) return "";
-  if (total === 0) return "No results";
+  if (total === 0) return "Sin resultados";
   const of = total >= limit ? `${total}+` : `${total}`;
-  return index < 0 ? `${of} found` : `${index + 1} of ${of}`;
+  return index < 0 ? `${of} encontrados` : `${index + 1} de ${of}`;
 }
 
 /** The next (or previous) match, wrapping at either end; -1 when there are none. */
@@ -165,7 +165,7 @@ export function detectIndent(text: string, maxLines = 10000): Indent {
 }
 
 export function indentLabel(indent: Indent): string {
-  return indent.tabs ? `Tab Size: ${indent.size}` : `Spaces: ${indent.size}`;
+  return indent.tabs ? `Tabulación: ${indent.size}` : `Espacios: ${indent.size}`;
 }
 
 const LANGUAGES: Record<string, string> = {
@@ -173,10 +173,10 @@ const LANGUAGES: Record<string, string> = {
   js: "JavaScript", jsx: "JavaScript JSX", mjs: "JavaScript", cjs: "JavaScript",
   svelte: "Svelte", vue: "Vue", rs: "Rust", py: "Python", go: "Go", java: "Java", kt: "Kotlin", cs: "C#",
   c: "C", h: "C", cpp: "C++", hpp: "C++", cc: "C++", swift: "Swift", rb: "Ruby", php: "PHP", lua: "Lua",
-  md: "Markdown", markdown: "Markdown", json: "JSON", jsonc: "JSON with Comments", toml: "TOML", yaml: "YAML",
+  md: "Markdown", markdown: "Markdown", json: "JSON", jsonc: "JSON con comentarios", toml: "TOML", yaml: "YAML",
   yml: "YAML", xml: "XML", html: "HTML", htm: "HTML", css: "CSS", scss: "SCSS", sql: "SQL", csv: "CSV",
-  sh: "Shell Script", bash: "Shell Script", zsh: "Shell Script", ps1: "PowerShell", bat: "Batch", cmd: "Batch",
-  ini: "Ini", conf: "Properties", txt: "Plain Text", log: "Log", svg: "XML", lock: "Lock",
+  sh: "Script de shell", bash: "Script de shell", zsh: "Script de shell", ps1: "PowerShell", bat: "Batch", cmd: "Batch",
+  ini: "Ini", conf: "Propiedades", txt: "Texto sin formato", log: "Registro", svg: "XML", lock: "Lock",
 };
 const NAMED: Record<string, string> = {
   dockerfile: "Dockerfile", makefile: "Makefile", "cargo.lock": "TOML", ".gitignore": "Ignore",
@@ -188,7 +188,7 @@ export function languageName(path: string): string {
   const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
   if (NAMED[name]) return NAMED[name];
   const dot = name.lastIndexOf(".");
-  return (dot > 0 && LANGUAGES[name.slice(dot + 1)]) || "Plain Text";
+  return (dot > 0 && LANGUAGES[name.slice(dot + 1)]) || "Texto sin formato";
 }
 
 /** "512 B", "2.1 KB", "14 MB": the rule the rest of the app uses (`formatSize`). */
@@ -206,11 +206,11 @@ export function humanSize(bytes: number): string {
 
 /** The banner over the first 2 MiB of a bigger text file (`file/view?head=1`). */
 export function headBanner(size: number): string {
-  return `Showing the first 2 MiB of ${humanSize(size)} — read only`;
+  return `Mostrando los primeros 2 MiB de ${humanSize(size)} — solo lectura`;
 }
 
 export function cursorLabel(line: number, col: number, selected: number): string {
-  return `Ln ${line}, Col ${col}${selected ? ` (${selected} selected)` : ""}`;
+  return `Lín. ${line}, Col. ${col}${selected ? ` (${selected} seleccionados)` : ""}`;
 }
 
 export interface StatusInput {
@@ -230,10 +230,10 @@ export function statusParts(s: StatusInput): string[] {
   return [
     cursorLabel(s.line, s.col, s.selected),
     indentLabel(s.indent),
-    s.utf8 ? "UTF-8" : "Not UTF-8",
+    s.utf8 ? "UTF-8" : "No UTF-8",
     s.eol,
     s.language,
-    `Wrap: ${s.wrap ? "on" : "off"}`,
+    `Ajuste: ${s.wrap ? "sí" : "no"}`,
     humanSize(s.size),
   ];
 }
@@ -348,7 +348,7 @@ export function changedLines(old: readonly number[], neu: readonly number[], del
 
 // Status bar languages Shiki has no grammar for (`highlight.ts` `languageFor` answers "text"): edited without colours,
 // and without downloading Shiki. `tests/highlight.test.ts` checks the two lists agree.
-const UNCOLOURED = new Set(["Plain Text", "Lock", "Properties", "EditorConfig"]);
+const UNCOLOURED = new Set(["Texto sin formato", "Lock", "Propiedades", "EditorConfig"]);
 
 /** The editor colours a file when the status bar names a language for it that Shiki has a grammar for (an SVG reads
  * as XML here, but Shiki knows no `svg`; `.env` reads as Properties, but Shiki colours it as a shell script). */
@@ -380,8 +380,8 @@ export interface ColourInput {
  */
 export function colourPlan(s: ColourInput): { load: boolean; show: boolean; note: string | null } {
   if (!colourable(s.path)) return { load: false, show: false, note: null };
-  if (s.length > COLOUR_LIMIT) return { load: false, show: false, note: "Plain text: file too large for colours" };
-  if (s.drift) return { load: true, show: false, note: "Plain text: colours off, the line layout differs" };
+  if (s.length > COLOUR_LIMIT) return { load: false, show: false, note: "Texto sin formato: archivo demasiado grande para los colores" };
+  if (s.drift) return { load: true, show: false, note: "Texto sin formato: colores desactivados, el diseño de líneas no coincide" };
   return { load: true, show: !s.composing && !(s.coarse && s.focused), note: null };
 }
 

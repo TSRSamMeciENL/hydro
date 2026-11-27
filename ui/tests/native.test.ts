@@ -81,7 +81,7 @@ test("the bridge's message is JSON and nothing else opens a console", () => {
 });
 
 test("the app's notification offers a View console action that names its own console", () => {
-  assert.deepEqual(consoleActions(), [{ id: VIEW_CONSOLE, actions: [{ id: VIEW_CONSOLE_ACTION, title: "View console" }] }]);
+  assert.deepEqual(consoleActions(), [{ id: VIEW_CONSOLE, actions: [{ id: VIEW_CONSOLE_ACTION, title: "Ver consola" }] }]);
   const n = pushNotice({ source: "push", title: "Pi finished", body: "Done", extra: data });
   assert.deepEqual(n!.options.extra, data, "the tap and the action carry the same console");
   assert.equal(pushNotice({ source: "local", title: "x", extra: data }), null, "our own notification never loops");

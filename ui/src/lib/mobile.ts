@@ -82,9 +82,9 @@ export function saveNav(store: Store, nav: Nav): void {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** "feat/phase6 · 3 consoles"; folders outside git have no branch. */
+/** "feat/phase6 · 3 consolas"; folders outside git have no branch. */
 export function projectDetail(branch: string | null, consoles: number): string {
-  return [branch, consoles ? plural(consoles, "console") : "no consoles"].filter(Boolean).join(" · ");
+  return [branch, consoles ? plural(consoles, "consola") : "sin consolas"].filter(Boolean).join(" · ");
 }
 
 /** "DESKTOP-1 › proyect-hydro": where an agent runs, so a notification that opens it never hides the project. */

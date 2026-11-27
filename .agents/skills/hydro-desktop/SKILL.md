@@ -33,27 +33,27 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 ## Desktop UI shell
 
 - Breakpoints: ≥1000 px three columns (left panel 296 px, resizable 240-420, review panel ≥360 px, centre ≥320 px,
-  `panels.ts`); 761-999 px the same panel and rail plus the Terminal/Files/Changes/History/PRs switch in the context bar, no review panel;
+  `panels.ts`); 761-999 px the same panel and rail plus the Terminal/Archivos/Cambios/Historial/PRs switch in the context bar, no review panel;
   ≤760 px or the Android app = phone layout, with no collapsible panel.
 - Left panel (`Sidebar.svelte` lazy: `Drawer.svelte` open, `SidebarRail.svelte` the 52 px rail): folded state saved
   per width class (`hydro.sidebar.wide`/`.half`); 40 px project rows, a flat 56 px
   two-line agents list anchored at 40-50 % of the panel, each section scrolling inside its half.
 - Review panel collapses to a 46 px rail (the open tab collapses, any tab expands), collapsed unless
   `hydro.panelCollapsed` is `"0"`.
-- Context bar: 32 px over the console — branch, "N changes" and "#N open" buttons (the branch's open PR) that open
+- Context bar: 32 px over the console — branch, "N cambios" and "#N abierto" buttons (the branch's open PR) that open
   the centre's review tabs, agent + state, activity; a narrow window shows the mode switch there instead
   (`ConsoleStatus.svelte`, `contextBar.ts`, `centerTabs.ts`).
-- Center tabs: ONE strip for consoles, files and the Changes N / #N review tab (`TabStrip.svelte`, `tabs.ts` +
+- Center tabs: ONE strip for consoles, files and the Cambios N / #N review tab (`TabStrip.svelte`, `tabs.ts` +
   `tabStrip.ts`, saved in `hydro.centerFiles`): preview/kept/unsaved tabs, menu, overflow; tabs follow Files renames
   and confirmed deletes. A file tab shows lazy `FileTab.svelte` over the `inert` console, `Breadcrumbs.svelte` above.
   Detail: `references/layout.md`.
-- Settings on desktop = lazy `Sheet dialog large` (min(960px, 92vw) × min(720px, 88dvh)); Devices only for the owner
+- Ajustes on desktop = lazy `Sheet dialog large` (min(960px, 92vw) × min(720px, 88dvh)); Devices only for the owner
   outside the phone layout.
 - Confirmations: `ask()` from lazy `dialog.ts`; never `confirm()`.
-- Shortcuts (desktop): `shortcuts.ts` plus Settings → Shortcuts (`Shortcuts.svelte`), overrides kept in `hydro.shortcuts`,
-  one action per key. Defaults: Ctrl+Shift+` new console, Ctrl+Alt+N new file, Ctrl+P go to file, Ctrl+Shift+B left panel (also with a console focused), Ctrl+Shift+F Files search. A console
+- Shortcuts (desktop): `shortcuts.ts` plus Ajustes → Atajos (`Shortcuts.svelte`), overrides kept in `hydro.shortcuts`,
+  one action per key. Defaults: Ctrl+Shift+` new console, Ctrl+Alt+N new file, Ctrl+P go to file, Ctrl+Shift+B left panel (also with a console focused), Ctrl+Shift+F Archivos search. A console
   and the editor keep their plain Ctrl+letter: only Ctrl+Shift, Ctrl+Alt, Ctrl+Tab and F-keys act there (`actionFor`).
-- New console (`newConsole`, phone too): a Windows space on a WSL machine asks Windows or WSL (`ConsoleKind.svelte`,
+- Nueva consola (`newConsole`, phone too): a Windows space on a WSL machine asks Windows or WSL (`ConsoleKind.svelte`,
   lazy); a WSL space never asks (`wslConsole.ts`); the phone asks (S4). On desktop the "+" opens the device's default
   kind (`hydro.shellDefault.<origin>`), and right click/Shift+F10 opens `ConsoleMenu.svelte` (the kinds of
   `GET /api/shells`, per-kind "set as default", `consoleMenu.ts`); none saved: the Windows console (`clickShell`). WSL

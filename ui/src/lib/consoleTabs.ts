@@ -20,8 +20,8 @@ export type NameCheck = { ok: true; name: string | null } | { ok: false; error: 
 export function checkName(text: string): NameCheck {
   const name = text.trim();
   if (!name) return { ok: true, name: null };
-  if ([...name].length > NAME_MAX) return { ok: false, error: `A name can have at most ${NAME_MAX} characters.` };
-  if (/\p{Cc}/u.test(name)) return { ok: false, error: "A name cannot contain control characters." };
+  if ([...name].length > NAME_MAX) return { ok: false, error: `Un nombre puede tener como máximo ${NAME_MAX} caracteres.` };
+  if (/\p{Cc}/u.test(name)) return { ok: false, error: "Un nombre no puede tener caracteres de control." };
   return { ok: true, name };
 }
 

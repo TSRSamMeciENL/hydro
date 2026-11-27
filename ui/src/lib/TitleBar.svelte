@@ -21,14 +21,14 @@
 </script>
 
 <header class="titlebar" data-tauri-drag-region="deep">
-  <span class="brand" title={error ? `Error: ${error}` : "Connected"}>
+  <span class="brand" title={error ? `Error: ${error}` : "Conectado"}>
     <span class="logo"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 10.5V9A4.5 4.5 0 0 1 13.5 9V10.5H4.5ZM4.5 9H13.5A1.5 1.5 0 0 1 15 10.5V10.5A1.5 1.5 0 0 1 13.5 12H4.5A1.5 1.5 0 0 1 3 10.5V10.5A1.5 1.5 0 0 1 4.5 9ZM6.75 10.5H11.25A.75.75 0 0 1 12 11.25V18.75A.75.75 0 0 1 11.25 19.5H6.75A.75.75 0 0 1 6 18.75V11.25A.75.75 0 0 1 6.75 10.5ZM2.25 13.5H5.25A.75.75 0 0 1 6 14.25V15.75A.75.75 0 0 1 5.25 16.5H2.25A.75.75 0 0 1 1.5 15.75V14.25A.75.75 0 0 1 2.25 13.5ZM12.75 13.5H14.25A.75.75 0 0 1 15 14.25V15.75A.75.75 0 0 1 14.25 16.5H12.75A.75.75 0 0 1 12 15.75V14.25A.75.75 0 0 1 12.75 13.5ZM4.5 19.5H13.5A1.5 1.5 0 0 1 15 21V21A1.5 1.5 0 0 1 13.5 22.5H4.5A1.5 1.5 0 0 1 3 21V21A1.5 1.5 0 0 1 4.5 19.5ZM18 13.5H21A1.5 1.5 0 0 1 22.5 15V15A1.5 1.5 0 0 1 21 16.5H18A1.5 1.5 0 0 1 16.5 15V15A1.5 1.5 0 0 1 18 13.5ZM18 19.5H18A1.5 1.5 0 0 1 19.5 21V21A1.5 1.5 0 0 1 18 22.5H18A1.5 1.5 0 0 1 16.5 21V21A1.5 1.5 0 0 1 18 19.5Z" fill="currentColor" /></svg></span>Hydro<span class="dot {error ? 'error' : 'done'}"></span>
   </span>
   <div class="mid">{@render children?.()}</div>
   <div class="ctl">
-    <button title="Minimize" aria-label="Minimize" onclick={win.minimize}><svg viewBox="0 0 16 16"><path d="M3.5 8.5h9" /></svg></button>
+    <button title="Minimizar" aria-label="Minimizar" onclick={win.minimize}><svg viewBox="0 0 16 16"><path d="M3.5 8.5h9" /></svg></button>
     <button title={look.label} aria-label={look.label} onclick={() => win.toggleMaximize().then((m) => (maximized = m))}><svg viewBox="0 0 16 16"><path d={look.path} /></svg></button>
-    <button class="close" title="Close (Hydro keeps running in the tray)" aria-label="Close" onclick={win.close}><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
+    <button class="close" title="Cerrar (Hydro sigue en la bandeja)" aria-label="Cerrar" onclick={win.close}><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
   </div>
 </header>
 

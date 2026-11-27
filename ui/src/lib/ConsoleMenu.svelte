@@ -64,22 +64,22 @@
 
 <svelte:window onkeydowncapture={onKey} />
 {#if shown}
-  <button class="scrim" aria-label="Close the menu" onclick={close}></button>
-  <div class="menu" role="menu" aria-label="New console" tabindex="-1" data-layer bind:this={box} onkeydown={arrows} style:left="{shown.x}px" style:top="{shown.y}px">
-    <p class="head" aria-hidden="true">New console</p>
+  <button class="scrim" aria-label="Cerrar el menú" onclick={close}></button>
+  <div class="menu" role="menu" aria-label="Nueva consola" tabindex="-1" data-layer bind:this={box} onkeydown={arrows} style:left="{shown.x}px" style:top="{shown.y}px">
+    <p class="head" aria-hidden="true">Nueva consola</p>
     {#each shown.items as item (item.id)}
       <div class="row">
         <button class="pick" role="menuitem" tabindex="-1" onclick={() => pick(item, false)}>
           <Icon name="i-terminal" size={16} />
           <span class="t">{item.label}</span>
-          {#if item.id === shown.chosen}<span class="default">default</span>{/if}
+          {#if item.id === shown.chosen}<span class="default">predeterminada</span>{/if}
         </button>
         <button
           class="mark"
           class:on={item.id === shown.chosen}
           tabindex="-1"
-          title={item.id === shown.chosen ? `${item.label} is this device's default` : `Set ${item.label} as this device's default`}
-          aria-label={item.id === shown.chosen ? `${item.label} is this device's default` : `Set ${item.label} as default`}
+          title={item.id === shown.chosen ? `${item.label} es la predeterminada de este dispositivo` : `Usar ${item.label} como predeterminada de este dispositivo`}
+          aria-label={item.id === shown.chosen ? `${item.label} es la predeterminada de este dispositivo` : `Usar ${item.label} como predeterminada`}
           aria-pressed={item.id === shown.chosen}
           onclick={() => pick(item, true)}
         >
@@ -87,7 +87,7 @@
         </button>
       </div>
     {/each}
-    <p class="hint">Click to open · the check sets this device's default</p>
+    <p class="hint">Haz clic para abrir · la marca fija la predeterminada de este dispositivo</p>
   </div>
 {/if}
 

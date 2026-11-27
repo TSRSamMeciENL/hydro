@@ -22,10 +22,10 @@ test("the name check matches the daemon: trimmed, at most 64 characters, no cont
   assert.deepEqual(checkName(""), { ok: true, name: null });
   assert.deepEqual(checkName("x".repeat(NAME_MAX)), { ok: true, name: "x".repeat(NAME_MAX) }, "64 characters are fine");
   assert.deepEqual(checkName(` ${"x".repeat(NAME_MAX)} `), { ok: true, name: "x".repeat(NAME_MAX) }, "the trim comes first");
-  assert.deepEqual(checkName("x".repeat(NAME_MAX + 1)), { ok: false, error: "A name can have at most 64 characters." });
-  assert.deepEqual(checkName("api\u0007work"), { ok: false, error: "A name cannot contain control characters." }, "C0");
-  assert.deepEqual(checkName("api\nwork"), { ok: false, error: "A name cannot contain control characters." });
-  assert.deepEqual(checkName("api\u009bwork"), { ok: false, error: "A name cannot contain control characters." }, "C1");
+  assert.deepEqual(checkName("x".repeat(NAME_MAX + 1)), { ok: false, error: "Un nombre puede tener como máximo 64 caracteres." });
+  assert.deepEqual(checkName("api\u0007work"), { ok: false, error: "Un nombre no puede tener caracteres de control." }, "C0");
+  assert.deepEqual(checkName("api\nwork"), { ok: false, error: "Un nombre no puede tener caracteres de control." });
+  assert.deepEqual(checkName("api\u009bwork"), { ok: false, error: "Un nombre no puede tener caracteres de control." }, "C1");
   assert.deepEqual(checkName("año 🚀"), { ok: true, name: "año 🚀" }, "accents and emoji are not control characters");
 });
 

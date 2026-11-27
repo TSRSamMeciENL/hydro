@@ -65,8 +65,8 @@
   }
 
   async function kill(c: ConsoleProcess) {
-    const what = c.processes.length > 1 ? ` and its ${c.processes.length - 1} child process(es)` : "";
-    if (!c.exited && !(await ask({ title: `Kill "${c.title}"?`, message: `Ends the console in ${c.space_name}${what}.`, confirm: "Kill", danger: true }))) return;
+    const what = c.processes.length > 1 ? ` y sus ${c.processes.length - 1} proceso${c.processes.length - 1 === 1 ? "" : "s"} hijo${c.processes.length - 1 === 1 ? "" : "s"}` : "";
+    if (!c.exited && !(await ask({ title: `¿Terminar "${c.title}"?`, message: `Termina la consola de ${c.space_name}${what}.`, confirm: "Terminar", danger: true }))) return;
     run(() => api(token, "DELETE", `/consoles/${c.console_id}`));
   }
 
@@ -78,7 +78,7 @@
 
   async function killOrphans() {
     const pids = report?.orphans.map((o) => o.pid) ?? [];
-    if (!pids.length || !(await ask({ title: `Kill ${pids.length} process(es)?`, message: "They were left by a previous run of hydrod.", confirm: "Kill", danger: true }))) return;
+    if (!pids.length || !(await ask({ title: `¿Terminar ${pids.length} proceso${pids.length === 1 ? "" : "s"}?`, message: "Los dejó una ejecución anterior de hydrod.", confirm: "Terminar", danger: true }))) return;
     run(async () => {
       for (const pid of pids) await api(token, "DELETE", `/orphans/${pid}`).catch(() => {});
     });
@@ -89,23 +89,23 @@
 
 <div class="procs">
   <header class="head">
-    <h2 class="title-l">Processes</h2>
-    {#if report}<span class="sum on-variant">{report.consoles.length} consoles · CPU {totals.cpu.toFixed(0)}% · {formatSize(totals.memory)}</span>{/if}
+    <h2 class="title-l">Procesos</h2>
+    {#if report}<span class="sum on-variant">{report.consoles.length} consolas · CPU {totals.cpu.toFixed(0)}% · {formatSize(totals.memory)}</span>{/if}
     <span class="grow"></span>
-    <button class="btn outlined sm" onclick={closeExited} disabled={busy || exited.length === 0}>Close exited ({exited.length})</button>
+    <button class="btn outlined sm" onclick={closeExited} disabled={busy || exited.length === 0}>Cerrar las finalizadas ({exited.length})</button>
   </header>
   {#if error}<div class="alert">{error}</div>{/if}
 
   {#if report?.orphans.length}
     <div class="orphans" role="status">
       <div class="otitle">
-        <span class="label-l">{report.orphans.length} process(es) still running from a previous run</span>
-        <button class="btn filled sm kill-all" onclick={killOrphans} disabled={busy}>Kill all</button>
+        <span class="label-l">{report.orphans.length} proceso{report.orphans.length === 1 ? "" : "s"} sigue{report.orphans.length === 1 ? "" : "n"} en marcha de una ejecución anterior</span>
+        <button class="btn filled sm kill-all" onclick={killOrphans} disabled={busy}>Terminar todos</button>
       </div>
       {#each report.orphans as o (o.pid)}
         <div class="orow">
           <span class="name">{o.name}</span><span class="muted">PID {o.pid} · {o.console_title} · {o.space_name}</span>
-          <button class="btn text sm" onclick={() => run(() => api(token, "DELETE", `/orphans/${o.pid}`))} disabled={busy}>Kill</button>
+          <button class="btn text sm" onclick={() => run(() => api(token, "DELETE", `/orphans/${o.pid}`))} disabled={busy}>Terminar</button>
         </div>
       {/each}
     </div>
@@ -117,7 +117,7 @@
       {@const hooks = c.exited ? null : hookHealth(c.agent, c.console_id, Date.now())}
       <div class="card list-card" class:exited={c.exited}>
         <div class="row">
-          <button class="icon-btn sm chev" class:open={expanded[c.console_id]} onclick={() => (expanded[c.console_id] = !expanded[c.console_id])} aria-label="Show processes" aria-expanded={!!expanded[c.console_id]}>
+          <button class="icon-btn sm chev" class:open={expanded[c.console_id]} onclick={() => (expanded[c.console_id] = !expanded[c.console_id])} aria-label="Ver procesos" aria-expanded={!!expanded[c.console_id]}>
             <Icon name="i-chev" size={18} />
           </button>
           {#if c.agent}
@@ -131,8 +131,8 @@
           </div>
           {#if hooks}<span class="chip hooks" class:silent={hooks === "silent"} title={hookTip(hooks)}>hooks: {hookWords(hooks)}</span>{/if}
           <span class="chip status {chip[status]}">{#if chip[status]}<span class="dot {chip[status]}"></span>{/if}{consoleLabel(c)}</span>
-          {#if !c.exited}<button class="btn text sm" onclick={() => onopen(c.space_id, c.console_id)}>Open</button>{/if}
-          <button class="btn outlined sm danger" onclick={() => kill(c)} disabled={busy}>{c.exited ? "Close" : "Kill"}</button>
+          {#if !c.exited}<button class="btn text sm" onclick={() => onopen(c.space_id, c.console_id)}>Abrir</button>{/if}
+          <button class="btn outlined sm danger" onclick={() => kill(c)} disabled={busy}>{c.exited ? "Cerrar" : "Terminar"}</button>
         </div>
         {#if expanded[c.console_id]}
           <div class="tree">
@@ -140,18 +140,18 @@
               <div class="proc"><span class="name">{i === 0 ? "" : "└ "}{p.name}</span><span class="muted">PID {p.pid} · CPU {p.cpu.toFixed(1)}% · {formatSize(p.memory)}</span></div>
             {/each}
             {#if c.linux_processes?.length}
-              <div class="muted">Inside its distro</div>
+              <div class="muted">Dentro de su distro</div>
               {#each c.linux_processes as name, i (i)}
                 <div class="proc"><span class="name">{i === 0 ? "" : "└ "}{name}</span></div>
               {/each}
             {:else if !c.processes.length}
-              <div class="muted">No live processes.</div>
+              <div class="muted">Sin procesos vivos.</div>
             {/if}
           </div>
         {/if}
       </div>
     {:else}
-      <div class="muted pad">{report ? "No consoles." : "Loading…"}</div>
+      <div class="muted pad">{report ? "Sin consolas." : "Cargando…"}</div>
     {/each}
   </div>
 </div>

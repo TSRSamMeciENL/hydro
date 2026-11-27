@@ -128,9 +128,9 @@ test("a listing is fetched once and reused while it is fresh, and again for the 
 });
 
 test("the footer counts the files and says when the daemon cut the list", () => {
-  assert.equal(footer(300, false), "300 files");
-  assert.equal(footer(1, false), "1 file");
-  assert.equal(footer(20000, true), "20000 files, list truncated at 20000");
+  assert.equal(footer(300, false), "300 archivos");
+  assert.equal(footer(1, false), "1 archivo");
+  assert.equal(footer(20000, true), "20000 archivos, lista truncada en 20000");
 });
 
 test("arrows wrap, pages and Home/End stop at the ends", () => {

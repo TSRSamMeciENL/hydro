@@ -138,10 +138,10 @@
 <div class="settings" class:full={devices || updates} class:phone>
   <!-- Devices is the owner's page; a device key never sees it (it would only get 403 "owner only"). -->
   {#if owner && !phone}
-    <nav class="subtabs" aria-label="Settings sections">
+    <nav class="subtabs" aria-label="Secciones de Ajustes">
       <button class:on={tab === "general"} aria-current={tab === "general" ? "page" : undefined} onclick={() => (tab = "general")}>General</button>
-      <button class:on={updates} aria-current={updates ? "page" : undefined} onclick={() => (tab = "updates")}>Updates</button>
-      <button class:on={devices} aria-current={devices ? "page" : undefined} onclick={() => (tab = "devices")}>Devices</button>
+      <button class:on={updates} aria-current={updates ? "page" : undefined} onclick={() => (tab = "updates")}>Actualizaciones</button>
+      <button class:on={devices} aria-current={devices ? "page" : undefined} onclick={() => (tab = "devices")}>Dispositivos</button>
     </nav>
   {/if}
   {#if updates}
@@ -155,62 +155,62 @@
   {:else}
     {#if !phone}
       <div class="setting">
-        <span class="text"><b>Side panels</b><span>{panels}, saved on this device</span></span>
-        <button class="btn outlined sm" onclick={onreset}>Reset sizes</button>
+        <span class="text"><b>Paneles laterales</b><span>{panels}, guardados en este dispositivo</span></span>
+        <button class="btn outlined sm" onclick={onreset}>Restablecer tamaños</button>
       </div>
       <!-- S8: this device's default console, the key the new-console "+" menu reads and writes, so both stay in sync. -->
-      <div class="lbl">Default console</div>
+      <div class="lbl">Consola predeterminada</div>
       {#if consoleChoice}
-        <div class="kinds" role="radiogroup" aria-label="Default console">
+        <div class="kinds" role="radiogroup" aria-label="Consola predeterminada">
           {#each consoleChoice.items as item (item.id ?? "none")}
             <button class="kind" role="radio" aria-checked={consoleChoice.selected === item.id} onclick={() => chooseConsole(item.id)}>
               <span class="mark" aria-hidden="true"></span>
               <span class="t">{item.label}</span>
-              {#if consoleChoice.selected === item.id}<span class="default">default</span>{/if}
+              {#if consoleChoice.selected === item.id}<span class="default">predeterminada</span>{/if}
             </button>
           {/each}
         </div>
-        <p class="note">The + button opens this console on this device, and the new-console menu shows it checked.</p>
+        <p class="note">El botón + abre esta consola en este dispositivo, y el menú de nueva consola la muestra marcada.</p>
       {:else}
-        <p class="note">Reading this machine's consoles…</p>
+        <p class="note">Leyendo las consolas de este equipo…</p>
       {/if}
       <!-- The desktop's keymap (desktop-ux-batch S6): one row per action, recorded here and kept on this device. -->
-      <div class="lbl">Shortcuts</div>
+      <div class="lbl">Atajos</div>
       <Shortcuts />
     {/if}
-    {#if phone}<div class="lbl">{app ? "This phone" : "This browser"}</div>{/if}
+    {#if phone}<div class="lbl">{app ? "Este teléfono" : "Este navegador"}</div>{/if}
     <div class="setting">
       <span class="text">
-        <b>Autosave</b>
-        <span>{autosave ? "A file saves one second after you stop typing" : "Off: save with Ctrl + S or the Save button"} · saved on this device</span>
+        <b>Guardado automático</b>
+        <span>{autosave ? "Un archivo se guarda un segundo después de dejar de escribir" : "Desactivado: guarda con Ctrl + S o el botón Guardar"} · se guarda en este dispositivo</span>
       </span>
-      <button class="switch" role="switch" aria-checked={autosave} aria-label="Autosave files" onclick={toggleAutosave}></button>
+      <button class="switch" role="switch" aria-checked={autosave} aria-label="Guardar los archivos automáticamente" onclick={toggleAutosave}></button>
     </div>
     {#if app}
       <div class="setting">
         <span class="text">
-          <b>Notifications</b>
-          <span class:off={push === false}>{push === false ? "Notifications off — allow them in Android settings" : push ? "On: agents that wait for you or finish notify this phone" : "Checking…"}</span>
+          <b>Notificaciones</b>
+          <span class:off={push === false}>{push === false ? "Notificaciones desactivadas — permítelas en los ajustes de Android" : push ? "Activadas: los agentes que te esperan o terminan avisan a este teléfono" : "Comprobando…"}</span>
         </span>
       </div>
     {:else}
       <div class="setting">
-        <span class="text"><b>Connection</b><span>{location.host}</span></span>
-        <button class="btn outlined sm" onclick={ondisconnect}>Disconnect</button>
+        <span class="text"><b>Conexión</b><span>{location.host}</span></span>
+        <button class="btn outlined sm" onclick={ondisconnect}>Desconectar</button>
       </div>
     {/if}
-    {#if phone}<div class="lbl">{savedOn ?? "This machine"}</div>{/if}
+    {#if phone}<div class="lbl">{savedOn ?? "Este equipo"}</div>{/if}
     <div class="setting">
       <span class="text">
-        <b>Ignored files</b>
-        <span>{showIgnored ? "Shown in the Files tree" : "Hidden, as .gitignore says"}{phone && savedOn ? ` · saved on ${savedOn}` : ""}{prefError ? ` — ${prefError}` : ""}</span>
+        <b>Archivos ignorados</b>
+        <span>{showIgnored ? "Se muestran en el árbol de Archivos" : "Ocultos, como dice .gitignore"}{phone && savedOn ? ` · guardado en ${savedOn}` : ""}{prefError ? ` — ${prefError}` : ""}</span>
       </span>
-      <button class="switch" role="switch" aria-checked={showIgnored} aria-label="Show ignored files" disabled={!token} onclick={toggleIgnored}></button>
+      <button class="switch" role="switch" aria-checked={showIgnored} aria-label="Mostrar los archivos ignorados" disabled={!token} onclick={toggleIgnored}></button>
     </div>
     {#if phone}
       <!-- The hooks are the serving machine's agents (its live spaces), which may not be the one above. -->
       {#if machine && savedOn && machine.name !== savedOn}<div class="lbl">{machine.name}</div>{/if}
-      <div class="setting top"><span class="text"><b>Agent hooks</b><span>If an agent stays "not reporting", restart it so it loads Hydro's hooks.</span></span></div>
+      <div class="setting top"><span class="text"><b>Hooks de los agentes</b><span>Si un agente se queda "sin informar", reinícialo para que cargue los hooks de Hydro.</span></span></div>
       {#each agents as a (a.console.id)}
         {@const h = hookHealth(a.agent, a.console.id, Date.now())}
         <div class="hook" title={hookTip(h)}>
@@ -219,9 +219,9 @@
           <span class="hw" class:silent={h === "silent"}>{hookWords(h)}</span>
         </div>
       {:else}
-        <div class="hook"><span class="grow">No agents running.</span></div>
+        <div class="hook"><span class="grow">No hay agentes en marcha.</span></div>
       {/each}
-      <p class="note">Linking, forgetting and Processes stay in each machine's ⋮ menu.</p>
+      <p class="note">Vincular, olvidar y Procesos siguen en el menú ⋮ de cada equipo.</p>
       <!-- The phone shows the paired PC's update state here, read-only (S7); no tab strip on a page. -->
       {#if token}
         {#await loadUpdates() then view}
@@ -237,7 +237,7 @@
           {@const h = hookHealth(a.agent, a.console.id, Date.now())}
           <span class="agent" class:silent={h === "silent"} title={hookTip(h)}><b>{a.agent.label}</b> · {a.space.name} / {a.console.name?.trim() || a.console.title} — {hookWords(h)}</span>
         {:else}
-          <span class="agent">No agents running.</span>
+          <span class="agent">No hay agentes en marcha.</span>
         {/each}
       </span>
     </div>

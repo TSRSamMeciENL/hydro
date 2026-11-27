@@ -111,7 +111,7 @@
 
 {#if space && con && phone}
   {@const st = statusText(agent, con, now)}
-  <div class="cs phone" role="group" aria-label="Console status">
+  <div class="cs phone" role="group" aria-label="Estado de la consola">
     {#if br.text}
       <span class="pbr" title={br.title}><Icon name="i-branch" size={16} /><span class="t">{br.text}</span></span>
       {#if changed}<span class="chg" title={changed.title}>{changed.text}</span>{/if}
@@ -120,7 +120,7 @@
     <span class="pact" title={st.title}>{st.text}</span>
   </div>
 {:else}
-  <div class="cs" class:tight role="group" aria-label="Console context" title={space ? `${machine ? `${machine} › ` : ""}${space.name}` : undefined}>
+  <div class="cs" class:tight role="group" aria-label="Contexto de la consola" title={space ? `${machine ? `${machine} › ` : ""}${space.name}` : undefined}>
     {#if br.text}
       <span class="brseg" title={br.title}><Icon name="i-branch" size={16} /><span class="t br">{br.text}</span></span>
     {/if}
@@ -128,12 +128,12 @@
       <span class="sep"></span>
       {#if bar.changes}
         <button class="pill chg" class:on={review === "changes"} aria-pressed={review === "changes"} title={bar.changes.label} aria-label={bar.changes.label} onclick={() => onchanges?.()}>
-          <Icon name="i-diff" size={16} /><b>{bar.changes.count}</b> {bar.changes.count === 1 ? "change" : "changes"}
+          <Icon name="i-diff" size={16} /><b>{bar.changes.count}</b> {bar.changes.count === 1 ? "cambio" : "cambios"}
         </button>
       {/if}
       {#if bar.pr}
         <button class="pill pr" class:on={review === "pr"} aria-pressed={review === "pr"} title={bar.pr.label} aria-label={bar.pr.label} onclick={() => onpr?.(bar.pr!.number)}>
-          <Icon name="i-pr" size={16} /><b>#{bar.pr.number}</b> {bar.pr.state}
+          <Icon name="i-pr" size={16} /><b>#{bar.pr.number}</b> {bar.pr.state === "draft" ? "borrador" : "abierto"}
         </button>
       {/if}
     {/if}
@@ -143,9 +143,9 @@
         {#if agent}
           <AgentIcon kind={agent.kind} label={agent.label} size={18} /><span class="dot {agent.state}"></span><span class="state {agent.state}">{agentLook(agent.state).label}</span>
         {:else}
-          <Icon name="i-terminal" size={16} /><span class="t">{con.name?.trim() || con.title}</span>{#if con.exited}<span class="state">exited</span>{/if}
+          <Icon name="i-terminal" size={16} /><span class="t">{con.name?.trim() || con.title}</span>{#if con.exited}<span class="state">finalizada</span>{/if}
         {/if}
-        {#if con.wsl}<span class="wsl" title="Runs in WSL {con.wsl}">WSL</span>{/if}
+        {#if con.wsl}<span class="wsl" title="Corre en WSL {con.wsl}">WSL</span>{/if}
       </span>
       {#if agent?.activity}
         <span class="sep" class:hide={tight}></span>
@@ -154,7 +154,7 @@
     {/if}
     <span class="grow"></span>
     {#if onmode}
-      <div class="modes" role="tablist" aria-label="Centre view">
+      <div class="modes" role="tablist" aria-label="Vista central">
         {#each modes as m (m.key)}
           <button role="tab" aria-selected={mode === m.key} class:on={mode === m.key} onclick={() => onmode?.(m.key)}>{m.label}{#if m.count}<span class="c">{m.count}</span>{/if}</button>
         {/each}

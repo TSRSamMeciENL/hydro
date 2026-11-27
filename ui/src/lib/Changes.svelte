@@ -96,9 +96,9 @@
   }
 
   const sources: [Source, string][] = [
-    ["worktree", "Working tree"],
-    ["staged", "Staged"],
-    ["refs", "Compare"],
+    ["worktree", "Árbol de trabajo"],
+    ["staged", "Preparados"],
+    ["refs", "Comparar"],
   ];
 </script>
 
@@ -116,43 +116,43 @@
 <div class="changes" class:viewing={selected !== null}>
   <div class="list">
     <div class="toolbar">
-      <div class="segmented" role="group" aria-label="Changes to show">
+      <div class="segmented" role="group" aria-label="Cambios que mostrar">
         {#each sources as [s, label]}
           <button class:on={source === s} aria-pressed={source === s} onclick={() => (source = s)}>{label}</button>
         {/each}
       </div>
       <span class="grow"></span>
-      <button class="icon-btn sm" onclick={load} disabled={loading} title="Refresh" aria-label="Refresh">{loading ? "…" : "↻"}</button>
+      <button class="icon-btn sm" onclick={load} disabled={loading} title="Actualizar" aria-label="Actualizar">{loading ? "…" : "↻"}</button>
     </div>
     {#if source === "refs"}
       <div class="refs">
         <Icon name="i-branch" size={16} />
-        <select bind:value={base} aria-label="Base branch">
+        <select bind:value={base} aria-label="Rama base">
           {#each [...(branches?.local ?? []), ...(branches?.remote ?? [])] as b}<option value={b}>{b}</option>{/each}
         </select>
         <span>…</span>
-        <select bind:value={head} aria-label="Head branch">
+        <select bind:value={head} aria-label="Rama final">
           {#each [...(branches?.local ?? []), ...(branches?.remote ?? [])] as b}<option value={b}>{b}</option>{/each}
         </select>
       </div>
-      {#if branchError}<div class="alert">Cannot list branches: {branchError}</div>{/if}
+      {#if branchError}<div class="alert">No se pueden listar las ramas: {branchError}</div>{/if}
     {/if}
     {#if error}
       <div class="alert">{error}</div>
     {:else if diff}
-      <dl class="summary" aria-label="Branch summary">
-        {#if branches?.current}<dt>Branch</dt><dd title={branches.current}><b>{branches.current}</b></dd>{/if}
-        {#if source === "refs"}<dt>Compare</dt><dd title="{base} … {head}"><b>{base}</b> … <b>{head}</b></dd>{/if}
-        <dt>Changes</dt>
-        <dd><b>{diff.files.length} file{diff.files.length === 1 ? "" : "s"}</b> <span class="plus">+{totals.add}</span> <span class="minus">−{totals.del}</span></dd>
+      <dl class="summary" aria-label="Resumen de la rama">
+        {#if branches?.current}<dt>Rama</dt><dd title={branches.current}><b>{branches.current}</b></dd>{/if}
+        {#if source === "refs"}<dt>Comparar</dt><dd title="{base} … {head}"><b>{base}</b> … <b>{head}</b></dd>{/if}
+        <dt>Cambios</dt>
+        <dd><b>{diff.files.length} archivo{diff.files.length === 1 ? "" : "s"}</b> <span class="plus">+{totals.add}</span> <span class="minus">−{totals.del}</span></dd>
       </dl>
-      {#if diff.truncated}<div class="note">Diff too large: showing the first part only.</div>{/if}
+      {#if diff.truncated}<div class="note">Diff demasiado grande: se muestra solo la primera parte.</div>{/if}
       <div class="sec label-s">{sources.find(([s]) => s === source)?.[1]}<span class="n">{diff.files.length}</span></div>
       <div class="files">
         {#each diff.files as f (f.path)}
           {@render fileRow(f)}
         {:else}
-          <div class="empty">No changes.</div>
+          <div class="empty">Sin cambios.</div>
         {/each}
       </div>
     {/if}
@@ -160,14 +160,14 @@
   <div class="view">
     {#if current}
       <header class="diffhead">
-        <button class="icon-btn sm back" onclick={() => (selected = null)} aria-label="Back to changed files"><Icon name="i-back" size={18} /></button>
+        <button class="icon-btn sm back" onclick={() => (selected = null)} aria-label="Volver a los archivos modificados"><Icon name="i-back" size={18} /></button>
         <Icon name={fileIcon(current.path)} size={18} />
         <span class="path label-l" title={current.path}>{current.old_path ? `${current.old_path} → ` : ""}{current.path}</span>
         <span class="plus">+{current.additions}</span><span class="minus">−{current.deletions}</span>
         {#if !narrow}
-          <div class="segmented" role="group" aria-label="Diff layout">
-            <button class:on={!split} aria-pressed={!split} onclick={() => split && toggleSplit()}>Unified</button>
-            <button class:on={split} aria-pressed={split} onclick={() => !split && toggleSplit()} title="Side by side" aria-label="Side by side"><Icon name="i-split" size={16} /></button>
+          <div class="segmented" role="group" aria-label="Diseño del diff">
+            <button class:on={!split} aria-pressed={!split} onclick={() => split && toggleSplit()}>Unificado</button>
+            <button class:on={split} aria-pressed={split} onclick={() => !split && toggleSplit()} title="Lado a lado" aria-label="Lado a lado"><Icon name="i-split" size={16} /></button>
           </div>
         {/if}
       </header>
@@ -175,7 +175,7 @@
         <DiffView file={current} split={split && !narrow} />
       </div>
     {:else}
-      <div class="placeholder">Select a file to review its changes.</div>
+      <div class="placeholder">Selecciona un archivo para revisar sus cambios.</div>
     {/if}
   </div>
 </div>

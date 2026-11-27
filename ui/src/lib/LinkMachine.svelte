@@ -9,7 +9,7 @@
   /** Phone: link a machine by its pairing QR or by typing its address and code (artboard 03, "Link a machine"). */
   let {
     url = "",
-    subtitle = "Scan the code on your computer",
+    subtitle = "Escanea el código de tu ordenador",
     app = false,
     onlinked,
     oncancel,
@@ -70,16 +70,16 @@
     try {
       let p = (await call("plugin:barcode-scanner|check_permissions")) as { camera?: string } | null;
       if (p?.camera !== "granted") p = (await call("plugin:barcode-scanner|request_permissions")) as { camera?: string } | null;
-      if (p?.camera !== "granted") return void (error = "Hydro may not use the camera. Allow it in Android settings, or type the address and code.");
+      if (p?.camera !== "granted") return void (error = "Hydro no puede usar la cámara. Permítelo en los ajustes de Android, o escribe la dirección y el código.");
       native = true;
       const hit = (await call("plugin:barcode-scanner|scan", { formats: ["QR_CODE"], windowed: true })) as { content?: string } | null;
       native = false;
       if (take(hit?.content ?? "")) link();
-      else error = "That QR code is not a Hydro pairing code. Scan the one in Settings › Devices › Link a phone.";
+      else error = "Ese código QR no es un código de vinculación de Hydro. Escanea el de Ajustes › Dispositivos › Vincular un teléfono.";
     } catch (e) {
       native = false;
       // Cancel (the button or leaving the screen) rejects the scan with "cancelled".
-      if (!/cancel/i.test(errorMessage(e))) error = `The camera could not scan (${errorMessage(e)}). Type the address and code instead.`;
+      if (!/cancel/i.test(errorMessage(e))) error = `La cámara no pudo escanear (${errorMessage(e)}). Escribe la dirección y el código.`;
     }
   }
 
@@ -94,7 +94,7 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
     } catch {
-      error = "The camera is not available. Type the address and code instead.";
+      error = "La cámara no está disponible. Escribe la dirección y el código.";
       return;
     }
     scanning = true;
@@ -129,8 +129,8 @@
     if (code.trim().toLowerCase().startsWith("hydro://")) take(code);
     const target = normalizeUrl(address);
     const pairing = normalizeCode(code);
-    if (!target) return void (error = "Enter the computer's address, for example 100.125.66.87:7420.");
-    if (!pairing) return void (error = "Enter the code the computer shows: HYD-XXXX-XXXX.");
+    if (!target) return void (error = "Escribe la dirección del ordenador, por ejemplo 100.125.66.87:7420.");
+    if (!pairing) return void (error = "Escribe el código que muestra el ordenador: HYD-XXXX-XXXX.");
     busy = true;
     try {
       onlinked(await pairWith((input, init) => fetch(input, init), target, pairing, name.trim() || label.name, label.platform));
@@ -145,13 +145,13 @@
 {#if native}
   <div class="native">
     <span class="frame"></span>
-    <span class="hint">Point the camera at the QR code on your computer</span>
-    <button class="btn filled stopcam" onclick={cancelNative}>Cancel</button>
+    <span class="hint">Apunta la cámara al código QR de tu ordenador</span>
+    <button class="btn filled stopcam" onclick={cancelNative}>Cancelar</button>
   </div>
 {:else}
 <header class="ptop">
-  <button class="icon-btn" aria-label="Back" onclick={oncancel}><Icon name="i-back" /></button>
-  <span class="t"><b>Link a machine</b><span>{subtitle}</span></span>
+  <button class="icon-btn" aria-label="Volver" onclick={oncancel}><Icon name="i-back" /></button>
+  <span class="t"><b>Vincular un equipo</b><span>{subtitle}</span></span>
 </header>
 <div class="body">
   {#if scanning}
@@ -160,31 +160,31 @@
       <video bind:this={video} playsinline muted></video>
       <span class="frame"></span>
       <span class="scanline"></span>
-      <button class="btn tonal stopcam" onclick={stop}>Type the code</button>
+      <button class="btn tonal stopcam" onclick={stop}>Escribir el código</button>
     </div>
   {:else if canScan}
     <div class="cam idle">
-      <button class="btn filled" onclick={scan}><Icon name="i-search" size={18} />Scan the QR code</button>
+      <button class="btn filled" onclick={scan}><Icon name="i-search" size={18} />Escanear el código QR</button>
     </div>
   {:else}
     <div class="cam idle">
-      <p class="noscan"><Icon name="i-keyboard" size={24} /><span>This browser cannot scan here (the camera needs a secure page and QR support). Type the address and code the computer shows, or paste the whole <code>hydro://pair…</code> text in the code field.</span></p>
+      <p class="noscan"><Icon name="i-keyboard" size={24} /><span>Este navegador no puede escanear aquí (la cámara necesita una página segura y soporte de QR). Escribe la dirección y el código que muestra el ordenador, o pega el texto completo <code>hydro://pair…</code> en el campo del código.</span></p>
     </div>
   {/if}
   <form class="pairsheet" onsubmit={link}>
-    <span class="label-l">On the computer: Settings › Devices › Link a phone</span>
-    <span class="muted">Or type the code it shows. It works once and expires in 5 minutes; this phone gets its own key, which you can revoke from the computer.</span>
-    <label class="field">Computer address
+    <span class="label-l">En el ordenador: Ajustes › Dispositivos › Vincular un teléfono</span>
+    <span class="muted">O escribe el código que muestra. Sirve una vez y caduca en 5 minutos; este teléfono recibe su propia clave, que puedes revocar desde el ordenador.</span>
+    <label class="field">Dirección del ordenador
       <input bind:value={address} placeholder="100.125.66.87:7420" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" />
     </label>
-    <label class="field">Code
+    <label class="field">Código
       <input class="code" bind:value={code} placeholder="HYD-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" />
     </label>
-    <label class="field">This phone's name
+    <label class="field">Nombre de este teléfono
       <input bind:value={name} maxlength="64" autocomplete="off" />
     </label>
     {#if error}<div class="err" role="alert">{error}</div>{/if}
-    <button class="btn filled" type="submit" disabled={busy}>{busy ? "Linking…" : "Link"}</button>
+    <button class="btn filled" type="submit" disabled={busy}>{busy ? "Vinculando…" : "Vincular"}</button>
   </form>
 </div>
 {/if}

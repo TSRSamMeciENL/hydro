@@ -122,9 +122,9 @@ export function connectEvents(
 function ago(iso: string, now: number): string {
   const s = (now - Date.parse(iso)) / 1000;
   if (!Number.isFinite(s)) return "";
-  if (s < 10) return "just now";
-  if (s < 60) return `${Math.floor(s)}s ago`;
-  return s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`;
+  if (s < 10) return "ahora mismo";
+  if (s < 60) return `hace ${Math.floor(s)} s`;
+  return s < 3600 ? `hace ${Math.floor(s / 60)} min` : `hace ${Math.floor(s / 3600)} h`;
 }
 
 /** "Bash: npm test · 3m ago"; empty without an activity. */

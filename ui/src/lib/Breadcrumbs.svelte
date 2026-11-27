@@ -24,19 +24,19 @@
   }
 </script>
 
-<nav class="crumbs" aria-label="Path of the file">
+<nav class="crumbs" aria-label="Ruta del archivo">
   <ol>
     {#each parts as p}
       <li>
         {#if p.kind === "machine"}
-          <span class="m" title="This machine">{p.label}</span>
+          <span class="m" title="Este equipo">{p.label}</span>
         {:else if p.kind === "project"}
-          <button title="Show the console of {p.label}" onclick={onconsole}>{p.label}</button>
+          <button title="Mostrar la consola de {p.label}" onclick={onconsole}>{p.label}</button>
         {:else if p.kind === "folder"}
-          <button title="Reveal {p.path} in Files" onclick={() => reveal(p.path!)}>{p.label}</button>
+          <button title="Mostrar {p.path} en Archivos" onclick={() => reveal(p.path!)}>{p.label}</button>
         {:else}
-          <button aria-current="page" title="Copy path {absolutePath(space.cwd, path)}" onclick={copy}><Icon name={fileIcon(path)} size={16} />{p.label}</button>
-          {#if copied}<span class="ok" role="status">Copied</span>{/if}
+          <button aria-current="page" title="Copiar la ruta {absolutePath(space.cwd, path)}" onclick={copy}><Icon name={fileIcon(path)} size={16} />{p.label}</button>
+          {#if copied}<span class="ok" role="status">Copiada</span>{/if}
         {/if}
       </li>
     {/each}

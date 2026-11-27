@@ -64,7 +64,7 @@ test("the default keymap is the VS Code set the user chose", () => {
     ACTIONS.map((a) => a.id),
     ["newConsole", "newFile", "gotoFile", "nextConsole", "prevConsole", "toggleSidebar", "filesSearch"],
   );
-  assert.equal(ACTIONS.find((a) => a.id === "toggleSidebar")!.label, "Toggle the left panel");
+  assert.equal(ACTIONS.find((a) => a.id === "toggleSidebar")!.label, "Mostrar u ocultar el panel izquierdo");
 });
 
 test("a key press becomes one normalized combination, Backquote through its code", () => {
@@ -120,7 +120,7 @@ test("a combination used by another action is refused, names it and stores nothi
   const r = assign(store, "newFile", "ctrl+shift+b");
   assert.equal(r.map.newFile, DEFAULTS.newFile);
   assert.equal(store.getItem(STORAGE_KEY), null);
-  assert.match(r.error!, /Ctrl \+ Shift \+ B is already used by "Toggle the left panel"/);
+  assert.match(r.error!, /Ctrl \+ Shift \+ B ya lo usa "Mostrar u ocultar el panel izquierdo"/);
 });
 
 test("a combination with no modifier is refused with a reason", () => {
@@ -128,7 +128,7 @@ test("a combination with no modifier is refused with a reason", () => {
   const r = assign(store, "newFile", "n");
   assert.equal(r.map.newFile, DEFAULTS.newFile);
   assert.equal(store.getItem(STORAGE_KEY), null);
-  assert.match(r.error!, /Ctrl, Alt or an F-key/);
+  assert.match(r.error!, /Ctrl, Alt o una tecla F/);
 });
 
 test("an assigned combination is the only thing stored, and a reset brings the default back", () => {

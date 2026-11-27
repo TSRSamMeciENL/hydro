@@ -104,14 +104,14 @@
 <div class="history" class:compact class:open={selected !== null} class:file-open={file !== null}>
   <div class="list">
     <div class="colhead">
-      <span class="chip" title="Current branch"><Icon name="i-branch" size={16} />{branches?.current ?? "detached"}</span>
+      <span class="chip" title="Rama actual"><Icon name="i-branch" size={16} />{branches?.current ?? "separada (detached)"}</span>
       {#if bases.length}
         <span class="grow"></span>
-        <span class="label-m on-variant only">Only this branch vs</span>
-        <select bind:value={base} onchange={() => onlyBranch && load(false)} aria-label="Base branch">
+        <span class="label-m on-variant only">Solo esta rama frente a</span>
+        <select bind:value={base} onchange={() => onlyBranch && load(false)} aria-label="Rama base">
           {#each bases as b}<option value={b}>{b}</option>{/each}
         </select>
-        <button class="switch" role="switch" aria-checked={onlyBranch} aria-label="Only this branch" onclick={toggleOnly}></button>
+        <button class="switch" role="switch" aria-checked={onlyBranch} aria-label="Solo esta rama" onclick={toggleOnly}></button>
       {/if}
     </div>
     {#if error}<div class="alert">{error}</div>{/if}
@@ -126,16 +126,16 @@
           <span class="meta"><span class="sha">{c.short}</span>{#if agent}<Icon name={agentIcon(agent)} size={16} />{/if}<span class="author">{c.author}</span></span>
         </button>
       {:else}
-        <div class="empty">{loading ? "Loading…" : onlyBranch ? `No commits beyond ${base}.` : "No commits yet."}</div>
+        <div class="empty">{loading ? "Cargando…" : onlyBranch ? `No hay commits más allá de ${base}.` : "Aún no hay commits."}</div>
       {/each}
-      {#if hasMore}<button class="btn text sm more" onclick={() => load(true)} disabled={loading}>{loading ? "Loading…" : "Load more"}</button>{/if}
+      {#if hasMore}<button class="btn text sm more" onclick={() => load(true)} disabled={loading}>{loading ? "Cargando…" : "Cargar más"}</button>{/if}
     </div>
   </div>
 
   <div class="detail">
     {#if detail}
       <header class="dhead">
-        <button class="icon-btn sm back" onclick={back} aria-label="Back"><Icon name="i-back" size={18} /></button>
+        <button class="icon-btn sm back" onclick={back} aria-label="Volver"><Icon name="i-back" size={18} /></button>
         <div class="head">
           <h2>{detail.commit.subject}</h2>
           <span class="label-m on-variant"><span class="sha">{detail.commit.short}</span> · {detail.commit.author} · {when(detail.commit.date)} · {detail.diff.files.length} file{detail.diff.files.length === 1 ? "" : "s"}</span>
@@ -144,7 +144,7 @@
       {#if detail.commit.body && !(compact && file)}<pre class="body">{detail.commit.body}</pre>{/if}
       <div class="split">
         <div class="files">
-          {#if detail.diff.truncated}<div class="note">Diff too large: showing the first part only.</div>{/if}
+          {#if detail.diff.truncated}<div class="note">Diff demasiado grande: se muestra solo la primera parte.</div>{/if}
           {#each detail.diff.files as f (f.path)}
             {@const mark = gitMark(f.kind)}
             {@const p = splitPath(f.path)}
@@ -155,7 +155,7 @@
               <span class="plus">+{f.additions}</span><span class="minus">−{f.deletions}</span>
             </button>
           {:else}
-            <div class="empty">No file changes.</div>
+            <div class="empty">Sin cambios en archivos.</div>
           {/each}
         </div>
         <div class="diff">
@@ -163,17 +163,17 @@
             <div class="diffhead"><Icon name={fileIcon(current.path)} size={18} /><span class="label-l path" title={current.path}>{current.path}</span></div>
             <div class="body-diff"><DiffView file={current} split={false} /></div>
           {:else if !compact}
-            <div class="empty">Select a file.</div>
+            <div class="empty">Selecciona un archivo.</div>
           {/if}
         </div>
       </div>
     {:else if detailError}
-      <header class="dhead"><button class="icon-btn sm back" onclick={back} aria-label="Back"><Icon name="i-back" size={18} /></button></header>
+      <header class="dhead"><button class="icon-btn sm back" onclick={back} aria-label="Volver"><Icon name="i-back" size={18} /></button></header>
       <div class="alert">{detailError}</div>
     {:else if selected}
-      <div class="empty">Loading…</div>
+      <div class="empty">Cargando…</div>
     {:else}
-      <div class="empty center">Select a commit to see its files and changes.</div>
+      <div class="empty center">Selecciona un commit para ver sus archivos y cambios.</div>
     {/if}
   </div>
 </div>

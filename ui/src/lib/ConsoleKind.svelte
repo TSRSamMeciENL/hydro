@@ -37,23 +37,23 @@
 
 <svelte:window onkeydowncapture={onKey} />
 {#if shown}
-  <button class="scrim" aria-label="Cancel" onclick={() => pick(null)}></button>
+  <button class="scrim" aria-label="Cancelar" onclick={() => pick(null)}></button>
   <div class="kind" role="dialog" aria-modal="true" aria-labelledby="kind-title" tabindex="-1" data-layer bind:this={box}>
     <div class="head">
-      <h2 id="kind-title">Open a console in {shown.name}</h2>
-      <button class="icon-btn sm" aria-label="Cancel" title="Cancel · Esc" onclick={() => pick(null)}><Icon name="i-close" size={18} /></button>
+      <h2 id="kind-title">Abrir una consola en {shown.name}</h2>
+      <button class="icon-btn sm" aria-label="Cancelar" title="Cancelar · Esc" onclick={() => pick(null)}><Icon name="i-close" size={18} /></button>
     </div>
     <div class="body">
       <button class="opt" onclick={() => pick("windows")}>
         <Icon name="i-terminal" />
-        <span class="tx"><b>Windows console</b><span title={shown.cwd}>PowerShell in {shown.cwd}</span></span>
+        <span class="tx"><b>Consola de Windows</b><span title={shown.cwd}>PowerShell en {shown.cwd}</span></span>
       </button>
       <button class="opt" onclick={() => pick("wsl")}>
         <Icon name="i-terminal" />
-        <span class="tx"><b>WSL console <span class="badge">WSL</span></b><span>{shown.distro}, in this project's folder</span></span>
+        <span class="tx"><b>Consola WSL <span class="badge">WSL</span></b><span>{shown.distro}, en la carpeta de este proyecto</span></span>
       </button>
     </div>
-    <div class="actions"><button class="btn text" onclick={() => pick(null)}>Cancel</button></div>
+    <div class="actions"><button class="btn text" onclick={() => pick(null)}>Cancelar</button></div>
   </div>
 {/if}
 

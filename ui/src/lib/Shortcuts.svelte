@@ -60,17 +60,17 @@
       <button
         class="key"
         class:on={recording === a.id}
-        aria-label="Change the shortcut for {a.label}"
-        title="Click, then press the new combination; Escape cancels"
+        aria-label="Cambiar el atajo de {a.label}"
+        title="Haz clic y pulsa la nueva combinación; Escape cancela"
         onclick={() => record(a.id)}
       >
-        {recording === a.id ? "Press keys…" : label(keymap[a.id])}
+        {recording === a.id ? "Pulsa las teclas…" : label(keymap[a.id])}
       </button>
-      <button class="btn outlined sm" disabled={!changed} title="Back to {label(DEFAULTS[a.id])}" onclick={() => reset(a.id)}>Reset</button>
+      <button class="btn outlined sm" disabled={!changed} title="Volver a {label(DEFAULTS[a.id])}" onclick={() => reset(a.id)}>Restablecer</button>
     </div>
-    {#if swallowed(keymap[a.id])}<p class="warn">Inside a console this one goes to the shell: a plain Ctrl + letter is the shell's own key.</p>{/if}
+    {#if swallowed(keymap[a.id])}<p class="warn">Dentro de una consola esta combinación va al shell: un Ctrl + letra simple es la clave propia del shell.</p>{/if}
   {/each}
-  <div class="row end"><button class="btn outlined sm" onclick={resetAll}>Reset all</button></div>
+  <div class="row end"><button class="btn outlined sm" onclick={resetAll}>Restablecer todo</button></div>
 </div>
 
 <style>

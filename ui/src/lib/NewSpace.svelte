@@ -55,20 +55,20 @@
 
 <div class="picker">
   <header>
-    <span class="hint">Choose the project folder{machine ? ` on ${machine}` : ""}</span>
-    <button class="ghost" onclick={oncancel} aria-label="Cancel">✕</button>
+    <span class="hint">Elige la carpeta del proyecto{machine ? ` en ${machine}` : ""}</span>
+    <button class="ghost" onclick={oncancel} aria-label="Cancelar">✕</button>
   </header>
   <div class="nav">
-    <button onclick={() => listing?.parent && go(listing.parent)} disabled={!listing?.parent || loading} title="Up one folder">↑</button>
-    <button onclick={() => go(listing?.home ?? undefined)} disabled={loading} title="Home">⌂</button>
+    <button onclick={() => listing?.parent && go(listing.parent)} disabled={!listing?.parent || loading} title="Subir una carpeta">↑</button>
+    <button onclick={() => go(listing?.home ?? undefined)} disabled={loading} title="Inicio">⌂</button>
     {#if roots.length > 1}
-      <select aria-label={roots.some((r) => r.wsl) ? "Drive or WSL distro" : "Drive"} value="" onchange={(e) => go((e.currentTarget as HTMLSelectElement).value)}>
-        <option value="" disabled>Drive</option>
+      <select aria-label={roots.some((r) => r.wsl) ? "Unidad o distro WSL" : "Unidad"} value="" onchange={(e) => go((e.currentTarget as HTMLSelectElement).value)}>
+        <option value="" disabled>Unidad</option>
         {#each roots as r (r.path)}<option value={r.path}>{r.name}</option>{/each}
       </select>
     {/if}
     <span class="path" title={listing?.path}>{listing?.path ?? "…"}</span>
-    {#if listing && wslDistro(listing.path)}<span class="wsl" title="In {wslDistro(listing.path)} (WSL): its consoles run in WSL">WSL</span>{/if}
+    {#if listing && wslDistro(listing.path)}<span class="wsl" title="En {wslDistro(listing.path)} (WSL): sus consolas corren en WSL">WSL</span>{/if}
   </div>
   {#if error}<div class="error">{error}</div>{/if}
   <div class="list">
@@ -79,16 +79,16 @@
         {#if e.git}<span class="git">git</span>{/if}
       </button>
     {:else}
-      <div class="empty">{loading ? "Loading…" : "No folders here."}</div>
+      <div class="empty">{loading ? "Cargando…" : "No hay carpetas aquí."}</div>
     {/each}
   </div>
   <form class="footer" onsubmit={(ev) => { ev.preventDefault(); create(); }}>
     <label>
-      <span>Name {#if listing && !nameEdited}<em>({listing.name_source === "git" ? "from git" : "from folder"})</em>{/if}</span>
-      <input bind:value={name} oninput={() => (nameEdited = true)} placeholder="Space name" required />
+      <span>Name {#if listing && !nameEdited}<em>({listing.name_source === "git" ? "desde git" : "desde la carpeta"})</em>{/if}</span>
+      <input bind:value={name} oninput={() => (nameEdited = true)} placeholder="Nombre del proyecto" required />
     </label>
     <button type="submit" disabled={!listing || !name.trim() || creating}>
-      {creating ? "Creating…" : "Open this folder"}
+      {creating ? "Creando…" : "Abrir esta carpeta"}
     </button>
   </form>
 </div>

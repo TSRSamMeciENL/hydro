@@ -15,7 +15,7 @@ const show = (q: Asked | null) => listeners.forEach((l) => l(q));
 export function ask(q: { title: string; message: string; confirm?: string; danger?: boolean }): Promise<boolean> {
   // One dialog at a time: a newer question cancels the one still open.
   open?.resolve(false);
-  const question: Asked = { title: q.title, message: q.message, confirm: q.confirm ?? "OK", danger: q.danger ?? false };
+  const question: Asked = { title: q.title, message: q.message, confirm: q.confirm ?? "Aceptar", danger: q.danger ?? false };
   return new Promise((resolve) => {
     open = { question, resolve };
     show(question);

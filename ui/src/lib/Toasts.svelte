@@ -10,8 +10,8 @@
   {#each toasts as t (t.id)}
     <div class="toast" role="status">
       <span class="tx"><b>{t.title}</b><span>{t.body}</span></span>
-      <button class="btn text sm" onclick={() => onopen(t)}>Open</button>
-      <button class="icon-btn sm" title="Dismiss" aria-label="Dismiss" onclick={() => ondismiss(t.id)}><Icon name="i-close" size={16} /></button>
+      <button class="btn text sm" onclick={() => onopen(t)}>Abrir</button>
+      <button class="icon-btn sm" title="Descartar" aria-label="Descartar" onclick={() => ondismiss(t.id)}><Icon name="i-close" size={16} /></button>
     </div>
   {/each}
 </div>

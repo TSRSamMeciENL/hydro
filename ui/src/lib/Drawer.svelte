@@ -61,14 +61,14 @@
 </script>
 
 <div class="body">
-  <section class="sec" aria-label="Projects">
+  <section class="sec" aria-label="Proyectos">
     <div class="sechead">
-      <span class="lbl">Projects</span>
+      <span class="lbl">Proyectos</span>
       <span class="n">{shown.length}</span>
-      <button class="icon-btn sm mini" title="Open project" aria-label="Open project" onclick={oncreate}><Icon name="i-add" size={16} /></button>
+      <button class="icon-btn sm mini" title="Abrir proyecto" aria-label="Abrir proyecto" onclick={oncreate}><Icon name="i-add" size={16} /></button>
     </div>
     {#if showsProjectFilter(spaces.length)}
-      <input class="filter" type="search" placeholder="Filter projects" aria-label="Filter projects" bind:value={query} />
+      <input class="filter" type="search" placeholder="Filtrar proyectos" aria-label="Filtrar proyectos" bind:value={query} />
     {/if}
     <ul class="list spaces">
       {#each shown as space (space.id)}
@@ -83,7 +83,7 @@
             aria-current={on ? "page" : undefined}
             onclick={() => onselect(space.id)}
             title="{space.cwd}
-{plural(space.consoles.length, 'console')}"
+{plural(space.consoles.length, 'consola')}"
           >
             <span class="av" aria-hidden="true">{projectAvatar(space.name)}</span>
             <span class="text"><b>{space.name}</b></span>
@@ -95,17 +95,17 @@
               {#if br.text}<span class="br" title={br.title}>{br.text}</span>{/if}
             </span>
           </button>
-          <button class="icon-btn sm del" title="Delete space" aria-label="Delete space {space.name}" onclick={() => ondelete(space)}><Icon name="i-close" size={16} /></button>
+          <button class="icon-btn sm del" title="Eliminar proyecto" aria-label="Eliminar el proyecto {space.name}" onclick={() => ondelete(space)}><Icon name="i-close" size={16} /></button>
         </li>
       {:else}
-        <li><p class="hint">{spaces.length ? "No project matches this filter." : "No projects yet. Use + to open a project folder."}</p></li>
+        <li><p class="hint">{spaces.length ? "Ningún proyecto coincide con el filtro." : "Aún no hay proyectos. Usa + para abrir una carpeta de proyecto."}</p></li>
       {/each}
     </ul>
   </section>
 
-  <section class="sec agents" aria-label="Agents">
+  <section class="sec agents" aria-label="Agentes">
     <div class="sechead">
-      <span class="lbl">Agents</span>
+      <span class="lbl">Agentes</span>
       <span class="n">{agents.length}</span>
       {#if waiting}<span class="need"><span class="dot waiting"></span>{needYou(waiting)}</span>{/if}
     </div>
@@ -130,7 +130,7 @@
           </button>
         </li>
       {:else}
-        <li><p class="hint">Agents you start in a Hydro console (gentle-shell, claude, codex…) show up here.</p></li>
+        <li><p class="hint">Los agentes que inicies en una consola de Hydro (gentle-shell, claude, codex…) aparecen aquí.</p></li>
       {/each}
     </ul>
   </section>
@@ -139,11 +139,11 @@
 <div class="bottom">
   <button class="nav-item compact" class:active={page === "processes"} onclick={onprocesses}>
     <Icon name="i-cpu" />
-    <span class="text"><b>Processes</b><span>{plural(consoles, "console")}</span></span>
+    <span class="text"><b>Procesos</b><span>{plural(consoles, "consola")}</span></span>
   </button>
   <button class="nav-item compact" class:active={settingsOpen} onclick={onsettings}>
     <Icon name="i-tune" />
-    <span class="text"><b>Settings</b></span>
+    <span class="text"><b>Ajustes</b></span>
   </button>
 </div>
 

@@ -30,14 +30,14 @@
 
 <div class="banner" role="status">
   <AgentIcon kind={b.agent.kind} label={b.agent.label} size={24} />
-  <span class="msg" title={tip(b.agent, now, b.console.id)}><b>{waitingText(b.agent)}</b> · {b.active ? "it is waiting for your reply" : b.console.name?.trim() || b.console.title}</span>
+  <span class="msg" title={tip(b.agent, now, b.console.id)}><b>{waitingText(b.agent)}</b> · {b.active ? "espera tu respuesta" : b.console.name?.trim() || b.console.title}</span>
   {#if b.active}
-    {#if wide}<button class="btn text sm" onclick={ondiff}>Show diff</button>{/if}
-    <button class="btn filled sm reply" onclick={onreply}>Reply</button>
+    {#if wide}<button class="btn text sm" onclick={ondiff}>Ver el diff</button>{/if}
+    <button class="btn filled sm reply" onclick={onreply}>Responder</button>
   {:else}
-    <button class="btn filled sm reply" onclick={() => onpick(b.console.id)}>Open</button>
+    <button class="btn filled sm reply" onclick={() => onpick(b.console.id)}>Abrir</button>
   {/if}
-  <button class="icon-btn sm" title="Dismiss" aria-label="Dismiss" onclick={() => ondismiss(b.console.id)}><Icon name="i-close" size={16} /></button>
+  <button class="icon-btn sm" title="Descartar" aria-label="Descartar" onclick={() => ondismiss(b.console.id)}><Icon name="i-close" size={16} /></button>
 </div>
 
 <style>

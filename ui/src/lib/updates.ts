@@ -92,7 +92,7 @@ export interface UpdatesView {
 const NONE: UpdatesView = { state: "unsupported", readOnly: false, action: null, label: "", link: null, canSignOut: false, error: null };
 
 /** What the section says when signed in and the check could not tell the access (S8). */
-export const UNKNOWN_ACCESS = "Could not read your access on GitHub";
+export const UNKNOWN_ACCESS = "No se pudo leer tu acceso en GitHub";
 
 /** x.y.z as numbers, so `0.1.10` is newer than `0.1.9`; a release tag's leading `v` is allowed and missing parts are zero. */
 function parts(v: string): number[] {
@@ -143,30 +143,30 @@ export function updatesView(status: UpdateStatus | null, role: Role): UpdatesVie
   const error = state === "signed_in_unknown" ? (status.error ?? UNKNOWN_ACCESS) : (status.error ?? null);
   switch (state) {
     case "signing_in":
-      return { state, readOnly, action: null, label: "", link: link("Open GitHub", status.sign_in?.verification_uri), canSignOut, error };
+      return { state, readOnly, action: null, label: "", link: link("Abrir GitHub", status.sign_in?.verification_uri), canSignOut, error };
     case "signed_out":
-      return { state, readOnly, action: readOnly ? null : "sign_in", label: readOnly ? "" : "Get updates", link: null, canSignOut, error };
+      return { state, readOnly, action: readOnly ? null : "sign_in", label: readOnly ? "" : "Obtener actualizaciones", link: null, canSignOut, error };
     case "signed_in_unknown":
       return {
         state,
         readOnly,
         action: readOnly ? null : "check",
-        label: readOnly ? "" : "Check again",
+        label: readOnly ? "" : "Comprobar de nuevo",
         link: null,
         canSignOut,
         error,
       };
     case "none":
-      return { state, readOnly, action: readOnly ? null : "request", label: readOnly ? "" : "Request access", link: null, canSignOut, error };
+      return { state, readOnly, action: readOnly ? null : "request", label: readOnly ? "" : "Pedir acceso", link: null, canSignOut, error };
     case "requested":
-      return { state, readOnly, action: null, label: "", link: readOnly ? null : link("View the request", status.request_url), canSignOut, error };
+      return { state, readOnly, action: null, label: "", link: readOnly ? null : link("Ver la solicitud", status.request_url), canSignOut, error };
     case "invited":
       return {
         state,
         readOnly,
         action: readOnly ? null : "check",
-        label: readOnly ? "" : "Check again",
-        link: readOnly ? null : link("Accept the invitation", status.invitation_url),
+        label: readOnly ? "" : "Comprobar de nuevo",
+        link: readOnly ? null : link("Aceptar la invitación", status.invitation_url),
         canSignOut,
         error,
       };
@@ -174,20 +174,20 @@ export function updatesView(status: UpdateStatus | null, role: Role): UpdatesVie
       if (readOnly) return { state: "granted", readOnly, action: null, label: "", link: null, canSignOut, error };
       // An installable release takes the primary button; the notes page it links to stays reachable either way.
       return status.available && status.latest
-        ? { state: "granted", readOnly, action: "install", label: "Install", link: link("Release notes", status.latest.notes_url), canSignOut, error }
-        : { state: "granted", readOnly, action: "check", label: "Check now", link: null, canSignOut, error };
+        ? { state: "granted", readOnly, action: "install", label: "Instalar", link: link("Notas de la versión", status.latest.notes_url), canSignOut, error }
+        : { state: "granted", readOnly, action: "check", label: "Comprobar ahora", link: null, canSignOut, error };
   }
 }
 
 /** How the installer's progress reads, state by state (S4). */
 export function installWords(state: InstallState): string {
   return state === "downloading"
-    ? "Downloading the installer…"
+    ? "Descargando el instalador…"
     : state === "verifying"
-      ? "Checking the installer…"
+      ? "Comprobando el instalador…"
       : state === "launching"
-        ? "Launching the installer…"
-        : "The install failed";
+        ? "Iniciando el instalador…"
+        : "La instalación falló";
 }
 
 /** What the section and the start notice say while an install runs, or once it failed: null while none does (S4, S6). */
@@ -196,7 +196,7 @@ export function installText(install: InstallState | UpdateInstall | null | undef
   const state = typeof install === "string" ? install : install.state;
   const error = typeof install === "string" ? undefined : install.error;
   const failed = state === "failed";
-  return { title: failed ? "Install failed" : "Installing", detail: failed ? error || installWords(state) : installWords(state), failed };
+  return { title: failed ? "Instalación fallida" : "Instalando", detail: failed ? error || installWords(state) : installWords(state), failed };
 }
 
 /** The little of a document `openExternal` uses, so a test can hand it a fake. */
@@ -253,8 +253,8 @@ export function phoneUpdate(status: UpdateStatus | null, appVersion: string | nu
  */
 export function phoneDownload(latest: Pick<UpdateLatest, "apk_url" | "notes_url"> | null | undefined): UpdatesLink | null {
   if (!latest) return null;
-  if (latest.apk_url) return { label: "Download APK", url: latest.apk_url };
-  if (latest.notes_url) return { label: "Release notes", url: latest.notes_url };
+  if (latest.apk_url) return { label: "Descargar APK", url: latest.apk_url };
+  if (latest.notes_url) return { label: "Notas de la versión", url: latest.notes_url };
   return null;
 }
 

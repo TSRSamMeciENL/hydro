@@ -45,13 +45,13 @@ export interface ReviewTab {
 /** The tab's label ("Changes 7", "#42") and its texts; the changed-file count may not be known yet. */
 export function reviewTab(r: CenterReview, changed: number | null): ReviewTab {
   if (r.view === "pr") {
-    return { label: `#${r.number}`, title: `Pull request #${r.number}`, icon: "i-pr", closeLabel: `Close pull request #${r.number}` };
+    return { label: `#${r.number}`, title: `PR #${r.number}`, icon: "i-pr", closeLabel: `Cerrar el PR #${r.number}` };
   }
-  if (changed === null) return { label: "Changes", title: "Changes: changed files", icon: "i-diff", closeLabel: "Close Changes" };
+  if (changed === null) return { label: "Cambios", title: "Cambios: archivos modificados", icon: "i-diff", closeLabel: "Cerrar cambios" };
   return {
-    label: `Changes ${changed}`,
-    title: `Changes: ${changed} changed file${changed === 1 ? "" : "s"}`,
+    label: `Cambios ${changed}`,
+    title: `Cambios: ${changed} archivo${changed === 1 ? "" : "s"} modificado${changed === 1 ? "" : "s"}`,
     icon: "i-diff",
-    closeLabel: "Close Changes",
+    closeLabel: "Cerrar cambios",
   };
 }

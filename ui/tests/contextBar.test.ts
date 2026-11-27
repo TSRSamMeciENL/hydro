@@ -36,19 +36,19 @@ test("the PR button shows only the open pull request of the branch on screen", (
 
 test("a draft pull request on the branch counts as open, and the button says draft", () => {
   assert.equal(openPr([pr({ draft: true })], "feat/left-sidebar")?.number, 42);
-  assert.deepEqual(prButton(pr({ draft: true })), { number: 42, state: "draft", text: "#42 draft", label: "Pull request 42, draft" });
+  assert.deepEqual(prButton(pr({ draft: true })), { number: 42, state: "draft", text: "#42 borrador", label: "PR #42, borrador" });
 });
 
 test("the changes button shows only while files are changed, in the singular for one", () => {
   assert.equal(changesButton(0), null, "a clean tree has no changes button");
   assert.equal(changesButton(undefined), null, "the count is fetched with the git status");
   assert.equal(changesButton(null), null);
-  assert.deepEqual(changesButton(1), { count: 1, text: "1 change", label: "Changes: 1 file, open in the centre" });
-  assert.deepEqual(changesButton(7), { count: 7, text: "7 changes", label: "Changes: 7 files, open in the centre" });
+  assert.deepEqual(changesButton(1), { count: 1, text: "1 cambio", label: "Cambios: 1 archivo, abrir en el centro" });
+  assert.deepEqual(changesButton(7), { count: 7, text: "7 cambios", label: "Cambios: 7 archivos, abrir en el centro" });
 });
 
 test("the PR button reads #N and its state; without a pull request there is none", () => {
-  assert.deepEqual(prButton(pr()), { number: 42, state: "open", text: "#42 open", label: "Pull request 42, open" });
+  assert.deepEqual(prButton(pr()), { number: 42, state: "open", text: "#42 abierto", label: "PR #42, abierto" });
   assert.equal(prButton(null), null);
 });
 
@@ -74,9 +74,9 @@ test("the context bar without changes or a PR shows neither button", () => {
 test("the narrow mode switch lists the five views, with the counts of Changes and PRs", () => {
   assert.deepEqual(modeEntries(7, 2), [
     { key: "terminal", label: "Terminal", count: null },
-    { key: "files", label: "Files", count: null },
-    { key: "changes", label: "Changes", count: 7 },
-    { key: "history", label: "History", count: null },
+    { key: "files", label: "Archivos", count: null },
+    { key: "changes", label: "Cambios", count: 7 },
+    { key: "history", label: "Historial", count: null },
     { key: "prs", label: "PRs", count: 2 },
   ]);
   assert.deepEqual(modeEntries(1, 1).map((e) => e.count), [null, null, 1, null, 1]);
@@ -85,9 +85,9 @@ test("the narrow mode switch lists the five views, with the counts of Changes an
 });
 
 test("the phone's status line keeps the helpers it draws: branch, changed files and the activity", () => {
-  assert.deepEqual(branchLabel("main"), { text: "main", title: "Branch main" });
-  assert.deepEqual(branchLabel(null), { text: "—", title: "No branch: not a git folder, or a detached HEAD" });
-  assert.deepEqual(changedLabel(3), { text: "±3", title: "3 changed files" });
+  assert.deepEqual(branchLabel("main"), { text: "main", title: "Rama main" });
+  assert.deepEqual(branchLabel(null), { text: "—", title: "Sin rama: no es una carpeta git, o HEAD separado (detached)" });
+  assert.deepEqual(changedLabel(3), { text: "±3", title: "3 archivos cambiados" });
   assert.equal(changedLabel(0), null);
   const c = { id: "c1", title: "shell", exited: false } as Parameters<typeof statusText>[1];
   const agent = { kind: "pi", label: "Pi", state: "working" as const, activity: { text: "Editing App.svelte", since: new Date().toISOString() } };

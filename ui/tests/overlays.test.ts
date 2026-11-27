@@ -40,14 +40,14 @@ test("no overlay closes on Escape while bubbling (the bug of the audit: Sheet vs
 test("Ask is a standard dialog: 48 px header with a close button that cancels, actions right", () => {
   // The header: the title and the × in one 48 px row.
   assert.match(ask, /<div class="head">\s*<h2 id="ask-title">\{question\.title\}<\/h2>/);
-  assert.match(ask, /class="head"[\s\S]*?aria-label="Cancel" title="Cancel · Esc" onclick=\{\(\) => answer\(false\)\}/, "the × cancels the question");
+  assert.match(ask, /class="head"[\s\S]*?aria-label="Cancelar" title="Cancelar · Esc" onclick=\{\(\) => answer\(false\)\}/, "the × cancels the question");
   assert.match(ask, /\.head \{[^}]*height: 48px;/, "the header is 48 px");
   assert.match(ask, /\.head \{[^}]*border-bottom: var\(--hair\)/, "the header sits over a hairline");
   // Both buttons: Cancel (text) then the confirm (filled or danger), at the right.
   const actions = ask.slice(ask.indexOf('<div class="actions">'), ask.indexOf("</div>", ask.indexOf("</button>", ask.indexOf('<div class="actions">'))));
-  assert.match(actions, /class="btn text"[\s\S]*?>Cancel</);
+  assert.match(actions, /class="btn text"[\s\S]*?>Cancelar</);
   assert.match(actions, /class="btn filled"[\s\S]*?>\{question\.confirm\}</);
-  assert.ok(actions.indexOf("Cancel") < actions.indexOf("question.confirm"), "secondary first, primary last");
+  assert.ok(actions.indexOf("Cancelar") < actions.indexOf("question.confirm"), "secondary first, primary last");
   // The recipe: --surface-container, --r-md, --shadow-dialog and the shared scrim.
   assert.match(ask, /background: var\(--surface-container\)/);
   assert.match(ask, /border-radius: var\(--r-md\)/);
@@ -64,6 +64,6 @@ test("Ask confirms with Enter only while it is the top layer (an Ask over a shee
 
 test("a sheet shows the title row and its × on the phone too, not only in the dialog", () => {
   const titleRow = sheet.slice(sheet.indexOf('<div class="title">'), sheet.indexOf("{#if dialog}\n    <div class=\"body\">"));
-  assert.match(titleRow, /aria-label="Close" title="Close · Esc" onclick=\{onclose\}/, "the × is always in the header");
+  assert.match(titleRow, /aria-label="Cerrar" title="Cerrar · Esc" onclick=\{onclose\}/, "the × is always in the header");
   assert.doesNotMatch(sheet, /\.x \{ display: none; \}/, "no rule hides the × on a bottom sheet");
 });

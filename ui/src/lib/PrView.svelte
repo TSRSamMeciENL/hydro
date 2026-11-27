@@ -173,7 +173,7 @@
     <div class="head">
       <b>{c.author}</b>
       <span>{when(c.created_at)}</span>
-      {#if c.outdated}<span class="tag">outdated</span>{/if}
+      {#if c.outdated}<span class="tag">desfasado</span>{/if}
       {#if located && c.path}<span class="where">{c.path}{c.line === null ? "" : `:${c.line}`}</span>{/if}
       {#if link}<a href={link} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />GitHub</a>{/if}
     </div>
@@ -186,8 +186,8 @@
     <!-- svelte-ignore a11y_autofocus -->
     <textarea bind:value={text} {placeholder} rows="3" autofocus></textarea>
     <div class="actions">
-      <button type="button" class="btn text sm" onclick={() => (compose = null)}>Cancel</button>
-      <button type="submit" class="btn filled sm" disabled={posting || !text.trim()}>{posting ? "Sending…" : "Comment"}</button>
+      <button type="button" class="btn text sm" onclick={() => (compose = null)}>Cancelar</button>
+      <button type="submit" class="btn filled sm" disabled={posting || !text.trim()}>{posting ? "Enviando…" : "Comentar"}</button>
     </div>
   </form>
 {/snippet}
@@ -198,16 +198,16 @@
   <div class="thread">
     {#each thread as c (c.id)}{@render bubble(c, false)}{/each}
     {#if compose?.key === k}
-      {@render form(compose.mode === "reply" ? "Reply…" : `Comment on line ${(side === "LEFT" ? line.old : line.new) ?? ""}…`)}
+      {@render form(compose.mode === "reply" ? "Responder…" : `Comentar la línea ${(side === "LEFT" ? line.old : line.new) ?? ""}…`)}
     {:else if thread.length}
-      <button class="btn text sm reply" onclick={() => { compose = { key: k, mode: "reply", replyTo: rootOf(thread[0]).id }; text = ""; }}>Reply</button>
+      <button class="btn text sm reply" onclick={() => { compose = { key: k, mode: "reply", replyTo: rootOf(thread[0]).id }; text = ""; }}>Responder</button>
     {/if}
   </div>
 {/snippet}
 
 <div class="prview" class:viewing={selected !== null}>
   <header class="top">
-    <button class="icon-btn sm back" onclick={() => (narrow && selected !== null ? (selected = null) : onback())} aria-label="Back"><Icon name="i-back" size={18} /></button>
+    <button class="icon-btn sm back" onclick={() => (narrow && selected !== null ? (selected = null) : onback())} aria-label="Volver"><Icon name="i-back" size={18} /></button>
     {#if detail}
       <span class="title">{detail.pr.title} <span class="num">#{detail.pr.number}</span></span>
       <span class="meta"><span class="chip"><Icon name="i-branch" size={16} />{detail.pr.head} → {detail.pr.base}</span>{detail.pr.author}</span>
@@ -222,10 +222,10 @@
       <div class="files">
         <div class="list-card">
           <button class="row" class:active={selected === CONVERSATION} onclick={() => (selected = CONVERSATION)}>
-            <Icon name="i-comment" size={18} /><span class="path">Conversation</span><span class="count">{conversation.length}</span>
+            <Icon name="i-comment" size={18} /><span class="path">Conversación</span><span class="count">{conversation.length}</span>
           </button>
         </div>
-        {#if detail.diff.truncated}<div class="note">Diff too large: showing the first part only.</div>{/if}
+        {#if detail.diff.truncated}<div class="note">Diff demasiado grande: se muestra solo la primera parte.</div>{/if}
         <div class="list-card">
           {#each detail.diff.files as f (f.path)}
             {@const mark = gitMark(f.kind)}
@@ -233,7 +233,7 @@
             <button class="row" class:active={f.path === selected} onclick={() => (selected = f.path)} title={f.path}>
               <Icon name={fileIcon(f.path)} size={18} />
               <span class="path"><span class="dir">{p.dir}</span>{p.name}</span>
-              {#if perFile.get(f.path)}<span class="count" title="Comments"><Icon name="i-comment" size={16} />{perFile.get(f.path)}</span>{/if}
+              {#if perFile.get(f.path)}<span class="count" title="Comentarios"><Icon name="i-comment" size={16} />{perFile.get(f.path)}</span>{/if}
               <span class="st {mark.tone}">{mark.letter}</span>
               <span class="plus">+{f.additions}</span><span class="minus">−{f.deletions}</span>
             </button>
@@ -246,31 +246,31 @@
             {#if detail.pr.body.trim()}<div class="comment"><div class="head"><b>{detail.pr.author}</b></div><div class="body">{detail.pr.body}</div></div>{/if}
             {#each conversation as c (c.id)}{@render bubble(c, true)}{/each}
             {#if compose?.mode === "pr"}
-              {@render form("Comment on this pull request…")}
+              {@render form("Comenta este PR…")}
             {:else}
-              <button class="btn tonal sm add" onclick={() => { compose = { key: CONVERSATION, mode: "pr" }; text = ""; }}><Icon name="i-comment" size={16} />Add a comment</button>
+              <button class="btn tonal sm add" onclick={() => { compose = { key: CONVERSATION, mode: "pr" }; text = ""; }}><Icon name="i-comment" size={16} />Añadir un comentario</button>
             {/if}
           </div>
         {:else if file}
           <div class="filebar">
             <Icon name={fileIcon(file.path)} size={18} />
             <span class="path label-l" title={file.path}>{file.path}</span>
-            <span class="hint">{narrow ? "Tap" : "Click"} a line number to comment</span>
+            <span class="hint">{narrow ? "Toca" : "Haz clic en"} un número de línea para comentar</span>
             {#if !narrow}
-              <div class="segmented" role="group" aria-label="Diff layout">
-                <button class:on={!split} aria-pressed={!split} onclick={() => split && toggleSplit()}>Unified</button>
-                <button class:on={split} aria-pressed={split} onclick={() => !split && toggleSplit()} title="Side by side" aria-label="Side by side"><Icon name="i-split" size={16} /></button>
+              <div class="segmented" role="group" aria-label="Diseño del diff">
+                <button class:on={!split} aria-pressed={!split} onclick={() => split && toggleSplit()}>Unificado</button>
+                <button class:on={split} aria-pressed={split} onclick={() => !split && toggleSplit()} title="Lado a lado" aria-label="Lado a lado"><Icon name="i-split" size={16} /></button>
               </div>
             {/if}
           </div>
           <div class="body"><DiffView {file} split={split && !narrow} onpick={pick} {hasExtra} {extra} /></div>
         {:else}
-          <div class="placeholder">Select a file.</div>
+          <div class="placeholder">Selecciona un archivo.</div>
         {/if}
       </div>
     </div>
   {:else if !error}
-    <div class="placeholder">Loading…</div>
+    <div class="placeholder">Cargando…</div>
   {/if}
 </div>
 

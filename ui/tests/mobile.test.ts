@@ -97,9 +97,9 @@ test("the place on the phone is saved and restored; anything unreadable starts o
 });
 
 test("a project row reads branch and consoles", () => {
-  assert.equal(projectDetail("feat/phase6", 3), "feat/phase6 · 3 consoles");
-  assert.equal(projectDetail("main", 1), "main · 1 console");
-  assert.equal(projectDetail(null, 0), "no consoles");
+  assert.equal(projectDetail("feat/phase6", 3), "feat/phase6 · 3 consolas");
+  assert.equal(projectDetail("main", 1), "main · 1 consola");
+  assert.equal(projectDetail(null, 0), "sin consolas");
 });
 
 test("a project row shows the agent waiting for you, else the first agent, else none", () => {

@@ -187,14 +187,14 @@ export function pruneCenter(state: CenterState, spaceIds: string[]): CenterState
 
 export interface OpenFileRow { path: string; name: string; folder: string; status: string | null; active: boolean }
 
-const STATUS_WORDS: Record<Tone, string> = { mod: "modified", new: "new", del: "deleted", conflict: "conflict" };
+const STATUS_WORDS: Record<Tone, string> = { mod: "modificado", new: "nuevo", del: "eliminado", conflict: "conflicto" };
 
 /** The open files sheet: name, folder ("project root" at the top), git state and the file on screen. */
 export function openFileRows(tabs: string[], active: string | null, git: GitIndex): OpenFileRow[] {
   return tabs.map((path) => {
     const i = path.lastIndexOf("/");
     const tone = git.files.get(path)?.tone;
-    return { path, name: path.slice(i + 1), folder: i > 0 ? path.slice(0, i) : "project root", status: tone ? STATUS_WORDS[tone] : null, active: path === active };
+    return { path, name: path.slice(i + 1), folder: i > 0 ? path.slice(0, i) : "raíz del proyecto", status: tone ? STATUS_WORDS[tone] : null, active: path === active };
   });
 }
 
