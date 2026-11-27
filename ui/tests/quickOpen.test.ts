@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { footer, focusKind, fresh, fuzzyMatch, MAX_AGE, MAX_ROWS, moveIndex, opensQuickOpen, pieces, recentFiles, search, splitPath } from "../src/lib/quickOpen.ts";
+import { footer, focusKind, fresh, fuzzyMatch, listings, loadListing, MAX_AGE, MAX_ROWS, moveIndex, opensQuickOpen, pieces, recentFiles, search, splitPath } from "../src/lib/quickOpen.ts";
 
 const order = (files: string[], query: string, recent: string[] = []) => search(files, query, recent).rows.map((r) => r.path);
 
@@ -105,6 +105,26 @@ test("the cached list is used for 30 s in the same space with the same ignored-f
   assert.equal(fresh(entry, "s1", false, 1_000 + 30_000), false);
   assert.equal(fresh(entry, "s2", false, 1_001), false);
   assert.equal(fresh(entry, "s1", true, 1_001), false);
+});
+
+test("a listing is fetched once and reused while it is fresh, and again for the other ignored-files setting", async () => {
+  listings.clear();
+  const asked: string[] = [];
+  const fetch = async (path: string) => {
+    asked.push(path);
+    return { files: ["a.ts"], truncated: true };
+  };
+  const first = await loadListing(fetch, "s1", true);
+  assert.deepEqual(asked, ["/spaces/s1/files?all=1"]);
+  assert.deepEqual(first, { space: "s1", all: true, at: first.at, files: ["a.ts"], truncated: true });
+  assert.equal(await loadListing(fetch, "s1", true), first, "a fresh list is reused, not fetched again");
+  assert.equal(asked.length, 1);
+  await loadListing(fetch, "s1", false);
+  assert.deepEqual(asked, ["/spaces/s1/files?all=1", "/spaces/s1/files"], "ignored files are another list");
+  listings.set("s2", { space: "s2", all: true, at: first.at - MAX_AGE, files: [], truncated: false });
+  await loadListing(fetch, "s2", true);
+  assert.equal(asked.at(-1), "/spaces/s2/files?all=1", "a list older than MAX_AGE is fetched again");
+  listings.clear();
 });
 
 test("the footer counts the files and says when the daemon cut the list", () => {

@@ -5,7 +5,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { api, errorMessage, getPreferences, onPreferences, type Space } from "./api";
   import { fileIcon } from "./fileIcons";
-  import { footer, fresh, listings, moveIndex, pieces, recentFiles, search, splitPath, type Listing } from "./quickOpen";
+  import { footer, fresh, listings, loadListing, moveIndex, pieces, recentFiles, search, splitPath, type Listing } from "./quickOpen";
   import type { CenterFiles } from "./tabs";
   import Icon from "./Icon.svelte";
 
@@ -51,7 +51,8 @@
     };
   });
 
-  // One request per open, unless this space's list was fetched less than 30 s ago with the same setting.
+  // One request per open, unless this space's list is fresh with the same setting. The Files panel's filter asks through
+  // the same loader and cache, so the two never fetch the list twice.
   $effect(() => {
     const id = space.id;
     const a = all;
@@ -70,13 +71,9 @@
     });
     loading = true;
     error = null;
-    api<{ files: string[]; truncated?: boolean }>(t, "GET", `/spaces/${id}/files${a ? "?all=1" : ""}`)
+    loadListing((path) => api<{ files: string[]; truncated?: boolean }>(t, "GET", path), id, a)
       .then(
-        (r) => {
-          const l = { space: id, all: a, at: Date.now(), files: r.files, truncated: r.truncated === true };
-          listings.set(id, l);
-          if (live) listing = l;
-        },
+        (l) => live && (listing = l),
         (e) => live && (error = errorMessage(e)),
       )
       .finally(() => live && (loading = false));

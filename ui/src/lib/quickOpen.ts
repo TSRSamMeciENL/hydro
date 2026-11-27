@@ -194,6 +194,27 @@ export function fresh(l: Listing | undefined, space: string, all: boolean, now: 
   return !!l && l.space === space && l.all === all && now - l.at < MAX_AGE;
 }
 
+/** The answer of `GET /spaces/{id}/files` for one space. */
+export interface FileList { files: string[]; truncated?: boolean }
+
+/**
+ * The project's file list for `space`, with ignored files too while `all`: the one quick open searches, and the one the
+ * Files panel's filter searches, so both see the same files and share the cache. A list younger than `MAX_AGE` with the
+ * same setting answers without a request; `ask` is the API call (`GET /spaces/{id}/files[?all=1]`).
+ */
+export async function loadListing(
+  ask: (path: string) => Promise<FileList>,
+  space: string,
+  all: boolean,
+): Promise<Listing> {
+  const cached = listings.get(space);
+  if (fresh(cached, space, all, Date.now())) return cached!;
+  const r = await ask(`/spaces/${space}/files${all ? "?all=1" : ""}`);
+  const l: Listing = { space, all, at: Date.now(), files: r.files, truncated: r.truncated === true };
+  listings.set(space, l);
+  return l;
+}
+
 export function footer(count: number, truncated: boolean): string {
   const files = `${count} ${count === 1 ? "file" : "files"}`;
   return truncated ? `${files}, list truncated at ${count}` : files;
