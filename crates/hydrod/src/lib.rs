@@ -190,6 +190,8 @@ struct Inner {
     hooked: Mutex<HashMap<Uuid, u32>>,
     /// Each console's agent as last streamed to `/api/events`.
     streamed: Mutex<HashMap<Uuid, Option<AgentInfo>>>,
+    /// The consoles whose exit was streamed on `/api/events`, so each one is streamed once.
+    exited: Mutex<HashSet<Uuid>>,
     /// Agent changes and notifications for `/api/events`.
     events: tokio::sync::broadcast::Sender<DaemonEvent>,
     /// The consoles clients report viewing on `/api/events`, one entry per socket.
@@ -301,6 +303,7 @@ impl Daemon {
                 reported: Mutex::new(HashMap::new()),
                 hooked: Mutex::new(HashMap::new()),
                 streamed: Mutex::new(HashMap::new()),
+                exited: Mutex::new(HashSet::new()),
                 events: tokio::sync::broadcast::channel(256).0,
                 viewed: Mutex::new(Viewed::default()),
                 hook_queues: Mutex::new(HashMap::new()),
@@ -391,6 +394,13 @@ impl Daemon {
     /// it, in the console the UI shows through its `#console=<id>` hash.
     fn publish_focus(&self, console_id: Uuid, space_id: Uuid) {
         let _ = self.inner.events.send(DaemonEvent::Focus { console_id, space_id });
+    }
+
+    /// Tells every client that the spaces or their consoles changed, so each one reads `GET /api/spaces` again at once
+    /// and a console opened on the phone shows up on the PC immediately, instead of at its next safety poll. Carries no
+    /// payload: a client that does not know the event ignores it and keeps the poll.
+    fn publish_spaces(&self) {
+        let _ = self.inner.events.send(DaemonEvent::Spaces);
     }
 
     /// The id of a new `/api/events` socket, which owns one entry of the viewed set for as long as it lives.
@@ -884,6 +894,18 @@ impl Daemon {
         // Agents found, gone, or changing state with time (the terminal guess, a hook going stale).
         for console in &consoles {
             self.publish_agent(console);
+        }
+        // A console whose process ended is listed as exited: the list every client shows changed, once.
+        let now_exited: HashSet<Uuid> = consoles.iter().filter(|c| c.exited()).map(|c| c.id).collect();
+        let newly_exited = {
+            let mut exited = self.inner.exited.lock().unwrap();
+            let newly: Vec<Uuid> = now_exited.difference(&exited).copied().collect();
+            exited.retain(|id| live.contains(id));
+            exited.extend(newly.iter().copied());
+            !newly.is_empty()
+        };
+        if newly_exited {
+            self.publish_spaces();
         }
         let mut orphans = self.inner.orphans.lock().unwrap();
         orphans.retain(|o| table.is_alive(o.pid, o.start_time));

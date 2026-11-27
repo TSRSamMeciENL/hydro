@@ -191,6 +191,7 @@ async fn create_space(
         return Err(ApiErr::internal(e));
     }
     d.audit("space.created", who.actor, who.ip, space_detail(&rec));
+    d.publish_spaces();
     Ok((StatusCode::CREATED, Json(space_view(&d, &rec))))
 }
 
@@ -208,6 +209,7 @@ async fn rename_space(
         store.spaces.iter_mut().find(|s| s.id == id).unwrap().name = old;
         return Err(ApiErr::internal(e));
     }
+    d.publish_spaces();
     Ok(Json(space_view(&d, &view)))
 }
 
@@ -255,6 +257,7 @@ async fn delete_space(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uu
         d.audit("console.closed", who.actor.clone(), who.ip, detail);
     }
     d.audit("space.deleted", who.actor, who.ip, space_detail(&rec));
+    d.publish_spaces();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -305,6 +308,7 @@ async fn create_console(
         .map_err(|e| ApiErr::bad_request(format!("failed to start console: {e}")))?;
     d.inner.consoles.lock().unwrap().push(Arc::clone(&console));
     d.audit("console.created", who.actor, who.ip, console_detail(&console));
+    d.publish_spaces();
     // A WSL console installs Hydro's Linux hooks in the background, every time it starts: an agent installed later
     // is picked up.
     if let Some(distro) = &console.wsl {
@@ -335,6 +339,7 @@ async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<
     tokio::task::spawn_blocking(move || d2.kill_console_tree(&console)).await.map_err(ApiErr::internal)?;
     attachments::forget(&d, id).await;
     d.audit("console.closed", who.actor, who.ip, detail);
+    d.publish_spaces();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -354,6 +359,7 @@ async fn rename_console(
         who.ip,
         json!({ "console_id": console.id, "space_id": console.space_id, "from": from, "to": name }),
     );
+    d.publish_spaces();
     Ok(Json(d.console_info(&console)))
 }
 
@@ -372,6 +378,7 @@ async fn reorder_consoles(
         return Err(ApiErr::bad_request("the order must list each console of the space once"));
     }
     d.audit("console.reordered", who.actor, who.ip, json!({ "space_id": space_id }));
+    d.publish_spaces();
     Ok(Json(space_view(&d, &rec)))
 }
 

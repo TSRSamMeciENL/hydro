@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Shell, type Space } from "./lib/api";
   import type { UpdateStatus } from "./lib/updates";
-  import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
+  import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, refreshesSpaces, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { orderConsoles, moveBy } from "./lib/consoleTabs";
@@ -637,6 +637,13 @@
   function onEvent(k: string, e: DaemonEvent) {
     const machine = k === token ? CURRENT : paired.find((p) => p.key === k)?.device_id;
     if (!machine) return;
+    // The spaces or their consoles changed on that machine (a console opened on the phone, a rename, an exit): read
+    // the list again at once. The 30 s poll stays as the safety net (desktop-ux-batch S7).
+    if (refreshesSpaces(e)) {
+      if (k === session) refresh();
+      else probeAll(paired.filter((p) => p.key === k));
+      return;
+    }
     if (e.type === "notify") {
       import("./lib/alerts").then((a) => (alerts = a.recordAlert(localStorage, { ...e, machine, at: Date.now() })));
       if (showsToast({ desktop: client.desktop, visible: document.visibilityState === "visible", phone, current: machine === CURRENT })) showToast({ ...e, id: ++toastId, machine });

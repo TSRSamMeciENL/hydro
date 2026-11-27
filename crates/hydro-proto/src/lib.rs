@@ -159,6 +159,10 @@ pub enum DaemonEvent {
     Focus { console_id: Uuid, space_id: Uuid },
     /// The consoles clients report viewing changed: the distinct ids any client views now, sorted.
     Viewed { console_ids: Vec<Uuid> },
+    /// The spaces or their consoles changed (a space created, renamed or deleted; a console created, renamed,
+    /// reordered, deleted or exited): a client reads `GET /api/spaces` again. It carries no payload, and a client that
+    /// does not know it ignores it, keeping its own poll.
+    Spaces,
 }
 
 /// Text frames a client sends over `GET /api/events`. Anything else is ignored, and never ends the socket.
@@ -919,6 +923,13 @@ mod tests {
                 r#"{{"type":"notify","console_id":"{console}","space_id":"{space}","kind":"pi","title":"Pi is waiting in hydro","body":"Waiting for your input"}}"#
             )
         );
+    }
+
+    /// The bytes of the `spaces` event, which older clients ignore; the events before it keep theirs.
+    #[test]
+    fn the_spaces_event_is_a_type_and_nothing_else() {
+        assert_eq!(serde_json::to_string(&DaemonEvent::Spaces).unwrap(), r#"{"type":"spaces"}"#);
+        assert_eq!(serde_json::from_str::<DaemonEvent>(r#"{"type":"spaces"}"#).unwrap(), DaemonEvent::Spaces);
     }
 
     #[test]

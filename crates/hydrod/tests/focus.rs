@@ -80,9 +80,12 @@ async fn an_unknown_or_closed_console_answers_404_and_tells_nobody() {
     assert_eq!(res.status(), 404);
     assert_eq!(res.text().await.unwrap(), r#"{"error":"console not found"}"#);
 
-    // Neither a console that never existed nor a closed one is streamed.
-    let frame = tokio::time::timeout(Duration::from_millis(500), ws.next()).await;
-    assert!(frame.is_err(), "no focus event for a console that is not there: {frame:?}");
+    // Neither a console that never existed nor a closed one is streamed as focus (the close itself streams `spaces`).
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+    while let Ok(Some(frame)) = tokio::time::timeout_at(deadline, ws.next()).await {
+        let text = frame.unwrap().into_text().unwrap();
+        assert!(!text.starts_with(r#"{"type":"focus","#), "no focus event for a console that is not there: {text}");
+    }
 }
 
 #[tokio::test]

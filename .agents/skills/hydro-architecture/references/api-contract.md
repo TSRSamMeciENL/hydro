@@ -69,8 +69,9 @@ Console tabs (name and order, phase 19 S3-S4):
   the consoles in memory: like the consoles, they do not survive a daemon restart.
 - The order is the space's `consoles` array, which is what the daemon lists everywhere: a new console goes to the end,
   deleting one keeps the others' order. Both routes take the owner token and a device key alike.
-- Neither change is streamed on `/api/events`, the same as console creation and deletion: other clients see it on
-  their next `GET /api/spaces` (the UI polls it every 2.5 s, or 30 s while `/api/events` is up).
+- Every change of that list is streamed on `/api/events` as `{"type":"spaces"}` (below): other clients read
+  `GET /api/spaces` again at once instead of waiting for their next poll (the UI keeps a 30 s safety poll while its
+  events socket is up, and 2.5 s while it is down).
 - Audited `console.renamed` `{console_id, space_id, from, to}` (`from`/`to` `null` for none) and `console.reordered`
   `{space_id}`.
 
@@ -297,7 +298,7 @@ tokens, codes, comment text or file contents.
 
 ## Events WebSocket — `GET /api/events` (any; `?token=`)
 
-Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:117-136`, `api.rs:589-626`); revoked device → close 1008. No
+Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:142-164`, `api.rs:589-626`); revoked device → close 1008. No
 snapshot on connect (read `GET /api/spaces` and `GET /api/consoles/viewed`) and no heartbeat.
 
 Client frames (phase 19): `{"type":"viewed","console_id":"…"|null}` reports the console this UI shows while its
@@ -310,9 +311,16 @@ socket closes. Any other client frame is ignored (no disconnect).
 {"type":"notify","console_id":"…","space_id":"…","kind":"pi","title":"Pi is waiting in <space>","body":"…"}
 {"type":"focus","console_id":"…","space_id":"…"}
 {"type":"viewed","console_ids":["…"]}
+{"type":"spaces"}
 ```
 
-`focus` follows `POST /api/consoles/{id}/focus`; `viewed` is sent whenever the set of viewed consoles changes.
+`focus` follows `POST /api/consoles/{id}/focus`; `viewed` is sent whenever the set of viewed consoles changes;
+`spaces` whenever the spaces or their consoles change: `POST/PATCH/DELETE /api/spaces…`, `POST /api/spaces/{id}/consoles`,
+`PATCH`/`DELETE /api/consoles/{id}`, `PUT /api/spaces/{id}/consoles/order`, and once when a console's process exits
+(the monitor's 1 s tick). It carries no payload and is sent per change, not coalesced: a client answers it with one
+`GET /api/spaces`. A client that does not know it ignores it and keeps its own poll (`ui/src/lib/events.ts`
+`refreshesSpaces`), and the desktop app reads only `notify` and `focus` frames (`apps/desktop/src-tauri/src/plan.rs`),
+so older clients are unaffected.
 
 `agent` fields other than the ids are `null` when the console has no agent; `hooks` is omitted for agents without
 hooks. Notify titles: `<Label> is waiting in <space>` / `<Label> finished in <space>`; default bodies
