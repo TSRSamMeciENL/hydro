@@ -3,6 +3,7 @@
   import { api, errorMessage, getPreferences, onPreferences, setPreferences, type Space } from "./api";
   import { hookHealth, hookTip, hookWords } from "./hooks";
   import { loadAutosave, saveAutosave } from "./autosave";
+  import Shortcuts from "./Shortcuts.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
   /** General (panels, connection) and, for the owner on desktop, Devices; a large modal on desktop, a page on phones
@@ -116,6 +117,9 @@
         <span class="text"><b>Side panels</b><span>{panels}, saved on this device</span></span>
         <button class="btn outlined sm" onclick={onreset}>Reset sizes</button>
       </div>
+      <!-- The desktop's keymap (desktop-ux-batch S6): one row per action, recorded here and kept on this device. -->
+      <div class="lbl">Shortcuts</div>
+      <Shortcuts />
     {/if}
     {#if phone}<div class="lbl">{app ? "This phone" : "This browser"}</div>{/if}
     <div class="setting">

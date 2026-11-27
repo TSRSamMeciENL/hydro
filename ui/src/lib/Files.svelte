@@ -11,6 +11,7 @@
   import { absolutePath, announceMoved, onReveal, revealSteps, type Reveal } from "./tabStrip";
   import { footer, fresh, listings, loadListing, type Listing } from "./quickOpen";
   import { searchFiles, type Hit } from "./fileSearch";
+  import { onFilesCommand } from "./shortcuts";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
   import Viewer from "./Viewer.svelte";
@@ -60,6 +61,8 @@
   let saved = $state<{ text: string; failed: boolean } | null>(null);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   let picker: HTMLInputElement;
+  /** The filter field, which the Search in Files shortcut focuses. */
+  let filterEl = $state<HTMLInputElement>();
   /** New file / new folder / rename, typed in a field inside the tree (artboard 07): a new row under the folder, or
    * the row's own name. Enter confirms, Escape or leaving the field cancels; nothing is created without Enter. */
   type Edit =
@@ -113,6 +116,17 @@
 
   // The spaces list is refetched every few seconds; only a different space id resets the tree.
   let spaceId = $derived(space.id);
+
+  // The desktop shortcuts that act in this panel (S6): Search in Files focuses the filter, New file starts a file in
+  // the folder on screen (and leaves the filter, so its field shows). A command that arrives before the panel mounts
+  // is handed over as it does.
+  $effect(() =>
+    onFilesCommand((c) => {
+      if (c === "search") return void focusFilter();
+      filter = "";
+      void startNew("create", currentDir);
+    }),
+  );
 
   // Whether ignored files show is the daemon's preference, not this panel's: Settings changes it while this panel
   // stays mounted, and its own button stores it there.
@@ -355,6 +369,13 @@
     return [...(tree?.querySelectorAll<HTMLElement>("button[data-path]") ?? [])].find((el) => el.dataset.path === path);
   }
 
+  /** Search in Files: the filter takes the focus with what it already says selected, so typing replaces it. */
+  async function focusFilter() {
+    await tick();
+    filterEl?.focus({ preventScroll: true });
+    filterEl?.select();
+  }
+
   async function focusRow(path: string | null) {
     await tick();
     const row = path === null ? undefined : rowEl(path);
@@ -585,7 +606,7 @@
     </div>
     <label class="filter">
       <Icon name="i-search" size={16} />
-      <input type="search" placeholder="Filter files…" bind:value={filter} aria-label="Filter files" />
+      <input type="search" placeholder="Filter files…" bind:this={filterEl} bind:value={filter} aria-label="Filter files" />
     </label>
     <!-- Phones (artboard 03 screen 6): the folder on screen under the toolbar, 30 px, the project at its root. -->
     <div class="crumbrow" title={absolutePath(space.cwd, currentDir)} aria-hidden="true"><span>{space.name}</span>{#each currentDir.split("/").filter(Boolean) as part, i (i)}<span class="sep">/</span><span>{part}</span>{/each}</div>

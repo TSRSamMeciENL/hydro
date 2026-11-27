@@ -220,22 +220,8 @@ export function footer(count: number, truncated: boolean): string {
   return truncated ? `${files}, list truncated at ${count}` : files;
 }
 
-type Keys = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">;
-export type FocusKind = "console" | "other";
-
-/**
- * Whether a key opens quick open. Ctrl+P belongs to the console's programs (shell history, TUIs): with the focus in a
- * console only Ctrl+Shift+P (xterm sends nothing for it) and Cmd+P (never a terminal key) open it.
- */
-export function opensQuickOpen(e: Keys, focus: FocusKind): boolean {
-  if (e.altKey || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "p") return false;
-  return focus !== "console" || e.shiftKey || e.metaKey;
-}
-
-/** A console has the focus in xterm's textarea or in the touch keyboard field (Terminal.svelte `.direct`). */
-export function focusKind(el: { closest(selector: string): unknown } | null): FocusKind {
-  return el?.closest(".xterm, .direct") ? "console" : "other";
-}
+// Which key opens quick open, and the terminal rule, live in shortcuts.ts (`actionFor`): Go to file is one of the
+// configurable shortcuts (desktop-ux-batch S6), and App asks that module instead of keeping a key rule of its own.
 
 /** The selected row after a key: arrows wrap, PageUp/PageDown move 10 rows, Home/End go to the ends. */
 export function moveIndex(i: number, key: string, count: number): number | null {

@@ -7,7 +7,9 @@
   import { applyEdit, keyToSequence, SENTINEL } from "./directInput";
   import { fits, inUse, sizeToSend, usable, type Grid } from "./terminalSize";
 
-  let { token, consoleId }: { token: string; consoleId: string } = $props();
+  // `boundkey`: whether the app runs an action on this key. It is taken out of xterm's hands so the app's dispatcher
+  // performs it; a key nobody bound (a plain Ctrl+letter above all) still reaches the shell.
+  let { token, consoleId, boundkey = () => false }: { token: string; consoleId: string; boundkey?: (e: KeyboardEvent) => boolean } = $props();
 
   let host: HTMLDivElement;
   let term: Terminal;
@@ -95,6 +97,7 @@
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
+    term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && boundkey(e)));
 
     let disposed = false;
     /** The last size sent to the daemon, so the same grid is not sent twice (see `sizeToSend`). */

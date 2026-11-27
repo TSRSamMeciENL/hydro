@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { footer, focusKind, fresh, fuzzyMatch, listings, loadListing, MAX_AGE, MAX_ROWS, moveIndex, opensQuickOpen, pieces, recentFiles, search, splitPath } from "../src/lib/quickOpen.ts";
+import { footer, fresh, fuzzyMatch, listings, loadListing, MAX_AGE, MAX_ROWS, moveIndex, pieces, recentFiles, search, splitPath } from "../src/lib/quickOpen.ts";
 
 const order = (files: string[], query: string, recent: string[] = []) => search(files, query, recent).rows.map((r) => r.path);
 
@@ -131,28 +131,6 @@ test("the footer counts the files and says when the daemon cut the list", () => 
   assert.equal(footer(300, false), "300 files");
   assert.equal(footer(1, false), "1 file");
   assert.equal(footer(20000, true), "20000 files, list truncated at 20000");
-});
-
-test("Ctrl+P opens quick open outside a console; in a console only Ctrl+Shift+P or Cmd+P do", () => {
-  const key = (k: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>>) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
-  assert.equal(opensQuickOpen(key("p", { ctrlKey: true }), "other"), true);
-  assert.equal(opensQuickOpen(key("P", { ctrlKey: true }), "other"), true);
-  assert.equal(opensQuickOpen(key("p", { metaKey: true }), "other"), true);
-  assert.equal(opensQuickOpen(key("p", { ctrlKey: true }), "console"), false);
-  assert.equal(opensQuickOpen(key("P", { ctrlKey: true, shiftKey: true }), "console"), true);
-  assert.equal(opensQuickOpen(key("P", { ctrlKey: true, shiftKey: true }), "other"), true);
-  assert.equal(opensQuickOpen(key("p", { metaKey: true }), "console"), true);
-  assert.equal(opensQuickOpen(key("p", { ctrlKey: true, altKey: true }), "other"), false);
-  assert.equal(opensQuickOpen(key("o", { ctrlKey: true }), "other"), false);
-  assert.equal(opensQuickOpen(key("p", {}), "other"), false);
-});
-
-test("focus inside xterm or the touch keyboard field counts as a console", () => {
-  const el = (inside: string | null) => ({ closest: (sel: string) => (inside && sel.split(",").some((s) => s.trim() === inside) ? {} : null) });
-  assert.equal(focusKind(el(".xterm")), "console");
-  assert.equal(focusKind(el(".direct")), "console");
-  assert.equal(focusKind(el(null)), "other");
-  assert.equal(focusKind(null), "other");
 });
 
 test("arrows wrap, pages and Home/End stop at the ends", () => {
