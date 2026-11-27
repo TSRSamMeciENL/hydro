@@ -356,6 +356,28 @@ mod tests {
     }
 
     #[test]
+    fn separators_prefixes_and_triples_do_not_change_what_is_a_build() {
+        for build in [
+            r"C:\x\target\debug\",
+            r"\\?\C:\x\target\release\",
+            r"C:\hydro-target\x86_64-pc-windows-msvc\release",
+            r"C:\X\TARGET\DEBUG",
+            r"C:/hydro-target/debug/",
+            r"\\?\UNC\server\share\target\release",
+        ] {
+            assert!(!installed(Path::new(build)), "{build}");
+        }
+        for install in [
+            r"C:\Users\u\AppData\Local\Hydro\",
+            r"\\?\C:\Users\u\AppData\Local\Hydro\",
+            r"C:\Program Files (x86)\Hydro\",
+            r"C:\x\target\debug\deps",
+        ] {
+            assert!(installed(Path::new(install)), "{install}");
+        }
+    }
+
+    #[test]
     fn every_character_left_in_a_toast_is_an_xml_char() {
         // No control character makes LoadXml drop the toast.
         let all: String = (0u32..=0x9f).filter_map(char::from_u32).chain(['\u{FFFE}', '\u{FFFF}']).collect();

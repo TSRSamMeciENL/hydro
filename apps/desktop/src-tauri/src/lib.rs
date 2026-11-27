@@ -247,7 +247,8 @@ fn show_windows_toast(_app_id: &str, _xml: &str) {}
 /// away from it.
 #[cfg(windows)]
 fn register_protocol(exe: &Path, exe_dir: &Path) {
-    if !plan::installed(exe_dir) {
+    // Without its own path (current_exe failed) the app would register a command that runs nothing.
+    if exe.as_os_str().is_empty() || !plan::installed(exe_dir) {
         return;
     }
     let command = plan::protocol_command(&plan::plain_path(exe));
