@@ -6,7 +6,7 @@
   import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { orderConsoles, moveBy } from "./lib/consoleTabs";
-  import { viewedChange } from "./lib/viewed";
+  import { viewedMessages } from "./lib/viewed";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     CURRENT,
@@ -578,6 +578,8 @@
 
   /** How each machine's events socket sends a frame; null while it is down. */
   let senders = $state<Record<string, ((text: string) => void) | null>>({});
+  /** The machines whose events socket is up: only those can be told anything. */
+  let socketsUp = $derived(Object.keys(senders).filter((k) => senders[k]));
   /** Whether this page's document is visible and focused: only then is the console it shows being viewed. */
   let pageVisible = $state(document.visibilityState === "visible");
   let pageFocused = $state(document.hasFocus());
@@ -591,16 +593,18 @@
   }
 
   // The console this page shows goes over its machine's events socket, so other screens (an outside app) know which
-  // one a person is looking at; hidden, blurred and console-less pages report null.
+  // one a person is looking at; hidden, blurred and console-less pages report null, and every machine this page is not
+  // on reports that it shows none, so switching machines or a socket reconnecting never leaves a stale console reported
+  // as viewed by a machine this page left.
   $effect(() => {
-    const key = session;
-    if (!key) return;
-    const send = senders[key];
+    const up = socketsUp;
     const shown = consoleShown && !fileOn ? activeConsoleId : null;
-    const frame = viewedChange(reported[key] ?? null, { consoleId: shown, visible: pageVisible, focused: pageFocused });
-    if (!send || !frame) return;
-    send(frame);
-    reported[key] = frame;
+    for (const { machine, frame } of viewedMessages(up, reported, { machine: session, consoleId: shown, visible: pageVisible, focused: pageFocused })) {
+      const send = senders[machine];
+      if (!send) continue;
+      send(frame);
+      reported[machine] = frame;
+    }
   });
 
   function setLive(k: string, up: boolean) {

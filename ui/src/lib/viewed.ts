@@ -26,3 +26,35 @@ export function viewedChange(sent: string | null, v: Viewing): string | null {
   const frame = viewedFrame(v);
   return frame === sent ? null : frame;
 }
+
+/** The frame each machine's events socket last sent; `null` is a socket that has reported nothing yet. */
+export type Sent = Record<string, string | null>;
+
+/** One frame to send, on one machine's events socket. */
+export interface ViewedMessage {
+  machine: string;
+  frame: string;
+}
+
+/** The page reports on one machine: the one it is on. */
+export interface ViewState extends Viewing {
+  machine: string | null;
+}
+
+/** What the page shows on a machine it is not on: nothing. */
+const NO_CONSOLE: Viewing = { consoleId: null, visible: true, focused: true };
+
+/** What to send on each machine's socket now. Only the machine on screen can be showing a console; every other machine
+ *  this page holds a socket to reports that it shows none, so switching machines (or hiding, blurring, or a socket
+ *  reconnecting) never leaves a stale console reported as viewed. Only what changed since `sent` goes out, and a
+ *  socket that has reported nothing yet (`null`) always reports once.
+ *
+ *  `machines` is the set of machines whose events socket is up: nothing is sent on a socket that is down. */
+export function viewedMessages(machines: string[], sent: Sent, state: ViewState): ViewedMessage[] {
+  const out: ViewedMessage[] = [];
+  for (const machine of machines) {
+    const frame = machine === state.machine ? viewedFrame(state) : viewedFrame(NO_CONSOLE);
+    if (frame !== (sent[machine] ?? null)) out.push({ machine, frame });
+  }
+  return out;
+}

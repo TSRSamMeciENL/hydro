@@ -2,7 +2,7 @@
 // socket and tells every client which consoles are being viewed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { viewedChange, viewedConsole, viewedFrame, type Viewing } from "../src/lib/viewed.ts";
+import { viewedChange, viewedConsole, viewedFrame, viewedMessages, type Viewing } from "../src/lib/viewed.ts";
 
 const id = "0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21";
 const shown = (over: Partial<Viewing> = {}): Viewing => ({ consoleId: id, visible: true, focused: true, ...over });
@@ -37,4 +37,44 @@ test("what to send next: nothing when nothing changed, the new frame on every ch
 
   const other = viewedFrame(shown({ consoleId: "c2" }));
   assert.equal(viewedChange(frame, shown({ consoleId: "c2" })), other, "another console is a change");
+});
+
+const none = viewedFrame(shown({ consoleId: null }));
+
+// One page holds one events socket per machine it knows; only the machine on screen can be showing a console, so every
+// other machine must report that it shows none. Otherwise the machine the page left keeps its old console reported as
+// viewed forever, and outside apps skip real alerts for it.
+test("switching machines sends null to the machine left behind and the console to the new one", () => {
+  const sent = { a: viewedFrame(shown()), b: null };
+  assert.deepEqual(viewedMessages(["a", "b"], sent, { ...shown(), machine: "b" }), [
+    { machine: "a", frame: none },
+    { machine: "b", frame: viewedFrame(shown()) },
+  ]);
+});
+
+test("a hidden, blurred or console-less page sends null to every machine that had a console", () => {
+  const sent = { a: viewedFrame(shown()), b: viewedFrame(shown()) };
+  const cleared = [
+    { machine: "a", frame: none },
+    { machine: "b", frame: none },
+  ];
+  assert.deepEqual(viewedMessages(["a", "b"], sent, { ...shown({ visible: false }), machine: "a" }), cleared);
+  assert.deepEqual(viewedMessages(["a", "b"], sent, { ...shown({ focused: false }), machine: "a" }), cleared);
+  assert.deepEqual(viewedMessages(["a", "b"], sent, { ...shown({ consoleId: null }), machine: "a" }), cleared);
+});
+
+test("nothing is sent again while nothing changed", () => {
+  const sent = { a: viewedFrame(shown()), b: none };
+  assert.deepEqual(viewedMessages(["a", "b"], sent, { ...shown(), machine: "a" }), []);
+  assert.deepEqual(viewedMessages([], sent, { ...shown(), machine: "a" }), [], "a machine without a socket");
+});
+
+test("a socket that reported nothing yet reports once, even when it shows no console", () => {
+  const sent = { a: viewedFrame(shown()), b: null };
+  assert.deepEqual(viewedMessages(["a", "b"], sent, { ...shown(), machine: "a" }), [{ machine: "b", frame: none }]);
+});
+
+test("no machine on screen clears every machine", () => {
+  const sent = { a: viewedFrame(shown()) };
+  assert.deepEqual(viewedMessages(["a"], sent, { ...shown(), machine: null }), [{ machine: "a", frame: none }]);
 });
