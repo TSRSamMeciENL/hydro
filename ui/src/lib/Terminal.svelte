@@ -5,7 +5,7 @@
   import "@xterm/xterm/css/xterm.css";
   import { consoleSocketUrl } from "./api";
   import { applyEdit, keyToSequence, SENTINEL } from "./directInput";
-  import { inUse, sizeToSend, usable, type Grid } from "./terminalSize";
+  import { fits, inUse, sizeToSend, usable, type Grid } from "./terminalSize";
 
   let { token, consoleId }: { token: string; consoleId: string } = $props();
 
@@ -106,11 +106,11 @@
     /** When the page was last shown (performance clock); a page loaded visible counts from its load. */
     let shownAt = document.hidden ? -Infinity : 0;
     /** Fits the terminal unless it is hidden or collapsed (a minimized window, a hidden layer): then it keeps its size. */
-    const fits = () => usable(fit.proposeDimensions()) && (fit.fit(), true);
+    const measure = () => usable(fit.proposeDimensions()) && (fit.fit(), true);
 
     /** Tells the daemon the grid the terminal shows, unless this fit has nothing new to say (`force`: attaching). */
     const resize = (force = false) => {
-      if (!fits()) return;
+      if (!measure()) return;
       const size = sizeToSend({ cols: term.cols, rows: term.rows }, sent, force);
       if (!size) return;
       sent = size;
@@ -122,13 +122,16 @@
     };
 
     /**
-     * Measures the host again and tells the daemon the grid it then shows. The fit below runs with whatever cell size the
-     * terminal has at that moment, which is not the host's: xterm measures its cell when its renderer (WebGL, loaded on
-     * demand) and the system font are ready. Neither changes the host's size, so no resize observer fires; a terminal
-     * mounted in an already laid out host would keep a grid that does not fill it, with the shell wrapping early, until
-     * something else resized the window (phase 17, S6). They ask for this fit instead.
+     * Fits the terminal once the frame that changed it has run. The mount, the socket opening, the renderer loading and
+     * the system font finishing all ask for a fit, several of them before any layout has happened: measured in the same
+     * task, each measured an unsettled host and fitted its own grid, and the daemon got every one of them (S3). Their
+     * asks for one frame are one fit, made after the layout, and the strongest ask keeps its force.
      */
-    const refit = () => resize();
+    const scheduled = fits(
+      (run) => requestAnimationFrame(run),
+      (id) => cancelAnimationFrame(id),
+      (want) => resize(want === "force"),
+    );
 
     if (!narrow && !touch) {
       // Loaded on demand: phones never download the WebGL renderer.
@@ -140,17 +143,19 @@
           webgl.onContextLoss(() => {
             // The DOM renderer takes over with its own cell size.
             webgl.dispose();
-            refit();
+            scheduled.ask("fit");
           });
           term.loadAddon(webgl);
-          refit();
+          // The renderer measures its own cell when it draws, which is not the one the fits before it measured.
+          scheduled.ask("fit");
         })
         .catch(() => {
-          // Falls back to the DOM renderer.
+          // Falls back to the DOM renderer, whose cell only the next frame measures.
+          scheduled.ask("fit");
         });
     }
     // System fonts load after the first layout, and a cell measured before that is the wrong width.
-    document.fonts?.ready.then(() => refit()).catch(() => {});
+    document.fonts?.ready.then(() => scheduled.ask("fit")).catch(() => {});
 
     const connect = () => {
       const socket = new WebSocket(consoleSocketUrl(token, consoleId));
@@ -159,8 +164,9 @@
         // The daemon replays its scrollback on every attach.
         term.reset();
         replaying = true;
-        // Attaching asserts this device's size, even when it is the one already in use.
-        resize(true);
+        // Attaching asserts this device's size, even when it is the one already in use. It is measured in the next
+        // frame so the daemon gets the settled grid before its replay, never a pre-layout one.
+        scheduled.ask("force");
       };
       socket.onmessage = (ev) => {
         if (typeof ev.data === "string") {
@@ -204,22 +210,23 @@
     const input = term.onData((data) => {
       if (!replaying) send({ type: "input", data });
     });
-    const observer = new ResizeObserver(() => resize());
+    const observer = new ResizeObserver(() => scheduled.ask("fit"));
     observer.observe(host);
     // Opening the app or bringing its window back is using this device.
     const onShown = () => {
       if (document.hidden) return;
       shownAt = performance.now();
       // Coming back is using this device: it takes the console's size back, even if it never changed here.
-      resize(true);
+      scheduled.ask("force");
     };
     document.addEventListener("visibilitychange", onShown);
-    fits();
+    scheduled.ask("fit");
     connect();
     if (!narrow) term.focus();
 
     return () => {
       disposed = true;
+      scheduled.cancel();
       unbindTouch();
       stopKeyboard();
       clearTimeout(retry);
