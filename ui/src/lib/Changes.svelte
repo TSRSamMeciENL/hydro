@@ -7,7 +7,21 @@
   import { fileIcon } from "./fileIcons";
   import { splitPath } from "./review";
 
-  let { token, space, compact = false }: { token: string; space: Space; compact?: boolean } = $props();
+  let {
+    token,
+    space,
+    compact = false,
+    file = null,
+    onselect,
+  }: {
+    token: string;
+    space: Space;
+    compact?: boolean;
+    /** The file the centre's Changes tab opens on (handed over by the right panel, S11). */
+    file?: string | null;
+    /** On a wide desktop the right panel is a list: a row hands its file to the centre instead of opening a diff. */
+    onselect?: (path: string) => void;
+  } = $props();
 
   type Source = "worktree" | "staged" | "refs";
   let source = $state<Source>("worktree");
@@ -15,7 +29,11 @@
   let head = $state("");
   let branches = $state<Branches | null>(null);
   let diff = $state<Diff | null>(null);
-  let selected = $state<string | null>(null);
+  /** The row picked inside this view (the centre, or the phone's one-level-at-a-time list). */
+  let picked = $state<string | null>(untrack(() => (onselect ? null : file)));
+  let lastFile = $state<string | null>(untrack(() => file));
+  /** The row to draw as selected: the panel's highlight follows the centre's tab, never its own state. */
+  let selected = $derived(onselect ? file : picked);
   let error = $state<string | null>(null);
   let branchError = $state<string | null>(null);
   let loading = $state(false);
@@ -45,7 +63,7 @@
       if (mine !== requestSeq) return;
       diff = d;
       error = null;
-      if (!d.files.some((f) => f.path === selected)) selected = narrow ? null : (d.files[0]?.path ?? null);
+      if (!onselect && !d.files.some((f) => f.path === picked)) picked = narrow ? null : (d.files[0]?.path ?? null);
     } catch (e) {
       if (mine !== requestSeq) return;
       diff = null;
@@ -73,13 +91,22 @@
     void spaceId;
     untrack(() => {
       diff = null;
-      selected = null;
+      // The centre's tab keeps the file it was opened on; the directory listing picks again on reload.
+      picked = onselect ? null : lastFile;
       branches = null;
       base = "";
       head = "";
       load();
       loadBranches();
     });
+  });
+
+  // The centre's Changes tab picks the file the right panel handed it; a click inside the centre selects in place.
+  $effect(() => {
+    if (!onselect && file !== lastFile) {
+      lastFile = file;
+      picked = file;
+    }
   });
 
   $effect(() => {
@@ -95,6 +122,11 @@
     localStorage.setItem("hydro.split", split ? "1" : "0");
   }
 
+  function choose(path: string) {
+    if (onselect) onselect(path);
+    else picked = path;
+  }
+
   const sources: [Source, string][] = [
     ["worktree", "Árbol de trabajo"],
     ["staged", "Preparados"],
@@ -105,7 +137,7 @@
 {#snippet fileRow(f: FileDiff)}
   {@const mark = gitMark(f.kind)}
   {@const p = splitPath(f.path)}
-  <button class="row" class:active={f.path === selected} onclick={() => (selected = f.path)} title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}>
+  <button class="row" class:active={f.path === selected} onclick={() => choose(f.path)} title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}>
     <Icon name={fileIcon(f.path)} size={16} />
     <span class="path"><span class="nm {mark.tone}">{p.name}</span>{#if p.dir}<span class="dir">{p.dir.slice(0, -1)}</span>{/if}</span>
     <span class="st {mark.tone}">{mark.letter}</span>
@@ -113,7 +145,7 @@
   </button>
 {/snippet}
 
-<div class="changes" class:viewing={selected !== null}>
+<div class="changes" class:viewing={!onselect && selected !== null} class:only-list={!!onselect}>
   <div class="list">
     <div class="toolbar">
       <div class="segmented" role="group" aria-label="Cambios que mostrar">
@@ -157,31 +189,35 @@
       </div>
     {/if}
   </div>
-  <div class="view">
-    {#if current}
-      <header class="diffhead">
-        <button class="icon-btn sm back" onclick={() => (selected = null)} aria-label="Volver a los archivos modificados"><Icon name="i-back" size={18} /></button>
-        <Icon name={fileIcon(current.path)} size={18} />
-        <span class="path label-l" title={current.path}>{current.old_path ? `${current.old_path} → ` : ""}{current.path}</span>
-        <span class="plus">+{current.additions}</span><span class="minus">−{current.deletions}</span>
-        {#if !narrow}
-          <div class="segmented" role="group" aria-label="Diseño del diff">
-            <button class:on={!split} aria-pressed={!split} onclick={() => split && toggleSplit()}>Unificado</button>
-            <button class:on={split} aria-pressed={split} onclick={() => !split && toggleSplit()} title="Lado a lado" aria-label="Lado a lado"><Icon name="i-split" size={16} /></button>
-          </div>
-        {/if}
-      </header>
-      <div class="body">
-        <DiffView file={current} split={split && !narrow} />
-      </div>
-    {:else}
-      <div class="placeholder">Selecciona un archivo para revisar sus cambios.</div>
-    {/if}
-  </div>
+  {#if !onselect}
+    <div class="view">
+      {#if current}
+        <header class="diffhead">
+          <button class="icon-btn sm back" onclick={() => (picked = null)} aria-label="Volver a los archivos modificados"><Icon name="i-back" size={18} /></button>
+          <Icon name={fileIcon(current.path)} size={18} />
+          <span class="path label-l" title={current.path}>{current.old_path ? `${current.old_path} → ` : ""}{current.path}</span>
+          <span class="plus">+{current.additions}</span><span class="minus">−{current.deletions}</span>
+          {#if !narrow}
+            <div class="segmented" role="group" aria-label="Diseño del diff">
+              <button class:on={!split} aria-pressed={!split} onclick={() => split && toggleSplit()}>Unificado</button>
+              <button class:on={split} aria-pressed={split} onclick={() => !split && toggleSplit()} title="Lado a lado" aria-label="Lado a lado"><Icon name="i-split" size={16} /></button>
+            </div>
+          {/if}
+        </header>
+        <div class="body">
+          <DiffView file={current} split={split && !narrow} />
+        </div>
+      {:else}
+        <div class="placeholder">Selecciona un archivo para revisar sus cambios.</div>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 <style>
   .changes { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); height: 100%; min-height: 0; }
+  /* The right panel (S11): its list alone; the diff is the centre's job. */
+  .changes.only-list { grid-template-columns: minmax(0, 1fr); }
   .list { display: flex; flex-direction: column; border-right: var(--hair); min-width: 0; min-height: 0; }
   /* Compact tools row (artboard 07): the sources as a segmented control, refresh at the right. */
   .toolbar { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 6px 4px 10px; flex: none; }

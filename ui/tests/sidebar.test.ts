@@ -109,7 +109,7 @@ const ref = (project: string, console: string, state: AgentState, text?: string,
 });
 
 test("the agents row model keeps the daemon's order, top to bottom, with project, console and activity", () => {
-  const rows = agentRows([ref("hydro", "console 1", "working", "Editing App.svelte"), ref("web", "api tests", "waiting", "Allow: migrate?")], NOW);
+  const rows = agentRows([ref("hydro", "console 1", "working", "Editing App.svelte"), ref("web", "api tests", "waiting", "Allow: migrate?")], NOW, (st) => LOOK[st]);
   assert.deepEqual(
     rows.map((r) => [r.project, r.console, r.state, r.activity]),
     [
@@ -122,11 +122,13 @@ test("the agents row model keeps the daemon's order, top to bottom, with project
   assert.match(rows[0].title, /Editing App.svelte · 2 min/);
 });
 
-test("an agent without activity and a console without a name fall back to what there is", () => {
+test("an agent without activity falls back to its state in words, so the second line is never empty", () => {
   const nameless = { space: space("hydro"), console: { ...con("c1", "idle"), title: "pwsh" }, agent: { kind: "pi", label: "Pi", pid: 2, state: "idle" as AgentState } };
-  assert.deepEqual(agentRows([nameless], NOW).map((r) => [r.console, r.activity]), [["pwsh", ""]]);
-  assert.deepEqual(agentRows([], NOW), []);
+  assert.deepEqual(agentRows([nameless], NOW, (st) => LOOK[st]).map((r) => [r.console, r.activity]), [["pwsh", "Inactivo"]]);
+  assert.deepEqual(agentRows([], NOW, (st) => LOOK[st]), []);
 });
+
+const LOOK = { working: "Trabajando", waiting: "Te necesita", starting: "Iniciando", idle: "Inactivo" } as const;
 
 test("the filter appears from 9 projects and matches a project's name or its path, ignoring case", () => {
   assert.equal(showsProjectFilter(0), false);

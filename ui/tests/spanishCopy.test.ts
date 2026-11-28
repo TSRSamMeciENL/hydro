@@ -58,3 +58,9 @@ test("no visible string of any screen is English (S9)", () => {
   }
   assert.deepEqual(found, [], "English copy left in the UI");
 });
+
+test("the commit header counts archivos, not files (S9)", () => {
+  const src = readFileSync(new URL("../src/lib/History.svelte", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /\} file\{/);
+  assert.match(src, /\} archivo\{detail\.diff\.files\.length === 1 \? "" : "s"\}/);
+});

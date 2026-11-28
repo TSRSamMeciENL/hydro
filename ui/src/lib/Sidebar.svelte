@@ -69,17 +69,19 @@
 {/snippet}
 
 {#if rail}
-  <div class="brand rail">
+  <div class="brand rail" data-tauri-drag-region>
     <button class="icon-btn rail-toggle" aria-label="Expandir el panel lateral (Ctrl+Shift+B)" title="Expandir el panel lateral · Ctrl+Shift+B" onclick={ontoggle}>
       {@render fold(false)}
     </button>
   </div>
   <SidebarRail {spaces} {branches} {changed} {agents} {activeSpaceId} {activeConsoleId} {page} {settingsOpen} {onselect} {onopen} {onprocesses} {onsettings} />
 {:else}
-  <div class="brand">
-    <span class="logo"><Icon name="i-hydro" size={18} /></span>
-    <span class="name">Hydro</span>
-    <span class="conn" title={error ? `Error: ${error}` : "Conectado"}><span class="dot {error ? 'error' : 'done'}"></span>{location.hostname}</span>
+  <!-- The desktop app's title bar starts at this row's right edge, so its empty parts drag the window like the bar's
+       (sidebar-redesign S10); the collapse button keeps its own hit area outside the drag regions. -->
+  <div class="brand" data-tauri-drag-region>
+    <span class="logo" data-tauri-drag-region><Icon name="i-hydro" size={18} /></span>
+    <span class="name" data-tauri-drag-region>Hydro</span>
+    <span class="conn" data-tauri-drag-region title={error ? `Error: ${error}` : "Conectado"}><span class="dot {error ? 'error' : 'done'}"></span>{location.hostname}</span>
     <button class="icon-btn rail-toggle" aria-label="Contraer el panel lateral (Ctrl+Shift+B)" title="Contraer el panel lateral · Ctrl+Shift+B" onclick={ontoggle}>
       {@render fold(true)}
     </button>
@@ -95,9 +97,6 @@
   .logo :global(svg) { width: 14px; height: 14px; }
   .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
   .conn { display: inline-flex; align-items: center; gap: 6px; font: var(--t-meta); color: var(--outline); min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  /* The desktop app's title bar already carries the mark, the name and the connection: its drawer keeps only the button. */
-  :global(.chrome) .brand .logo, :global(.chrome) .brand .name, :global(.chrome) .brand .conn { display: none; }
-  :global(.chrome) .brand { justify-content: flex-end; }
   .rail-toggle { margin-left: auto; color: var(--on-surface-variant); }
   .brand.rail .rail-toggle { margin: 0; }
   .rail-toggle:hover { color: var(--on-surface); }

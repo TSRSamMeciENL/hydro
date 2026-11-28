@@ -12,8 +12,10 @@ Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` (sidebar-redesign S
 
 - Width: 296 px by default, resizable 240-420 px on a wide window only (`panels.ts`: `DEFAULTS.left`, `LEFT_RAIL` 52);
   a half window (761-999 px) gets the same 296 px and no handle.
-- Brand row (`--strip`): mark, name, connection dot + host, then the collapse button at the right (hidden mark/name/host
-  in the desktop app, whose title bar carries them). Folded, the row holds only the expand button.
+- Brand row (`--strip`): mark, name, connection dot + host, then the collapse button at the right. In the desktop app it
+  IS the title bar's left end (`TitleBar.svelte` starts at the panel's right edge, `panels.ts` `titleBarLeft`), so the
+  row spans the window's full height and its empty parts drag the window (`data-tauri-drag-region`; the buttons do not).
+  Folded, the row holds only the expand button.
 - Collapse: the button or Ctrl+Shift+B (`shortcuts.ts` `toggleSidebar`, a Ctrl+Shift key so a focused console keeps its
   plain Ctrl+letter); the state is saved per width class in `hydro.sidebar.wide` / `hydro.sidebar.half`
   (`loadLeftCollapsed`/`saveLeftCollapsed`), so the panel can be open full screen and folded at half.
@@ -33,6 +35,24 @@ Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` (sidebar-redesign S
   reversed: always two-line 56 px rows — agent icon 24 px, project 14/500 with the console label in mono, state as dot +
   text, then the activity `· <elapsedShort(activity.since)>` on one line with an ellipsis ("15s", "2m", "1h", "3d").
   The row's tooltip carries the hook tip and the whole activity.
+
+## Window geometry in the desktop app (frameless, `TitleBar.svelte`; sidebar-redesign S10)
+
+- app.css pads `#app` by `--bar` and the fixed title bar covers that row; the drawer alone takes it back
+  (`.chrome .drawer { margin-top: calc(-1 * var(--bar)) }` in App.svelte, `align-items: stretch` gives it the height), so
+  the panel runs from y 0 to the window's bottom and no empty row is left under its brand row.
+- The bar starts where the panel ends: `titleBarLeft({phone, rail, width})` = 0 on a phone, `LEFT_RAIL` 52 folded, the
+  panel's width open; `TitleBar.svelte` applies it as `left` and draws the panel's hairline as the divider. The bar
+  holds the tabs, `+`, the search and the three window buttons; the mark, the name and the dot are the panel's.
+- The centre is not a framed card: `#center-panel` (`.viewport`) has no margin, border or radius, so the context bar and
+  the terminal run edge to edge (artboard 01).
+- Checking it in a browser (ego lite, never the user's app): open `?client=desktop` with
+  `window.__TAURI_INTERNALS__ = { invoke: (cmd) => Promise.resolve(cmd === "plugin:window|is_maximized" ? false : null) }`
+  set before the page loads (CDP `Page.addScriptToEvaluateOnNewDocument`, then reload); that is all `desktopChrome`
+  reads, so the `chrome` class and `TitleBar.svelte` appear exactly as in the window. Measure `.titlebar`'s `left`
+  (296 open / 52 on the rail), the drawer's `top` 0 and height = window height, `#center-panel` border 0, the tab's
+  font size 14 and `.goto .grow` unclipped at 1440 and 1920. The rail's labels fit in the 52 px rail: "Historial" is
+  38 px of the 47 px a button gets.
 
 ## Context bar (`ui/src/lib/ConsoleStatus.svelte`, lazy; model in `contextBar.ts`)
 
@@ -56,16 +76,33 @@ Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` cases 1 and 5-6 (si
 
 ## Centre review tabs (artboard 01 cases 3-4; `ui/src/lib/centerTabs.ts`)
 
-- One at a time per space, in state only (not saved): `{view: "changes"}` or `{view: "pr", number}`; `openReview`
-  returns the same object when that tab is already open.
-- `TabStrip.svelte` draws it after the file tabs (`review`, `reviewCount`, `onclosereview`): "Changes 3" (`reviewTab`;
-  count unknown → "Changes") or "#42". Its × or Esc closes it and shows the console again (App's `shortcutKey`, before
-  the console's own keys); picking a console or file tab closes it too (`pick`). The console stays mounted and `inert`
-  under the review layer, which starts below the context bar.
-- The body is lazy: `CenterChanges.svelte` wraps `Changes.svelte` + `DiffView.svelte` (list, diff, unified/split; no
-  commit box, there is no commit API), `CenterPr.svelte` wraps `PrView.svelte` (title, state, head → base, author,
-  GitHub link, conversation with the Markdown body, files + diff; the first file is selected, the body under
-  Conversation). The right panel's four views are unchanged.
+- One at a time per space, in state only (not saved): `{view: "changes", file?}`, `{view: "pr", number, file?}` or
+  `{view: "commit", sha, short, subject}`; `openReview` returns the same object when that tab is already open, and a
+  different `file` reopens the same tab on it.
+- `TabStrip.svelte` draws it after the file tabs (`review`, `reviewCount`, `onclosereview`): "Cambios 3" (`reviewTab`;
+  count unknown → "Cambios"), "#42", or the commit's short SHA (the subject in its `title`). Its × or Esc closes it and
+  shows the console again (App's `shortcutKey`, before the console's own keys); picking a console or file tab closes it
+  too (`pick`). The console stays mounted and `inert` under the review layer, which starts below the context bar.
+- The body is lazy and chosen by the view (`App.svelte` `loadCenterReview`, one `{#await}` with its `{:catch}`):
+  `CenterChanges.svelte` wraps `Changes.svelte` + `DiffView.svelte` (list, diff, unified/split; no commit box, there is
+  no commit API), `CenterPr.svelte` wraps `PrView.svelte` (title, state, head → base, author, GitHub link, conversation
+  with the Markdown body, files + diff; the picked file is selected, else the first, the body under Conversation),
+  `CenterCommit.svelte` is the commit's own view (subject, meta, message, files + diff) beside `History.svelte`'s detail.
+
+### S11: the right panel is a list, the centre holds the diff
+
+On a wide desktop every diff picked in the right panel opens in the centre, with that file or commit selected, and the
+panel keeps its list and its highlight. `ReviewPanel.svelte` gives the open view one callback and nothing else:
+
+- Cambios: `Changes.svelte`'s `onselect` (the panel) makes a row hand its path over — `onselect: (p) => onreview(changesTab(p))`
+  — and draws `class:only-list`, one column with no `.view`. Its `file` prop then comes from the tab, so the highlight
+  follows the centre. Without `onselect` (the centre's own tab, the narrow desktop, the phone) a click selects in place,
+  one level at a time under 760 px (`picked`).
+- Historial: `onopencommit` makes a commit open `commitTab(c)`; `class:list-only` hides the detail pane and drops the
+  `open`/`compact` level switching so the list stays visible. Without it, `open(c)` fetches the detail inline.
+- PRs: `onopenpr` opens `prTab(number)`; without it, `opened = number` shows `PrView` inside the panel.
+- `PrView.svelte`'s `file` prop preselects a PR file (the tab carries `file`); a file picked inside the centre stays in
+  the centre.
 
 ## Tab strip (`ui/src/lib/TabStrip.svelte`, lazy; logic in `tabs.ts` + `tabStrip.ts`)
 
@@ -75,6 +112,8 @@ Artboard 06 and 08 states 15-17. App's `consoleTabs` snippet renders it in a slo
 - One strip: consoles, then files after a 6 px gap (`stripOrder`), then the centre's review tab; each file tab has its
   `fileIcons.ts` icon, the name ellipsized at 200 px, the full path in `title`. `+` New console at the right; the old
   project name+path button is gone.
+- A console tab follows the S4 scale: 14 px label (`consoleLabel(c)`, never the agent's name), an 18 px agent icon and
+  the project's name in `--t-meta` under it ("consola 1 · proyect-hydro", artboard 01).
 - Preview: a single click in Files opens `openCenterFile(c, path, true)`; the next one replaces that tab in place
   (`CenterFiles.preview`, italic). A double click on the tab or the tree row, the menu's Keep open, or the editor's first
   unsaved change (`FileTab` `ondirty` → App `setDirty` → `pinCenterFile`) keeps it. Opening an open file only focuses
@@ -181,7 +220,8 @@ paired PC's update state read-only instead.
 
 ## Not done here (decisions and open items)
 
-The waiting banner still sits above the frame (01 draws it inside, under the status line). Diffs stay in the right
-panel (T4d, by decision) and a `D` row opens nothing. Not built: git letters on tabs, diff/PR tabs in the strip, the
+The waiting banner still sits above the frame (01 draws it inside, under the status line). A `D` row opens nothing,
+and the right panel's rows keep no diff of their own on a wide desktop (S11). Not built: git letters on tabs, diff/PR
+tabs in the strip, the
 WSL group's "Open a project in <distro>" button (needs the Open project picker to start at a root), Compare, dashed
 unsaved-line bars, ruler ticks, Ctrl+H, the editor's "⋯" overflow and "Reveal in Files" (phase 18 L12-L13).

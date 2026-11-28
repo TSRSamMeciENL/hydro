@@ -56,7 +56,7 @@
   let query = $state("");
   let shown = $derived(query.trim() ? spaces.filter((s) => matchesProject(s, query)) : spaces);
   let waiting = $derived(agents.filter((a) => a.agent.state === "waiting").length);
-  let rows = $derived(agentRows(agents, now));
+  let rows = $derived(agentRows(agents, now, (s) => agentLook(s).label));
   let consoles = $derived(spaces.reduce((n, s) => n + s.consoles.length, 0));
 </script>
 
@@ -124,7 +124,7 @@
 {row.title}"
           >
             <span class="ag"><AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={26} /></span>
-            <b><span class:nahooks={hooks?.silent(a.agent, row.key, now)}>{row.project}</span><small>{row.console}</small></b>
+            <b><span class="proj"><span class="pname">{row.project}</span>{#if hooks?.silent(a.agent, row.key, now)}<span class="nh" aria-hidden="true"></span>{/if}</span><small>{row.console}</small></b>
             <span class="state {row.state}"><span class="dot {row.state}"></span>{agentLook(row.state).label}</span>
             <span class="act">{row.activity}</span>
           </button>
@@ -193,14 +193,22 @@
      Space comes from `padding: 8px 10px` alone: `.nav-item`'s 8 px gap would add a third line's worth and make it 64 px. */
   .alist { padding: 4px 6px 6px; }
   .alist li + li { margin-top: 4px; }
-  .alist .nav-item { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-rows: 22px 18px; row-gap: 0; column-gap: 10px; align-items: center; width: 100%; min-height: 56px; padding: 8px 10px; border-radius: var(--r-sm); }
+  /* 8 px between the columns and 4 px before the console's label: enough for "proyect-hydro consola 1" at the panel's
+     296 px, which the artboard draws whole (S10). */
+  .alist .nav-item { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-rows: 22px 18px; row-gap: 0; column-gap: 8px; align-items: center; width: 100%; min-height: 56px; padding: 8px 10px; border-radius: var(--r-sm); }
   .alist .nav-item.active { background: var(--row-on); }
   .agents .nav-item.active::before { display: none; }
   .alist .nav-item.waiting { background: var(--waiting-tint); }
   .alist .nav-item.waiting.active { background: var(--row-on); }
   .alist .ag { grid-row: 1 / 3; width: 26px; height: 26px; display: grid; place-items: center; }
-  .alist b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .alist b small { font: var(--t-meta); color: var(--outline); margin-left: 6px; font-weight: 400; }
+  .alist b { display: flex; align-items: baseline; font-weight: 500; overflow: hidden; min-width: 0; }
+  /* The project's name is read whole before the console's label gives way (artboard: "proyect-hydro console 1", S10):
+     the console shrinks first, and a very long project name keeps its own ellipsis. */
+  /* The project keeps its box (flex-shrink 0), so sub-pixel rounding never draws an ellipsis over it; only a name wider
+     than the whole row (max-width 100 %) truncates, and the console label gives way first. */
+  .alist b .proj { display: flex; align-items: center; flex: 0 0 auto; max-width: 100%; min-width: 0; }
+  .alist b .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .alist b small { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 4px; font: var(--t-meta); color: var(--outline); font-weight: 400; }
   .alist .state { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/16px var(--font); white-space: nowrap; }
   .alist .state.working { color: var(--working); }
   .alist .state.waiting { color: var(--waiting); }
@@ -208,8 +216,9 @@
   .alist .act { grid-column: 2 / 4; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .nav-item:hover .act, .nav-item.active .act { color: var(--on-surface-variant); }
   .alist .nav-item.waiting .act, .alist .nav-item.waiting b small { color: var(--on-waiting-container); }
-  /* Not reporting through hooks: a muted dot after the project name; the row's tooltip says why. */
-  .nahooks::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--outline); }
+  /* Not reporting through hooks: a muted dot after the project name; the row's tooltip says why. It sits outside the
+     name's own ellipsis box, so the dot never cuts the last letter of the project (S10). */
+  .alist b .nh { flex: none; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--outline); }
   .hint { margin: 0; padding: 2px 8px 6px; font-size: 12px; line-height: 17px; color: var(--on-surface-variant); }
 
   .bottom { flex: none; display: flex; gap: 4px; padding: 4px; border-top: var(--hair); }

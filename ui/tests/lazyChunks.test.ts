@@ -42,9 +42,10 @@ test("the update notice's lazy chunk shows an error when it fails to load", () =
   check(src, ["loadUpdateNotice"]);
 });
 
-// The centre's Changes and PR views (sidebar-redesign S3) load on first use; a failed chunk must say so, not blank.
-test("the centre's Changes and PR views show an error when their chunk fails to load", () => {
-  check(src, ["loadCenterChanges", "loadCenterPr"]);
+// The centre's Changes, PR and commit views (sidebar-redesign S3, S11) load on first use; a failed chunk must say so,
+// not blank. App asks loadCenterReview for whichever one is open, so its catch covers all three.
+test("the centre's Changes, PR and commit views show an error when their chunk fails to load", () => {
+  check(src, ["loadCenterReview"]);
 });
 
 function check(text: string, names: string[], file = "App.svelte") {

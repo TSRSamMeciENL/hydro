@@ -9,8 +9,8 @@ export const CENTER_MIN = 320;
 /** Width of each resize handle. */
 export const HANDLE = 6;
 export const DEFAULTS = { left: 296, right: 540 };
-/** The collapsed review panel: a slim rail of small icons. */
-export const RAIL = 46;
+/** The collapsed review panel: a slim rail of small icons whose labels (Archivos, Cambios, Historial, PRs) fit. */
+export const RAIL = 52;
 export const RAIL_ICON = 18;
 /** The left panel folded to its rail (sidebar-redesign S2): project avatars on top, agent icons at the bottom. */
 export const LEFT_RAIL = 52;
@@ -95,6 +95,16 @@ export function desktopClass(viewport: number): DesktopClass | null {
   if (viewport >= 1000) return "wide";
   if (viewport >= 761) return "half";
   return null;
+}
+
+/**
+ * Where the desktop app's title bar starts (sidebar-redesign S10): at the left panel's right edge, so the panel reaches
+ * the top of the frameless window and the bar holds the tabs, `+`, search and window buttons. A phone has no panel and
+ * takes the whole width.
+ */
+export function titleBarLeft(o: { phone: boolean; rail: boolean; width: number }): number {
+  if (o.phone) return 0;
+  return o.rail ? LEFT_RAIL : o.width;
 }
 
 const leftKey = (c: DesktopClass) => `hydro.sidebar.${c}`;
