@@ -292,7 +292,7 @@ async fn create_console(
     }
     let title = match req.title.as_deref().map(str::trim) {
         Some(t) if !t.is_empty() => t.to_string(),
-        _ => format!("console {}", d.consoles_of(space_id).len() + 1),
+        _ => format!("consola {}", d.consoles_of(space_id).len() + 1),
     };
     let spawn = Spawn {
         space_id,

@@ -77,21 +77,21 @@ async fn a_name_is_set_trimmed_and_cleared_back_to_the_title() {
 
     // A new console has the automatic title and no name, and the wire omits it (older clients keep parsing).
     let fresh = console_json(&srv, space.id, c.id).await;
-    assert_eq!(fresh["title"], "console 1");
+    assert_eq!(fresh["title"], "consola 1");
     assert!(fresh.get("name").is_none(), "an unnamed console omits name: {fresh}");
 
     let res = rename(&srv, c.id, json!({ "name": "  build  " })).await;
     assert_eq!(res.status(), 200);
     let renamed = body(res).await;
     assert_eq!(renamed["name"], "build");
-    assert_eq!(renamed["title"], "console 1", "the automatic title stays");
+    assert_eq!(renamed["title"], "consola 1", "the automatic title stays");
     assert_eq!(renamed["id"], c.id.to_string());
     assert_eq!(renamed["space_id"], space.id.to_string());
 
     // The name is shared: every client reads it from `GET /api/spaces`, next to an unchanged title.
     let listed = console_json(&srv, space.id, c.id).await;
     assert_eq!(listed["name"], "build");
-    assert_eq!(listed["title"], "console 1");
+    assert_eq!(listed["title"], "consola 1");
 
     // `null` clears it.
     let res = rename(&srv, c.id, json!({ "name": null })).await;

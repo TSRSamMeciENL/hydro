@@ -55,7 +55,7 @@ pub struct Shell {
 pub struct Console {
     pub id: Uuid,
     pub space_id: Uuid,
-    /// The automatic title the daemon gave it (`console 1`, or what the client asked for).
+    /// The automatic title the daemon gave it (`consola 1`, or what the client asked for).
     pub title: String,
     /// The user's own name for it, set with `PATCH /api/consoles/{id}`; absent until they name it, and from older
     /// daemons. Clients show `name ?? title`.

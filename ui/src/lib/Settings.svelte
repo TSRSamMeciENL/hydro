@@ -231,8 +231,8 @@
     {:else}
     <div class="setting hooks">
       <span class="text">
-        <b>Agent hooks</b>
-        <span>If an agent stays "not reporting", restart it so it loads Hydro's hooks.</span>
+        <b>Hooks de los agentes</b>
+        <span>Si un agente se queda «sin informar», reinícialo para que cargue los hooks de Hydro.</span>
         {#each agents as a (a.console.id)}
           {@const h = hookHealth(a.agent, a.console.id, Date.now())}
           <span class="agent" class:silent={h === "silent"} title={hookTip(h)}><b>{a.agent.label}</b> · {a.space.name} / {a.console.name?.trim() || a.console.title} — {hookWords(h)}</span>

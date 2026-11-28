@@ -2,6 +2,7 @@
 // branch labels, waiting badges and the short elapsed time of an agent's activity.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { agentRows, branchLabel, changedLabel, consoleChip, elapsedShort, groupSpaces, matchesProject, needYou, projectAvatar, projectRow, questionBar, showsProjectFilter, spaceBadge, statusText } from "../src/lib/sidebar.ts";
 import { wslDistro } from "../src/lib/wsl.ts";
 import { machineStatus } from "../src/lib/machines.ts";
@@ -143,6 +144,31 @@ test("the Agents header's 'N te necesita' counts waiting agents only, in words t
   assert.equal(needYou(0), "");
   assert.equal(needYou(1), "1 te necesita");
   assert.equal(needYou(2), "2 te necesitan");
+});
+
+// T5's corrections against design/hydro-sidebar 01 (its last CSS overrides): an agent row is always 56 px, its two
+// lines 22 and 18 px with 8 px padding and no gap between them, and the agent's icon is 26 px.
+const drawer = readFileSync(new URL("../src/lib/Drawer.svelte", import.meta.url), "utf8");
+const drawerCss = ((drawer.match(/<style>([\s\S]*?)<\/style>/) ?? ["", ""])[1]).replace(/\/\*[\s\S]*?\*\//g, "");
+const drawerMarkup = drawer.slice(0, drawer.indexOf("<style>"));
+const rule = (selector: string) => drawerCss.match(new RegExp(`\\${selector} \\{[^}]*\\}`))?.[0] ?? "";
+
+test("an agent row is 56 px: two lines of 22 and 18 px, 8 px padding, no row gap, a 26 px icon", () => {
+  const row = rule(".alist .nav-item");
+  assert.ok(row, "the agent row has its own rule");
+  assert.match(row, /grid-template-rows: 22px 18px/, "two lines, 22 and 18 px, as the artboard's last override draws them");
+  assert.match(row, /row-gap: 0/, "inheriting .nav-item's 8 px gap made the row 64 px instead of 56");
+  assert.match(row, /min-height: 56px/);
+  assert.match(row, /padding: 8px 10px/, "8 + 22 + 18 + 8 with no row gap is the artboard's 56 px");
+  const icon = rule(".alist .ag");
+  assert.match(icon, /width: 26px/, "the agent icon is 26 px");
+  assert.match(icon, /height: 26px/);
+  assert.match(drawerMarkup, /size=\{26\}/, "AgentIcon is drawn at 26 px, not 24");
+});
+
+test("the Agents header reads its 'N te necesita' inline after the count, not pushed to the right edge", () => {
+  assert.match(drawerMarkup, /Agentes<\/span>\s*<span class="n">\{agents\.length\}<\/span>\s*\{#if waiting\}/, "label, count, then the need-you line");
+  assert.doesNotMatch(rule(".need"), /margin-left: auto/, "margin-left: auto pushed it to the far right of the header");
 });
 
 // The phone (phase 18 T6, artboard design/hydro-compact/03): project rows, console chips, the status line above the

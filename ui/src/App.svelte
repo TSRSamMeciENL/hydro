@@ -1172,8 +1172,9 @@
     {/if}
 
     <section class="main">
-      <!-- Narrow desktop (761-999 px): the context bar over the centre carries branch, the mode switch and the counts
-           (sidebar-redesign S3), since the review panel is not on screen there. -->
+      {#if activeSpace && consoleShown && !chrome}{@render consoleTabs(activeSpace)}{/if}
+      <!-- Narrow desktop (761-999 px): the context bar sits UNDER the tab strip, as artboard 01 cases 5-6 draw it, and
+           carries branch, the mode switch and the counts (sidebar-redesign S3), since there is no review panel there. -->
       {#if activeSpace && !wide && onConsole}
         <div class="ctxbar">
           {#await loadStatus() then view}
@@ -1194,7 +1195,6 @@
           {:catch e}{@render chunkFail(e)}{/await}
         </div>
       {/if}
-      {#if activeSpace && consoleShown && !chrome}{@render consoleTabs(activeSpace)}{/if}
       {#if error}<div class="error">{error}</div>{/if}
       {#if banner}{@render bannerBar(banner)}{/if}
       <div class="viewport" class:card={wide && onConsole && !!(activeConsoleId || fileOn)} id="center-panel" role="tabpanel" aria-labelledby={fileOn ? `tab-f${strip.files.indexOf(fileOn)}` : `tab-c${activeConsoleId}`}>

@@ -84,7 +84,7 @@
   </div>
   <form class="footer" onsubmit={(ev) => { ev.preventDefault(); create(); }}>
     <label>
-      <span>Name {#if listing && !nameEdited}<em>({listing.name_source === "git" ? "desde git" : "desde la carpeta"})</em>{/if}</span>
+      <span>Nombre {#if listing && !nameEdited}<em>({listing.name_source === "git" ? "desde git" : "desde la carpeta"})</em>{/if}</span>
       <input bind:value={name} oninput={() => (nameEdited = true)} placeholder="Nombre del proyecto" required />
     </label>
     <button type="submit" disabled={!listing || !name.trim() || creating}>

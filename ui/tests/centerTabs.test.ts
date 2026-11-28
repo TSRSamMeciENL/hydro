@@ -197,6 +197,18 @@ test("App shows the review tab in the centre strip and closes it from the consol
   assert.match(src, /CenterPr\.svelte/);
 });
 
+// T5's correction against design/hydro-sidebar 01 cases 5-6 (S7): on a narrow desktop (761-999 px) the context bar
+// with the mode switch sits UNDER the tab strip, not above it.
+test("on a narrow desktop the context bar with the mode switch sits under the tab strip", () => {
+  const src = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  const centre = src.slice(src.indexOf('<section class="main">'), src.indexOf('id="center-panel"'));
+  const strip = centre.indexOf("{@render consoleTabs(activeSpace)}");
+  const bar = centre.indexOf('<div class="ctxbar">');
+  assert.ok(strip >= 0, "the centre column draws the tab strip");
+  assert.ok(bar >= 0, "the centre column draws the narrow context bar");
+  assert.ok(strip < bar, "the tab strip comes first and the context bar under it, as the artboard draws it");
+});
+
 test("the right panel keeps its four views beside the centre's review tabs", () => {
   const src = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
   for (const view of ["files", "changes", "history", "prs"]) assert.match(src, new RegExp(`\["${view}", "[A-Za-z]+", "i-`));
