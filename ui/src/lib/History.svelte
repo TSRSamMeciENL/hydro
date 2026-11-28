@@ -151,7 +151,7 @@
         <button class="icon-btn sm back" onclick={back} aria-label="Volver"><Icon name="i-back" size={18} /></button>
         <div class="head">
           <h2>{detail.commit.subject}</h2>
-          <span class="label-m on-variant"><span class="sha">{detail.commit.short}</span> · {detail.commit.author} · {when(detail.commit.date)} · {detail.diff.files.length} file{detail.diff.files.length === 1 ? "" : "s"}</span>
+          <span class="label-m on-variant"><span class="sha">{detail.commit.short}</span> · {detail.commit.author} · {when(detail.commit.date)} · {detail.diff.files.length} archivo{detail.diff.files.length === 1 ? "" : "s"}</span>
         </div>
       </header>
       {#if detail.commit.body && !(compact && file)}<pre class="body">{detail.commit.body}</pre>{/if}
