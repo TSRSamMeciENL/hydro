@@ -3,12 +3,12 @@
   "chosen": "01-rail-and-context-bar.html",
   "handoffs": {
     "01-rail-and-context-bar.html": {
-      "status": "in_progress",
+      "status": "implemented",
       "queued": false,
       "sentAt": "2026-11-27T21:52:07.116Z",
       "startedAt": "2026-11-27T21:53:16.452Z",
-      "implementedAt": null,
-      "note": "Tracked in odd/tasks/sidebar-redesign.md (T1-T5), font option C"
+      "implementedAt": "2026-11-28T00:03:40.107Z",
+      "note": "On feat/sidebar-redesign (font C, Spanish UI); verified in ego lite at 1440/960/390, see odd/tasks/sidebar-redesign.md L17-L18"
     }
   }
 }
