@@ -93,10 +93,10 @@
     sel = !typed && strip.file !== null && rows[0]?.path === strip.file && rows[1]?.recent ? 1 : 0;
   }
   let count = $derived.by(() => {
-    if (!listing) return loading ? "Loading files…" : "";
+    if (!listing) return loading ? "Cargando archivos…" : "";
     const n = result.matches;
-    const shown = n > rows.length ? `, first ${rows.length} shown` : "";
-    return footer(listing.files.length, listing.truncated) + (typed ? ` · ${n} ${n === 1 ? "match" : "matches"}${shown}` : "");
+    const shown = n > rows.length ? `, se muestran los primeros ${rows.length}` : "";
+    return footer(listing.files.length, listing.truncated) + (typed ? ` · ${n} ${n === 1 ? "coincidencia" : "coincidencias"}${shown}` : "");
   });
   $effect(() => {
     void rows;
@@ -160,10 +160,10 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="qo" role="dialog" aria-modal="true" aria-label="Go to file in {space.name}" tabindex="-1" bind:this={box} onkeydown={trap}>
+<div class="qo" role="dialog" aria-modal="true" aria-label="Ir a un archivo en {space.name}" tabindex="-1" bind:this={box} onkeydown={trap}>
   <label class="in">
     <Icon name="i-search" size={16} />
-    <span class="sr">File name</span>
+    <span class="sr">Nombre de archivo</span>
     <input
       bind:this={input}
       bind:value={query}
@@ -172,65 +172,65 @@
       aria-controls="qo-list"
       aria-autocomplete="list"
       aria-activedescendant={rows[sel] ? `qo-${sel}` : undefined}
-      placeholder="Go to a file in {space.name}"
+      placeholder="Ir a un archivo en {space.name}"
       spellcheck="false"
       autocomplete="off"
       onkeydown={keys}
     />
   </label>
   {#if error}
-    <div class="alert" role="alert"><span>{error}</span><button class="btn tonal sm" onclick={retry}>Retry</button></div>
+    <div class="alert" role="alert"><span>{error}</span><button class="btn tonal sm" onclick={retry}>Reintentar</button></div>
   {/if}
   <!-- Rows are never focused: the field keeps the focus and points at the picked row (aria-activedescendant). -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <ul id="qo-list" role="listbox" aria-label="Files" bind:this={list} onpointerdown={(e) => e.preventDefault()}>
+  <ul id="qo-list" role="listbox" aria-label="Archivos" bind:this={list} onpointerdown={(e) => e.preventDefault()}>
     {#each rows as row, i (row.path)}
       {@const p = splitPath(row.path)}
       {#if !typed && (i === 0 ? row.recent : rows[i - 1].recent && !row.recent)}
-        <li class="sec" aria-hidden="true">{row.recent ? "Recently opened" : "Files"}</li>
+        <li class="sec" aria-hidden="true">{row.recent ? "Abiertos hace poco" : "Archivos"}</li>
       {/if}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <li id="qo-{i}" role="option" aria-selected={i === sel} title={row.path} onclick={(e) => open(row.path, e.altKey || e.ctrlKey || e.metaKey)} onpointermove={() => (sel = i)}>
         <Icon name={fileIcon(row.path)} size={16} />
         <span class="nm">{#each pieces(p.name, row.ranges, p.start) as s}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
         <span class="pa">{#each pieces(p.folder, row.ranges, 0) as s}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
-        {#if row.recent && !typed}<span class="sr">, recently opened</span>{/if}
+        {#if row.recent && !typed}<span class="sr">, abierto hace poco</span>{/if}
       </li>
     {/each}
   </ul>
   {#if !rows.length && !error}
-    <div class="none">{loading || all === null ? "Loading files…" : typed ? "No file matches." : "No files in this project."}</div>
+    <div class="none">{loading || all === null ? "Cargando archivos…" : typed ? "Ningún archivo coincide." : "Este proyecto no tiene archivos."}</div>
   {/if}
   <div class="hint">
     <span role="status">{count}</span>
-    <span class="keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> preview · <kbd>{mac ? "⌥" : "Alt+"}Enter</kbd> keep open · <kbd>Esc</kbd> close</span>
+    <span class="keys" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> elegir · <kbd>Enter</kbd> vista previa · <kbd>{mac ? "⌥" : "Alt+"}Enter</kbd> mantener abierto · <kbd>Esc</kbd> cerrar</span>
   </div>
 </div>
 
 <style>
-  /* Drops from the top of the centre like VS Code's quick input (08 state 14): --surface-high, hairline, 24 px rows. */
-  .qo { position: absolute; z-index: 20; left: 50%; top: 4px; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); max-height: calc(100% - 8px); display: flex; flex-direction: column; padding: 6px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); font: 12px/16px var(--font); }
+  /* The popover recipe (design/hydro-sidebar 03): --surface-high, --r-sm, --shadow-pop, 32 px items, hints at the right. */
+  .qo { position: absolute; z-index: 20; left: 50%; top: 4px; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); max-height: calc(100% - 8px); display: flex; flex-direction: column; padding: 6px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); font: var(--t-body); }
   .qo:focus { outline: none; }
-  .in { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; flex: none; border: 1px solid var(--primary); border-radius: var(--r-xs); background: var(--surface-lowest); color: var(--on-surface-variant); }
-  .in :global(svg) { width: 14px; height: 14px; flex: none; }
+  .in { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; flex: none; border: 1px solid var(--primary); border-radius: var(--r-xs); background: var(--surface-lowest); color: var(--on-surface-variant); }
+  .in :global(svg) { width: 16px; height: 16px; flex: none; }
   /* The field's own ring is the box's --primary border. */
-  .in input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--on-surface); font: 12.5px var(--font); outline: none; }
+  .in input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--on-surface); font: var(--t-body); outline: none; }
   .in input::placeholder { color: var(--outline); }
   .alert { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; flex: none; }
   .alert span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   ul { margin: 4px 0 0; padding: 0; list-style: none; overflow: auto; min-height: 0; max-height: min(480px, 60dvh); }
-  li[role="option"] { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border-radius: var(--r-xs); white-space: nowrap; cursor: pointer; color: var(--on-surface); }
-  li[role="option"] > :global(svg) { width: 14px; height: 14px; flex: none; }
+  li[role="option"] { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: var(--r-xs); white-space: nowrap; cursor: pointer; color: var(--on-surface); }
+  li[role="option"] > :global(svg) { width: 16px; height: 16px; flex: none; }
   li[aria-selected="true"] { background: var(--row-on); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 40%, transparent); }
-  .nm { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; }
-  .pa { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--outline); }
+  .nm { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font: var(--t-body); font-weight: 600; }
+  .pa { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--t-meta); color: var(--outline); }
   li[aria-selected="true"] .pa { color: var(--on-surface-variant); }
   mark { background: none; color: var(--primary); font-weight: 700; }
-  .sec { padding: 6px 8px 2px; font: 600 10.5px/14px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--outline); }
-  .none { padding: 8px; color: var(--on-surface-variant); }
-  .hint { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; margin-top: 4px; padding: 6px 4px 0; border-top: var(--hair); flex: none; font-size: 11.5px; color: var(--on-surface-variant); }
+  .sec { padding: 6px 10px 2px; font: var(--t-label); letter-spacing: 0.08em; text-transform: uppercase; color: var(--outline); }
+  .none { padding: 8px 10px; color: var(--on-surface-variant); }
+  .hint { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; margin-top: 4px; padding: 6px 4px 0; border-top: var(--hair); flex: none; font: var(--t-meta); color: var(--on-surface-variant); }
   .keys { color: var(--outline); }
-  kbd { padding: 0 3px; margin-right: 2px; border: var(--hair); border-radius: var(--r-xs); font: 10.5px/14px var(--mono); color: var(--on-surface-variant); }
+  kbd { padding: 0 3px; margin-right: 2px; border: var(--hair); border-radius: var(--r-xs); font: 11px/14px var(--mono); color: var(--on-surface-variant); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @media (prefers-reduced-motion: no-preference) {
     .qo { animation: drop 0.08s ease-out; }

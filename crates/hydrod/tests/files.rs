@@ -86,7 +86,7 @@ async fn paths_escaping_the_space_are_rejected() {
                 .send()
                 .await
                 .unwrap();
-            assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "path escapes the space".into()), "{endpoint} {path}");
+            assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "la ruta se sale del espacio".into()), "{endpoint} {path}");
         }
     }
 }
@@ -105,7 +105,7 @@ async fn symlinks_resolving_outside_the_space_are_rejected() {
         .send()
         .await
         .unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "path escapes the space".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "la ruta se sale del espacio".into()));
 }
 
 fn make_dir_link(target: &Path, link: &Path) -> bool {
@@ -130,13 +130,13 @@ fn make_dir_link(target: &Path, link: &Path) -> bool {
 async fn missing_paths_and_spaces_are_404() {
     let (_d, srv, space, _) = project().await;
     let res = srv.get(&format!("/api/spaces/{}/file/view?path=nope.rs", space.id)).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "path not found".into()));
+    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "ruta no encontrada".into()));
     let res = srv.get(&format!("/api/spaces/{}/tree", uuid::Uuid::new_v4())).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "space not found".into()));
+    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "espacio no encontrado".into()));
     let res = srv.get(&format!("/api/spaces/{}/tree?path=README.md", space.id)).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "not a directory".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no es una carpeta".into()));
     let res = srv.get(&format!("/api/spaces/{}/file/view?path=src", space.id)).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "not a file".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no es un archivo".into()));
 }
 
 #[tokio::test]
@@ -293,7 +293,7 @@ async fn upload_refuses_to_overwrite_unless_asked_and_writes_nothing_on_conflict
         .send()
         .await
         .unwrap();
-    assert_eq!(error(res).await, (StatusCode::CONFLICT, "file exists: README.md".into()));
+    assert_eq!(error(res).await, (StatusCode::CONFLICT, "el archivo ya existe: README.md".into()));
     assert_eq!(std::fs::read_to_string(root.join("README.md")).unwrap(), "# proj\n");
     assert!(!root.join("new.txt").exists(), "a rejected batch writes nothing");
     assert_no_temp_files(&root);
@@ -319,7 +319,7 @@ async fn upload_rejects_unsafe_names_and_targets_without_side_effects() {
             .send()
             .await
             .unwrap();
-        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid file name".into()), "{name:?}");
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "nombre de archivo inválido".into()), "{name:?}");
     }
     let res = srv
         .post(&format!("/api/spaces/{}/upload?path=../", space.id))
@@ -327,14 +327,14 @@ async fn upload_rejects_unsafe_names_and_targets_without_side_effects() {
         .send()
         .await
         .unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "path escapes the space".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "la ruta se sale del espacio".into()));
     let res = srv
         .post(&format!("/api/spaces/{}/upload?path=README.md", space.id))
         .multipart(upload_form(&[("evil.txt", b"x")]))
         .send()
         .await
         .unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "not a directory".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no es una carpeta".into()));
 
     assert!(!root.parent().unwrap().join("evil.txt").exists());
     assert!(!root.join("evil.txt").exists());
@@ -368,7 +368,7 @@ async fn upload_rejects_duplicate_names_in_one_batch() {
         .send()
         .await
         .unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "duplicate file name: D.TXT".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "nombre de archivo repetido: D.TXT".into()));
     assert!(!root.join("d.txt").exists());
     assert_no_temp_files(&root);
 }
@@ -382,7 +382,7 @@ async fn upload_never_replaces_directories_or_links_and_writes_nothing() {
         .send()
         .await
         .unwrap();
-    assert_eq!(error(res).await, (StatusCode::CONFLICT, "cannot replace: src".into()));
+    assert_eq!(error(res).await, (StatusCode::CONFLICT, "no se puede reemplazar: src".into()));
     assert!(root.join("src").is_dir());
     assert!(!root.join("g.txt").exists(), "a rejected batch writes nothing");
     assert_no_temp_files(&root);
@@ -394,7 +394,7 @@ async fn upload_never_replaces_directories_or_links_and_writes_nothing() {
             .send()
             .await
             .unwrap();
-        assert_eq!(error(res).await, (StatusCode::CONFLICT, "cannot replace: link".into()));
+        assert_eq!(error(res).await, (StatusCode::CONFLICT, "no se puede reemplazar: link".into()));
         assert!(std::fs::symlink_metadata(root.join("link")).unwrap().file_type().is_symlink() || root.join("link").is_dir());
     }
 }
@@ -416,7 +416,7 @@ async fn upload_rejects_names_unsafe_on_windows() {
             .send()
             .await
             .unwrap();
-        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid file name".into()), "{name:?}");
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "nombre de archivo inválido".into()), "{name:?}");
     }
     assert_eq!(listing(), before, "rejected uploads create nothing");
     // Names that merely contain a reserved word stay valid.
@@ -426,7 +426,7 @@ async fn upload_rejects_names_unsafe_on_windows() {
         .send()
         .await
         .unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid file name".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "nombre de archivo inválido".into()));
     let res = srv
         .post(&format!("/api/spaces/{}/upload", space.id))
         .multipart(upload_form(&[("console.txt", b"ok")]))
@@ -446,11 +446,11 @@ async fn invalid_path_characters_are_400() {
             .send()
             .await
             .unwrap();
-        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid path".into()), "{path:?}");
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "ruta inválida".into()), "{path:?}");
     }
     for path in ["%2e%2e", "%5C%5C%3F%5CC%3A%5Cwindows%5Cwin.ini", "%5C%5C127.0.0.1%5Cc%24%5Cx", "%20/../a"] {
         let res = srv.get(&format!("/api/spaces/{}/file?path={path}", space.id)).send().await.unwrap();
-        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "path escapes the space".into()), "{path}");
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "la ruta se sale del espacio".into()), "{path}");
     }
 }
 

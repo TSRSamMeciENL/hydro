@@ -96,9 +96,9 @@
   }
 
   const sources: [Source, string][] = [
-    ["worktree", "Working tree"],
-    ["staged", "Staged"],
-    ["refs", "Compare"],
+    ["worktree", "Árbol de trabajo"],
+    ["staged", "Preparados"],
+    ["refs", "Comparar"],
   ];
 </script>
 
@@ -116,43 +116,43 @@
 <div class="changes" class:viewing={selected !== null}>
   <div class="list">
     <div class="toolbar">
-      <div class="segmented" role="group" aria-label="Changes to show">
+      <div class="segmented" role="group" aria-label="Cambios que mostrar">
         {#each sources as [s, label]}
           <button class:on={source === s} aria-pressed={source === s} onclick={() => (source = s)}>{label}</button>
         {/each}
       </div>
       <span class="grow"></span>
-      <button class="icon-btn sm" onclick={load} disabled={loading} title="Refresh" aria-label="Refresh">{loading ? "…" : "↻"}</button>
+      <button class="icon-btn sm" onclick={load} disabled={loading} title="Actualizar" aria-label="Actualizar">{loading ? "…" : "↻"}</button>
     </div>
     {#if source === "refs"}
       <div class="refs">
         <Icon name="i-branch" size={16} />
-        <select bind:value={base} aria-label="Base branch">
+        <select bind:value={base} aria-label="Rama base">
           {#each [...(branches?.local ?? []), ...(branches?.remote ?? [])] as b}<option value={b}>{b}</option>{/each}
         </select>
         <span>…</span>
-        <select bind:value={head} aria-label="Head branch">
+        <select bind:value={head} aria-label="Rama final">
           {#each [...(branches?.local ?? []), ...(branches?.remote ?? [])] as b}<option value={b}>{b}</option>{/each}
         </select>
       </div>
-      {#if branchError}<div class="alert">Cannot list branches: {branchError}</div>{/if}
+      {#if branchError}<div class="alert">No se pueden listar las ramas: {branchError}</div>{/if}
     {/if}
     {#if error}
       <div class="alert">{error}</div>
     {:else if diff}
-      <dl class="summary" aria-label="Branch summary">
-        {#if branches?.current}<dt>Branch</dt><dd title={branches.current}><b>{branches.current}</b></dd>{/if}
-        {#if source === "refs"}<dt>Compare</dt><dd title="{base} … {head}"><b>{base}</b> … <b>{head}</b></dd>{/if}
-        <dt>Changes</dt>
-        <dd><b>{diff.files.length} file{diff.files.length === 1 ? "" : "s"}</b> <span class="plus">+{totals.add}</span> <span class="minus">−{totals.del}</span></dd>
+      <dl class="summary" aria-label="Resumen de la rama">
+        {#if branches?.current}<dt>Rama</dt><dd title={branches.current}><b>{branches.current}</b></dd>{/if}
+        {#if source === "refs"}<dt>Comparar</dt><dd title="{base} … {head}"><b>{base}</b> … <b>{head}</b></dd>{/if}
+        <dt>Cambios</dt>
+        <dd><b>{diff.files.length} archivo{diff.files.length === 1 ? "" : "s"}</b> <span class="plus">+{totals.add}</span> <span class="minus">−{totals.del}</span></dd>
       </dl>
-      {#if diff.truncated}<div class="note">Diff too large: showing the first part only.</div>{/if}
+      {#if diff.truncated}<div class="note">Diff demasiado grande: se muestra solo la primera parte.</div>{/if}
       <div class="sec label-s">{sources.find(([s]) => s === source)?.[1]}<span class="n">{diff.files.length}</span></div>
       <div class="files">
         {#each diff.files as f (f.path)}
           {@render fileRow(f)}
         {:else}
-          <div class="empty">No changes.</div>
+          <div class="empty">Sin cambios.</div>
         {/each}
       </div>
     {/if}
@@ -160,14 +160,14 @@
   <div class="view">
     {#if current}
       <header class="diffhead">
-        <button class="icon-btn sm back" onclick={() => (selected = null)} aria-label="Back to changed files"><Icon name="i-back" size={18} /></button>
+        <button class="icon-btn sm back" onclick={() => (selected = null)} aria-label="Volver a los archivos modificados"><Icon name="i-back" size={18} /></button>
         <Icon name={fileIcon(current.path)} size={18} />
         <span class="path label-l" title={current.path}>{current.old_path ? `${current.old_path} → ` : ""}{current.path}</span>
         <span class="plus">+{current.additions}</span><span class="minus">−{current.deletions}</span>
         {#if !narrow}
-          <div class="segmented" role="group" aria-label="Diff layout">
-            <button class:on={!split} aria-pressed={!split} onclick={() => split && toggleSplit()}>Unified</button>
-            <button class:on={split} aria-pressed={split} onclick={() => !split && toggleSplit()} title="Side by side" aria-label="Side by side"><Icon name="i-split" size={16} /></button>
+          <div class="segmented" role="group" aria-label="Diseño del diff">
+            <button class:on={!split} aria-pressed={!split} onclick={() => split && toggleSplit()}>Unificado</button>
+            <button class:on={split} aria-pressed={split} onclick={() => !split && toggleSplit()} title="Lado a lado" aria-label="Lado a lado"><Icon name="i-split" size={16} /></button>
           </div>
         {/if}
       </header>
@@ -175,7 +175,7 @@
         <DiffView file={current} split={split && !narrow} />
       </div>
     {:else}
-      <div class="placeholder">Select a file to review its changes.</div>
+      <div class="placeholder">Selecciona un archivo para revisar sus cambios.</div>
     {/if}
   </div>
 </div>
@@ -192,15 +192,15 @@
   .refs select { flex: 1; }
   .refs :global(svg) { width: 14px; height: 14px; flex: none; }
   /* Branch summary: a hairline box of mono key/value lines. */
-  .summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin: 0 8px 6px; padding: 6px 8px; border: var(--hair); border-radius: var(--r-xs); font: 11.5px/16px var(--mono); color: var(--on-surface-variant); flex: none; }
+  .summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin: 0 8px 6px; padding: 6px 8px; border: var(--hair); border-radius: var(--r-xs); font: var(--t-meta); color: var(--on-surface-variant); flex: none; }
   .summary dt { color: var(--outline); }
   .summary dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .summary b { color: var(--on-surface); font-weight: 500; }
-  .sec { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px 0 10px; text-transform: uppercase; color: var(--on-surface-variant); flex: none; }
+  .sec { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px 0 10px; text-transform: uppercase; color: var(--on-surface-variant); flex: none; }
   .sec .n { font-weight: 500; letter-spacing: 0; color: var(--outline); }
   .files { overflow: auto; flex: 0 1 auto; padding: 0 0 8px; min-height: 0; }
   /* A changed file: icon, name then its folder, the status letter and right-aligned +/−. */
-  .row { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; height: var(--row); background: transparent; border-radius: 0; padding: 0 8px 0 14px; font-size: 12.5px; text-align: left; white-space: nowrap; }
+  .row { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; height: var(--row); background: transparent; border-radius: 0; padding: 0 8px 0 14px; font: var(--t-body); text-align: left; white-space: nowrap; }
   .row :global(svg) { width: 14px; height: 14px; flex: none; }
   .row.active { background: var(--row-on); }
   .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
@@ -209,13 +209,13 @@
   .nm.new { color: var(--add-fg); }
   .nm.del { color: var(--del-fg); text-decoration: line-through; }
   .nm.conflict { color: var(--del-fg); }
-  .dir { margin-left: 6px; font-size: 11.5px; color: var(--outline); }
+  .dir { margin-left: 6px; font: var(--t-meta); color: var(--outline); }
   .row:hover .dir, .row.active .dir { color: var(--on-surface-variant); }
   .row .plus, .row .minus { min-width: 30px; text-align: right; flex: none; }
-  .empty { color: var(--on-surface-variant); padding: 10px 12px; font-size: 12px; }
+  .empty { color: var(--on-surface-variant); padding: 10px 12px; font: var(--t-body); }
   .view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .diffhead { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 6px 3px 10px; min-width: 0; flex: none; }
-  .diffhead .path { flex: 1; min-width: 0; font: 500 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diffhead .path { flex: 1; min-width: 0; font: 500 12px/20px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .back { display: none; margin-left: -4px; }
   .body { flex: 1; min-height: 0; margin: 0 6px 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
   @media (max-width: 760px), (pointer: coarse) {

@@ -56,27 +56,27 @@ test("console status chip: exited, the agent's own state, active output, or quie
 test("Processes chip of a starting agent reads Starting", () => {
   const c = proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "starting" }, idle_secs: 0 });
   assert.equal(consoleStatus(c), "starting");
-  assert.equal(consoleLabel(c), "Starting");
+  assert.equal(consoleLabel(c), "Iniciando");
 });
 
 test("Processes chip of an idle agent reads Idle, with no working dot", () => {
   const c = proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "idle" }, idle_secs: 0 });
   assert.equal(consoleStatus(c), "idle");
-  assert.equal(consoleLabel(c), "Idle");
+  assert.equal(consoleLabel(c), "Inactivo");
 });
 
 test("Processes chip keeps Needs you for waiting agents and the idle wording for the rest", () => {
-  assert.equal(consoleLabel(proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "waiting" } })), "Needs you");
-  assert.equal(consoleLabel(proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "working" }, idle_secs: 0 })), "active now");
-  assert.equal(consoleLabel(proc({ idle_secs: 59 })), "quiet 59s");
-  assert.equal(consoleLabel(proc({ exited: true, agent: { kind: "pi", label: "Pi", pid: 1, state: "starting" } })), "exited");
+  assert.equal(consoleLabel(proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "waiting" } })), "Te necesita");
+  assert.equal(consoleLabel(proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "working" }, idle_secs: 0 })), "activa ahora");
+  assert.equal(consoleLabel(proc({ idle_secs: 59 })), "en silencio 59 s");
+  assert.equal(consoleLabel(proc({ exited: true, agent: { kind: "pi", label: "Pi", pid: 1, state: "starting" } })), "finalizada");
 });
 
 test("console idle label keeps the previous wording of the Processes page", () => {
-  assert.equal(idleLabel(proc({ exited: true })), "exited");
-  assert.equal(idleLabel(proc({ idle_secs: null })), "no output yet");
-  assert.equal(idleLabel(proc({ idle_secs: 4 })), "active now");
-  assert.equal(idleLabel(proc({ idle_secs: 59 })), "quiet 59s");
-  assert.equal(idleLabel(proc({ idle_secs: 3599 })), "quiet 59m");
-  assert.equal(idleLabel(proc({ idle_secs: 7200 })), "quiet 2h");
+  assert.equal(idleLabel(proc({ exited: true })), "finalizada");
+  assert.equal(idleLabel(proc({ idle_secs: null })), "aún sin salida");
+  assert.equal(idleLabel(proc({ idle_secs: 4 })), "activa ahora");
+  assert.equal(idleLabel(proc({ idle_secs: 59 })), "en silencio 59 s");
+  assert.equal(idleLabel(proc({ idle_secs: 3599 })), "en silencio 59 min");
+  assert.equal(idleLabel(proc({ idle_secs: 7200 })), "en silencio 2 h");
 });

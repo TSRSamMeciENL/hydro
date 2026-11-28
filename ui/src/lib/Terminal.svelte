@@ -97,6 +97,8 @@
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
+    // xterm labels its own field in English; the page's text is Spanish (sidebar-redesign S9).
+    term.textarea?.setAttribute("aria-label", "Entrada de la terminal");
     term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && boundkey(e)));
 
     let disposed = false;
@@ -179,7 +181,7 @@
             term.write("", () => (replaying = false));
           } else if (msg.type === "exit") {
             exited = true;
-            term.write(`\r\n\x1b[90m[process exited${msg.code == null ? "" : " with code " + msg.code}]\x1b[0m\r\n`);
+            term.write(`\r\n\x1b[90m[proceso finalizado${msg.code == null ? "" : " con código " + msg.code}]\x1b[0m\r\n`);
           }
         } else {
           term.write(new Uint8Array(ev.data));
@@ -259,7 +261,7 @@
     autocapitalize="off"
     spellcheck="false"
     enterkeyhint="enter"
-    aria-label="Terminal input"
+    aria-label="Entrada de la terminal"
   ></textarea>
 {/if}
 

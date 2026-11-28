@@ -216,8 +216,8 @@ export async function loadListing(
 }
 
 export function footer(count: number, truncated: boolean): string {
-  const files = `${count} ${count === 1 ? "file" : "files"}`;
-  return truncated ? `${files}, list truncated at ${count}` : files;
+  const files = `${count} archivo${count === 1 ? "" : "s"}`;
+  return truncated ? `${files}, lista truncada en ${count}` : files;
 }
 
 // Which key opens quick open, and the terminal rule, live in shortcuts.ts (`actionFor`): Go to file is one of the

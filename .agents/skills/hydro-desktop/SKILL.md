@@ -15,57 +15,57 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 
 ## How it works
 
-- **Boot** (`apps/desktop/src-tauri/src/lib.rs`): `hydrod status --state-dir <dir>` → exit 0 attach, 3 start
-  (`plan.rs`); start = `hydrod start --port <p> --state-dir <dir> [--ui-dir <resources>/ui/dist]`. Wait ≤20 s for
-  `/api/health`, read `daemon.json` url + `token`, navigate to `http://127.0.0.1:<port>/?token=…&client=desktop`;
-  until then `dist/index.html` shows "Starting Hydro…".
-- **Lifecycle**: close hides to tray; window-less exits are prevented; only tray "Quit Hydro (closes consoles)" runs
-  `hydrod stop` then exits. Left-click tray = show.
-- **Single instance** is the first plugin; a second launch only shows the window.
-- **Autostart** "Hydro Desktop" with `--minimized`, once: runs `hydrod autostart off`, enables its entry, writes
-  `autostart-configured` so a user opt-out sticks; skipped when `HYDRO_NO_AUTOSTART` is set.
-- **Notifications**: WebSocket `ws://…/api/events?token=…`, only `type:"notify"` → native toast, body ≤240 chars,
-  reconnect backoff 1-30 s (`lib.rs`, `plan.rs`). Toast clicks open `hydro://console/<uuid>` (references/tauri-app.md).
-- **Frameless window** (`tauri.conf.json` `decorations:false`, `shadow:true`, `visible:false`). Lazy `TitleBar.svelte`
-  (32 px `--bar` = `--strip`) renders only when `?client=desktop` and Tauri IPC exist (`events.ts`, `App.svelte`). Window
-  calls go through `titlebar.ts` → `plugin:window|…`, allowed by
-  `capabilities/window.json`: 6 `core:window` permissions, window `main`, remote `http://127.0.0.1:*` only,
-  `local:false`, pinned by `tests/capabilities.rs`.
+- **Boot** (`src-tauri/src/lib.rs`): `hydrod status --state-dir <dir>` → exit 0 attach, 3 start (`plan.rs`:
+  `hydrod start --port <p> --state-dir <dir> --ui-dir <ui/dist>`). Wait ≤20 s for `/api/health`, read
+  `daemon.json` url + token, navigate to `http://127.0.0.1:<port>/?token=…&client=desktop`; until then `index.html`
+  shows "Starting Hydro…".
+- **Lifecycle**: close hides to tray (window-less exits are prevented); only tray "Quit Hydro (closes consoles)" runs
+  `hydrod stop` and exits; left-click tray = show.
+- **Single instance**: a second launch only shows the window.
+- **Autostart** with `--minimized`, once (own entry + an `autostart-configured` marker so an opt-out sticks;
+  `HYDRO_NO_AUTOSTART` skips).
+- **Notifications**: the `/api/events` socket's `type:"notify"` → native toast (body ≤240 chars, backoff 1-30 s,
+  `plan.rs`); clicks open `hydro://console/<uuid>` (references/tauri-app.md).
+- **Frameless window** (`decorations:false`, `shadow:true`, `visible:false`): lazy `TitleBar.svelte` (32 px
+  `--strip`) only when `?client=desktop` and Tauri IPC exist (`events.ts`). Window calls go through `titlebar.ts` →
+  `plugin:window|…`, allowed by `capabilities/window.json` (6 `core:window` permissions, pinned by `tests/capabilities.rs`).
 
 ## Desktop UI shell
 
-- Breakpoints: ≥1000 px three columns (drawer resizable 220-400 px, review panel ≥360 px, centre ≥320 px,
-  `panels.ts`); 761-999 px drawer 240 px + a Terminal/Files/Changes/History/PRs switch in the centre; ≤760 px or the
-  Android app = phone layout.
-- Right review panel collapses to a 46 px rail; clicking the open tab collapses, any tab expands; collapsed unless
+- Breakpoints: ≥1000 px three columns (left panel 296 px, resizable 240-420, review panel ≥360 px, centre ≥320 px,
+  `panels.ts`); 761-999 px the same panel and rail plus the Terminal/Archivos/Cambios/Historial/PRs switch in the context bar, no review panel;
+  ≤760 px or the Android app = phone layout, with no collapsible panel.
+- Left panel (`Sidebar.svelte` lazy: `Drawer.svelte` open, `SidebarRail.svelte` the 52 px rail): folded state saved
+  per width class (`hydro.sidebar.wide`/`.half`); 40 px project rows, a flat 56 px
+  two-line agents list anchored at 40-50 % of the panel, each section scrolling inside its half.
+- Review panel collapses to a 46 px rail (the open tab collapses, any tab expands), collapsed unless
   `hydro.panelCollapsed` is `"0"`.
-- Center tabs: ONE strip for consoles and files (`TabStrip.svelte`, logic in `tabs.ts` + `tabStrip.ts`, saved in
-  `hydro.centerFiles`): preview/kept/unsaved tabs, tab menu, overflow list; tabs follow Files renames and confirmed
-  deletes (phase 18 T4e). A file tab shows lazy `FileTab.svelte` (Viewer or the always-live `FileEditor`) over the
-  `inert` console, `Breadcrumbs.svelte` above it. Quick open: the strip's box or Go to file. Detail:
-  `references/layout.md`.
-- Settings on desktop = `Sheet dialog large` (min(960px, 92vw) × min(720px, 88dvh)); Devices shows only for the owner
-  outside the phone layout (`owner && !phone`).
+- Context bar: 32 px over the console — branch, "N cambios" and "#N abierto" buttons (the branch's open PR) that open
+  the centre's review tabs, agent + state, activity; a narrow window shows the mode switch there instead
+  (`ConsoleStatus.svelte`, `contextBar.ts`, `centerTabs.ts`).
+- Center tabs: ONE strip for consoles, files and the Cambios N / #N review tab (`TabStrip.svelte`, `tabs.ts` +
+  `tabStrip.ts`, saved in `hydro.centerFiles`): preview/kept/unsaved tabs, menu, overflow; tabs follow Files renames
+  and confirmed deletes. A file tab shows lazy `FileTab.svelte` over the `inert` console, `Breadcrumbs.svelte` above.
+  Detail: `references/layout.md`.
+- Ajustes on desktop = lazy `Sheet dialog large` (min(960px, 92vw) × min(720px, 88dvh)); Devices only for the owner
+  outside the phone layout.
 - Confirmations: `ask()` from lazy `dialog.ts`; never `confirm()`.
-- Shortcuts (desktop): `shortcuts.ts` plus Settings → Shortcuts (`Shortcuts.svelte`), overrides kept in `hydro.shortcuts`,
-  one action per key. Defaults: Ctrl+Shift+` new console, Ctrl+Alt+N new file, Ctrl+P go to file, Ctrl+Tab /
-  Ctrl+Shift+Tab consoles, Ctrl+B left panel, Ctrl+Shift+F Files search. A console and the editor keep their plain
-  Ctrl+letter, so only Ctrl+Shift, Ctrl+Alt, Ctrl+Tab and F-key bindings act there (`actionFor`, `Terminal.svelte`).
-- New console (`newConsole`, phone too): on a machine with WSL a Windows space asks "Windows console" or "WSL console"
-  in `ConsoleKind.svelte`, mounted by `consoleKind.ts` from the lazy `dialog.ts` chunk; Cancel opens nothing; a WSL
-  space never asks (`wslConsole.ts`). On desktop the "+" opens the device's default kind (localStorage
-  `hydro.shellDefault.<machine origin>`), and right click, Shift+F10 or the menu key opens `ConsoleMenu.svelte` with the
-  kinds of `GET /api/shells` (PowerShell, Command Prompt, Git Bash when installed, the default WSL distro) and a
-  per-kind "set as default" (`consoleMenu.ts`); without a default, or on an older daemon, it asks as above
-  (desktop-ux-batch S4). WSL spaces and consoles get a CSS "WSL" badge.
+- Shortcuts (desktop): `shortcuts.ts` plus Ajustes → Atajos (`Shortcuts.svelte`), overrides kept in `hydro.shortcuts`,
+  one action per key. Defaults: Ctrl+Shift+` new console, Ctrl+Alt+N new file, Ctrl+P go to file, Ctrl+Shift+B left panel (also with a console focused), Ctrl+Shift+F Archivos search. A console
+  and the editor keep their plain Ctrl+letter: only Ctrl+Shift, Ctrl+Alt, Ctrl+Tab and F-keys act there (`actionFor`).
+- Nueva consola (`newConsole`, phone too): a Windows space on a WSL machine asks Windows or WSL (`ConsoleKind.svelte`,
+  lazy); a WSL space never asks (`wslConsole.ts`); the phone asks (S4). On desktop the "+" opens the device's default
+  kind (`hydro.shellDefault.<origin>`), and right click/Shift+F10 opens `ConsoleMenu.svelte` (the kinds of
+  `GET /api/shells`, per-kind "set as default", `consoleMenu.ts`); none saved: the Windows console (`clickShell`). WSL
+  spaces and consoles get a CSS "WSL" badge.
 
 ## Hard rules
 
 - Never touch the user's running app or hydrod (127.0.0.1:7420, `%APPDATA%\hydro`, identifier `ec.perseo.hydro`).
 - Never print environment variables or dump `HKCU\Environment`.
-- Keep the capability to the 6 window commands; any change updates `tests/capabilities.rs` in the same change.
-- Inside the desktop app show only native notifications (`showsToast`, `events.ts`).
-- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 120.88 KiB used: 0.1 KiB left.
+- Keep the 6 window commands; a change updates `tests/capabilities.rs` too.
+- Inside the app show only native notifications (`showsToast`, `events.ts`).
+- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 120.64 KiB used: 0.4 KiB left.
 - No new dependencies; only `master` is long-lived.
 
 ## Decision table
@@ -74,7 +74,7 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 |---|---|---|
 | Boot/attach/URL/toast logic | `plan.rs` (pure) then `lib.rs` | `cargo test` in `apps/desktop/src-tauri` |
 | Window button / drag | `titlebar.ts`, `TitleBar.svelte`, maybe `capabilities/window.json` | `titlebar.test.ts`, `tests/capabilities.rs` |
-| Panel widths/collapse | `panels.ts` | `panels.test.ts` |
+| Left panel width/collapse and class, right width | `panels.ts` | `panels.test.ts`, `sidebarCollapse.test.ts` |
 | Center tabs | `tabs.ts`, `tabStrip.ts` | `centerTabs.test.ts`, `tabs.test.ts`, `tabStrip.test.ts` |
 | Quick open | `quickOpen.ts` | `quickOpen.test.ts` |
 | Editor | `editorTools.ts`, `highlight.ts` | `editorTools.test.ts`, `highlight.test.ts` |
@@ -89,12 +89,11 @@ Load before touching `apps/desktop/**` or the desktop shell of `ui/` (`App.svelt
 - Rust: `cargo test` in `apps/desktop/src-tauri` (unit + `tests/capabilities.rs`).
 - UI: in `ui/`: `npm test`, `npm run check`, `npm run build` (check first-load size).
 - Scratch app run: `HYDRO_STATE_DIR`, `HYDRO_PORT`, `HYDRO_NO_AUTOSTART=1`, `HYDRO_HOOKS_HOME` (all scratch) and an
-  overridden identifier so single instance does not hand off to the user's app (reference); browser checks with ego
-  lite.
+  overridden identifier (reference) so it never hands off to the user's app; browser checks with ego lite.
 
 ## Pitfalls
 
 All of them with ids: `references/pitfalls.md`. Top ones: keep the 6 window commands (12 L10);
 native toasts only from the installed build (10 L4, L11); keep `showsToast` (11 L1, L6); `ask()` instead of
-`confirm()` (10 L12, L13); with 0.1 KiB of the 121.00 KiB budget left, TitleBar, FileTab, Settings, Ask,
+`confirm()` (10 L12, L13); with 0.4 KiB of the budget left, Sidebar/Drawer, Sheet, TitleBar, FileTab, Settings, Ask,
 TabStrip, FileEditor and QuickOpen stay lazy (18 L8).

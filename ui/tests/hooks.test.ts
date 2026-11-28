@@ -30,12 +30,12 @@ test("an agent reporting through hooks is reporting, and an older daemon without
 });
 
 test("the tooltip line and the label say how the agent's hooks are doing", () => {
-  assert.equal(hookTip("reporting"), "Reporting through hooks");
-  assert.equal(hookTip("silent"), "Not reporting through hooks — state is guessed from the terminal");
+  assert.equal(hookTip("reporting"), "Informa por hooks");
+  assert.equal(hookTip("silent"), "No informa por hooks — el estado se deduce de la terminal");
   assert.equal(hookTip("pending"), "");
   assert.equal(hookTip(null), "");
-  assert.equal(hookWords("reporting"), "reporting");
-  assert.equal(hookWords("silent"), "not reporting");
-  assert.equal(hookWords("pending"), "checking…");
-  assert.equal(hookWords(null), "unknown");
+  assert.equal(hookWords("reporting"), "informa");
+  assert.equal(hookWords("silent"), "sin informar");
+  assert.equal(hookWords("pending"), "comprobando…");
+  assert.equal(hookWords(null), "desconocido");
 });

@@ -264,7 +264,7 @@ async fn hooks_need_the_consoles_secret_and_bad_secrets_count_toward_the_lockout
     assert_eq!(hook(&srv, &a, "claude", stop.clone()).await, 204);
     let res = hook_req(&srv, "gemini", &a.secret, a.console.id).json(&stop).send().await.unwrap();
     assert_eq!(res.status(), 404);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "unknown agent");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "agente desconocido");
     let kinds = |events: Vec<AuditEvent>| events.into_iter().map(|e| e.kind).collect::<Vec<_>>();
     let setup = ["console.attached", "console.created", "console.attached", "console.created", "space.created"];
     assert_eq!(kinds(audit(&srv).await), setup, "good hook calls are not audited");
@@ -351,7 +351,7 @@ async fn hooks_from_other_addresses_are_forbidden() {
     // The same daemon, but every request looks as if it came from the network.
     let res = hook_via(served_as_from(&srv, "192.168.1.20:5000").await, &a, "hi").await;
     assert_eq!(res.status(), 403);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "hooks are local only");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "los hooks solo valen desde esta máquina");
     assert_eq!(seen(&srv, &a).await.2, Terminal, "nothing changed");
 }
 
@@ -375,7 +375,7 @@ async fn claude_hooks_report_state_and_activity_and_subagents_are_ignored() {
     }
     assert_eq!(seen(&srv, &h).await, (Working, some("Bash: npm test"), Hook));
     hook(&srv, &h, "claude", json!({ "hook_event_name": "PermissionRequest", "tool_name": "Write", "tool_input": { "file_path": "src/a.rs", "content": "x" } })).await;
-    assert_eq!(seen(&srv, &h).await, (Waiting, some("Permission: Write: src/a.rs"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Waiting, some("Permiso: Write: src/a.rs"), Hook));
     hook(&srv, &h, "claude", json!({ "hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash" })).await;
     assert_eq!(seen(&srv, &h).await, (Waiting, some("Claude needs your permission to use Bash"), Hook));
     hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "All tests pass." })).await;
@@ -403,7 +403,7 @@ async fn codex_hooks_and_notify_report_like_claude() {
     }
     assert_eq!(seen(&srv, &h).await, (Working, some("shell: bash -lc cargo test"), Hook));
     hook(&srv, &h, "codex", json!({ "hook_event_name": "PermissionRequest", "tool_name": "shell", "tool_input": { "command": ["rm", "x"] } })).await;
-    assert_eq!(seen(&srv, &h).await, (Waiting, some("Permission: shell: rm x"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Waiting, some("Permiso: shell: rm x"), Hook));
     let notify = json!({ "type": "agent-turn-complete", "thread-id": "th", "turn-id": "t1", "cwd": "/x", "input-messages": ["add a flag"], "last-assistant-message": "Added --flag." });
     hook(&srv, &h, "codex", notify).await;
     assert_eq!(seen(&srv, &h).await, (Idle, some("Added --flag."), Hook));
@@ -448,12 +448,12 @@ async fn background_jobs_keep_pi_working_and_hold_its_finished_notification() {
     pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "index everything" })).await;
     // A `bash_background` job the turn started runs on after it: the count is all its hook reports.
     jobs(2).await;
-    assert_eq!(seen(&srv, &h).await, (Working, some("2 background jobs running"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Working, some("2 tareas en segundo plano en marcha"), Hook));
     jobs(1).await;
-    assert_eq!(seen(&srv, &h).await, (Working, some("1 background job running"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 tarea en segundo plano en marcha"), Hook));
     // The turn settles while the job runs: not idle, and its "finished" is held back.
     pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "Indexing runs in the background." })).await;
-    assert_eq!(seen(&srv, &h).await, (Working, some("1 background job running"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 tarea en segundo plano en marcha"), Hook));
     // A child session's or another mode's count changes nothing.
     for e in [
         json!({ "event": "jobs", "mode": "tui", "running": 5, "child": true }),
@@ -461,13 +461,13 @@ async fn background_jobs_keep_pi_working_and_hold_its_finished_notification() {
     ] {
         assert_eq!(pi(e).await, 204);
     }
-    assert_eq!(seen(&srv, &h).await, (Working, some("1 background job running"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 tarea en segundo plano en marcha"), Hook));
     // The last job ends: idle again, and the held notification fires once the settle hold passes.
     jobs(0).await;
     assert_eq!(seen(&srv, &h).await, (Idle, some("Indexing runs in the background."), Hook));
     srv.daemon.advance_clock(SETTLE);
     let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
-    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "Indexing runs in the background.".to_string())]);
+    assert_eq!(notifies(&got), vec![("Pi ha terminado en hoteles".to_string(), "Indexing runs in the background.".to_string())]);
 }
 
 #[tokio::test]
@@ -542,12 +542,12 @@ async fn claudes_idle_reminder_is_idle_and_never_notifies() {
     // A real question stays one while the reminder comes.
     hook(&srv, &h, "claude", json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "rm x" } })).await;
     hook(&srv, &h, "claude", reminder).await;
-    assert_eq!(seen(&srv, &h).await, (Waiting, some("Permission: Bash: rm x"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Waiting, some("Permiso: Bash: rm x"), Hook));
     hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "sentinel" })).await;
     let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
     assert_eq!(
         notifies(&got),
-        vec![("Claude finished in web".to_string(), "Listed.".to_string()), ("Claude is waiting in web".to_string(), "Permission: Bash: rm x".to_string())],
+        vec![("Claude ha terminado en web".to_string(), "Listed.".to_string()), ("Claude te espera en web".to_string(), "Permiso: Bash: rm x".to_string())],
         "reminders never notify"
     );
     assert!(!got.iter().any(|e| matches!(e, DaemonEvent::Agent { state: Some(Waiting), activity: Some(a), .. } if a.text.contains("waiting for your input"))));
@@ -580,7 +580,7 @@ async fn only_the_consoles_main_agent_reports_and_notifications_name_it() {
     assert_eq!(seen(&srv, &h).await, (Idle, some("Routes mapped."), Hook));
     hook_from(&srv, &h, "pi", &[main], json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
     let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
-    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "Routes mapped.".to_string())]);
+    assert_eq!(notifies(&got), vec![("Pi ha terminado en hoteles".to_string(), "Routes mapped.".to_string())]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -604,9 +604,9 @@ async fn a_launcher_chain_is_one_agent_whose_innermost_process_reports() {
     assert_eq!(seen(&srv, &h).await, (Working, some("from the launcher"), Hook));
     // Its gentle-agents subagent counts, and its hooks do not.
     let (sub, sub_pid) = inner_ctl.spawn(&dir, "pi", &["--mode", "rpc"]).await;
-    until(&srv, &h, "one subagent", |a| a.activity.as_ref().is_some_and(|x| x.text == "1 subagent running")).await;
+    until(&srv, &h, "one subagent", |a| a.activity.as_ref().is_some_and(|x| x.text == "1 subagente en marcha")).await;
     assert_eq!(hook_from(&srv, &h, "pi", &[sub_pid, inner, launcher], json!({ "event": "ui_prompt_start", "mode": "tui", "title": "sub asks" })).await, 204);
-    assert_eq!(seen(&srv, &h).await, (Working, some("1 subagent running"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 subagente en marcha"), Hook));
     sub.send(json!({ "kill": true })).await;
     inner_ctl.send(json!({ "kill": true })).await;
     until(&srv, &h, "no subagent", |a| a.state == Working && a.activity.as_ref().is_some_and(|x| x.text == "from the launcher")).await;
@@ -730,28 +730,28 @@ async fn subagents_keep_the_main_agent_working_and_it_notifies_once_when_all_hav
     pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "analyze x, then audit y" })).await;
     // It hands x to a subagent in the background and settles.
     h.ctl.spawn(&dir, "pi", &["--mode", "rpc"]).await;
-    until(&srv, &h, "one subagent", running("1 subagent running")).await;
+    until(&srv, &h, "one subagent", running("1 subagente en marcha")).await;
     pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "x is being analyzed" })).await;
-    assert_eq!(seen(&srv, &h).await, (Working, some("1 subagent running"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 subagente en marcha"), Hook));
     // The model it runs on (Claude through the Agent SDK) is not a subagent; a second delegation is.
     h.ctl.spawn(&dir, "claude", &["--output-format", "stream-json", "--input-format", "stream-json"]).await;
     h.ctl.spawn(&dir, "pi", &["--mode", "rpc"]).await;
-    until(&srv, &h, "two subagents", running("2 subagents running")).await;
+    until(&srv, &h, "two subagents", running("2 subagentes en marcha")).await;
     // An intermediate return: it wakes up on a result and settles again while work is pending.
     pi(json!({ "event": "agent_start", "mode": "tui" })).await;
     pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "x and y done" })).await;
-    assert_eq!(seen(&srv, &h).await, (Working, some("2 subagents running"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Working, some("2 subagentes en marcha"), Hook));
     // The last subagent ends and the main agent stays settled: it finished, once.
     h.ctl.send(json!({ "kill": true })).await;
     until(&srv, &h, "settled", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "x and y done")).await;
     srv.daemon.advance_clock(SETTLE);
     let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
-    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "x and y done".to_string())]);
+    assert_eq!(notifies(&got), vec![("Pi ha terminado en hoteles".to_string(), "x and y done".to_string())]);
 
     // Next task: the main agent wakes up on the last result and settles with nothing running: notified right away.
     pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "audit z" })).await;
     h.ctl.spawn(&dir, "pi", &["--mode", "rpc"]).await;
-    until(&srv, &h, "one subagent", running("1 subagent running")).await;
+    until(&srv, &h, "one subagent", running("1 subagente en marcha")).await;
     pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "z is being audited" })).await;
     h.ctl.send(json!({ "kill": true })).await;
     until(&srv, &h, "no subagents", |a| a.state == Idle).await;
@@ -761,7 +761,7 @@ async fn subagents_keep_the_main_agent_working_and_it_notifies_once_when_all_hav
     tokio::time::sleep(Duration::from_millis(1500)).await;
     pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
     let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
-    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "z audited".to_string())]);
+    assert_eq!(notifies(&got), vec![("Pi ha terminado en hoteles".to_string(), "z audited".to_string())]);
 }
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -828,7 +828,7 @@ async fn the_events_socket_streams_agent_changes_and_notifies_only_on_transition
     let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
     let DaemonEvent::Notify { console_id, space_id, kind, title, body } = got.last().unwrap().clone() else { panic!() };
     assert_eq!((console_id, space_id, kind.as_str()), (h.console.id, space.id, "claude"));
-    assert_eq!((title.as_str(), body.as_str()), ("Claude is waiting in web", "Permission: Bash: rm -r build"));
+    assert_eq!((title.as_str(), body.as_str()), ("Claude te espera en web", "Permiso: Bash: rm -r build"));
     // Still waiting: the notification that follows a permission request is not a second one.
     hook(&srv, &h, "claude", json!({ "hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash" })).await;
     hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Cleaned the build." })).await;
@@ -836,7 +836,7 @@ async fn the_events_socket_streams_agent_changes_and_notifies_only_on_transition
     hook(&srv, &h, "claude", json!({ "hook_event_name": "PreToolUse", "agent_id": "sub", "tool_name": "Grep", "tool_input": {} })).await;
     hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "sentinel" })).await;
     let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
-    assert_eq!(notifies(&got), vec![("Claude finished in web".to_string(), "Cleaned the build.".to_string())]);
+    assert_eq!(notifies(&got), vec![("Claude ha terminado en web".to_string(), "Cleaned the build.".to_string())]);
     assert!(got.iter().any(|e| activity_is(e, "Still clean.")));
     assert!(!got.iter().any(|e| activity_is(e, "Grep")), "subagent events are not streamed");
 }
@@ -973,10 +973,10 @@ fn the_hook_command_is_a_quick_silent_no_op_outside_hydro_or_without_a_daemon() 
 fn help_lists_the_hook_command() {
     let out = Command::new(env!("CARGO_BIN_EXE_hydrod")).arg("--help").output().unwrap();
     let help = String::from_utf8_lossy(&out.stdout);
-    assert!(help.contains("hook") && help.contains("Report an agent's hook event"), "{help}");
+    assert!(help.contains("hook") && help.contains("Informa del evento de hook de un agente"), "{help}");
     let out = Command::new(env!("CARGO_BIN_EXE_hydrod")).args(["hook", "--help"]).output().unwrap();
     let help = String::from_utf8_lossy(&out.stdout);
-    assert!(help.contains("<AGENT>") && help.contains("[JSON]") && help.contains("claude, codex or pi"), "{help}");
+    assert!(help.contains("<AGENT>") && help.contains("[JSON]") && help.contains("claude, codex o pi"), "{help}");
 }
 
 #[tokio::test]
@@ -1013,7 +1013,7 @@ async fn a_finished_turn_is_applied_and_notified_even_when_its_hook_client_gave_
     until(&srv, &h, "idle after the turn", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "Built.")).await;
     hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "sentinel" })).await;
     let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
-    assert_eq!(notifies(&got), vec![("Claude finished in web".to_string(), "Built.".to_string())]);
+    assert_eq!(notifies(&got), vec![("Claude ha terminado en web".to_string(), "Built.".to_string())]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1044,7 +1044,7 @@ async fn a_finished_turn_never_overtakes_the_hook_sent_before_it() {
     hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "sentinel" })).await;
     let mut all = got;
     all.extend(read_events(&mut ws, |e| activity_is(e, "sentinel")).await);
-    assert_eq!(notifies(&all), vec![("Claude finished in web".to_string(), "Made.".to_string())]);
+    assert_eq!(notifies(&all), vec![("Claude ha terminado en web".to_string(), "Made.".to_string())]);
 }
 
 /// A hook sent by a process inside a distro: its Linux ancestors, nearest first, and no Windows pids.
@@ -1220,7 +1220,7 @@ async fn a_distro_agents_subagents_count_and_hold_the_turn_end_as_on_windows() {
     let a = agent(&srv, h.console.id).await.expect("the distro's agent");
     assert_eq!((a.kind.as_str(), a.pid, a.state, a.source), ("pi", 4242, Working, Hook));
     // One subagent running: the same text and state Windows shows, from the marked row alone.
-    until(&srv, &h, "one subagent", |a| a.state == Working && a.activity.as_ref().is_some_and(|x| x.text == "1 subagent running")).await;
+    until(&srv, &h, "one subagent", |a| a.state == Working && a.activity.as_ref().is_some_and(|x| x.text == "1 subagente en marcha")).await;
     // A second delegation is counted too, with Windows' plural.
     write_probe(
         &fake,
@@ -1231,16 +1231,16 @@ async fn a_distro_agents_subagents_count_and_hold_the_turn_end_as_on_windows() {
             probe_line(4245, 4242, h.console.id, "pi-rpc", true, &["pi-rpc"]),
         ],
     );
-    until(&srv, &h, "two subagents", |a| a.activity.as_ref().is_some_and(|x| x.text == "2 subagents running")).await;
+    until(&srv, &h, "two subagents", |a| a.activity.as_ref().is_some_and(|x| x.text == "2 subagentes en marcha")).await;
     // The turn ends while they run: still working, and nothing is notified yet.
     assert_eq!(pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "the odd is created" })).await, 204);
-    assert_eq!(seen(&srv, &h).await, (Working, some("2 subagents running"), Hook));
+    assert_eq!(seen(&srv, &h).await, (Working, some("2 subagentes en marcha"), Hook));
     // Both end: the turn end is held for the settle time and then sent exactly once.
     write_probe(&fake, &[probe_line(4242, 1, h.console.id, "pi", false, &["pi"])]);
     until(&srv, &h, "no subagent", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "the odd is created")).await;
     srv.daemon.advance_clock(SETTLE);
     let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
-    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "the odd is created".to_string())]);
+    assert_eq!(notifies(&got), vec![("Pi ha terminado en hoteles".to_string(), "the odd is created".to_string())]);
     assert_eq!(pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await, 204);
     let mut all = got;
     all.extend(read_events(&mut ws, |e| activity_is(e, "sentinel")).await);
@@ -1262,7 +1262,7 @@ async fn a_failed_distro_probe_never_reads_zero_subagents_at_a_turn_end() {
     let sub = probe_line(4243, 4242, h.console.id, "pi-rpc", true, &["pi-rpc"]);
     write_probe(&fake, &[tui.clone(), sub.clone()]);
     assert_eq!(hook_from_wsl(&srv, &h, "pi", "4242:pi", json!({ "event": "agent_start", "mode": "tui", "prompt": "audit it" })).await, 204);
-    until(&srv, &h, "one subagent", |a| a.activity.as_ref().is_some_and(|x| x.text == "1 subagent running")).await;
+    until(&srv, &h, "one subagent", |a| a.activity.as_ref().is_some_and(|x| x.text == "1 subagente en marcha")).await;
     // The distro stops answering: the probe fails at once from now on.
     let before = probes(&fake);
     std::fs::remove_file(fake.join("probe.txt")).unwrap();
@@ -1278,14 +1278,14 @@ async fn a_failed_distro_probe_never_reads_zero_subagents_at_a_turn_end() {
     // The turn ends right then: the last good list still holds one subagent, so it is held, not notified.
     assert_eq!(hook_from_wsl(&srv, &h, "pi", "4242:pi", json!({ "event": "agent_settled", "mode": "tui", "last_message": "audit done" })).await, 204);
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!(seen(&srv, &h).await, (Working, some("1 subagent running"), Hook), "a failed probe is not a count of 0");
+    assert_eq!(seen(&srv, &h).await, (Working, some("1 subagente en marcha"), Hook), "a failed probe is not a count of 0");
     // The distro answers again, without the subagent: the turn end is notified once.
     std::fs::remove_file(fake.join("hang.txt")).unwrap();
     write_probe(&fake, &[tui]);
     until(&srv, &h, "no subagent", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "audit done")).await;
     srv.daemon.advance_clock(SETTLE);
     let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
-    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "audit done".to_string())]);
+    assert_eq!(notifies(&got), vec![("Pi ha terminado en hoteles".to_string(), "audit done".to_string())]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1318,9 +1318,9 @@ async fn a_passive_overlay_is_not_a_question_and_real_questions_still_ask() {
     assert_eq!(
         notifies(&got),
         vec![
-            ("Pi is waiting in web".to_string(), "Pick one".to_string()),
-            ("Pi is waiting in web".to_string(), "Permission needed".to_string()),
-            ("Pi is waiting in web".to_string(), "Older asks".to_string()),
+            ("Pi te espera en web".to_string(), "Pick one".to_string()),
+            ("Pi te espera en web".to_string(), "Permission needed".to_string()),
+            ("Pi te espera en web".to_string(), "Older asks".to_string()),
         ],
         "the passive overlay never notified"
     );
@@ -1540,7 +1540,7 @@ async fn a_distro_hook_that_arrives_while_a_helper_runs_is_not_lost() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_distro_agents_helpers_are_never_counted_as_subagents() {
-    // S6/S8: the helpers Pi starts are not delegations. Counting them showed "2 subagents running" before anything
+    // S6/S8: the helpers Pi starts are not delegations. Counting them showed "2 subagentes en marcha" before anything
     // was delegated, forced `working` on an idle agent and held the turn end back. Only the row the probe marked is
     // a subagent, and it still counts exactly once.
     let (_d, dir) = common::tempdir();
@@ -1563,12 +1563,12 @@ async fn a_distro_agents_helpers_are_never_counted_as_subagents() {
     assert_eq!(hook_from_wsl(&srv, &h, "pi", &linux, json!({ "event": "agent_settled", "mode": "tui", "last_message": "the odd is created" })).await, 204);
     until(&srv, &h, "the turn end", |a| a.state == Idle && a.activity.as_ref().is_some_and(|x| x.text == "the odd is created")).await;
     let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
-    assert_eq!(notifies(&got), vec![("Pi finished in hoteles".to_string(), "the odd is created".to_string())]);
+    assert_eq!(notifies(&got), vec![("Pi ha terminado en hoteles".to_string(), "the odd is created".to_string())]);
     // A marked subagent is still counted, with Windows' text, and the helpers are not added to it.
     let mut rows = l31_rows(h.console.id, &[L31_GENTLE_AI, L31_FORK]);
     rows.push(probe_line(4243, L31_TUI, h.console.id, "pi-rpc", true, &["pi-rpc"]));
     let before = probes(&fake);
     write_probe(&fake, &rows);
     waits_probe(&fake, before).await;
-    until(&srv, &h, "one subagent", |a| a.activity.as_ref().is_some_and(|x| x.text == "1 subagent running")).await;
+    until(&srv, &h, "one subagent", |a| a.activity.as_ref().is_some_and(|x| x.text == "1 subagente en marcha")).await;
 }

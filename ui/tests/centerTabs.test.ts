@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { closeCenterFiles, closeCenterTab, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, saveCenter, type CenterFiles } from "../src/lib/tabs.ts";
+import { changesTab, closeReviewTab, escapeReview, openReview, prTab, reviewTab } from "../src/lib/centerTabs.ts";
 
 /** An in-memory stand-in for localStorage. */
 function store(initial: Record<string, string> = {}) {
@@ -143,4 +145,72 @@ test("a confirmed delete closes its tabs without asking and shows the console wh
     console: "c1",
   }, "a tab that was not on screen leaves the one that was");
   assert.equal(closeCenterFiles(c, ["c1"], "c1", []).files, c, "no paths: the same files object");
+});
+
+// The centre's review tabs (odd/tasks/sidebar-redesign.md S3, artboard design/hydro-sidebar/01 cases 3-4): the context
+// bar's "N changes" opens the changed files and the diff as a "Changes N" tab next to the consoles, "#N open" the
+// branch's pull request as a "#N" tab, and its × or Esc returns to the console. The console and file tabs keep their
+// own model (tabs.ts, above) and the right panel keeps its four views.
+test("the changes button opens the Changes tab; the PR button opens that pull request's own tab", () => {
+  assert.deepEqual(changesTab(), { view: "changes" });
+  assert.deepEqual(prTab(42), { view: "pr", number: 42 });
+  assert.deepEqual(prTab(7), { view: "pr", number: 7 });
+});
+
+test("opening a review tab replaces the one on screen; opening the same one changes nothing", () => {
+  const changes = changesTab();
+  assert.deepEqual(openReview(null, changes), changes);
+  assert.deepEqual(openReview(changes, prTab(42)), { view: "pr", number: 42 }, "the PR takes the changes tab's place");
+  assert.deepEqual(openReview(prTab(42), changes), changes);
+  assert.equal(openReview(changes, changesTab()), changes, "asking for the tab already open returns the same object");
+  const open = prTab(42);
+  assert.equal(openReview(open, prTab(42)), open);
+});
+
+test("closing the review tab, with its × or Esc, returns to the console; nothing open stays closed", () => {
+  assert.deepEqual(escapeReview(changesTab()), { closed: true, review: null });
+  assert.deepEqual(escapeReview(prTab(42)), { closed: true, review: null });
+  assert.deepEqual(escapeReview(null), { closed: false, review: null }, "with no review tab Esc belongs to the console");
+  assert.equal(closeReviewTab(), null);
+});
+
+test("the tab is labelled Changes N next to the consoles, and #N for a pull request", () => {
+  assert.deepEqual(reviewTab(changesTab(), 7), {
+    label: "Cambios 7",
+    title: "Cambios: 7 archivos modificados",
+    icon: "i-diff",
+    closeLabel: "Cerrar cambios",
+  });
+  assert.deepEqual(reviewTab(changesTab(), 1), { label: "Cambios 1", title: "Cambios: 1 archivo modificado", icon: "i-diff", closeLabel: "Cerrar cambios" });
+  assert.deepEqual(reviewTab(changesTab(), null), { label: "Cambios", title: "Cambios: archivos modificados", icon: "i-diff", closeLabel: "Cerrar cambios" }, "the count may not be known yet");
+  assert.deepEqual(reviewTab(prTab(42), 7), { label: "#42", title: "PR #42", icon: "i-pr", closeLabel: "Cerrar el PR #42" });
+  assert.equal(reviewTab(prTab(42), null).label, "#42", "the PR label does not depend on the changed files");
+});
+
+test("App shows the review tab in the centre strip and closes it from the console's bar", () => {
+  const src = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  assert.match(src, /review=\{centerReview\}/, "the strip draws the review tab");
+  assert.match(src, /loadCenterChanges/, "the Changes view loads in its own chunk");
+  assert.match(src, /loadCenterPr/, "the PR view loads in its own chunk");
+  assert.match(src, /escapeReview/, "Esc on the review tab returns to the console");
+  assert.match(src, /CenterChanges\.svelte/, "the centre view is its own lazy component");
+  assert.match(src, /CenterPr\.svelte/);
+});
+
+// T5's correction against design/hydro-sidebar 01 cases 5-6 (S7): on a narrow desktop (761-999 px) the context bar
+// with the mode switch sits UNDER the tab strip, not above it.
+test("on a narrow desktop the context bar with the mode switch sits under the tab strip", () => {
+  const src = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  const centre = src.slice(src.indexOf('<section class="main">'), src.indexOf('id="center-panel"'));
+  const strip = centre.indexOf("{@render consoleTabs(activeSpace)}");
+  const bar = centre.indexOf('<div class="ctxbar">');
+  assert.ok(strip >= 0, "the centre column draws the tab strip");
+  assert.ok(bar >= 0, "the centre column draws the narrow context bar");
+  assert.ok(strip < bar, "the tab strip comes first and the context bar under it, as the artboard draws it");
+});
+
+test("the right panel keeps its four views beside the centre's review tabs", () => {
+  const src = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  for (const view of ["files", "changes", "history", "prs"]) assert.match(src, new RegExp(`\["${view}", "[A-Za-z]+", "i-`));
+  assert.match(src, /loadReview\(\)/, "ReviewPanel still renders the right panel");
 });

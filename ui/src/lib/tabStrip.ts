@@ -44,9 +44,9 @@ export function closeFiles(
 export function discardQuestion(paths: string[], one: (name: string) => Asked): Asked {
   if (paths.length === 1) return one(baseName(paths[0]));
   return {
-    title: "Discard changes?",
-    message: `${paths.length} files have unsaved changes: ${paths.map(baseName).join(", ")}. They are lost if you close them now.`,
-    confirm: "Discard",
+    title: "¿Descartar los cambios?",
+    message: `${paths.length} archivos tienen cambios sin guardar: ${paths.map(baseName).join(", ")}. Se perderán si los cierras ahora.`,
+    confirm: "Descartar",
     danger: true,
   };
 }
@@ -165,7 +165,7 @@ export function listRows(consoles: Console[], activeConsole: string | null, c: C
     ...consoles.map((k) => ({
       tab: { console: k.id },
       label: k.name?.trim() || k.agent?.label || consoleName(k),
-      detail: k.agent || k.name?.trim() ? k.title : "console",      waiting: k.agent?.state === "waiting",
+      detail: k.agent || k.name?.trim() ? k.title : "consola",      waiting: k.agent?.state === "waiting",
       dirty: false,
       active: c.file === null && k.id === activeConsole,
     })),
@@ -181,6 +181,6 @@ export function filterRows(rows: TabRow[], query: string): TabRow[] {
 
 /** A file tab's tooltip: the full path, and whether it is a preview or holds unsaved text. */
 export function fileTabTitle(path: string, preview: boolean, dirty: boolean): string {
-  if (dirty) return `${path} · unsaved changes`;
-  return preview ? `${path} · preview: the next single click in Files replaces it; double-click or edit to keep it` : path;
+  if (dirty) return `${path} · cambios sin guardar`;
+  return preview ? `${path} · vista previa: el siguiente clic en Archivos la reemplaza; haz doble clic o edita para conservarla` : path;
 }

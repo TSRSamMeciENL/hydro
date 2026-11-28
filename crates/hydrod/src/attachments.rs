@@ -27,12 +27,12 @@ const TEMP_SUFFIX: &str = ".hydro-upload";
 const NAME_MAX: usize = 100;
 
 fn not_an_image() -> ApiErr {
-    ApiErr(StatusCode::BAD_REQUEST, "only images can be attached (png, jpg, gif, webp)".into())
+    ApiErr(StatusCode::BAD_REQUEST, "solo se pueden adjuntar imágenes (png, jpg, gif, webp)".into())
 }
 
 fn bad_body(e: MultipartError) -> ApiErr {
     if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "image too large (max 20 MiB)".into())
+        ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "imagen demasiado grande (máximo 20 MiB)".into())
     } else {
         ApiErr(StatusCode::BAD_REQUEST, e.body_text())
     }
@@ -111,9 +111,9 @@ pub async fn attach(
     UrlPath(console): UrlPath<Uuid>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<(StatusCode, Json<Attachment>), ApiErr> {
-    let running = d.console(console).ok_or_else(|| ApiErr::not_found("console"))?;
+    let running = d.console(console).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
     let mut multipart = multipart.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.body_text()))?;
-    let one_part = || ApiErr(StatusCode::BAD_REQUEST, "attach one image in a part named \"file\"".into());
+    let one_part = || ApiErr(StatusCode::BAD_REQUEST, "adjunta una imagen en una parte llamada \"file\"".into());
     // A body without any part does not even parse: it is a missing part too.
     let first = multipart.next_field().await.map_err(|e| match e.status() {
         StatusCode::PAYLOAD_TOO_LARGE => bad_body(e),
@@ -138,7 +138,7 @@ pub async fn attach(
     let written = match write(field, &temp).await {
         Ok(size) => match multipart.next_field().await {
             Ok(None) => tokio::fs::rename(&temp, &target).await.map(|()| size).map_err(ApiErr::internal),
-            Ok(Some(_)) => Err(ApiErr(StatusCode::BAD_REQUEST, "attach one image at a time".into())),
+            Ok(Some(_)) => Err(ApiErr(StatusCode::BAD_REQUEST, "adjunta una imagen a la vez".into())),
             Err(e) => Err(bad_body(e)),
         },
         Err(e) => Err(e),

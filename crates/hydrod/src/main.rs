@@ -10,9 +10,9 @@ use hydrod::hooks::install::{Dirs as HookDirs, Op as HookOp};
 use hydrod::service::{self, RunInfo};
 use hydrod::{Config, Daemon};
 
-/// Hydro daemon: spaces, consoles and the web UI over HTTP/WebSocket.
+/// Hydro daemon: espacios, consolas y la interfaz web por HTTP/WebSocket.
 ///
-/// Without a command it serves in this terminal; `start` runs it in the background without a window.
+/// Sin comando sirve en esta terminal; `start` lo ejecuta en segundo plano, sin ventana.
 #[derive(Parser, Debug)]
 #[command(version, args_conflicts_with_subcommands = true)]
 struct Cli {
@@ -24,52 +24,53 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// Run hydrod in the background without a window and return.
+    /// Ejecuta hydrod en segundo plano, sin ventana, y vuelve.
     Start(ServeArgs),
-    /// Stop the background hydrod; its consoles are closed.
+    /// Detiene el hydrod en segundo plano; sus consolas se cierran.
     Stop(StateArg),
-    /// Show whether hydrod is running (exit code 3 when it is not).
+    /// Muestra si hydrod está en marcha (código de salida 3 cuando no lo está).
     Status(StateArg),
-    /// Start hydrod in the background when you log in to Windows.
+    /// Inicia hydrod en segundo plano al iniciar sesión en Windows.
     Autostart {
         #[command(subcommand)]
         action: AutostartCmd,
     },
-    /// Report an agent's hook event to the hydrod running this console (installed as a Claude Code or Codex hook).
+    /// Informa del evento de hook de un agente al hydrod que ejecuta esta consola (se instala como hook de Claude Code o Codex).
     ///
-    /// Reads HYDRO_URL, HYDRO_CONSOLE_ID and HYDRO_HOOK_SECRET, which hydrod sets in its consoles, and sends the ids
-    /// of the processes it runs under: hydrod counts the event only when it comes from the console's main agent, not
-    /// from a subagent that inherited the console's environment. Prints nothing and always exits 0, quickly: outside a
-    /// Hydro console, or when hydrod cannot be reached, it does nothing.
+    /// Lee HYDRO_URL, HYDRO_CONSOLE_ID y HYDRO_HOOK_SECRET, que hydrod pone en sus consolas, y envía los ids de los
+    /// procesos bajo los que corre: hydrod cuenta el evento solo cuando viene del agente principal de la consola, no de
+    /// un subagente que heredó el entorno de la consola. No imprime nada y siempre sale con 0, rápido: fuera de una
+    /// consola de Hydro, o cuando no se alcanza a hydrod, no hace nada.
     Hook {
-        /// The agent: claude, codex or pi.
+        /// El agente: claude, codex o pi.
         agent: String,
-        /// The event as JSON (Codex `notify` passes it as an argument); read from stdin when absent.
+        /// El evento como JSON (el `notify` de Codex lo pasa como argumento); se lee de stdin cuando no está.
         json: Option<String>,
     },
-    /// Install, remove or check Hydro's hooks in Claude Code, Codex and gentle-shell (Pi).
+    /// Instala, quita o revisa los hooks de Hydro en Claude Code, Codex y gentle-shell (Pi).
     ///
-    /// hydrod installs them itself when it starts, pointing at its own executable. Claude Code: hooks in
-    /// ~/.claude/settings.json. Codex: hooks in ~/.codex/hooks.json, and `notify` in ~/.codex/config.toml unless you
-    /// set one. gentle-shell / Pi: extensions/hydro-hooks.js in the agent directory it loads (~/.gentle-shell/agent
-    /// by default). Only Hydro's own entries are changed or removed; each file is backed up once to
-    /// <file>.hydro-backup before Hydro first changes it; files that cannot be parsed are left untouched; agents
-    /// that are not installed are skipped. The hooks do nothing outside a Hydro console. Codex runs new hooks only
-    /// after you trust them in /hooks.
+    /// hydrod los instala él mismo al arrancar, apuntando a su propio ejecutable. Claude Code: hooks en
+    /// ~/.claude/settings.json. Codex: hooks en ~/.codex/hooks.json, y `notify` en ~/.codex/config.toml salvo que
+    /// pongas uno. gentle-shell / Pi: extensions/hydro-hooks.js en la carpeta de agentes que carga
+    /// (~/.gentle-shell/agent por defecto). Solo se cambian o se quitan las entradas propias de Hydro; cada archivo se
+    /// copia una vez a <archivo>.hydro-backup antes de que Hydro lo cambie; los archivos que no se pueden leer se
+    /// dejan como están; los agentes que no están instalados se omiten. Los hooks no hacen nada fuera de una consola de
+    /// Hydro. Codex solo ejecuta hooks nuevos después de que los marques como de confianza en /hooks.
     ///
-    /// WSL: the same for every distro that is already running, where Hydro's hooks are the `sh` script
-    /// ~/.hydro/hook.sh (<agent>) that a console starts them with. A stopped distro is never started; its hooks are
-    /// installed when one of its consoles starts.
+    /// WSL: lo mismo en cada distro que ya está en marcha, donde los hooks de Hydro son el script `sh`
+    /// ~/.hydro/hook.sh (<agente>) con el que los arranca una consola. Una distro detenida nunca se arranca; sus hooks
+    /// se instalan cuando arranca una de sus consolas.
     Hooks {
         #[command(subcommand)]
         action: HooksCmd,
     },
-    /// Set up or check push notifications to paired phones through Firebase Cloud Messaging.
+    /// Configura o revisa las notificaciones push a los teléfonos vinculados por Firebase Cloud Messaging.
     ///
-    /// hydrod pushes the agents' notifications (main agent waiting or finished) to every paired phone whose Hydro app
-    /// registered for them, with a Firebase service account key kept in <state dir>/fcm-service-account.dpapi on
-    /// Windows (protected for this user with DPAPI) or fcm-service-account.json elsewhere; a build can also carry the
-    /// key sealed inside the executable. Without either nothing is pushed. Keys and tokens are never printed.
+    /// hydrod envía los avisos de los agentes (el agente principal te espera o ha terminado) a cada teléfono vinculado
+    /// cuya app de Hydro se registró para recibirlos, con una clave de cuenta de servicio de Firebase guardada en
+    /// <carpeta de estado>/fcm-service-account.dpapi en Windows (protegida para este usuario con DPAPI) o en
+    /// fcm-service-account.json en otros sistemas; una build también puede llevar la clave sellada dentro del
+    /// ejecutable. Sin ninguna de las dos no se envía nada. Las claves y los tokens nunca se imprimen.
     Push {
         #[command(subcommand)]
         action: PushCmd,
@@ -78,72 +79,77 @@ enum Cmd {
 
 #[derive(Subcommand, Debug)]
 enum PushCmd {
-    /// Check a Firebase service account key (JSON, from the Firebase console: Project settings > Service accounts >
-    /// Generate new private key) and save it in the state dir: fcm-service-account.dpapi on Windows, protected with
-    /// DPAPI for this user, and fcm-service-account.json elsewhere. A running hydrod uses it from its next
-    /// notification.
+    /// Revisa la clave de una cuenta de servicio de Firebase (JSON, de la consola de Firebase: Configuración del
+    /// proyecto > Cuentas de servicio > Generar nueva clave privada) y la guarda en la carpeta de estado:
+    /// fcm-service-account.dpapi en Windows, protegida con DPAPI para este usuario, y fcm-service-account.json en otros
+    /// sistemas. Un hydrod en marcha la usa desde su próximo aviso.
     Setup {
-        /// The service account key file.
+        /// El archivo de la clave de la cuenta de servicio.
         file: PathBuf,
         #[command(flatten)]
         state: StateArg,
     },
-    /// Show whether push notifications are set up and how many devices receive them (exit code 1 when the service
-    /// account file cannot be used).
+    /// Muestra si las notificaciones push están configuradas y cuántos dispositivos las reciben (código de salida 1
+    /// cuando no se puede usar el archivo de la cuenta de servicio).
     Status(StateArg),
 }
 
 #[derive(Subcommand, Debug)]
 enum HooksCmd {
-    /// Show whether each agent has Hydro's hooks (exit code 1 when a file cannot be read).
+    /// Muestra si cada agente tiene los hooks de Hydro (código de salida 1 cuando un archivo no se puede leer).
     Status,
-    /// Add Hydro's hooks, or point them at this hydrod (exit code 1 when a file cannot be parsed or written).
+    /// Añade los hooks de Hydro, o los apunta a este hydrod (código de salida 1 cuando un archivo no se puede leer o
+    /// escribir).
     Install(StateArg),
-    /// Remove Hydro's hooks and nothing else.
+    /// Quita los hooks de Hydro y nada más.
     Uninstall(StateArg),
 }
 
 #[derive(Subcommand, Debug)]
 enum AutostartCmd {
-    /// Register `hydrod start` with these options to run at login.
+    /// Registra `hydrod start` con estas opciones para que se ejecute al iniciar sesión.
     On(ServeArgs),
-    /// Remove the login entry.
+    /// Quita la entrada de inicio de sesión.
     Off,
-    /// Show the registered command.
+    /// Muestra el comando registrado.
     Status,
 }
 
 #[derive(Args, Debug, Clone, Default)]
 struct StateArg {
-    /// Where spaces, the API token and paired devices are stored [default: <data dir>/hydro].
+    /// Dónde se guardan los espacios, el token de la API y los dispositivos vinculados [por defecto: <carpeta de
+    /// datos>/hydro].
     #[arg(long)]
     state_dir: Option<PathBuf>,
 }
 
 #[derive(Args, Debug, Clone, Default)]
 struct ServeArgs {
-    /// Listen on this exact address (e.g. 127.0.0.1:7420). Listening on 0.0.0.0 exposes a shell to the network.
+    /// Escucha en esta dirección exacta (p. ej. 127.0.0.1:7420). Escuchar en 0.0.0.0 expone una shell a la red.
     #[arg(long, conflicts_with = "tailscale")]
     bind: Option<SocketAddr>,
-    /// Listen on this machine's Tailscale IPv4 address (from `tailscale ip -4`).
+    /// Escucha en la dirección IPv4 de Tailscale de este equipo (de `tailscale ip -4`).
     #[arg(long)]
     tailscale: bool,
-    /// Port for the loopback or Tailscale address [default: 7420].
+    /// Puerto para la dirección de loopback o de Tailscale [por defecto: 7420].
     #[arg(long, conflicts_with = "bind")]
     port: Option<u16>,
-    /// Where spaces, the API token and paired devices are stored [default: <data dir>/hydro].
+    /// Dónde se guardan los espacios, el token de la API y los dispositivos vinculados [por defecto: <carpeta de
+    /// datos>/hydro].
     #[arg(long)]
     state_dir: Option<PathBuf>,
-    /// Built web UI to serve at / [default: ui/dist here, beside hydrod, or in its source tree].
+    /// Interfaz web ya compilada que servir en / [por defecto: ui/dist aquí, junto a hydrod, o en su árbol de
+    /// fuentes].
     #[arg(long)]
     ui_dir: Option<PathBuf>,
-    /// Default console program and arguments, e.g. --shell pwsh -NoLogo. Put it after the other options.
+    /// Programa y argumentos de la consola por defecto, p. ej. --shell pwsh -NoLogo. Ponlo después de las demás
+    /// opciones.
     #[arg(long, num_args = 1.., allow_hyphen_values = true)]
     shell: Option<Vec<String>>,
-    /// GitHub CLI program and leading arguments [default: gh]. Put it last.
+    /// Programa y argumentos iniciales del CLI de GitHub [por defecto: gh]. Ponlo al final.
     #[arg(long, num_args = 1.., allow_hyphen_values = true)]
     gh: Option<Vec<String>>,
-    /// Program and leading arguments that run WSL [default: wsl.exe]. Put it last.
+    /// Programa y argumentos iniciales que ejecutan WSL [por defecto: wsl.exe]. Ponlo al final.
     #[arg(long, num_args = 1.., allow_hyphen_values = true)]
     wsl: Option<Vec<String>>,
 }
@@ -235,7 +241,7 @@ impl ServeArgs {
 fn state_dir(arg: &Option<PathBuf>) -> anyhow::Result<PathBuf> {
     match arg {
         Some(dir) => Ok(dir.clone()),
-        None => Ok(dirs::data_dir().ok_or_else(|| anyhow::anyhow!("no data directory; pass --state-dir"))?.join("hydro")),
+        None => Ok(dirs::data_dir().ok_or_else(|| anyhow::anyhow!("no hay carpeta de datos; pasa --state-dir"))?.join("hydro")),
     }
 }
 
@@ -319,7 +325,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     }
     let state_dir = state_dir(&args.state_dir)?;
     if let Some(other) = service::running(&state_dir) {
-        anyhow::bail!("hydrod is already running (pid {}) at {}", other.pid, other.url);
+        anyhow::bail!("hydrod ya se está ejecutando (pid {}) en {}", other.pid, other.url);
     }
     if cfg!(windows) && !sideloaded_conpty() {
         tracing::warn!("conpty.dll not found next to hydrod: TUI apps will not receive mouse input; run `npm run conpty` and rebuild");
@@ -360,7 +366,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
     // With paired devices, they reach this machine over Tailscale: connect it and listen there too.
     let d = daemon.clone();
     tokio::spawn(async move { d.enable_tailscale_on_start().await });
-    println!("hydro listening on http://{addr}/");
+    println!("hydro escucha en http://{addr}/");
     println!("open: http://{addr}/?token={}", daemon.token());
 
     let requested = daemon.clone();
@@ -395,7 +401,7 @@ fn pid_alive(pid: u32) -> bool {
 fn start(args: ServeArgs) -> anyhow::Result<ExitCode> {
     let state = state_dir(&args.state_dir)?;
     if let Some(info) = service::running(&state) {
-        println!("hydrod is already running (pid {}) at {}", info.pid, info.url);
+        println!("hydrod ya se está ejecutando (pid {}) en {}", info.pid, info.url);
         return Ok(ExitCode::SUCCESS);
     }
     std::fs::create_dir_all(&state)?;
@@ -430,7 +436,7 @@ fn start(args: ServeArgs) -> anyhow::Result<ExitCode> {
         }
         if let Some(info) = service::running(&state).filter(|i| i.pid == child.id()) {
             let token = std::fs::read_to_string(state.join("token")).unwrap_or_default();
-            println!("hydrod started (pid {})", info.pid);
+            println!("hydrod iniciado (pid {})", info.pid);
             println!("open: {}?token={}", info.url, token.trim());
             println!("logs: {}", log_path.display());
             return Ok(ExitCode::SUCCESS);
@@ -438,7 +444,7 @@ fn start(args: ServeArgs) -> anyhow::Result<ExitCode> {
         std::thread::sleep(Duration::from_millis(100));
     }
     let _ = child.kill();
-    eprintln!("hydrod did not start; see {}", log_path.display());
+    eprintln!("hydrod no arrancó; mira {}", log_path.display());
     Ok(ExitCode::FAILURE)
 }
 
@@ -476,7 +482,7 @@ fn stop(arg: &StateArg) -> anyhow::Result<ExitCode> {
     let state = state_dir(&arg.state_dir)?;
     let Some(info) = service::running(&state) else {
         service::remove_run(&state);
-        println!("hydrod is not running");
+        println!("hydrod no se está ejecutando");
         return Ok(ExitCode::SUCCESS);
     };
     let token = std::fs::read_to_string(state.join("token")).unwrap_or_default();
@@ -485,9 +491,9 @@ fn stop(arg: &StateArg) -> anyhow::Result<ExitCode> {
     while accepted && Instant::now() < deadline && pid_alive(info.pid) {
         std::thread::sleep(Duration::from_millis(100));
     }
-    anyhow::ensure!(!pid_alive(info.pid), "hydrod (pid {}) did not stop", info.pid);
+    anyhow::ensure!(!pid_alive(info.pid), "hydrod (pid {}) no se detuvo", info.pid);
     service::remove_run(&state);
-    println!("hydrod stopped (pid {})", info.pid);
+    println!("hydrod detenido (pid {})", info.pid);
     Ok(ExitCode::SUCCESS)
 }
 
@@ -495,11 +501,11 @@ fn status(arg: &StateArg) -> anyhow::Result<ExitCode> {
     let state = state_dir(&arg.state_dir)?;
     match service::running(&state) {
         Some(info) => {
-            println!("hydrod is running (pid {}) at {}", info.pid, info.url);
+            println!("hydrod se está ejecutando (pid {}) en {}", info.pid, info.url);
             Ok(ExitCode::SUCCESS)
         }
         None => {
-            println!("hydrod is not running");
+            println!("hydrod no se está ejecutando");
             Ok(ExitCode::from(3))
         }
     }
@@ -556,7 +562,7 @@ fn hook(agent: &str, json: Option<String>) {
 
 /// `hydrod hooks`: one line per file on stdout, why one failed on stderr.
 fn hooks(action: HooksCmd) -> anyhow::Result<ExitCode> {
-    let dirs = HookDirs::from_env().ok_or_else(|| anyhow::anyhow!("no home directory"))?;
+    let dirs = HookDirs::from_env().ok_or_else(|| anyhow::anyhow!("no hay carpeta personal"))?;
     let exe = std::env::current_exe()?;
     let (op, state) = match action {
         HooksCmd::Status => (HookOp::Status, None),
@@ -594,38 +600,38 @@ fn push(action: PushCmd) -> anyhow::Result<ExitCode> {
     match action {
         PushCmd::Setup { file, state } => {
             let (project, path) = hydrod::push::setup(&state_dir(&state.state_dir)?, &file)?;
-            println!("push notifications on for Firebase project {project}");
-            println!("service account saved to {}", path.display());
+            println!("notificaciones activadas para el proyecto de Firebase {project}");
+            println!("cuenta de servicio guardada en {}", path.display());
             Ok(ExitCode::SUCCESS)
         }
         PushCmd::Status(state) => {
             let status = hydrod::push::status(&state_dir(&state.state_dir)?)?;
             let code = match (&status.account, &status.built_in) {
                 (None, None) => {
-                    println!("push: not configured (run `hydrod push setup <service-account.json>`)");
+                    println!("push: sin configurar (ejecuta `hydrod push setup <service-account.json>`)");
                     ExitCode::SUCCESS
                 }
                 (None, Some(project)) => {
-                    println!("push: built in (Firebase project {project})");
+                    println!("push: incluido en la build (proyecto de Firebase {project})");
                     ExitCode::SUCCESS
                 }
                 (Some((_, Ok(project))), _) => {
-                    println!("push: configured (Firebase project {project})");
+                    println!("push: configurado (proyecto de Firebase {project})");
                     ExitCode::SUCCESS
                 }
                 (Some((path, Err(why))), _) => {
-                    println!("push: invalid {}: {why}", path.display());
+                    println!("push: inválido {}: {why}", path.display());
                     ExitCode::FAILURE
                 }
             };
-            println!("devices with push tokens: {}", status.devices);
+            println!("dispositivos con token de notificaciones: {}", status.devices);
             Ok(code)
         }
     }
 }
 
 fn autostart(action: AutostartCmd) -> anyhow::Result<ExitCode> {
-    anyhow::ensure!(cfg!(windows), "autostart is only available on Windows; use a systemd user unit or launchd agent");
+    anyhow::ensure!(cfg!(windows), "el inicio automático solo existe en Windows; usa una unidad de usuario de systemd o un agente de launchd");
     match action {
         AutostartCmd::On(args) => {
             let args = args.normalize()?;
@@ -633,18 +639,18 @@ fn autostart(action: AutostartCmd) -> anyhow::Result<ExitCode> {
             start_args.extend(args.to_args());
             let line = service::command_line(&std::env::current_exe()?, &start_args);
             service::autostart_set(&line)?;
-            println!("hydrod will start at login: {line}");
+            println!("hydrod arrancará al iniciar sesión: {line}");
         }
         AutostartCmd::Off => {
             if service::autostart_remove()? {
-                println!("hydrod will no longer start at login");
+                println!("hydrod ya no arrancará al iniciar sesión");
             } else {
-                println!("hydrod was not set to start at login");
+                println!("hydrod no estaba puesto para arrancar al iniciar sesión");
             }
         }
         AutostartCmd::Status => match service::autostart_get() {
-            Some(line) => println!("hydrod starts at login: {line}"),
-            None => println!("hydrod does not start at login"),
+            Some(line) => println!("hydrod arranca al iniciar sesión: {line}"),
+            None => println!("hydrod no arranca al iniciar sesión"),
         },
     }
     Ok(ExitCode::SUCCESS)

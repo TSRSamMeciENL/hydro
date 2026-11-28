@@ -60,17 +60,17 @@
       <button
         class="key"
         class:on={recording === a.id}
-        aria-label="Change the shortcut for {a.label}"
-        title="Click, then press the new combination; Escape cancels"
+        aria-label="Cambiar el atajo de {a.label}"
+        title="Haz clic y pulsa la nueva combinación; Escape cancela"
         onclick={() => record(a.id)}
       >
-        {recording === a.id ? "Press keys…" : label(keymap[a.id])}
+        {recording === a.id ? "Pulsa las teclas…" : label(keymap[a.id])}
       </button>
-      <button class="btn outlined sm" disabled={!changed} title="Back to {label(DEFAULTS[a.id])}" onclick={() => reset(a.id)}>Reset</button>
+      <button class="btn outlined sm" disabled={!changed} title="Volver a {label(DEFAULTS[a.id])}" onclick={() => reset(a.id)}>Restablecer</button>
     </div>
-    {#if swallowed(keymap[a.id])}<p class="warn">Inside a console this one goes to the shell: a plain Ctrl + letter is the shell's own key.</p>{/if}
+    {#if swallowed(keymap[a.id])}<p class="warn">Dentro de una consola esta combinación va al shell: un Ctrl + letra simple es la clave propia del shell.</p>{/if}
   {/each}
-  <div class="row end"><button class="btn outlined sm" onclick={resetAll}>Reset all</button></div>
+  <div class="row end"><button class="btn outlined sm" onclick={resetAll}>Restablecer todo</button></div>
 </div>
 
 <style>
@@ -78,11 +78,11 @@
   .row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: var(--hair); }
   .row.on .act { color: var(--primary); }
   .row.end { border-bottom: 0; justify-content: flex-end; }
-  .act { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .act { flex: 1; min-width: 0; font: var(--t-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The combination reads as chrome: monospace, like every key hint in the app. */
   .key { flex: none; min-width: 132px; height: 26px; padding: 0 10px; border: var(--hair); border-radius: var(--r-xs); background: var(--surface-high); color: var(--on-surface); font: 11px/1 var(--mono); }
   .key:hover { box-shadow: none; border-color: var(--outline); }
   .key.on { border-color: var(--primary); color: var(--primary); }
-  .warn { margin: 0 4px 6px; font-size: 11.5px; line-height: 15px; color: var(--waiting); }
-  .err { margin: 6px 4px; font-size: 12px; line-height: 16px; color: var(--error); }
+  .warn { margin: 0 4px 6px; font: var(--t-meta); color: var(--waiting); }
+  .err { margin: 6px 4px; font: var(--t-meta); color: var(--error); }
 </style>

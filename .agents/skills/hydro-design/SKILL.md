@@ -19,7 +19,7 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
    font (phase 8 S1). Only `color-scheme: dark` exists; keep the approved palette ("el color y
    temas dejalos tal cual", phase 8 L2/L6). The look is "Material ligero" drawn **compact**
    (`design/hydro-compact/05-system.html`, phase 18 T3): 1 px hairlines (`--hair`), monospace chrome labels, rows of
-   26 px.
+   32 px.
 2. **Use tokens, never raw hex.** Colors come from `var(--…)` roles (`ui/src/app.css:5-43`), radii from `--r-*`
    (`:44-49`), fonts from `--font`/`--mono` (`:50-51`), density from `--row`/`--strip`/`--status`/`--p-*` (`:54-62`),
    the editor's own (`:65-73`). Raw hex only for brand assets and the documented exceptions (reference §1). Never
@@ -28,9 +28,9 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
    `.label-s` (600 11/16 `--mono`, chrome labels, counters, paths) `.label-m/.label-l/.title-m/.title-l` (`:113-117`).
    Code and terminals use `--mono`.
 4. **Agent state = color + text, never color alone**. Labels come
-   from `agentLook()` (`ui/src/lib/agentState.ts:3-13`): Working, Needs you, Starting, Idle. Classes `chip status
+   from `agentLook()` (`ui/src/lib/agentState.ts:3-13`): Trabajando, Te necesita, Iniciando, Inactivo. Classes `chip status
    <state>`, `dot <state>`, `agent-ring <state>` (`ui/src/app.css:93-110`). Only `working` pulses; starting/idle never
-   animate (phase 9 L9). "Needs you" (amber `--waiting`) only when the daemon reports `waiting`; counters, badges and the
+   animate (phase 9 L9). "Te necesita" (amber `--waiting`) only when the daemon reports `waiting`; counters, badges and the
    banner count waiting agents only (phase 9 L9, phase 12 S1).
 5. **Reuse components** (catalogue in reference): `Sheet` (`ui/src/lib/Sheet.svelte`, `dialog`, `large`), `ask()` from
    `ui/src/lib/dialog.ts` for every confirmation — never `confirm/alert/prompt` (phase 10 S9), `Icon`/`AgentIcon`,
@@ -68,7 +68,7 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 |---|---|
 | Confirm an action (destructive → `danger: true`) | `await ask({title, message, confirm, danger})` from `dialog.ts` |
 | Pick from a short list on phone | `<Sheet title onclose>` (bottom sheet) |
-| A whole view over the app (Open project) | `<Sheet dialog>`; Settings `<Sheet dialog large>` (phase 10 S7) |
+| A whole view over the app (Abrir proyecto) | `<Sheet dialog>`; Ajustes `<Sheet dialog large>` (phase 10 S7) |
 | Switch 2–5 modes | `.segmented` with `button.on` |
 | Status label | `.chip.status.<state>` + `.dot.<state>` + `agentLook().label` |
 | Agent avatar | `<AgentIcon kind label state>` |
@@ -100,4 +100,4 @@ closes, focus back after (`Sheet.svelte`, `Ask.svelte`). Never open the phone ke
 
 All incidents with phase/Log ids: `references/pitfalls.md`. Four to keep in mind: budget overflow forced late
 lazy-chunk moves, so design lazy from the start (2.3 KiB of 121.00 KiB left after phase 18 T4e); narrow desktop
-modes squeezed at 761–999 px; the phone page scrolled sideways; idle agents shown as "Needs you".
+modes squeezed at 761–999 px; the phone page scrolled sideways; idle agents shown as "Te necesita".

@@ -33,10 +33,10 @@ const TEMP_SUFFIX: &str = ".hydro-upload";
 const EDIT_SUFFIX: &str = ".hydro-edit";
 /// Largest accepted `PUT …/file` body: the 2 MiB of text plus JSON escaping (a backslash costs two bytes).
 pub(crate) const WRITE_BODY_LIMIT: usize = 8 * 1024 * 1024;
-const WRITE_BODY: &str = r#"body must be {"path": "…", "content": "…"}"#;
-const FS_BODY: &str = r#"body must be {"op": "create"|"mkdir"|"delete", "path": "…"}"#;
-const RENAME_BODY: &str = r#"body must be {"op": "rename", "path": "…", "to": "…"}"#;
-const TOO_LARGE: &str = "file too large to edit";
+const WRITE_BODY: &str = r#"el cuerpo debe ser {"path": "…", "content": "…"}"#;
+const FS_BODY: &str = r#"el cuerpo debe ser {"op": "create"|"mkdir"|"delete", "path": "…"}"#;
+const RENAME_BODY: &str = r#"el cuerpo debe ser {"op": "rename", "path": "…", "to": "…"}"#;
+const TOO_LARGE: &str = "archivo demasiado grande para editarlo";
 
 #[derive(Debug)]
 enum FsErr {
@@ -97,28 +97,28 @@ fn io_err(e: std::io::Error) -> FsErr {
 impl From<FsErr> for ApiErr {
     fn from(e: FsErr) -> Self {
         match e {
-            FsErr::Escape => ApiErr(StatusCode::BAD_REQUEST, "path escapes the space".into()),
-            FsErr::NotFound => ApiErr(StatusCode::NOT_FOUND, "path not found".into()),
-            FsErr::NotDir => ApiErr(StatusCode::BAD_REQUEST, "not a directory".into()),
-            FsErr::NotFile => ApiErr(StatusCode::BAD_REQUEST, "not a file".into()),
-            FsErr::BadName => ApiErr(StatusCode::BAD_REQUEST, "invalid file name".into()),
-            FsErr::Exists(name) => ApiErr(StatusCode::CONFLICT, format!("file exists: {name}")),
-            FsErr::CannotReplace(name) => ApiErr(StatusCode::CONFLICT, format!("cannot replace: {name}")),
-            FsErr::Duplicate(name) => ApiErr(StatusCode::BAD_REQUEST, format!("duplicate file name: {name}")),
-            FsErr::BadPath => ApiErr(StatusCode::BAD_REQUEST, "invalid path".into()),
+            FsErr::Escape => ApiErr(StatusCode::BAD_REQUEST, "la ruta se sale del espacio".into()),
+            FsErr::NotFound => ApiErr(StatusCode::NOT_FOUND, "ruta no encontrada".into()),
+            FsErr::NotDir => ApiErr(StatusCode::BAD_REQUEST, "no es una carpeta".into()),
+            FsErr::NotFile => ApiErr(StatusCode::BAD_REQUEST, "no es un archivo".into()),
+            FsErr::BadName => ApiErr(StatusCode::BAD_REQUEST, "nombre de archivo inválido".into()),
+            FsErr::Exists(name) => ApiErr(StatusCode::CONFLICT, format!("el archivo ya existe: {name}")),
+            FsErr::CannotReplace(name) => ApiErr(StatusCode::CONFLICT, format!("no se puede reemplazar: {name}")),
+            FsErr::Duplicate(name) => ApiErr(StatusCode::BAD_REQUEST, format!("nombre de archivo repetido: {name}")),
+            FsErr::BadPath => ApiErr(StatusCode::BAD_REQUEST, "ruta inválida".into()),
             FsErr::BadBody(msg) => ApiErr(StatusCode::BAD_REQUEST, msg),
-            FsErr::Root => ApiErr(StatusCode::BAD_REQUEST, "path must not be the space root".into()),
-            FsErr::Git => ApiErr(StatusCode::FORBIDDEN, "refusing to write inside .git".into()),
-            FsErr::State => ApiErr(StatusCode::FORBIDDEN, "refusing to write Hydro's own state".into()),
-            FsErr::BinaryContent => ApiErr(StatusCode::BAD_REQUEST, "cannot write binary content".into()),
-            FsErr::BinaryFile => ApiErr(StatusCode::BAD_REQUEST, "cannot edit a binary file".into()),
-            FsErr::NotUtf8 => ApiErr(StatusCode::BAD_REQUEST, "cannot edit a file that is not UTF-8".into()),
+            FsErr::Root => ApiErr(StatusCode::BAD_REQUEST, "la ruta no puede ser la raíz del espacio".into()),
+            FsErr::Git => ApiErr(StatusCode::FORBIDDEN, "no se escribe dentro de .git".into()),
+            FsErr::State => ApiErr(StatusCode::FORBIDDEN, "no se escribe en el estado propio de Hydro".into()),
+            FsErr::BinaryContent => ApiErr(StatusCode::BAD_REQUEST, "no se puede escribir contenido binario".into()),
+            FsErr::BinaryFile => ApiErr(StatusCode::BAD_REQUEST, "no se puede editar un archivo binario".into()),
+            FsErr::NotUtf8 => ApiErr(StatusCode::BAD_REQUEST, "no se puede editar un archivo que no es UTF-8".into()),
             FsErr::TooLarge => ApiErr(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE.into()),
-            FsErr::IntoItself => ApiErr(StatusCode::BAD_REQUEST, "cannot move a folder into itself".into()),
-            FsErr::Locked => ApiErr(StatusCode::CONFLICT, "the file is in use by another program".into()),
-            FsErr::Changed => ApiErr(StatusCode::CONFLICT, "file changed on disk".into()),
-            FsErr::TargetExists(name) => ApiErr(StatusCode::CONFLICT, format!("target already exists: {name}")),
-            FsErr::NotEmpty(name) => ApiErr(StatusCode::CONFLICT, format!("directory not empty: {name}")),
+            FsErr::IntoItself => ApiErr(StatusCode::BAD_REQUEST, "no se puede mover una carpeta dentro de sí misma".into()),
+            FsErr::Locked => ApiErr(StatusCode::CONFLICT, "otro programa tiene el archivo abierto".into()),
+            FsErr::Changed => ApiErr(StatusCode::CONFLICT, "el archivo cambió en el disco".into()),
+            FsErr::TargetExists(name) => ApiErr(StatusCode::CONFLICT, format!("el destino ya existe: {name}")),
+            FsErr::NotEmpty(name) => ApiErr(StatusCode::CONFLICT, format!("la carpeta no está vacía: {name}")),
             FsErr::Io(e) => ApiErr::internal(e),
         }
     }
@@ -276,7 +276,7 @@ impl Sandbox {
 pub(crate) async fn sandbox(d: &Daemon, space: Uuid) -> Result<Sandbox, ApiErr> {
     let cwd = {
         let store = d.inner.store.lock().await;
-        store.spaces.iter().find(|s| s.id == space).ok_or_else(|| ApiErr::not_found("space"))?.cwd.clone()
+        store.spaces.iter().find(|s| s.id == space).ok_or_else(|| ApiErr::not_found("espacio no encontrado"))?.cwd.clone()
     };
     Ok(Sandbox::new(&cwd, &d.inner.state_dir)?)
 }
@@ -850,7 +850,7 @@ fn fs_apply(sb: &Sandbox, req: &FsRequest) -> Result<(StatusCode, Option<TreeEnt
             delete_entry(sb, &req.path, req.recursive)?;
             Ok((StatusCode::NO_CONTENT, None))
         }
-        _ => Err(FsErr::BadBody("unknown op".into())),
+        _ => Err(FsErr::BadBody("operación desconocida".into())),
     }
 }
 

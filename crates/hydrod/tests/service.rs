@@ -54,12 +54,12 @@ async fn start_status_stop_runs_hydrod_in_the_background() {
     let _guard = StopOnDrop(state.clone());
 
     let o = hydrod(&["status", "--state-dir", &s]);
-    assert_eq!((o.status.code(), stdout(&o)), (Some(3), "hydrod is not running\n".into()));
+    assert_eq!((o.status.code(), stdout(&o)), (Some(3), "hydrod no se está ejecutando\n".into()));
 
     let o = hydrod(&["start", "--port", &port, "--state-dir", &s]);
     assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let out = stdout(&o);
-    assert!(out.starts_with("hydrod started (pid "), "{out}");
+    assert!(out.starts_with("hydrod iniciado (pid "), "{out}");
     assert!(out.contains(&format!("http://127.0.0.1:{port}/?token=")), "{out}");
     let info: serde_json::Value = serde_json::from_slice(&std::fs::read(state.join("daemon.json")).unwrap()).unwrap();
     let pid = info["pid"].as_u64().unwrap() as u32;
@@ -67,10 +67,10 @@ async fn start_status_stop_runs_hydrod_in_the_background() {
 
     let o = hydrod(&["status", "--state-dir", &s]);
     assert_eq!(o.status.code(), Some(0));
-    assert_eq!(stdout(&o), format!("hydrod is running (pid {pid}) at http://127.0.0.1:{port}/\n"));
+    assert_eq!(stdout(&o), format!("hydrod se está ejecutando (pid {pid}) en http://127.0.0.1:{port}/\n"));
 
     let o = hydrod(&["start", "--port", &port, "--state-dir", &s]);
-    assert_eq!((o.status.code(), stdout(&o)), (Some(0), format!("hydrod is already running (pid {pid}) at http://127.0.0.1:{port}/\n")));
+    assert_eq!((o.status.code(), stdout(&o)), (Some(0), format!("hydrod ya se está ejecutando (pid {pid}) en http://127.0.0.1:{port}/\n")));
 
     // A console with a long-running child, which `stop` must not leave behind.
     let token = std::fs::read_to_string(state.join("token")).unwrap();
@@ -99,7 +99,7 @@ async fn start_status_stop_runs_hydrod_in_the_background() {
     let child = child.expect("the console's child appears");
 
     let o = hydrod(&["stop", "--state-dir", &s]);
-    assert_eq!((o.status.code(), stdout(&o)), (Some(0), format!("hydrod stopped (pid {pid})\n")));
+    assert_eq!((o.status.code(), stdout(&o)), (Some(0), format!("hydrod detenido (pid {pid})\n")));
     assert!(!alive(pid));
     assert!(!state.join("daemon.json").exists());
     for _ in 0..50 {
@@ -113,7 +113,7 @@ async fn start_status_stop_runs_hydrod_in_the_background() {
     let o = hydrod(&["status", "--state-dir", &s]);
     assert_eq!(o.status.code(), Some(3));
     let o = hydrod(&["stop", "--state-dir", &s]);
-    assert_eq!((o.status.code(), stdout(&o)), (Some(0), "hydrod is not running\n".into()));
+    assert_eq!((o.status.code(), stdout(&o)), (Some(0), "hydrod no se está ejecutando\n".into()));
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn a_stale_run_file_is_not_running() {
     // A pid that cannot be hydrod: this test process exits before anything could reuse it as a daemon.
     std::fs::write(state.join("daemon.json"), json!({ "pid": 4_000_000_u32, "url": "http://127.0.0.1:9/" }).to_string()).unwrap();
     let o = hydrod(&["status", "--state-dir", &state.to_string_lossy()]);
-    assert_eq!((o.status.code(), stdout(&o)), (Some(3), "hydrod is not running\n".into()));
+    assert_eq!((o.status.code(), stdout(&o)), (Some(3), "hydrod no se está ejecutando\n".into()));
 }
 
 #[test]
@@ -136,8 +136,8 @@ fn start_reports_a_daemon_that_cannot_start() {
     let o = hydrod(&["start", "--port", &port, "--state-dir", &state.to_string_lossy()]);
     assert_eq!(o.status.code(), Some(1));
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.starts_with("hydrod did not start; see "), "{err}");
-    assert!(Path::new(err.trim_start_matches("hydrod did not start; see ").lines().next().unwrap()).is_file(), "{err}");
+    assert!(err.starts_with("hydrod no arrancó; mira "), "{err}");
+    assert!(Path::new(err.trim_start_matches("hydrod no arrancó; mira ").lines().next().unwrap()).is_file(), "{err}");
 }
 
 /// A run file whose pid is not a live hydrod must not be trusted, even if its URL answers (another daemon there).
@@ -156,8 +156,8 @@ async fn a_run_file_pointing_at_another_daemon_is_not_trusted() {
     std::fs::create_dir_all(&b).unwrap();
     std::fs::write(b.join("daemon.json"), json!({ "pid": 4_000_000_u32, "url": format!("http://127.0.0.1:{port}/") }).to_string()).unwrap();
     let o = hydrod(&["status", "--state-dir", &sb]);
-    assert_eq!((o.status.code(), stdout(&o)), (Some(3), "hydrod is not running\n".into()));
+    assert_eq!((o.status.code(), stdout(&o)), (Some(3), "hydrod no se está ejecutando\n".into()));
     let o = hydrod(&["stop", "--state-dir", &sb]);
-    assert_eq!((o.status.code(), stdout(&o)), (Some(0), "hydrod is not running\n".into()));
+    assert_eq!((o.status.code(), stdout(&o)), (Some(0), "hydrod no se está ejecutando\n".into()));
     assert!(alive(pid_a), "the other daemon is untouched");
 }

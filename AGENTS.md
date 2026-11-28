@@ -37,7 +37,9 @@ Each `SKILL.md` is short and points to `references/` for detail. History, decisi
 7. Test-first: write the failing test through the public HTTP/WebSocket API (or the module's public functions in
    `ui/tests`), watch it fail, then fix.
 8. `master` is the only long-lived branch; work on a short branch and merge back. Browser checks use ego lite.
-9. English for code, comments, commit messages and docs; Conventional Commits.
+9. English for code, comments, commit messages and docs; Conventional Commits. **UI copy is not code**: every
+   user-facing label, dialog, tooltip, toast and error the UI or the daemon writes is Spanish (neutral, "tú"), the
+   only language — code, identifiers, comments, commits and docs stay English (odd/tasks/sidebar-redesign.md S9, L10).
 10. **Worktrees and branches**: before starting and before closing a task, run `git worktree list`. For every extra worktree check
     its pending work (`git -C <path> status --short`, commits not in `master`). If anything is pending, ask the user
     what to do; never discard it. Once its task is finished and its branch is merged into `master`, remove the

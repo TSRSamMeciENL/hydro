@@ -161,11 +161,11 @@ test("the events socket reports up and down, reconnects with backoff, and stops 
 test("what an agent is doing reads with how long ago it said so", () => {
   const now = Date.parse("2026-11-21T10:00:00Z");
   const at = (secs: number) => ({ text: "Bash: npm test", since: new Date(now - secs * 1000).toISOString() });
-  assert.equal(activityLine(at(3), now), "Bash: npm test · just now");
-  assert.equal(activityLine(at(45), now), "Bash: npm test · 45s ago");
-  assert.equal(activityLine(at(185), now), "Bash: npm test · 3m ago");
-  assert.equal(activityLine(at(7300), now), "Bash: npm test · 2h ago");
-  assert.equal(activityLine(at(-5), now), "Bash: npm test · just now", "a clock slightly ahead is just now");
+  assert.equal(activityLine(at(3), now), "Bash: npm test · ahora mismo");
+  assert.equal(activityLine(at(45), now), "Bash: npm test · hace 45 s");
+  assert.equal(activityLine(at(185), now), "Bash: npm test · hace 3 min");
+  assert.equal(activityLine(at(7300), now), "Bash: npm test · hace 2 h");
+  assert.equal(activityLine(at(-5), now), "Bash: npm test · ahora mismo", "a clock slightly ahead is just now");
   assert.equal(activityLine({ text: "Thinking", since: "bad" }, now), "Thinking");
   assert.equal(activityLine(null, now), "");
   assert.equal(activityLine(undefined, now), "");
@@ -173,8 +173,8 @@ test("what an agent is doing reads with how long ago it said so", () => {
 
 test("the waiting banner says the agent's real question when it reported one, else that it needs a decision", () => {
   assert.equal(waitingText({ ...claude, state: "waiting", activity: { text: "Allow Bash: rm -rf dist?", since: "2026-11-21T10:00:00Z" } }), "Claude Code: Allow Bash: rm -rf dist?");
-  assert.equal(waitingText({ ...claude, state: "waiting", activity: null }), "Claude Code needs a decision");
-  assert.equal(waitingText({ kind: "pi", label: "Pi", pid: 1, state: "waiting" }), "Pi needs a decision", "older daemons send no activity");
+  assert.equal(waitingText({ ...claude, state: "waiting", activity: null }), "Claude Code necesita una decisión");
+  assert.equal(waitingText({ kind: "pi", label: "Pi", pid: 1, state: "waiting" }), "Pi necesita una decisión", "older daemons send no activity");
 });
 
 const toast = (id: number, console_id: string, body = "b", machine = "local"): Toast => ({ id, machine, console_id, space_id: "s1", kind: "claude", title: "t", body });
@@ -200,8 +200,8 @@ test("#console=<id> in the address names a console to open; anything else does n
 test("an agent event carries whether the agent reports through hooks; an older daemon's event leaves it unknown", () => {
   const silent = applyAgent(spaces(), event({ state: "idle", source: "terminal", hooks: "silent" }));
   assert.equal(silent[0].consoles[0].agent?.hooks, "silent");
-  const reporting = applyAgent(spaces(), event({ hooks: "reporting" }));
-  assert.equal(reporting[0].consoles[0].agent?.hooks, "reporting");
+  const reporting = applyAgent(spaces(), event({ hooks: "informa" }));
+  assert.equal(reporting[0].consoles[0].agent?.hooks, "informa");
   const older = applyAgent(spaces(), event({}));
   assert.equal("hooks" in older[0].consoles[0].agent!, false);
   assert.deepEqual(parseEvent(JSON.stringify(event({ hooks: "silent" })))?.hooks, "silent");

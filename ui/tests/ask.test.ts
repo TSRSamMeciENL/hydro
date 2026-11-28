@@ -5,13 +5,13 @@ import { answer, ask, keyAnswer, onAsk, type Asked } from "../src/lib/ask.ts";
 test("ask() shows one question and resolves with the answer: confirm true, cancel false", async () => {
   const shown: (Asked | null)[] = [];
   const stop = onAsk((q) => shown.push(q));
-  const yes = ask({ title: "Delete project?", message: "Closes its 2 consoles.", confirm: "Delete", danger: true });
-  assert.deepEqual(shown.at(-1), { title: "Delete project?", message: "Closes its 2 consoles.", confirm: "Delete", danger: true });
+  const yes = ask({ title: "Delete project?", message: "Closes its 2 consoles.", confirm: "Eliminar", danger: true });
+  assert.deepEqual(shown.at(-1), { title: "Delete project?", message: "Closes its 2 consoles.", confirm: "Eliminar", danger: true });
   answer(true);
   assert.equal(await yes, true);
   assert.equal(shown.at(-1), null, "the dialog closes");
   const no = ask({ title: "Disconnect?", message: "m" });
-  assert.deepEqual(shown.at(-1), { title: "Disconnect?", message: "m", confirm: "OK", danger: false }, "defaults: OK, not dangerous");
+  assert.deepEqual(shown.at(-1), { title: "Disconnect?", message: "m", confirm: "Aceptar", danger: false }, "defaults: Aceptar, not dangerous");
   answer(false);
   assert.equal(await no, false);
   stop();

@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 const LATEST: &str = "9.9.9";
 const ACCESS_TOKEN: &str = "gho_secret_access";
 const REFRESH_TOKEN: &str = "ghr_secret_refresh";
-const OWNER_ONLY: &str = "only the PC's owner can do this";
+const OWNER_ONLY: &str = "solo el propietario del PC puede hacer esto";
 
 // ---------------------------------------------------------------- the fake GitHub
 
@@ -590,7 +590,7 @@ async fn a_refused_sign_in_ends_the_flow_back_signed_out() {
     assert_eq!(
         after,
         json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false,
-            "error": "GitHub sign-in was cancelled" })
+            "error": "el inicio de sesión con GitHub se canceló" })
     );
     assert!(!token_file(&dir).exists(), "no token is kept");
 }
@@ -779,7 +779,7 @@ async fn an_expiring_token_is_refreshed_before_use_and_a_failed_refresh_signs_ou
     srv.daemon.advance_clock(Duration::from_secs(9 * 60 * 60));
     let after = check_now(&srv).await;
     let error = after["error"].as_str().unwrap_or_default().to_string();
-    assert!(error.starts_with("cannot refresh the GitHub token:"), "{after}");
+    assert!(error.starts_with("no se puede renovar el token de GitHub:"), "{after}");
     assert_eq!(after["access"], "unknown");
     assert_eq!(after["available"], false);
     assert!(after.get("account").is_none(), "{after}");
@@ -906,7 +906,7 @@ async fn an_installer_whose_checksum_does_not_match_is_deleted_and_never_started
 
     accept_install(&srv).await;
     let after = wait_for_install(&srv, "failed").await;
-    assert_eq!(after["install"], json!({ "state": "failed", "error": "checksum did not match" }));
+    assert_eq!(after["install"], json!({ "state": "failed", "error": "la suma de verificación no coincide" }));
     assert!(!state_dir(&dir).join("updates").join(&name).exists(), "the mismatched installer is deleted");
     assert!(recorder.started().is_empty(), "nothing was started");
 }
@@ -931,7 +931,7 @@ async fn an_asset_github_refuses_is_a_status_error_not_a_checksum_mismatch() {
     fake.answer(&asset_api(ASSET_EXE), Answer::status(404));
     accept_install(&srv).await;
     let refused = wait_for_install(&srv, "failed").await;
-    assert_eq!(refused["install"], json!({ "state": "failed", "error": format!("GitHub answered 404 for {name}") }));
+    assert_eq!(refused["install"], json!({ "state": "failed", "error": format!("GitHub respondió 404 para {name}") }));
     assert!(!path.exists(), "nothing partial is kept");
     assert!(recorder.started().is_empty(), "nothing was started");
 
@@ -942,7 +942,7 @@ async fn an_asset_github_refuses_is_a_status_error_not_a_checksum_mismatch() {
     refusing.answer("GET /SHA256SUMS.txt", Answer::status(500));
     accept_install(&srv).await;
     let refused = wait_for_install(&srv, "failed").await;
-    assert_eq!(refused["install"], json!({ "state": "failed", "error": "GitHub answered 500 for SHA256SUMS.txt" }));
+    assert_eq!(refused["install"], json!({ "state": "failed", "error": "GitHub respondió 500 para SHA256SUMS.txt" }));
     assert!(!path.exists(), "the unverified installer is deleted");
     assert!(recorder.started().is_empty(), "nothing was started");
 }
@@ -970,7 +970,7 @@ async fn a_second_install_while_one_runs_is_refused_and_downloads_nothing_twice(
     accept_install(&srv).await;
     let res = srv.post("/api/updates/install").send().await.unwrap();
     assert_eq!(res.status(), 409);
-    assert_eq!(res.json::<Value>().await.unwrap(), json!({ "error": "an update is already being installed" }));
+    assert_eq!(res.json::<Value>().await.unwrap(), json!({ "error": "ya se está instalando una actualización" }));
 
     wait_for_install(&srv, "launching").await;
     assert_eq!(recorder.started().len(), 1, "the installer is started once");
@@ -998,7 +998,7 @@ async fn an_asset_over_the_cap_is_refused_and_a_missing_update_is_a_conflict() {
     accept_install(&srv).await;
     let after = wait_for_install(&srv, "failed").await;
     let error = after["install"]["error"].as_str().unwrap();
-    assert!(error.contains("larger than 300 MiB"), "{error}");
+    assert!(error.contains("pesa más de 300 MiB"), "{error}");
     assert!(recorder.started().is_empty(), "nothing was started");
     let dir_updates = state_dir(&dir).join("updates");
     assert!(!dir_updates.join(&name).exists(), "nothing was kept");
@@ -1099,7 +1099,7 @@ async fn requesting_access_while_github_fails_is_a_specific_error() {
     let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
     sign_in(&srv, &fake).await;
 
-    // Signed in, but GitHub fails the check: that reason is what the user gets, not "sign in first".
+    // Signed in, but GitHub fails the check: that reason is what the user gets, not "inicia sesión primero".
     fake.answer("GET /user", Answer::status(500));
     let res = srv.post("/api/updates/request").send().await.unwrap();
     assert_eq!(res.status(), 502);
@@ -1112,7 +1112,7 @@ async fn requesting_access_while_github_fails_is_a_specific_error() {
     let res = srv.post("/api/updates/request").send().await.unwrap();
     assert_eq!(res.status(), 502);
     let error = res.json::<Value>().await.unwrap()["error"].as_str().unwrap().to_string();
-    assert!(error.contains("cannot reach GitHub"), "{error}");
+    assert!(error.contains("no se puede conectar con GitHub"), "{error}");
 }
 
 #[tokio::test]
@@ -1160,7 +1160,7 @@ async fn a_401_whose_refresh_fails_signs_out() {
     assert_eq!(after["access"], "unknown");
     assert_eq!(after["available"], false);
     let error = after["error"].as_str().unwrap_or_default().to_string();
-    assert!(error.starts_with("cannot refresh the GitHub token:"), "{after}");
+    assert!(error.starts_with("no se puede renovar el token de GitHub:"), "{after}");
     assert_eq!(fake.count("GET /user"), before + 1, "no retry after a failed refresh");
     assert!(!token_file(&dir).exists(), "signing out deletes the token file");
     assert_eq!(status(&srv).await["error"], error.as_str(), "the reason stays while signed out");
@@ -1178,7 +1178,7 @@ async fn a_refused_token_leaves_its_reason_until_a_sign_in_or_a_sign_out() {
     assert!(token_file(&dir).is_file());
 
     let refused_status = json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false,
-        "error": "GitHub refused the token; sign in again" });
+        "error": "GitHub rechazó el token; inicia sesión de nuevo" });
     // GitHub refuses the token on the repository; the token the 401's refresh obtains is refused too.
     fake.answer("POST /login/oauth/access_token", Answer::json(json!({ "access_token": "gho_other", "refresh_token": "ghr_2", "expires_in": 28800 })));
     fake.queue("GET /repos/Hydro-APP/hydro", vec![Answer::status(401), Answer::status(401)]);
@@ -1250,7 +1250,7 @@ async fn a_failed_check_is_one_warning_line_with_its_reason_and_no_token() {
     let srv = start(&dir, &fake, Arc::new(Recorder::default())).await;
     sign_in(&srv, &fake).await;
 
-    let why = "GitHub answered 503 for the account";
+    let why = "GitHub respondió 503 al leer la cuenta";
     let line = format!("update check failed: {why}");
     let before = log_text().matches(&line).count();
     fake.answer("GET /user", Answer::status(503));
@@ -1311,7 +1311,7 @@ async fn signing_in_while_already_signed_in_is_a_conflict_and_starts_no_flow() {
 
     let res = srv.post("/api/updates/sign-in").send().await.unwrap();
     assert_eq!(res.status(), 409);
-    assert_eq!(res.json::<Value>().await.unwrap(), json!({ "error": "already signed in" }));
+    assert_eq!(res.json::<Value>().await.unwrap(), json!({ "error": "ya hay una sesión iniciada" }));
     assert_eq!(fake.count("POST /login/device/code"), codes, "no second device flow starts");
 
     // The signed-in state is untouched: no code, and the account it already had.
@@ -1322,7 +1322,7 @@ async fn signing_in_while_already_signed_in_is_a_conflict_and_starts_no_flow() {
 }
 
 /// B1 (S4, S8): signed in but the account read fails, the status still says the machine is signed in, so a client never
-/// falls back to "Get updates" over a machine the daemon answers with 409 `already signed in`.
+/// falls back to "Get updates" over a machine the daemon answers with 409 `ya hay una sesión iniciada`.
 #[tokio::test]
 async fn a_signed_in_status_without_account_never_dead_ends_the_sign_in() {
     let (_tmp, dir) = common::tempdir();
@@ -1334,7 +1334,7 @@ async fn a_signed_in_status_without_account_never_dead_ends_the_sign_in() {
     // GitHub fails the account read: no account, but the machine is still signed in.
     fake.answer("GET /user", Answer::status(503));
     let failed = check_now(&srv).await;
-    assert_eq!(failed["error"], "GitHub answered 503 for the account");
+    assert_eq!(failed["error"], "GitHub respondió 503 al leer la cuenta");
     assert_eq!(failed["signed_in"], true, "{failed}");
     assert!(failed.get("account").is_none(), "{failed}");
     assert_eq!(failed["access"], "unknown");
@@ -1373,10 +1373,10 @@ async fn a_revoked_token_on_the_account_read_never_dead_ends_the_sign_in() {
     assert_eq!(
         revoked,
         json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false,
-            "error": "GitHub refused the token; sign in again" })
+            "error": "GitHub rechazó el token; inicia sesión de nuevo" })
     );
     assert!(!token_file(&dir).exists(), "the refused token is deleted");
-    assert_eq!(status(&srv).await["error"], "GitHub refused the token; sign in again", "the reason stays while signed out");
+    assert_eq!(status(&srv).await["error"], "GitHub rechazó el token; inicia sesión de nuevo", "the reason stays while signed out");
 
     // Signed out, a sign-in starts a new flow instead of being refused with 409.
     fake.answer("GET /user", Answer::json(json!({ "login": "octo" })));
@@ -1625,7 +1625,7 @@ async fn a_device_flow_stops_on_expired_token() {
     assert_eq!(
         after,
         json!({ "current": env!("CARGO_PKG_VERSION"), "access": "unknown", "available": false,
-            "error": "The sign-in code expired; sign in again" })
+            "error": "el código de inicio de sesión venció; inicia sesión otra vez" })
     );
     assert_eq!(fake.count("POST /login/oauth/access_token"), 1, "GitHub's answer ends the flow");
     assert!(!token_file(&dir).exists());
@@ -1636,10 +1636,10 @@ async fn a_device_flow_stops_on_expired_token() {
 #[tokio::test]
 async fn a_device_flow_that_ends_with_a_reason_leaves_it_in_the_status() {
     for (answer, why) in [
-        (Answer::json(json!({ "error": "access_denied" })), "GitHub sign-in was cancelled"),
-        (Answer::json(json!({ "error": "expired_token" })), "The sign-in code expired; sign in again"),
-        (Answer::json(json!({ "error": "bad_verification_code" })), "GitHub sign-in failed: bad_verification_code"),
-        (Answer::text("not json").code(500), "GitHub sign-in failed: GitHub answered 500 to the sign-in"),
+        (Answer::json(json!({ "error": "access_denied" })), "el inicio de sesión con GitHub se canceló"),
+        (Answer::json(json!({ "error": "expired_token" })), "el código de inicio de sesión venció; inicia sesión otra vez"),
+        (Answer::json(json!({ "error": "bad_verification_code" })), "el inicio de sesión con GitHub falló: bad_verification_code"),
+        (Answer::text("not json").code(500), "el inicio de sesión con GitHub falló: GitHub respondió 500 al inicio de sesión"),
     ] {
         let (_tmp, dir) = common::tempdir();
         let fake = Fake::start().await;
@@ -1685,7 +1685,7 @@ async fn a_sign_in_poll_that_cannot_reach_github_says_so() {
     }
     let after = status(&srv).await;
     let why = after["error"].as_str().unwrap_or_default().to_string();
-    assert!(why.starts_with("GitHub sign-in failed: cannot reach GitHub"), "{after}");
+    assert!(why.starts_with("el inicio de sesión con GitHub falló: no se puede conectar con GitHub"), "{after}");
     assert_eq!(after["access"], "unknown");
     assert!(!token_file(&dir).exists());
 }

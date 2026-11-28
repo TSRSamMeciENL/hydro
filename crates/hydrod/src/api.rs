@@ -38,7 +38,7 @@ const DEVICE_FIELD_MAX: usize = 64;
 /// Longest console name, in characters after trimming.
 const CONSOLE_NAME_MAX: usize = 64;
 /// The one body `PUT /api/preferences` accepts; anything else is rejected as a whole, leaving the stored value alone.
-const PREFERENCES_BODY: &str = "body must be {\"show_ignored\": true|false}";
+const PREFERENCES_BODY: &str = "el cuerpo debe ser {\"show_ignored\": true|false}";
 /// How long an attaching client has to send its size before its replay goes out anyway: a client that never sends one
 /// (an older client, a phone) still sees the scrollback.
 const REPLAY_GRACE: Duration = Duration::from_millis(200);
@@ -50,23 +50,24 @@ pub struct ApiErr(pub StatusCode, pub String);
 
 impl ApiErr {
     pub fn unauthorized() -> Self {
-        Self(StatusCode::UNAUTHORIZED, "unauthorized".into())
+        Self(StatusCode::UNAUTHORIZED, "no autorizado".into())
     }
     pub fn forbidden(msg: impl Into<String>) -> Self {
         Self(StatusCode::FORBIDDEN, msg.into())
     }
     pub fn too_many_attempts() -> Self {
-        Self(StatusCode::TOO_MANY_REQUESTS, "too many attempts, try again later".into())
+        Self(StatusCode::TOO_MANY_REQUESTS, "demasiados intentos, inténtalo más tarde".into())
     }
     fn bad_request(msg: impl Into<String>) -> Self {
         Self(StatusCode::BAD_REQUEST, msg.into())
     }
-    pub fn not_found(what: &str) -> Self {
-        Self(StatusCode::NOT_FOUND, format!("{what} not found"))
+    /// A `404` whose body is `message`, already worded for the user (`"consola no encontrada"`).
+    pub fn not_found(message: &str) -> Self {
+        Self(StatusCode::NOT_FOUND, message.into())
     }
     pub fn internal(err: impl std::fmt::Display) -> Self {
         tracing::error!("{err:#}");
-        Self(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+        Self(StatusCode::INTERNAL_SERVER_ERROR, "error interno".into())
     }
 }
 
@@ -157,16 +158,17 @@ async fn list_spaces(State(d): State<Daemon>) -> Json<Vec<Space>> {
 fn valid_name(name: &str) -> ApiResult<String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(ApiErr::bad_request("name must not be empty"));
+        return Err(ApiErr::bad_request("el nombre no puede estar vacío"));
     }
     Ok(name.to_string())
 }
 
-/// A device's trimmed `what` (name or platform), at most `DEVICE_FIELD_MAX` characters.
-fn device_field<'a>(value: &'a str, what: &str) -> ApiResult<&'a str> {
+/// A device's trimmed `name` or `platform`, at most `DEVICE_FIELD_MAX` characters; `message` is the whole
+/// rejection, already worded for the user.
+fn device_field<'a>(value: &'a str, message: &str) -> ApiResult<&'a str> {
     let value = value.trim();
     if value.chars().count() > DEVICE_FIELD_MAX {
-        return Err(ApiErr::bad_request(format!("{what} too long")));
+        return Err(ApiErr::bad_request(message));
     }
     Ok(value)
 }
@@ -178,10 +180,10 @@ async fn create_space(
 ) -> ApiResult<(StatusCode, Json<Space>)> {
     let name = valid_name(&req.name)?;
     if !FsPath::new(&req.cwd).is_absolute() {
-        return Err(ApiErr::bad_request("cwd must be an absolute path"));
+        return Err(ApiErr::bad_request("cwd debe ser una ruta absoluta"));
     }
     if !FsPath::new(&req.cwd).is_dir() {
-        return Err(ApiErr::bad_request("cwd is not a directory"));
+        return Err(ApiErr::bad_request("cwd no es una carpeta"));
     }
     let rec = SpaceRecord { id: Uuid::new_v4(), name, cwd: req.cwd };
     let mut store = d.inner.store.lock().await;
@@ -202,7 +204,7 @@ async fn rename_space(
 ) -> ApiResult<Json<Space>> {
     let name = valid_name(&req.name)?;
     let mut store = d.inner.store.lock().await;
-    let rec = store.spaces.iter_mut().find(|s| s.id == id).ok_or_else(|| ApiErr::not_found("space"))?;
+    let rec = store.spaces.iter_mut().find(|s| s.id == id).ok_or_else(|| ApiErr::not_found("espacio no encontrado"))?;
     let old = std::mem::replace(&mut rec.name, name);
     let view = rec.clone();
     if let Err(e) = store.save() {
@@ -219,10 +221,10 @@ fn console_name(name: Option<String>) -> ApiResult<Option<String>> {
     let Some(name) = name else { return Ok(None) };
     let name = name.trim();
     if name.chars().count() > CONSOLE_NAME_MAX {
-        return Err(ApiErr::bad_request("a console name has at most 64 characters"));
+        return Err(ApiErr::bad_request("el nombre de la consola tiene como máximo 64 caracteres"));
     }
     if name.chars().any(char::is_control) {
-        return Err(ApiErr::bad_request("a console name cannot contain control characters"));
+        return Err(ApiErr::bad_request("el nombre de la consola no puede tener caracteres de control"));
     }
     Ok((!name.is_empty()).then(|| name.to_string()))
 }
@@ -237,7 +239,7 @@ fn console_detail(console: &Console) -> serde_json::Value {
 
 async fn delete_space(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let mut store = d.inner.store.lock().await;
-    let idx = store.spaces.iter().position(|s| s.id == id).ok_or_else(|| ApiErr::not_found("space"))?;
+    let idx = store.spaces.iter().position(|s| s.id == id).ok_or_else(|| ApiErr::not_found("espacio no encontrado"))?;
     let rec = store.spaces.remove(idx);
     if let Err(e) = store.save() {
         store.spaces.insert(idx, rec);
@@ -269,27 +271,28 @@ async fn create_console(
 ) -> ApiResult<(StatusCode, Json<hydro_proto::Console>)> {
     let cwd = {
         let store = d.inner.store.lock().await;
-        store.spaces.iter().find(|s| s.id == space_id).ok_or_else(|| ApiErr::not_found("space"))?.cwd.clone()
+        store.spaces.iter().find(|s| s.id == space_id).ok_or_else(|| ApiErr::not_found("espacio no encontrado"))?.cwd.clone()
     };
     if req.command.as_ref().is_some_and(|c| c.first().is_none_or(|p| p.trim().is_empty())) {
-        return Err(ApiErr::bad_request("command must not be empty"));
+        return Err(ApiErr::bad_request("el comando no puede estar vacío"));
     }
     // A space inside WSL always gets WSL consoles; a Windows space when asked, in the default distro.
     let wsl = &d.inner.wsl_command;
     let (command, distro) = match wsl::locate(&cwd) {
         Some((distro, path)) => (wsl::console_command(wsl, &distro, &path, req.command), Some(distro)),
         None if req.wsl == Some(true) => {
-            let distro = wsl::default_distro(wsl).await.ok_or_else(|| ApiErr::bad_request("WSL is not installed on this machine"))?;
+            let distro =
+                wsl::default_distro(wsl).await.ok_or_else(|| ApiErr::bad_request("WSL no está instalado en este equipo"))?;
             (wsl::console_command(wsl, &distro, &cwd, req.command), Some(distro))
         }
         None => (req.command.unwrap_or_else(|| d.inner.default_shell.clone()), None),
     };
     if command.first().is_none_or(|p| p.trim().is_empty()) {
-        return Err(ApiErr::bad_request("command must not be empty"));
+        return Err(ApiErr::bad_request("el comando no puede estar vacío"));
     }
     let title = match req.title.as_deref().map(str::trim) {
         Some(t) if !t.is_empty() => t.to_string(),
-        _ => format!("console {}", d.consoles_of(space_id).len() + 1),
+        _ => format!("consola {}", d.consoles_of(space_id).len() + 1),
     };
     let spawn = Spawn {
         space_id,
@@ -305,7 +308,7 @@ async fn create_console(
     let console = tokio::task::spawn_blocking(move || Console::spawn(spawn))
         .await
         .map_err(ApiErr::internal)?
-        .map_err(|e| ApiErr::bad_request(format!("failed to start console: {e}")))?;
+        .map_err(|e| ApiErr::bad_request(format!("no se pudo iniciar la consola: {e}")))?;
     d.inner.consoles.lock().unwrap().push(Arc::clone(&console));
     d.audit("console.created", who.actor, who.ip, console_detail(&console));
     d.publish_spaces();
@@ -326,14 +329,14 @@ async fn viewed_consoles(State(d): State<Daemon>, _: auth::Who) -> Json<hydro_pr
 /// Asks for a console to be opened: `204` for one that exists, and every client is told on `/api/events`, so the
 /// desktop app raises its window on it (an outside app). Audited like the other console actions.
 async fn focus_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
     d.audit("console.focused", who.actor, who.ip, console_detail(&console));
     d.publish_focus(console.id, console.space_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    let console = d.remove_console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    let console = d.remove_console(id).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
     let detail = console_detail(&console);
     let d2 = d.clone();
     tokio::task::spawn_blocking(move || d2.kill_console_tree(&console)).await.map_err(ApiErr::internal)?;
@@ -351,7 +354,7 @@ async fn rename_console(
     Json(req): Json<RenameConsole>,
 ) -> ApiResult<Json<hydro_proto::Console>> {
     let name = console_name(req.name)?;
-    let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
     let from = console.set_name(name.clone());
     d.audit(
         "console.renamed",
@@ -372,10 +375,10 @@ async fn reorder_consoles(
 ) -> ApiResult<Json<Space>> {
     let rec = {
         let store = d.inner.store.lock().await;
-        store.spaces.iter().find(|s| s.id == space_id).cloned().ok_or_else(|| ApiErr::not_found("space"))?
+        store.spaces.iter().find(|s| s.id == space_id).cloned().ok_or_else(|| ApiErr::not_found("espacio no encontrado"))?
     };
     if !d.reorder_consoles(space_id, &req.order) {
-        return Err(ApiErr::bad_request("the order must list each console of the space once"));
+        return Err(ApiErr::bad_request("el orden debe listar cada consola del espacio una vez"));
     }
     d.audit("console.reordered", who.actor, who.ip, json!({ "space_id": space_id }));
     d.publish_spaces();
@@ -412,9 +415,9 @@ async fn rename_device(
     Path(id): Path<Uuid>,
     Json(req): Json<RenameDevice>,
 ) -> ApiResult<Json<Device>> {
-    let name = valid_name(device_field(&req.name, "name")?)?;
+    let name = valid_name(device_field(&req.name, "nombre demasiado largo")?)?;
     let renamed = d.rename_device(id, &name).await.map_err(ApiErr::internal)?;
-    let (old, device) = renamed.ok_or_else(|| ApiErr::not_found("device"))?;
+    let (old, device) = renamed.ok_or_else(|| ApiErr::not_found("dispositivo no encontrado"))?;
     d.audit("device.renamed", who.actor, who.ip, json!({ "device_id": id, "from": old, "to": device.name }));
     Ok(Json(device))
 }
@@ -427,7 +430,7 @@ async fn revoke_device(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     let revoked = d.revoke_device(id).await.map_err(ApiErr::internal)?;
-    let (device, now_revoked) = revoked.ok_or_else(|| ApiErr::not_found("device"))?;
+    let (device, now_revoked) = revoked.ok_or_else(|| ApiErr::not_found("dispositivo no encontrado"))?;
     if now_revoked {
         d.audit("device.revoked", who.actor, who.ip, json!({ "device_id": id, "name": device.name }));
     }
@@ -438,7 +441,7 @@ async fn revoke_device(
 fn push_device(principal: &auth::Principal) -> ApiResult<(Uuid, &str)> {
     match principal {
         auth::Principal::Device { id, name } => Ok((*id, name)),
-        auth::Principal::Owner => Err(ApiErr::forbidden("owner cannot register a push token")),
+        auth::Principal::Owner => Err(ApiErr::forbidden("el propietario no puede registrar un token de notificaciones")),
     }
 }
 
@@ -452,7 +455,7 @@ async fn register_push(
     let (id, name) = push_device(&principal)?;
     let Json(req) = req.map_err(|e| ApiErr::bad_request(e.body_text()))?;
     if !push::valid_token(&req.token) {
-        return Err(ApiErr::bad_request("invalid push token"));
+        return Err(ApiErr::bad_request("token de notificaciones inválido"));
     }
     let set = d.set_push_token(id, name, Some(req.token), who.ip).await.map_err(ApiErr::internal)?;
     set.ok_or_else(ApiErr::unauthorized)?;
@@ -474,7 +477,7 @@ fn base_url(d: &Daemon, headers: &HeaderMap) -> ApiResult<String> {
         return Ok(url);
     }
     let host = headers.get(HOST).and_then(|h| h.to_str().ok()).filter(|h| !h.is_empty());
-    let host = host.ok_or_else(|| ApiErr::bad_request("missing Host header"))?;
+    let host = host.ok_or_else(|| ApiErr::bad_request("falta la cabecera Host"))?;
     Ok(format!("http://{host}"))
 }
 
@@ -525,7 +528,7 @@ async fn network(_: auth::Owner, State(d): State<Daemon>) -> Json<Network> {
 /// 409 when Tailscale is not installed, 502 when it cannot be started or listened on.
 async fn enable_tailscale(_: auth::Owner, who: auth::Who, State(d): State<Daemon>) -> ApiResult<Json<serde_json::Value>> {
     match d.enable_tailscale(who.actor, who.ip).await {
-        crate::Enabled::NotInstalled => Err(ApiErr(StatusCode::CONFLICT, "tailscale is not installed".into())),
+        crate::Enabled::NotInstalled => Err(ApiErr(StatusCode::CONFLICT, "Tailscale no está instalado".into())),
         crate::Enabled::NeedsLogin(url) => Ok(Json(json!({ "state": "needs_login", "login_url": url }))),
         crate::Enabled::Failed(why) => Err(ApiErr(StatusCode::BAD_GATEWAY, why)),
         crate::Enabled::Ready(network) => {
@@ -564,13 +567,13 @@ async fn pair(
     }
     let Json(req) = req.map_err(|e| ApiErr(e.status(), e.body_text()))?;
     // Checked before the code, so a malformed request neither uses it nor counts as a failure.
-    let name = valid_name(device_field(&req.name, "name")?)?;
-    let platform = device_field(&req.platform, "platform")?;
+    let name = valid_name(device_field(&req.name, "nombre demasiado largo")?)?;
+    let platform = device_field(&req.platform, "plataforma demasiado larga")?;
     let url = base_url(&d, &headers)?;
     let Some(expires) = d.inner.pairing.lock().unwrap().take(&req.code, d.inner.clock.now()) else {
         d.audit("pairing.failed", AuditActor::Unknown, ip, json!({ "name": name, "platform": platform }));
         d.record_failure(ip);
-        return Err(ApiErr::bad_request("invalid or expired code"));
+        return Err(ApiErr::bad_request("código inválido o caducado"));
     };
     let (device, key) = match d.register_device(&name, platform).await {
         Ok(registered) => registered,
@@ -647,7 +650,7 @@ async fn processes(State(d): State<Daemon>) -> Json<ProcessReport> {
 /// Kills a process left by a previous run, and everything it started. Only recorded orphans can be killed.
 async fn kill_orphan(State(d): State<Daemon>, Path(pid): Path<u32>) -> ApiResult<StatusCode> {
     let orphan = d.inner.orphans.lock().unwrap().iter().find(|o| o.pid == pid).cloned();
-    let orphan = orphan.ok_or_else(|| ApiErr::not_found("process"))?;
+    let orphan = orphan.ok_or_else(|| ApiErr::not_found("proceso no encontrado"))?;
     let d2 = d.clone();
     tokio::task::spawn_blocking(move || {
         let table = d2.inner.monitor.refresh();
@@ -670,7 +673,7 @@ async fn console_ws(
     Path(id): Path<Uuid>,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> ApiResult<Response> {
-    let console = d.console(id).ok_or_else(|| ApiErr::not_found("console"))?;
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
     let ws = ws.map_err(|e| ApiErr::bad_request(e.body_text()))?;
     // Attaching is audited; what is typed into the console is not.
     d.audit("console.attached", who.actor, who.ip, console_detail(&console));
@@ -706,7 +709,7 @@ async fn agent_hook(
     // it is refused, whatever its size.
     let linux = header(hooks::LINUX_HEADER).and_then(hooks::linux_pids);
     if !d.local_client(ip) {
-        return Err(ApiErr::forbidden("hooks are local only"));
+        return Err(ApiErr::forbidden("los hooks solo valen desde esta máquina"));
     }
     let secret = header(AUTHORIZATION.as_str()).and_then(|v| v.strip_prefix("Bearer ")).filter(|s| !s.is_empty());
     let console = header(hooks::CONSOLE_HEADER).and_then(|v| Uuid::parse_str(v.trim()).ok()).and_then(|id| d.console(id));
@@ -721,13 +724,13 @@ async fn agent_hook(
             return Err(ApiErr::unauthorized());
         }
     };
-    let unknown = || ApiErr(StatusCode::NOT_FOUND, "unknown agent".into());
+    let unknown = || ApiErr(StatusCode::NOT_FOUND, "agente desconocido".into());
     let kind = hooks::AGENTS.contains(&agent.as_str()).then(|| agents::by_id(&agent)).flatten().ok_or_else(unknown)?;
     // Only now, with the sender checked and the agent known, is the body read; a distro's hook may be up to
     // `LINUX_BODY_LIMIT`, anyone else's up to `BODY_LIMIT`.
     let limit = if linux.is_some() { hooks::LINUX_BODY_LIMIT } else { hooks::BODY_LIMIT };
-    let body = axum::body::to_bytes(body, limit).await.map_err(|_| ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "hook event too large".into()))?;
-    let mut event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("invalid JSON"))?;
+    let body = axum::body::to_bytes(body, limit).await.map_err(|_| ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "evento de hook demasiado grande".into()))?;
+    let mut event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("JSON inválido"))?;
     if linux.is_some() && body.len() > hooks::BODY_LIMIT {
         hooks::shrink(&mut event);
     }
@@ -799,7 +802,7 @@ async fn stream_events(
 
 /// Ends a WebSocket whose principal lost access.
 async fn close_revoked(socket: &mut WebSocket) {
-    let frame = CloseFrame { code: close_code::POLICY, reason: "device revoked".into() };
+    let frame = CloseFrame { code: close_code::POLICY, reason: "dispositivo revocado".into() };
     let _ = socket.send(Message::Close(Some(frame))).await;
 }
 

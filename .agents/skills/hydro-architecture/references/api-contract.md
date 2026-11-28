@@ -65,7 +65,7 @@ opencode, gemini, aider` (`hydro-proto/src/lib.rs:54-115`).
 Console tabs (name and order, phase 19 S3-S4):
 
 - `Console.name` is the user's own name, optional and omitted when absent (also from older daemons); `title` stays the
-  automatic one (`console N`, or what `POST …/consoles` was asked for). Clients show `name ?? title`. Names live with
+  automatic one (`consola N`, or what `POST …/consoles` was asked for). Clients show `name ?? title`. Names live with
   the consoles in memory: like the consoles, they do not survive a daemon restart.
 - The order is the space's `consoles` array, which is what the daemon lists everywhere: a new console goes to the end,
   deleting one keeps the others' order. Both routes take the owner token and a device key alike.

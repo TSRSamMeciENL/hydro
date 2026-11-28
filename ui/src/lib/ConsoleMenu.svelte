@@ -2,6 +2,7 @@
   // The new-console menu (right click, Shift+F10 or the menu key on the strip's "+"): the console kinds this machine
   // can start, with this device's default checked. Mounted once by consoleKind.ts, in the dialog's lazy chunk.
   import Icon from "./Icon.svelte";
+  import { isTopLayer } from "./Sheet.svelte";
   import type { Shell } from "./api";
   import type { Picked } from "./consoleMenu";
 
@@ -19,7 +20,7 @@
         items,
         chosen,
         x: Math.max(4, Math.min(at.left, innerWidth - 268)),
-        y: Math.max(4, Math.min(at.bottom + 4, innerHeight - 72)),
+        y: Math.max(4, Math.min(at.bottom + 4, innerHeight - 240)),
         resolve,
       };
       queueMicrotask(() => box?.focus({ preventScroll: true }));
@@ -41,9 +42,9 @@
     before?.focus?.({ preventScroll: true });
   }
 
-  // Capture runs before the console's own key handlers, so Escape closes only this menu.
+  // Capture runs before the console's own key handlers; only the top layer answers Escape.
   function onKey(e: KeyboardEvent) {
-    if (!shown || e.key !== "Escape") return;
+    if (!shown || e.key !== "Escape" || !isTopLayer(box)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     close();
@@ -63,22 +64,22 @@
 
 <svelte:window onkeydowncapture={onKey} />
 {#if shown}
-  <button class="scrim" aria-label="Close the menu" onclick={close}></button>
-  <div class="menu" role="menu" aria-label="New console" tabindex="-1" bind:this={box} onkeydown={arrows} style:left="{shown.x}px" style:top="{shown.y}px">
-    <p class="head" aria-hidden="true">New console</p>
+  <button class="scrim" aria-label="Cerrar el menú" onclick={close}></button>
+  <div class="menu" role="menu" aria-label="Nueva consola" tabindex="-1" data-layer bind:this={box} onkeydown={arrows} style:left="{shown.x}px" style:top="{shown.y}px">
+    <p class="head" aria-hidden="true">Nueva consola</p>
     {#each shown.items as item (item.id)}
       <div class="row">
         <button class="pick" role="menuitem" tabindex="-1" onclick={() => pick(item, false)}>
           <Icon name="i-terminal" size={16} />
           <span class="t">{item.label}</span>
-          {#if item.id === shown.chosen}<span class="default">default</span>{/if}
+          {#if item.id === shown.chosen}<span class="default">predeterminada</span>{/if}
         </button>
         <button
           class="mark"
           class:on={item.id === shown.chosen}
           tabindex="-1"
-          title={item.id === shown.chosen ? `${item.label} is this device's default` : `Set ${item.label} as this device's default`}
-          aria-label={item.id === shown.chosen ? `${item.label} is this device's default` : `Set ${item.label} as default`}
+          title={item.id === shown.chosen ? `${item.label} es la predeterminada de este dispositivo` : `Usar ${item.label} como predeterminada de este dispositivo`}
+          aria-label={item.id === shown.chosen ? `${item.label} es la predeterminada de este dispositivo` : `Usar ${item.label} como predeterminada`}
           aria-pressed={item.id === shown.chosen}
           onclick={() => pick(item, true)}
         >
@@ -86,24 +87,25 @@
         </button>
       </div>
     {/each}
-    <p class="hint">Click to open · the check sets this device's default</p>
+    <p class="hint">Haz clic para abrir · la marca fija la predeterminada de este dispositivo</p>
   </div>
 {/if}
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 44; padding: 0; border-radius: 0; background: transparent; }
   .scrim:hover, .scrim:active { box-shadow: none; }
-  .menu { position: fixed; z-index: 45; width: 260px; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-xs); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); outline: none; }
-  .head { margin: 2px 8px 4px; font: 600 11px/16px var(--mono); letter-spacing: 0.04em; color: var(--on-surface-variant); text-transform: uppercase; }
+  /* The menu recipe (design/hydro-sidebar 03): --surface-high, --r-sm, --shadow-pop, 32 px items, hints at the right. */
+  .menu { position: fixed; z-index: 45; width: 280px; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); outline: none; }
+  .head { margin: 2px 8px 4px; font: var(--t-label); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; }
   .row { display: flex; align-items: center; gap: 2px; }
-  .pick { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 24px; padding: 0 8px; background: transparent; border-radius: var(--r-xs); text-align: left; font-size: 12px; font-weight: 400; color: var(--on-surface); }
-  .pick > :global(svg) { width: 14px; height: 14px; flex: none; }
+  .pick { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: 32px; padding: 0 10px; background: transparent; border-radius: var(--r-xs); text-align: left; font: var(--t-body); font-weight: 400; color: var(--on-surface); }
+  .pick > :global(svg) { width: 16px; height: 16px; flex: none; }
   .pick:hover, .pick:focus-visible, .mark:hover, .mark:focus-visible { background: var(--row-on); box-shadow: none; }
   .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .default { flex: none; font: 600 10px/14px var(--mono); color: var(--outline); }
-  .mark { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none; padding: 0; background: transparent; border-radius: var(--r-xs); color: var(--outline); }
-  .mark > :global(svg) { width: 14px; height: 14px; opacity: 0; }
+  .default { flex: none; font: var(--t-meta); color: var(--outline); }
+  .mark { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none; padding: 0; background: transparent; border-radius: var(--r-xs); color: var(--outline); }
+  .mark > :global(svg) { width: 16px; height: 16px; opacity: 0; }
   .mark.on > :global(svg) { opacity: 1; color: var(--on-surface); }
   .mark:focus-visible > :global(svg) { opacity: 1; }
-  .hint { margin: 4px 8px 2px; font-size: 11px; line-height: 15px; color: var(--outline); }
+  .hint { margin: 4px 10px 2px; font: var(--t-meta); color: var(--outline); }
 </style>

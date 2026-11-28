@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>Hydro · 03 System: monospace type scale and standard overlays</title>
+<style>
+/* Palette unchanged from ui/src/app.css. Proposed tokens are marked "new". */
+:root {
+  --primary: #9ecaff; --on-primary: #003258; --primary-container: #00497d; --on-primary-container: #d1e4ff;
+  --secondary-container: #3b4858; --on-secondary-container: #d7e3f8;
+  --surface: #111418; --surface-lowest: #0b0e12; --surface-low: #191c20; --surface-container: #1d2024;
+  --surface-high: #272a2f; --surface-highest: #32353a; --on-surface: #e1e2e8; --on-surface-variant: #c3c7cf;
+  --outline: #8d9199; --outline-variant: #43474e;
+  --working: #9ecaff; --waiting: #ffb951; --on-waiting: #2a1800; --waiting-container: #4a3400; --on-waiting-container: #ffddb3;
+  --done: #7ddb9a; --error: #ffb4ab; --on-error: #690005;
+  --hover: rgba(225, 226, 232, 0.08);
+  --r-xs: 4px; --r-sm: 8px; --r-md: 12px; --r-xl: 28px; --r-full: 999px;
+  --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, Menlo, monospace;
+  --font: var(--mono);
+  --hair: 1px solid var(--outline-variant);
+  --t-body: 14px/20px var(--font); --t-meta: 12px/16px var(--font); --t-label: 600 11.5px/16px var(--font); --t-title: 600 16px/22px var(--font);
+  /* new: one elevation per layer, one scrim */
+  --shadow-pop: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-dialog: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --scrim: rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--surface); color: var(--on-surface); }
+body { font: var(--t-body); padding: 36px 48px 64px; width: 1440px; }
+button { font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; border-radius: var(--r-xs); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+h1 { font: 600 22px/30px var(--font); margin: 0 0 6px; }
+.lead { color: var(--on-surface-variant); margin: 0 0 32px; max-width: 1100px; }
+h2 { font: var(--t-label); text-transform: uppercase; letter-spacing: .08em; color: var(--outline); margin: 40px 0 14px; padding-bottom: 8px; border-bottom: var(--hair); }
+p.note { font: var(--t-meta); color: var(--on-surface-variant); margin: 10px 0 0; max-width: 1200px; }
+table { border-collapse: collapse; width: 100%; font: var(--t-meta); }
+th { text-align: left; font: var(--t-label); text-transform: uppercase; letter-spacing: .08em; color: var(--outline); padding: 8px 12px; border-bottom: var(--hair); }
+td { padding: 10px 12px; border-bottom: var(--hair); vertical-align: top; color: var(--on-surface-variant); }
+td:first-child { color: var(--on-surface); }
+td code { color: var(--primary); }
+.old { color: var(--outline); text-decoration: line-through; }
+.new { color: var(--done); font-weight: 600; }
+
+/* type specimens */
+.spec { display: grid; grid-template-columns: 220px 200px 1fr; align-items: baseline; gap: 16px; padding: 12px 0; border-bottom: var(--hair); }
+.spec .tok { font: var(--t-meta); color: var(--primary); }
+.spec .val { font: var(--t-meta); color: var(--outline); }
+
+/* density chips */
+.dens { display: flex; flex-wrap: wrap; gap: 12px; }
+.dens div { border: var(--hair); border-radius: var(--r-sm); padding: 10px 14px; font: var(--t-meta); color: var(--on-surface-variant); min-width: 170px; }
+.dens b { display: block; font: var(--t-body); color: var(--on-surface); font-weight: 600; }
+
+/* stage */
+.stage { position: relative; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
+.scrim { position: absolute; inset: 0; background: var(--scrim); }
+.row3 { display: grid; grid-template-columns: 1.25fr 1fr; gap: 24px; }
+
+/* standard: dialog */
+.dialog { position: relative; background: var(--surface-container); border-radius: var(--r-md); box-shadow: var(--shadow-dialog); border: var(--hair); display: flex; flex-direction: column; overflow: hidden; }
+.dh { height: 48px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 20px; border-bottom: var(--hair); }
+.dh h3 { font: var(--t-title); margin: 0; flex: 1; }
+.x { width: 32px; height: 32px; display: grid; place-items: center; color: var(--on-surface-variant); }
+.x:hover { background: var(--hover); color: var(--on-surface); }
+.db { padding: 16px 20px; color: var(--on-surface-variant); }
+.df { flex: none; display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 12px 20px 16px; }
+.df .lft { margin-right: auto; font: var(--t-meta); color: var(--outline); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 16px; border-radius: var(--r-xs); font: 600 13px/1 var(--font); }
+.btn.text { color: var(--primary); }
+.btn.text:hover { background: var(--hover); }
+.btn.filled { background: var(--primary); color: var(--on-primary); }
+.btn.tonal { background: var(--secondary-container); color: var(--on-secondary-container); }
+.btn.danger { background: var(--error); color: var(--on-error); }
+.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.field label { font: var(--t-label); text-transform: uppercase; letter-spacing: .08em; color: var(--outline); }
+.field input { font: var(--t-body); color: var(--on-surface); background: var(--surface); border: 1px solid var(--outline); border-radius: var(--r-xs); padding: 6px 10px; height: 34px; }
+.field small { font: var(--t-meta); color: var(--outline); }
+.seg { display: inline-flex; border: 1px solid var(--outline); border-radius: var(--r-xs); overflow: hidden; }
+.seg span { padding: 6px 14px; font: var(--t-meta); }
+.seg span.on { background: var(--secondary-container); color: var(--on-secondary-container); }
+
+/* standard: menu / popover */
+.menu { position: absolute; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); padding: 4px; width: 280px; }
+.mh { font: var(--t-label); text-transform: uppercase; letter-spacing: .08em; color: var(--outline); padding: 6px 10px 4px; }
+.mi { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; text-align: left; }
+.mi:hover, .mi.on { background: var(--hover); }
+.mi kbd, .mi .r { margin-left: auto; font: var(--t-meta); color: var(--outline); }
+.ms { height: 1px; background: var(--outline-variant); margin: 4px 0; }
+
+/* standard: toast, notice, banner */
+.toast { display: flex; align-items: center; gap: 12px; background: var(--surface-highest); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); padding: 10px 8px 10px 16px; width: 520px; }
+.toast .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.toast .tx span { font: var(--t-meta); color: var(--on-surface-variant); }
+.banner { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 6px 4px 12px; border-radius: var(--r-sm); background: var(--waiting-container); color: var(--on-waiting-container); }
+.banner b { color: var(--waiting); }
+.banner .btn { height: 28px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--waiting); flex: none; }
+
+/* phone sheet */
+.phone { width: 390px; height: 520px; position: relative; border: var(--hair); border-radius: 24px; overflow: hidden; background: var(--surface); }
+.bsheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--surface-container); border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: var(--shadow-dialog); padding-bottom: 12px; }
+.grip { width: 32px; height: 4px; border-radius: 2px; background: var(--outline); margin: 10px auto 2px; }
+.bsheet .dh { border: 0; height: 48px; }
+.bsheet .mi { height: 52px; padding: 0 20px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  <symbol id="term" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="m4.5 6 2 2-2 2M8.5 10.5h3"/></symbol>
+  <symbol id="check" viewBox="0 0 16 16"><path d="m3 8.5 3 3 7-7"/></symbol>
+  <symbol id="bell" viewBox="0 0 16 16"><path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 14h3"/></symbol>
+</defs></svg>
+
+<header>
+  <h1>03 · Sistema: una tipografía monoespaciada y overlays estandarizados</h1>
+  <p class="lead">Toda la app pasa a la pila monoespaciada que ya usan la consola y las etiquetas (Cascadia, sin fuentes web). La base sube de 13 a 14 px y hay una sola escala para el panel izquierdo, el centro y el panel derecho. Los modales, hojas, menús y avisos comparten superficie, radio, sombra, encabezado y orden de botones. Los colores no cambian.</p>
+</header>
+
+<main>
+<h2>Escala tipográfica (una para toda la app)</h2>
+<div class="spec"><span class="tok">--t-title · 600 16/22</span><span class="val">títulos de diálogo y vista</span><span style="font:var(--t-title)">Open project</span></div>
+<div class="spec"><span class="tok">--t-body · 14/20</span><span class="val">filas, botones, texto</span><span style="font:var(--t-body)">proyect-hydro · perseo-web · App.svelte</span></div>
+<div class="spec"><span class="tok">--t-meta · 12/16</span><span class="val">rama, actividad, rutas, contadores</span><span style="font:var(--t-meta);color:var(--on-surface-variant)">feat/left-sidebar · ±7 · Editing ui/src/App.svelte</span></div>
+<div class="spec"><span class="tok">--t-label · 600 11.5/16 · caps .08em</span><span class="val">cabeceras de sección</span><span style="font:var(--t-label);text-transform:uppercase;letter-spacing:.08em;color:var(--outline)">Projects 18 · Agents 14 · Changed 7</span></div>
+<div class="spec"><span class="tok">terminal · 14/20</span><span class="val">igual que --t-body</span><span style="font:14px/20px var(--mono);background:var(--surface-lowest);padding:2px 8px;border-radius:4px">~/proyect-hydro feat/left-sidebar ±7</span></div>
+<p class="note">Hoy conviven 10, 10.5, 11, 11.5, 12, 12.5, 13, 14, 15, 16 y 22 px, con sans en las filas y mono en las etiquetas. La propuesta deja cuatro estilos de texto. El editor de archivos mantiene su propio --ed-font (13/20), que ya era mono.</p>
+
+<table style="margin-top:16px">
+  <thead><tr><th>Dónde</th><th>Hoy</th><th>Propuesto</th></tr></thead>
+  <tbody>
+    <tr><td>Panel izquierdo · fila de proyecto / agente</td><td><span class="old">12.5px sans · fila 22px</span></td><td><span class="new">14px mono · fila 32 (proyecto) / 44 (agente, 2 líneas)</span></td></tr>
+    <tr><td>Panel derecho · filas de Changes, Files, History</td><td><span class="old">12.5px sans · fila 26px</span></td><td><span class="new">14px mono · fila 32</span></td></tr>
+    <tr><td>Ramas, rutas, actividad, fechas, SHA</td><td><span class="old">11 / 11.5 / 12 px, mezcla sans y mono</span></td><td><span class="new">--t-meta 12/16</span></td></tr>
+    <tr><td>Cabeceras de sección</td><td><span class="old">11px .08em (drawer), 11.5px (review), .06em (.label-s)</span></td><td><span class="new">--t-label 11.5/16 · .08em en todas</span></td></tr>
+    <tr><td>Pestañas (consolas y panel derecho)</td><td><span class="old">12px sans · strip 32px</span></td><td><span class="new">14px (consolas) / 12px (panel) · strip 36px</span></td></tr>
+    <tr><td>Línea de estado de la consola</td><td><span class="old">11.5/14 mono · 24px</span></td><td><span class="new">--t-meta · 32px, con botones Changes y PR</span></td></tr>
+    <tr><td>Títulos de diálogo</td><td><span class="old">14 (Sheet), 15 (hoja móvil), 16 (Ask), 22 (Devices)</span></td><td><span class="new">--t-title 16/22 en todos</span></td></tr>
+  </tbody>
+</table>
+
+<h2>Densidad</h2>
+<div class="dens">
+  <div><b>--row 32px</b>filas de una línea (era 26 / 22)</div>
+  <div><b>--row-2 44px</b>filas de dos líneas (agentes)</div>
+  <div><b>--strip 36px</b>barra de pestañas (era 32)</div>
+  <div><b>--rail 52px</b>panel izquierdo colapsado</div>
+  <div><b>--side 296px</b>ancho inicial del panel izquierdo (era 272)</div>
+  <div><b>Mitad</b>tope de Projects y Agents: 50 % cada uno, scroll interno</div>
+</div>
+<p class="note">Con 14 px mono entran unos 26 caracteres de nombre en 296 px. Por eso el ancho inicial sube 24 px y el rango redimensionable pasa de 220–400 a 240–420.</p>
+
+<h2>Overlays: una sola receta</h2>
+<table>
+  <thead><tr><th>Capa</th><th>Componentes</th><th>Superficie · radio · sombra</th><th>Cabecera</th><th>Botones</th><th>Cerrar</th></tr></thead>
+  <tbody>
+    <tr><td>Diálogo</td><td>Sheet dialog, Settings (large), NewSpace, Devices, ConsoleKind, Ask</td><td>--surface-container · --r-md · --shadow-dialog · scrim 0.5</td><td>48px, --t-title, × a la derecha (Ask también)</td><td>a la derecha: secundario (texto) y luego primario (filled o danger)</td><td>×, Esc (capture), clic en scrim; Enter confirma en Ask</td></tr>
+    <tr><td>Menú / popover</td><td>ConsoleMenu, menús de TabStrip, menú contextual de Files, QuickOpen</td><td>--surface-high · --r-sm · --shadow-pop · sin scrim</td><td>opcional, --t-label</td><td>ítems de 32px, atajo a la derecha en --t-meta</td><td>Esc, clic fuera</td></tr>
+    <tr><td>Aviso flotante</td><td>Toasts, UpdateNotice</td><td>--surface-highest · --r-sm · --shadow-pop</td><td>título --t-body 600</td><td>a la derecha: texto y luego tonal; × al final</td><td>× (sin Esc: no roba el foco)</td></tr>
+    <tr><td>Banner en línea</td><td>WaitingBanner</td><td>--waiting-container · --r-sm · sin sombra</td><td>—</td><td>acción ámbar y ×</td><td>×</td></tr>
+    <tr><td>Hoja de teléfono</td><td>Sheet por defecto (≤ 760px)</td><td>--surface-container · --r-xl arriba · --shadow-dialog · scrim 0.5</td><td>agarre + --t-title</td><td>ítems de 52px</td><td>scrim, Esc, deslizar</td></tr>
+  </tbody>
+</table>
+<p class="note">Hoy hay cinco sombras distintas, tres opacidades de scrim (0.45, 0.5 y 0.55), cuatro radios para diálogos, cuatro fondos y dos formas de manejar Esc (bubbling en Sheet y capture en Ask). Con dos fases distintas, hay que comprobar que un Esc con Ask abierto sobre un Sheet no cierre las dos capas. La receta deja dos sombras, un scrim, un fondo por capa y Esc siempre en capture, cerrando solo la capa de arriba.</p>
+
+<div class="row3" style="margin-top:20px">
+  <div class="stage" style="height:520px" aria-label="Example dialog over the app">
+    <div class="scrim"></div>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d1" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:560px">
+      <div class="dh"><h3 id="d1">Open project</h3><button class="x" aria-label="Close" title="Close · Esc"><svg class="i"><use href="#x"/></svg></button></div>
+      <div class="db">
+        <div class="field"><label for="f1">Folder</label><input id="f1" value="C:\proyectos git\perseo_hoteles"><small>Hydro opens a console in this folder.</small></div>
+        <div class="field"><label>Console</label><span class="seg"><span class="on">PowerShell</span><span>Git Bash</span><span>cmd</span><span>WSL</span></span></div>
+      </div>
+      <div class="df"><span class="lft">Enter to open</span><button class="btn text">Cancel</button><button class="btn filled">Open</button></div>
+    </div>
+  </div>
+  <div class="stage" style="height:520px" aria-label="Example confirmation">
+    <div class="scrim"></div>
+    <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="d2" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:420px">
+      <div class="dh"><h3 id="d2">Close console 2?</h3><button class="x" aria-label="Cancel" title="Cancel · Esc"><svg class="i"><use href="#x"/></svg></button></div>
+      <div class="db">Claude Code is still working in perseo-web. Closing the console stops it and kills its child processes.</div>
+      <div class="df"><button class="btn text">Cancel</button><button class="btn danger">Close console</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="row3" style="margin-top:24px">
+  <div class="stage" style="height:340px" aria-label="Example menu and quick open">
+    <div class="menu" role="menu" style="left:24px;top:24px">
+      <div class="mh">New console</div>
+      <button class="mi on" role="menuitem"><svg class="i"><use href="#term"/></svg>PowerShell<span class="r">default</span></button>
+      <button class="mi" role="menuitem"><svg class="i"><use href="#term"/></svg>Git Bash</button>
+      <button class="mi" role="menuitem"><svg class="i"><use href="#term"/></svg>Command Prompt</button>
+      <button class="mi" role="menuitem"><svg class="i"><use href="#term"/></svg>Ubuntu-24.04 (WSL)</button>
+      <div class="ms"></div>
+      <button class="mi" role="menuitem">Set Git Bash as default</button>
+    </div>
+    <div class="menu" role="listbox" style="left:316px;top:24px;width:396px">
+      <div style="padding:4px 4px 6px"><input aria-label="Go to file" value="web.php" style="width:100%;font:var(--t-body);color:var(--on-surface);background:var(--surface);border:1px solid var(--primary);border-radius:var(--r-xs);padding:6px 10px;height:34px"></div>
+      <div class="mh">Files</div>
+      <button class="mi on" role="option">web.php<span class="r">routes/</span></button>
+      <button class="mi" role="option">web.php<span class="r">vendor/laravel/…/stubs/</span></button>
+      <button class="mi" role="option">WebController.php<span class="r">app/Http/</span></button>
+    </div>
+  </div>
+  <div class="stage" style="height:340px;padding:24px;display:flex;flex-direction:column;gap:16px" aria-label="Example toast, update notice and banner">
+    <div class="banner" role="status"><span class="dot"></span><span style="flex:1"><b>perseo-web</b> needs you · Allow: php artisan migrate --force?</span><button class="btn tonal" style="background:var(--waiting);color:var(--on-waiting)">Reply</button><button class="x" aria-label="Dismiss"><svg class="i"><use href="#x"/></svg></button></div>
+    <div class="toast" role="status"><svg class="i" style="color:var(--done)"><use href="#check"/></svg><div class="tx"><b style="font-weight:600">Claude Code finished</b><span>pos-restaurante · console 1 · 4 files changed</span></div><button class="btn text">Open</button><button class="x" aria-label="Dismiss"><svg class="i"><use href="#x"/></svg></button></div>
+    <div class="toast" role="status"><svg class="i" style="color:var(--primary)"><use href="#bell"/></svg><div class="tx"><b style="font-weight:600">Hydro 0.1.9 is ready</b><span>Restart to update · 7.4 MB</span></div><button class="btn text">Not now</button><button class="btn tonal">Restart</button></div>
+    <p class="note" style="margin:0">El aviso de actualización y los toasts usan el mismo contenedor. Solo cambia la acción principal: tonal, nunca filled, porque no bloquean.</p>
+  </div>
+</div>
+
+<h2>Teléfono: misma receta en hoja inferior</h2>
+<div style="display:flex;gap:32px;align-items:flex-start">
+  <div class="phone" aria-label="Phone bottom sheet">
+    <div class="scrim"></div>
+    <div class="bsheet" role="dialog" aria-modal="true" aria-labelledby="d3">
+      <div class="grip"></div>
+      <div class="dh"><h3 id="d3">perseo-web</h3><button class="x" aria-label="Close"><svg class="i"><use href="#x"/></svg></button></div>
+      <button class="mi">Console 1<span class="r">Pi · Idle</span></button>
+      <button class="mi">Console 2<span class="r" style="color:var(--waiting)">Needs you</span></button>
+      <button class="mi">Changes<span class="r">±3</span></button>
+      <button class="mi">Pull request #118<span class="r">draft</span></button>
+    </div>
+  </div>
+  <p class="note" style="max-width:520px">En el teléfono la hoja inferior conserva --r-xl arriba y los objetivos de 52 px. Título, fondo, sombra y scrim son los mismos que en el diálogo de escritorio. La fuente mono también aplica al teléfono: con 14 px las filas de 52 px no cambian de altura.</p>
+</div>
+</main>
+</body>
+</html>

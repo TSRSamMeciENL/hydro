@@ -11,6 +11,7 @@
   import { fileIcon } from "./fileIcons";
   import { moveCenterFiles } from "./explorer";
   import { openCenterFile, pinCenterFile, type CenterFiles } from "./tabs";
+  import { reviewTab, type CenterReview } from "./centerTabs";
   import { agentLook } from "./agentState";
   import { consoleChip } from "./sidebar";
   import { absolutePath, askReveal, closeFiles, closeQuestion, fileTabTitle, filterRows, listRows, onMoved, pathsUnder, rovingIndex, stripOrder, type StripTab } from "./tabStrip";
@@ -24,6 +25,9 @@
     strip,
     dirty,
     activeConsoleId,
+    review = null,
+    reviewCount = null,
+    onclosereview,
     tip,
     onpick,
     onfile,
@@ -49,6 +53,12 @@
     /** Unsaved files, keyed `<space id>\n<path>`. */
     dirty: Record<string, true>;
     activeConsoleId: string | null;
+    /** The review tab open in the centre (the changed files or a pull request), after the file tabs. */
+    review?: CenterReview | null;
+    /** How many files are changed, for the "Changes N" label; null while it is not known. */
+    reviewCount?: number | null;
+    /** Closes the review tab (its ×), returning to the console. */
+    onclosereview?: () => void;
     tip: (a: AgentInfo, now: number, id: string) => string;
     onpick: (id: string) => void;
     onfile: (c: CenterFiles) => void;
@@ -98,7 +108,7 @@
   let dirtySet = $derived(new Set(strip.files.filter((p) => dirty[`${space.id}\n${p}`])));
   let order = $derived(stripOrder(space.consoles.map((c) => c.id), strip));
   const keyOf = (t: StripTab) => ("file" in t ? `f:${t.file}` : `c:${t.console}`);
-  let activeKey = $derived(strip.file !== null ? `f:${strip.file}` : `c:${activeConsoleId}`);
+  let activeKey = $derived(review ? "r:review" : strip.file !== null ? `f:${strip.file}` : `c:${activeConsoleId}`);
   /** The tab that holds the strip's one tab stop (roving tabindex): the one on screen until arrows move it. */
   let focusKey = $state<string | null>(null);
   let stop = $derived(order.some((t) => keyOf(t) === focusKey) ? focusKey : activeKey);
@@ -225,6 +235,8 @@
   }
 
   function pick(t: StripTab) {
+    // Picking a console or a file tab shows it: the centre's review tab gives way to it.
+    onclosereview?.();
     if ("file" in t) onfile(openCenterFile(strip, t.file, true));
     else onpick(t.console);
   }
@@ -425,7 +437,7 @@
     <div
       class="tabs"
       role="tablist"
-      aria-label="Consoles and files"
+      aria-label="Consolas y archivos"
       tabindex="-1"
       bind:this={list}
       onkeydown={stripKeys}
@@ -459,7 +471,7 @@
                 bind:this={renameEl}
                 bind:value={renameText}
                 maxlength={NAME_MAX}
-                aria-label="Console name"
+                aria-label="Nombre de la consola"
                 placeholder={c.title}
                 onkeydown={renameKeys}
                 onblur={commitRename}
@@ -495,12 +507,11 @@
                 {#if c.agent}<span class="sub label-m">{c.title}</span>{/if}
               {/if}
             </button>
-            {#if !phone}<button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Close console" aria-label="Close {consoleLabel(c)}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>{/if}
+            {#if !phone}<button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Cerrar consola" aria-label="Cerrar {consoleLabel(c)}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>{/if}
           {/if}
         </div>
       {/each}
-      {#each strip.files as path, i (path)}
-        {@const t = { file: path }}
+      {#each strip.files as path, i (path)}        {@const t = { file: path }}
         {@const on = keyOf(t) === activeKey}
         {@const preview = strip.preview === path}
         {@const unsaved = dirtySet.has(path)}
@@ -527,22 +538,33 @@
           >
             <Icon name={fileIcon(path)} size={16} /><span class="t">{name}</span>
           </button>
-          <button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title={unsaved ? "Unsaved changes · Close" : "Close"} aria-label="Close {name}{unsaved ? ' (unsaved changes)' : ''}" onclick={() => void closeOne(path)}>
+          <button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title={unsaved ? "Cambios sin guardar · Cerrar" : "Cerrar"} aria-label="Cerrar {name}{unsaved ? ' (cambios sin guardar)' : ''}" onclick={() => void closeOne(path)}>
             <span class="dd" aria-hidden="true"></span><Icon name="i-close" size={16} />
           </button>
         </div>
       {/each}
+      {#if review}
+        {@const rt = reviewTab(review, reviewCount)}
+        <!-- The changed files or the pull request, in the centre in place of the console (sidebar-redesign S3): one at a
+             time, after the file tabs; its × or Esc returns to the console. -->
+        <div class="tab review" class:active={activeKey === "r:review"} role="presentation">
+          <button role="tab" id="tab-review" data-key="r:review" aria-selected={activeKey === "r:review"} aria-controls="center-panel" tabindex={-1} title={rt.title}>
+            <Icon name={rt.icon} size={16} /><span class="t">{rt.label}</span>
+          </button>
+          <button class="x" tabindex={-1} title={rt.closeLabel} aria-label={rt.closeLabel} onclick={() => onclosereview?.()}><Icon name="i-close" size={16} /></button>
+        </div>
+      {/if}
     </div>
   </div>
   {#if cut && !phone}
-    <button class="icon-btn ovf" class:on={menu?.kind === "all"} aria-haspopup="menu" aria-expanded={menu?.kind === "all"} aria-label="All {order.length} tabs" title="All tabs ({order.length})" onclick={(e) => (menu?.kind === "all" ? closeMenu() : allMenu(e.currentTarget))}>
+    <button class="icon-btn ovf" class:on={menu?.kind === "all"} aria-haspopup="menu" aria-expanded={menu?.kind === "all"} aria-label="Todas las {order.length} pestañas" title="Todas las pestañas ({order.length})" onclick={(e) => (menu?.kind === "all" ? closeMenu() : allMenu(e.currentTarget))}>
       <Icon name="i-chev" size={16} /><span class="n" aria-hidden="true">{order.length}</span>
     </button>
   {/if}
   <button
     class="icon-btn add"
-    title={phone || !onnewmenu ? "New console" : "New console (right click to choose the kind)"}
-    aria-label="New console"
+    title={phone || !onnewmenu ? "Nueva consola" : "Nueva consola (clic derecho para elegir el tipo)"}
+    aria-label="Nueva consola"
     aria-haspopup={phone || !onnewmenu ? undefined : "menu"}
     onclick={() => onnew()}
     oncontextmenu={(e) => {
@@ -557,8 +579,8 @@
       onnewmenu(e.currentTarget);
     }}><Icon name="i-add" /></button>
   {#if !phone && ongoto}
-    <button class="goto" aria-haspopup="dialog" aria-expanded={goto} aria-keyshortcuts={mac ? "Meta+P" : "Control+P"} aria-label="Go to file in {space.name}" title="Go to a file in {space.name} ({mac ? '⌘P' : 'Ctrl+P'}; Ctrl+Shift+P in a console) · {space.cwd}" onclick={ongoto}>
-      <Icon name="i-search" size={16} /><span class="grow"><b>{space.name}</b> · Go to file…</span><kbd>{mac ? "⌘P" : "Ctrl P"}</kbd>
+    <button class="goto" aria-haspopup="dialog" aria-expanded={goto} aria-keyshortcuts={mac ? "Meta+P" : "Control+P"} aria-label="Ir a un archivo en {space.name}" title="Ir a un archivo en {space.name} ({mac ? '⌘P' : 'Ctrl+P'}; Ctrl+Shift+P en una consola) · {space.cwd}" onclick={ongoto}>
+      <Icon name="i-search" size={16} /><span class="grow"><b>{space.name}</b> · Ir a un archivo…</span><kbd>{mac ? "⌘P" : "Ctrl P"}</kbd>
     </button>
   {/if}
 </div>
@@ -569,44 +591,44 @@
   {@const others = closeFiles(strip, "others", path, dirtySet)}
   {@const preview = strip.preview === path}
   <div class="menu" role="menu" aria-label={baseName(path)} tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:left="{Math.max(4, Math.min(menu.x, innerWidth - 276))}px" style:top="{menu.y}px">
-    <button role="menuitem" tabindex="-1" onclick={() => act(true, (p) => void closeOne(p, true))}>Close<kbd>Del</kbd></button>
+    <button role="menuitem" tabindex="-1" onclick={() => act(true, (p) => void closeOne(p, true))}>Cerrar<kbd>Del</kbd></button>
     <button role="menuitem" tabindex="-1" aria-disabled={!others.closing.length} onclick={() => others.closing.length && act(true, (p) => closeSome("others", p))}>
-      Close others{#if others.dirty.length}<span class="r">asks for {others.dirty.length} unsaved</span>{/if}
+      Cerrar las demás{#if others.dirty.length}<span class="r">pregunta por {others.dirty.length} sin guardar</span>{/if}
     </button>
     <button role="menuitem" tabindex="-1" aria-disabled={!right.closing.length} onclick={() => right.closing.length && act(true, (p) => closeSome("right", p))}>
-      Close to the right<span class="r">{right.closing.length} {right.closing.length === 1 ? "tab" : "tabs"}</span>
+      Cerrar las de la derecha<span class="r">{right.closing.length} pestaña{right.closing.length === 1 ? "" : "s"}</span>
     </button>
     <div role="separator"></div>
-    <button role="menuitem" tabindex="-1" title={absolutePath(space.cwd, path)} onclick={() => act(true, (p) => copy(absolutePath(space.cwd, p)))}>Copy path<span class="r path">{space.cwd}</span></button>
-    <button role="menuitem" tabindex="-1" onclick={() => act(true, copy)}>Copy relative path</button>
-    <button role="menuitem" tabindex="-1" onclick={() => act(false, reveal)}><Icon name="i-files" size={16} />Reveal in Files</button>
+    <button role="menuitem" tabindex="-1" title={absolutePath(space.cwd, path)} onclick={() => act(true, (p) => copy(absolutePath(space.cwd, p)))}>Copiar ruta<span class="r path">{space.cwd}</span></button>
+    <button role="menuitem" tabindex="-1" onclick={() => act(true, copy)}>Copiar ruta relativa</button>
+    <button role="menuitem" tabindex="-1" onclick={() => act(false, reveal)}><Icon name="i-files" size={16} />Mostrar en Archivos</button>
     <div role="separator"></div>
     <button role="menuitem" tabindex="-1" aria-disabled={!preview} onclick={() => preview && act(true, (p) => onfile(pinCenterFile(strip, p)))}>
-      Keep open{#if !preview}<span class="r">already kept</span>{/if}
+      Mantener abierta{#if !preview}<span class="r">ya fijada</span>{/if}
     </button>
   </div>
 {:else if menu?.kind === "console"}
   {@const cid = menu.id}
   {@const c = space.consoles.find((k) => k.id === cid)}
   {@const bounds = moveBounds(space.consoles.map((k) => k.id), cid)}
-  <div class="menu" role="menu" aria-label="Console actions" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:left="{Math.max(4, Math.min(menu.x, innerWidth - 276))}px" style:top="{menu.y}px">
-    <button role="menuitem" tabindex="-1" onclick={() => { const k = c; closeMenu(false); if (k) startRename(k); }}>Rename<span class="r">double-click</span></button>
+  <div class="menu" role="menu" aria-label="Acciones de la consola" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:left="{Math.max(4, Math.min(menu.x, innerWidth - 276))}px" style:top="{menu.y}px">
+    <button role="menuitem" tabindex="-1" onclick={() => { const k = c; closeMenu(false); if (k) startRename(k); }}>Renombrar<span class="r">doble clic</span></button>
     <!-- `cid` and `bounds` read `menu`, which closeMenu clears: copy them before closing. -->
     <button role="menuitem" tabindex="-1" aria-disabled={!bounds.left} onclick={() => { const id = cid, ok = bounds.left; if (!ok) return; closeMenu(false); move(id, -1); }}>
-      Move left<kbd>Ctrl+Shift+←</kbd>
+      Mover a la izquierda<kbd>Ctrl+Shift+←</kbd>
     </button>
     <button role="menuitem" tabindex="-1" aria-disabled={!bounds.right} onclick={() => { const id = cid, ok = bounds.right; if (!ok) return; closeMenu(false); move(id, 1); }}>
-      Move right<kbd>Ctrl+Shift+→</kbd>
+      Mover a la derecha<kbd>Ctrl+Shift+→</kbd>
     </button>
     <div role="separator"></div>
-    <button role="menuitem" tabindex="-1" onclick={() => { const id = cid; closeMenu(false); onkill(id); }}>Close console</button>
+    <button role="menuitem" tabindex="-1" onclick={() => { const id = cid; closeMenu(false); onkill(id); }}>Cerrar consola</button>
   </div>
 {:else if menu?.kind === "all"}
   {@const rows = filterRows(listRows(space.consoles, activeConsoleId, strip, dirtySet), query)}
-  <div class="menu all" role="menu" aria-label="All tabs" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:right="{Math.max(4, innerWidth - menu.x)}px" style:top="{menu.y}px">
+  <div class="menu all" role="menu" aria-label="Todas las pestañas" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:right="{Math.max(4, innerWidth - menu.x)}px" style:top="{menu.y}px">
     <label class="find">
-      <span class="sr">Filter tabs</span>
-      <input placeholder="Filter {order.length} tabs" bind:value={query} onkeydown={intoList} />
+      <span class="sr">Filtrar pestañas</span>
+      <input placeholder="Filtrar {order.length} pestañas" bind:value={query} onkeydown={intoList} />
     </label>
     {#each rows as row, i (keyOf(row.tab))}
       {@const c = "console" in row.tab ? space.consoles.find((k) => "console" in row.tab && k.id === row.tab.console) : null}
@@ -616,11 +638,11 @@
         {:else if c}<Icon name="i-terminal" size={16} />
         {:else if "file" in row.tab}<Icon name={fileIcon(row.tab.file)} size={16} />{/if}
         <span class="t">{row.label}</span>
-        {#if row.waiting}<span class="wait"><span class="dot waiting"></span>Needs you</span>{/if}
-        <span class="r">{#if row.dirty}<span class="ddot" role="img" aria-label="unsaved changes" title="Unsaved changes"></span>{/if}{row.detail}</span>
+        {#if row.waiting}<span class="wait"><span class="dot waiting"></span>Te necesita</span>{/if}
+        <span class="r">{#if row.dirty}<span class="ddot" role="img" aria-label="cambios sin guardar" title="Cambios sin guardar"></span>{/if}{row.detail}</span>
       </button>
     {:else}
-      <div class="none">No tab matches.</div>
+      <div class="none">Ninguna pestaña coincide.</div>
     {/each}
   </div>
 {/if}
@@ -690,23 +712,24 @@
   :global(.titlebar) .tab:first-child { border-left: var(--hair); }
 
   /* Menus (08 states 15 and 17): 24 px rows on --surface-high, the hint at the right in mono. */
-  .menu { position: fixed; z-index: 45; min-width: 240px; max-width: min(360px, calc(100vw - 8px)); max-height: min(420px, calc(100dvh - 48px)); overflow: auto; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-xs); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+  /* The menu recipe (design/hydro-sidebar 03): --surface-high, --r-sm, --shadow-pop, 32 px items, shortcut right. */
+  .menu { position: fixed; z-index: 45; min-width: 240px; max-width: min(360px, calc(100vw - 8px)); max-height: min(420px, calc(100dvh - 48px)); overflow: auto; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); }
   .menu.all { width: 300px; }
-  .menu [role="menuitem"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; background: transparent; border-radius: var(--r-xs); text-align: left; font-size: 12px; font-weight: 400; color: var(--on-surface); white-space: nowrap; }
-  .menu [role="menuitem"] > :global(svg) { width: 14px; height: 14px; flex: none; }
+  .menu [role="menuitem"] { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; background: transparent; border-radius: var(--r-xs); text-align: left; font: var(--t-body); font-weight: 400; color: var(--on-surface); white-space: nowrap; }
+  .menu [role="menuitem"] > :global(svg) { width: 16px; height: 16px; flex: none; }
   .menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus-visible, .menu [role="menuitem"].on { background: var(--row-on); box-shadow: none; }
   .menu [role="menuitem"][aria-disabled="true"] { color: var(--outline); }
   .menu [role="menuitem"][aria-disabled="true"]:hover { background: transparent; }
-  .menu kbd, .menu .r { margin-left: auto; font: 11px/14px var(--mono); color: var(--outline); }
+  .menu kbd, .menu .r { margin-left: auto; font: var(--t-meta); color: var(--outline); }
   .menu .r { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .menu .r.path { max-width: 120px; display: block; }
   .menu [role="menuitem"]:hover :is(.r, kbd), .menu [role="menuitem"]:focus-visible :is(.r, kbd), .menu [role="menuitem"].on .r { color: var(--on-surface-variant); }
   .menu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--outline-variant); }
-  .menu .wait { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--waiting); flex: none; }
+  .menu .wait { display: flex; align-items: center; gap: 4px; font: var(--t-meta); color: var(--waiting); flex: none; }
   .ddot { width: 7px; height: 7px; border-radius: 50%; background: var(--on-surface-variant); flex: none; }
   .find { display: block; padding: 0 0 4px; }
   .find input { width: 100%; height: 24px; font-size: 12px; }
-  .none { padding: 4px 8px; font-size: 12px; color: var(--outline); }
+  .none { padding: 4px 10px; font: var(--t-meta); color: var(--outline); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
   /* Phones: console chips, 30 px in a 44 px row; each tab's hit area is the whole row. */

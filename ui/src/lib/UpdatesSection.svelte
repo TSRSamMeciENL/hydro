@@ -130,37 +130,37 @@
       copied = true;
       setTimeout(() => (copied = false), 2000);
     } catch {
-      failure = "Could not copy the code: select it and copy it by hand.";
+      failure = "No se pudo copiar el código: selecciónalo y cópialo a mano.";
     }
   }
 
   /** Sign out, offered beside every state that holds a token (S6: it is not only for the approved account). */
-  const signOutLabel = () => (busy === "sign_out" ? "Signing out…" : "Sign out");
+  const signOutLabel = () => (busy === "sign_out" ? "Cerrando sesión…" : "Cerrar sesión");
 
   /** How a device key's client words the PC's state: it never acts on it, it only reports it (S7). */
   const accessWords = (s: UpdateStatus | null): string =>
     !s || s.access === "unknown"
-      ? "Not signed in on the PC"
+      ? "Sin sesión iniciada en el PC"
       : s.access === "none"
-        ? "No access to updates on the PC"
+        ? "Sin acceso a las actualizaciones en el PC"
         : s.access === "requested"
-          ? "Access requested on the PC, waiting for approval"
+          ? "Acceso pedido en el PC, pendiente de aprobación"
           : s.access === "invited"
-            ? "Approved on the PC: accept the invitation there"
-            : "Approved";
+            ? "Aprobado en el PC: acepta allí la invitación"
+            : "Aprobado";
 </script>
 
 {#if view.state !== "unsupported"}
-  {#if phone}<div class="lbl">Updates</div>{/if}
+  {#if phone}<div class="lbl">Actualizaciones</div>{/if}
   <div class="up" class:phone>
     {#if view.state === "signing_in" && status?.sign_in}
       {@const signIn = status.sign_in}
       <div class="urow">
-        <span class="utext"><b>Sign in to GitHub</b><span>Enter this code at GitHub to let Hydro read its releases.</span></span>
+        <span class="utext"><b>Inicia sesión en GitHub</b><span>Escribe este código en GitHub para que Hydro pueda leer sus versiones.</span></span>
       </div>
       <div class="urow">
-        <code class="code" aria-label="Sign-in code">{signIn.user_code}</code>
-        <button class="btn outlined sm" onclick={() => copy(signIn.user_code)}>{#if copied}<Icon name="i-check" size={16} /> Copied{:else}Copy{/if}</button>
+        <code class="code" aria-label="Código de inicio de sesión">{signIn.user_code}</code>
+        <button class="btn outlined sm" onclick={() => copy(signIn.user_code)}>{#if copied}<Icon name="i-check" size={16} /> Copiado{:else}Copiar{/if}</button>
         {#if view.link}
           <a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>
         {/if}
@@ -168,18 +168,18 @@
     {:else if view.state === "signed_out"}
       <div class="urow">
         <span class="utext">
-          <b>{view.readOnly ? "Updates" : "Get updates"}</b>
-          <span>{view.readOnly ? accessWords(status) : "Hydro is a private repository: sign in with GitHub to see its releases."}</span>
+          <b>{view.readOnly ? "Actualizaciones" : "Obtener actualizaciones"}</b>
+          <span>{view.readOnly ? accessWords(status) : "Hydro es un repositorio privado: inicia sesión con GitHub para ver sus versiones."}</span>
         </span>
-        {#if view.action}<button class="btn filled sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Opening GitHub…" : view.label}</button>{/if}
+        {#if view.action}<button class="btn filled sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Abriendo GitHub…" : view.label}</button>{/if}
       </div>
     {:else if view.state === "signed_in_unknown"}
       <!-- Signed in, but the check could not read the access: the machine holds a token (the account may still be
            unknown), so no "Get updates", which the daemon refuses with 409 (S8, B1). -->
       <div class="urow">
         <span class="utext">
-          <b>{login ? `Signed in as ${login}` : "Signed in to GitHub"}</b>
-          <span>{view.readOnly ? "Could not read this PC's access on GitHub" : "Hydro could not tell whether this account has access. Check again, or sign out and start over."}</span>
+          <b>{login ? `Sesión iniciada como ${login}` : "Sesión iniciada en GitHub"}</b>
+          <span>{view.readOnly ? "No se pudo leer el acceso de este PC en GitHub" : "Hydro no pudo saber si esta cuenta tiene acceso. Comprueba de nuevo, o cierra la sesión y empieza otra vez."}</span>
         </span>
         {#if view.action}<button class="btn outlined sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Checking…" : view.label}</button>{/if}
         {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
@@ -187,21 +187,21 @@
     {:else if view.state === "none"}
       <div class="urow">
         <span class="utext">
-          <b>Access</b>
-          <span>{view.readOnly ? accessWords(status) : "Your GitHub account is not in the repository yet. Ask for access: the owner approves it on GitHub."}</span>
+          <b>Acceso</b>
+          <span>{view.readOnly ? accessWords(status) : "Tu cuenta de GitHub aún no está en el repositorio. Pide acceso: el propietario lo aprueba en GitHub."}</span>
         </span>
-        {#if view.action}<button class="btn filled sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Requesting…" : view.label}</button>{/if}
+        {#if view.action}<button class="btn filled sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Pidiendo…" : view.label}</button>{/if}
         {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
       </div>
     {:else if view.state === "requested"}
       <div class="urow">
-        <span class="utext"><b>Waiting for approval</b><span>{view.readOnly ? accessWords(status) : "The request is open; the owner approves it on GitHub."}</span></span>
+        <span class="utext"><b>Esperando aprobación</b><span>{view.readOnly ? accessWords(status) : "La solicitud está abierta; el propietario la aprueba en GitHub."}</span></span>
         {#if view.link}<a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>{/if}
         {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
       </div>
     {:else if view.state === "invited"}
       <div class="urow">
-        <span class="utext"><b>Approved</b><span>{view.readOnly ? accessWords(status) : "Accept the invitation on GitHub, then check again."}</span></span>
+        <span class="utext"><b>Aprobado</b><span>{view.readOnly ? accessWords(status) : "Acepta la invitación en GitHub y comprueba de nuevo."}</span></span>
         {#if view.link}<a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>{/if}
         {#if view.action}<button class="btn outlined sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Checking…" : view.label}</button>{/if}
         {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
@@ -209,27 +209,27 @@
     {:else if view.state === "granted"}
       <div class="urow">
         <span class="utext">
-          <b>{login ?? "Signed in"}</b>
-          <span>{view.readOnly ? "Updates are managed on the PC" : "Receives Hydro's releases from GitHub"}</span>
+          <b>{login ?? "Sesión iniciada"}</b>
+          <span>{view.readOnly ? "Las actualizaciones se gestionan en el PC" : "Recibe las versiones de Hydro desde GitHub"}</span>
         </span>
         {#if view.canSignOut}<button class="btn text sm" disabled={busy !== null} onclick={signOut}>{signOutLabel()}</button>{/if}
       </div>
       <div class="urow">
-        <span class="utext"><b>Current version</b><span>{status?.current ?? "—"}</span></span>
+        <span class="utext"><b>Versión actual</b><span>{status?.current ?? "—"}</span></span>
       </div>
       <div class="urow">
         <span class="utext">
-          <b>Latest version</b>
-          <span>{latest ? latest.version : "None published yet"}</span>
+          <b>Última versión</b>
+          <span>{latest ? latest.version : "Aún no hay ninguna publicada"}</span>
         </span>
         {#if view.link}<a class="btn text sm" href={view.link.url} target="_blank" rel="noopener noreferrer"><Icon name="i-link" size={16} />{view.link.label}</a>{/if}
         {#if view.action && view.action !== "install"}<button class="btn outlined sm" disabled={busy !== null} onclick={() => run(view.action!)}>{busy === view.action ? "Checking…" : view.label}</button>{/if}
       </div>
       {#if status?.available && latest}
         <div class="urow">
-          <span class="utext"><b>Hydro {latest.version} is available</b><span>Hydro keeps working as it is until you install it.</span></span>
+          <span class="utext"><b>Hydro {latest.version} ya está disponible</b><span>Hydro sigue funcionando tal como está hasta que la instales.</span></span>
           {#if view.action === "install"}
-            <button class="btn filled sm" disabled={busy !== null} onclick={() => run("install")}>{busy === "install" ? "Starting…" : view.label}</button>
+            <button class="btn filled sm" disabled={busy !== null} onclick={() => run("install")}>{busy === "install" ? "Iniciando…" : view.label}</button>
           {/if}
         </div>
       {/if}
@@ -246,8 +246,8 @@
       <!-- The phone app itself is older than the release the PC sees: the same link the notice offers (S7, T4). -->
       <div class="urow">
         <span class="utext">
-          <b>A new phone app (v{appUpdate}) is available</b>
-          <span>The download opens in your browser and asks GitHub to sign you in (the repository is private).</span>
+          <b>Hay una nueva app para el teléfono (v{appUpdate})</b>
+          <span>La descarga se abre en tu navegador y te pide iniciar sesión en GitHub (el repositorio es privado).</span>
         </span>
         <a class="btn filled sm" href={appDownload.url} target="_blank" rel="noopener noreferrer">{appDownload.label}</a>
       </div>
@@ -267,13 +267,13 @@
   .utext { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .utext b { font-weight: 500; overflow-wrap: anywhere; }
   .up.phone .utext b { font-size: 14px; line-height: 19px; }
-  .utext span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
+  .utext span { font: var(--t-meta); color: var(--on-surface-variant); }
   .utext span.failed { color: var(--error); }
   .code { font: 600 15px/20px var(--mono); letter-spacing: 0.12em; color: var(--primary); padding: 4px 8px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); }
-  .failure { padding: 10px 4px; font-size: 12px; line-height: 16px; color: var(--error); overflow-wrap: anywhere; }
+  .failure { padding: 10px 4px; font: var(--t-meta); color: var(--error); overflow-wrap: anywhere; }
   .up.phone .failure { padding: 10px 16px; }
-  .check-error { padding: 10px 4px; font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  .check-error { padding: 10px 4px; font: var(--t-meta); color: var(--on-surface-variant); overflow-wrap: anywhere; }
   .up.phone .check-error { padding: 10px 16px; }
   /* Phone: the section title, as Settings' other sections (label-caps in the monospace stack). */
-  .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: 600 11px/14px var(--mono); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
+  .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: var(--t-label); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
 </style>

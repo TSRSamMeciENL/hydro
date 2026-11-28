@@ -57,8 +57,8 @@ test("maximize toggles the window and reports the state it ended in", async () =
 });
 
 test("the maximize button shows restore while the window is maximized", () => {
-  assert.equal(maximizeLook(false).label, "Maximize");
-  assert.equal(maximizeLook(true).label, "Restore");
+  assert.equal(maximizeLook(false).label, "Maximizar");
+  assert.equal(maximizeLook(true).label, "Restaurar");
   assert.notEqual(maximizeLook(false).path, maximizeLook(true).path, "a different icon for each state");
 });
 

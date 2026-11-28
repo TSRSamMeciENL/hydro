@@ -46,8 +46,8 @@ export function forgetShells(token: string) {
 /** What the menu offers a daemon older than `GET /api/shells`: today's two options — the Windows console (the
  * daemon's own default shell) and, on a machine with WSL, the WSL console of `distro`. */
 export function todayKinds(distro: string | null): Shell[] {
-  const kinds: Shell[] = [{ id: "powershell", label: "Windows console" }];
-  if (distro) kinds.push({ id: "wsl", label: `WSL console (${distro})`, wsl: true });
+  const kinds: Shell[] = [{ id: "powershell", label: "Consola de Windows" }];
+  if (distro) kinds.push({ id: "wsl", label: `Consola WSL (${distro})`, wsl: true });
   return kinds;
 }
 
@@ -67,12 +67,70 @@ export function saveDefault(store: Store, machine: string, id: string | null): v
 }
 
 /**
- * The kind to open on a plain click: the one saved for this machine while the machine still offers it. `null` when
- * none was chosen, or when the chosen one is gone (a Git Bash that was uninstalled), which falls back to asking as
- * the client always did.
+ * The kind the menu shows as this device's default: the one saved for this machine while the machine still offers it.
+ * `null` when none was chosen, or when the chosen one is gone (a Git Bash that was uninstalled): nothing is checked.
  */
 export function defaultShell(shells: Shell[], saved: string | null): Shell | null {
   return saved ? shells.find((s) => s.id === saved) ?? null : null;
+}
+
+/** One row of Settings' "Default console" choice (S8): a console kind, or `id: null` for the Windows default of S6. */
+export interface DefaultChoice {
+  /** The kind's own id, or `null` for "None": nothing saved, so the machine's Windows default console opens. */
+  id: string | null;
+  label: string;
+}
+
+/**
+ * Settings' "Default console" choice with its current selection: "None" (the Windows default of S6) first, then every
+ * kind the machine offers, in the daemon's own order and with its own labels. `selected` is the row to check, the same
+ * one the new-console menu marks `default`; a saved kind the machine no longer offers leaves `selected` on "None".
+ */
+export function defaultConsoleChoices(shells: readonly Shell[], saved: string | null): { items: DefaultChoice[]; selected: string | null } {
+  const items: DefaultChoice[] = [{ id: null, label: "Consola predeterminada de Windows" }, ...shells.map((s) => ({ id: s.id, label: s.label }))];
+  return { items, selected: defaultShell([...shells], saved)?.id ?? null };
+}
+
+/**
+ * Applies a choice of Settings' "Default console" row: this device's default for `machine`, the very key the
+ * new-console menu reads and writes, so both stay in sync. `null` forgets it, back to the Windows default of S6.
+ */
+export function chooseDefault(store: Store, machine: string, id: string | null): void {
+  saveDefault(store, machine, id);
+}
+
+/**
+ * The kinds a machine offers, and today's two kinds when its daemon has no `GET /api/shells` (404, one older than this
+ * feature): the Windows console plus, on a machine with WSL, the default distro's. `listDistros` is the caller's
+ * `distros` from wslConsole, passed in so this module runs without importing anything (the node tests import it).
+ */
+export async function shellsOrToday(
+  token: string,
+  api: Api,
+  listDistros: (token: string, api: Api) => Promise<{ name: string; default: boolean }[]>,
+): Promise<Shell[]> {
+  const kinds = await machineShells(token, api);
+  if (kinds) return kinds;
+  const list = await listDistros(token, api);
+  return todayKinds(list.length ? (list.find((d) => d.default) ?? list[0]).name : null);
+}
+
+/**
+ * The kind a plain left click on the new-console "+" opens (S6, L7): this device's saved default while the machine
+ * offers it, and otherwise the machine's Windows default console at once — never the Windows/WSL question. `shells`
+ * is `null` on a daemon without `GET /api/shells`, and the Windows console opens then too.
+ */
+export function clickShell(shells: Shell[] | null, saved: string | null): Shell {
+  return (shells && defaultShell(shells, saved)) || windowsShell(shells);
+}
+
+/**
+ * The machine's Windows default console: the first kind the daemon lists (it puts its own default first), a kind that
+ * is not a WSL distro. On a daemon without the route, today's Windows console, whose body `{}` starts the daemon's
+ * default shell.
+ */
+function windowsShell(shells: Shell[] | null): Shell {
+  return shells?.find((s) => !s.wsl && typeof s.id === "string") ?? todayKinds(null)[0];
 }
 
 /** The body that starts `shell`: its own command, or the `{wsl: true}` body WSL consoles always took. */

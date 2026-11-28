@@ -48,12 +48,14 @@ test("turning it on answers the network: ready when listening, else check again"
 test("still not listening after turning it on is an error, not another start", () => {
   assert.deepEqual(afterStart(net()), { kind: "ready", url: "http://fl-pc.tail1234.ts.net:7420" });
   assert.deepEqual(afterStart(net({ installed: false, running: false, listening: false })), { kind: "not-installed" });
-  assert.deepEqual(afterStart(net({ listening: false })), { kind: "error", message: "Tailscale is on, but hydrod is not listening on it yet. Check again in a moment." });
+  assert.deepEqual(afterStart(net({ listening: false })), { kind: "error", message: "Tailscale está activo, pero hydrod aún no escucha en él. Vuelve a comprobar en un momento." });
 });
 
 test("an older daemon without /api/network (404) falls back to today's address flow", () => {
   assert.deepEqual(fromError("not found"), { kind: "unknown" });
   assert.deepEqual(fromError("HTTP 404 Not Found"), { kind: "unknown" });
+  assert.deepEqual(fromError("no encontrado"), { kind: "unknown" }, "a Spanish daemon without the route");
+  assert.deepEqual(fromError("HTTP 404 Not Found: no encontrado"), { kind: "unknown" });
 });
 
 test("any other failure shows the daemon's own error text", () => {
@@ -62,9 +64,9 @@ test("any other failure shows the daemon's own error text", () => {
 });
 
 test("the Devices page's Tailscale line", () => {
-  assert.equal(networkLine(net()), "Reachable on Tailscale at http://fl-pc.tail1234.ts.net:7420");
-  assert.equal(networkLine(net({ installed: false, running: false, ip: null, dns_name: null, listening: false })), "Tailscale not installed: phones cannot reach this computer yet");
-  assert.equal(networkLine(net({ running: false, listening: false })), "Tailscale stopped: it turns on when you link a phone");
-  assert.equal(networkLine(net({ listening: false })), "Tailscale on, not listening yet: it starts when you link a phone");
+  assert.equal(networkLine(net()), "Accesible por Tailscale en http://fl-pc.tail1234.ts.net:7420");
+  assert.equal(networkLine(net({ installed: false, running: false, ip: null, dns_name: null, listening: false })), "Tailscale no está instalado: los teléfonos aún no pueden llegar a este ordenador");
+  assert.equal(networkLine(net({ running: false, listening: false })), "Tailscale detenido: se enciende al vincular un teléfono");
+  assert.equal(networkLine(net({ listening: false })), "Tailscale activo, aún sin escuchar: se inicia al vincular un teléfono");
   assert.equal(networkLine(null), null);
 });

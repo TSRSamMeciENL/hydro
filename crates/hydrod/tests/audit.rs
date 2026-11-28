@@ -412,8 +412,8 @@ async fn only_the_owner_reads_the_audit_log() {
 
     for path in ["/api/audit", "/api/audit.csv"] {
         let res = srv.client().get(srv.url(path)).bearer_auth(&key).send().await.unwrap();
-        assert_error(res, 403, "owner only").await;
-        assert_error(srv.client().get(srv.url(path)).send().await.unwrap(), 401, "unauthorized").await;
+        assert_error(res, 403, "solo el propietario").await;
+        assert_error(srv.client().get(srv.url(path)).send().await.unwrap(), 401, "no autorizado").await;
         assert_eq!(srv.get(path).send().await.unwrap().status(), 200);
     }
 }
@@ -458,11 +458,11 @@ async fn the_log_filters_by_kind_and_pages_with_limit_and_before() {
 
     for bad in ["0", "-1", "abc", ""] {
         let res = srv.get(&format!("/api/audit?limit={bad}")).send().await.unwrap();
-        assert_error(res, 400, "invalid limit").await;
+        assert_error(res, 400, "limit inválido").await;
     }
     for bad in ["yesterday", "2026-13-01T00:00:00.000Z", ""] {
         let res = srv.get(&format!("/api/audit?before={bad}")).send().await.unwrap();
-        assert_error(res, 400, "invalid before").await;
+        assert_error(res, 400, "before inválido").await;
     }
 }
 
@@ -494,7 +494,7 @@ async fn the_csv_export_has_a_header_and_escapes_fields() {
     assert_eq!(csv.matches("\r\n").count(), 2, "{csv}");
     assert!(csv.contains(",pairing.created,owner,"), "{csv}");
     let res = srv.get("/api/audit.csv?limit=x").send().await.unwrap();
-    assert_error(res, 400, "invalid limit").await;
+    assert_error(res, 400, "limit inválido").await;
 }
 
 #[tokio::test]

@@ -3,9 +3,10 @@
   import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Shell, type Space } from "./lib/api";
   import type { UpdateStatus } from "./lib/updates";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, refreshesSpaces, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
-  import { bounds, clampWidth, DEFAULTS, dragWidth, keyResize, loadCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
+  import { bounds, clampWidth, DEFAULTS, desktopClass, dragWidth, keyResize, LEFT_RAIL, loadCollapsed, loadLeftCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveLeftCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { orderConsoles, moveBy } from "./lib/consoleTabs";
+  import { changesTab, escapeReview, openReview, prTab, type CenterReview } from "./lib/centerTabs";
   import { viewedMessages } from "./lib/viewed";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
@@ -24,10 +25,8 @@
     type MachineState,
     type PairedEntry,
   } from "./lib/machines";
-  import Sheet from "./lib/Sheet.svelte";
   import Sprite from "./lib/Sprite.svelte";
   import Icon from "./lib/Icon.svelte";
-  import AgentIcon from "./lib/AgentIcon.svelte";
   import { agentLook } from "./lib/agentState";
   // Review modes load on first use, so opening a console only downloads the terminal.
   const loadFiles = () => import("./lib/Files.svelte");
@@ -35,9 +34,9 @@
   const loadPulls = () => import("./lib/Pulls.svelte");
   const loadHistory = () => import("./lib/History.svelte");
   const views: [View, string, string][] = [
-    ["files", "Files", "i-files"],
-    ["changes", "Changes", "i-diff"],
-    ["history", "History", "i-history"],
+    ["files", "Archivos", "i-files"],
+    ["changes", "Cambios", "i-diff"],
+    ["history", "Historial", "i-history"],
     ["prs", "PRs", "i-pr"],
   ];
   const loaders = { files: loadFiles, changes: loadChanges, history: loadHistory, prs: loadPulls };
@@ -59,7 +58,9 @@
   const loadToasts = () => import("./lib/Toasts.svelte");
   const loadFileTab = () => import("./lib/FileTab.svelte");
   const loadTitleBar = () => import("./lib/TitleBar.svelte");
-  const loadDrawer = () => import("./lib/Drawer.svelte");
+  // The left panel and the overlays' sheet load on demand: the first load keeps only the shell around them.
+  const loadSidebar = () => import("./lib/Sidebar.svelte");
+  const loadSheet = () => import("./lib/Sheet.svelte");
   const loadStatus = () => import("./lib/ConsoleStatus.svelte");
   const loadTabs = () => import("./lib/TabStrip.svelte");
   const loadCrumbs = () => import("./lib/Breadcrumbs.svelte");
@@ -69,6 +70,9 @@
   const loadReview = () => import("./lib/ReviewPanel.svelte");
   const loadBanner = () => import("./lib/WaitingBanner.svelte");
   const loadQuick = () => import("./lib/QuickOpen.svelte");
+  // The centre's review tabs (sidebar-redesign S3): the changed files and a pull request, each in its own chunk.
+  const loadCenterChanges = () => import("./lib/CenterChanges.svelte");
+  const loadCenterPr = () => import("./lib/CenterPr.svelte");
   // The update notice is its own lazy chunk, fetched only once GET /api/updates says there is something to tell.
   const loadUpdateNotice = () => import("./lib/UpdateNotice.svelte");
   import Terminal from "./lib/Terminal.svelte";
@@ -94,7 +98,6 @@
   /** The console each space was left on this session, so switching back to it restores that one, not the last. */
   let consoleMemory = $state<ConsoleMemory>({});
   let error = $state<string | null>(null);
-  let drawerOpen = $state(false);
   let creating = $state(false);
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);
   /** Phones and narrow windows: one view at a time. */
@@ -105,13 +108,17 @@
   let settingsOpen = $state(false);
   /** Desktop: quick open (the Go to file shortcut) over the centre. */
   let quick = $state(false);
+  /** Desktop: the review tab open in each space's centre (the changed files or a pull request), if any. */
+  let reviews = $state<Record<string, CenterReview>>({});
+  /** What the context bar knows per space (changed files, the branch's pull request): the review tabs' labels. */
+  let contexts = $state<Record<string, { changed: number | null; pr: number | null }>>({});
   /** The desktop shortcuts: their own chunk, so the first load only holds the call below (`keydown`). */
   let shortcuts: typeof import("./lib/shortcuts") | null = null;
   $effect(() => {
     if (!phone && !shortcuts) import("./lib/shortcuts").then((m) => (shortcuts = m), () => {});
   });
-  /** Wide windows: the left panel folded away (Ctrl+B); narrower ones slide the drawer instead. */
-  let leftHidden = $state(false);
+  /** The left panel folded to its 52 px rail (Ctrl+Shift+B), on a wide window and on a half one; a phone has none. */
+  let leftRail = $state(loadLeftCollapsed(localStorage, desktopClass(window.innerWidth) ?? "wide"));
 
   /** What a shortcut may do here: the live state it reads and the actions it calls (the rules live in shortcuts.ts). */
   const shortcutHost: import("./lib/shortcuts").Host = {
@@ -127,11 +134,17 @@
     },
     quick: () => (quick = true),
     pick: pickConsole,
-    panel: () => (wide ? (leftHidden = !leftHidden) : (drawerOpen = !drawerOpen)),
+    panel: () => setLeftRail(!leftRail),
   };
 
   /** Every desktop key press: one combination, one action, and no browser default on a bound key. */
   function shortcutKey(e: KeyboardEvent) {
+    // Esc on a centre review tab returns to the console; the terminal is not the focus then, so it is this handler's.
+    if (!e.defaultPrevented && e.key === "Escape" && !phone && centerReview && escapeReview(centerReview).closed) {
+      e.preventDefault();
+      closeReview();
+      return;
+    }
     if (shortcuts && !phone && shortcuts.keydown(e, localStorage, document.activeElement, shortcutHost)) e.preventDefault();
   }
 
@@ -239,19 +252,21 @@
 
   /** The notice's Install: hydrod downloads, checks and starts the installer (its progress shows in Settings). */
   async function installUpdate() {
-    if (!token) throw new Error("Only the PC's owner can install an update");
+    if (!token) throw new Error("Solo el propietario del PC puede instalar una actualización");
     await api(token, "POST", "/updates/install");
   }
   let branches = $state<Record<string, string | null>>({});
+  /** How many files each space has changed, for the project rows' ±N (S1); absent until `git/status` answers. */
+  let changed = $state<Record<string, number>>({});
   let menu = $state<"machine" | "project" | null>(null);
   let review = $state<"changes" | "prs">("changes");
   /** The phone keyboard is up while the console's keyboard field has focus; the bottom navigation steps aside. */
   let typing = $state(false);
   const sections: [Section, string, string][] = [
-    ["machines", "Machines", "i-home"],
-    ["agents", "Agents", "i-agent"],
-    ["alerts", "Alerts", "i-bell"],
-    ["settings", "Settings", "i-tune"],
+    ["machines", "Equipos", "i-home"],
+    ["agents", "Agentes", "i-agent"],
+    ["alerts", "Alertas", "i-bell"],
+    ["settings", "Ajustes", "i-tune"],
   ];
 
   $effect(() => saveNav(localStorage, nav));
@@ -294,8 +309,11 @@
   async function loadBranches(ids: string[]) {
     if (!session) return;
     const t = session;
-    const found = await Promise.all(ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => s.branch, () => null)));
-    branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]])) };
+    const found = await Promise.all(
+      ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => ({ branch: s.branch, changed: s.files.length }), () => null)),
+    );
+    branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]?.branch ?? null])) };
+    changed = { ...changed, ...Object.fromEntries(ids.flatMap((id, i) => (found[i] ? [[id, found[i]!.changed]] : []))) };
   }
 
   /** Name, OS and address of this machine from `GET /api/machine`; until it answers the card shows the page's host. */
@@ -317,6 +335,7 @@
       shownSession = s;
       spaces = [];
       branches = {};
+      changed = {};
       activeSpaceId = null;
       activeConsoleId = null;
       consoleMemory = {};
@@ -368,7 +387,27 @@
   /** Widths as the user left them; what is shown is clamped to the current window. */
   let widths = $state(loadWidths(localStorage));
   let viewport = $state(window.innerWidth);
-  let leftWidth = $derived(clampWidth("left", widths.left, viewport, bounds("right", viewport, 0).min));
+  // The review panel is not on screen in a narrow window, so the left panel only has to leave the console its minimum.
+  let leftWidth = $derived(clampWidth("left", widths.left, viewport, wide ? bounds("right", viewport, 0).min : 0));
+  /** What the left column takes: the rail's 52 px, or the panel's saved width. */
+  let sidebarWidth = $derived(leftRail ? LEFT_RAIL : leftWidth);
+  /** The panel class the left panel's saved state belongs to; a phone has none (panels.ts). */
+  let panelClass = $derived(desktopClass(viewport));
+  let classShown = untrack(() => panelClass);
+  // Crossing 1000 px swaps to that class's own state: open full screen, folded at half screen, as the user left it.
+  $effect(() => {
+    const c = panelClass;
+    if (!c || c === classShown) return;
+    classShown = c;
+    untrack(() => (leftRail = loadLeftCollapsed(localStorage, c)));
+  });
+
+  /** Folds or unfolds the left panel and saves the choice for this width class. */
+  function setLeftRail(rail: boolean) {
+    if (rail === leftRail) return;
+    leftRail = rail;
+    if (panelClass) saveLeftCollapsed(localStorage, panelClass, rail);
+  }
   let rightWidth = $derived(clampWidth("right", widths.right, viewport, leftWidth));
   let dragging = $state<Side | null>(null);
   const shown = (side: Side) => (side === "left" ? leftWidth : rightWidth);
@@ -440,6 +479,7 @@
   function openConsole(spaceId: string, consoleId: string) {
     activeSpaceId = spaceId;
     activeConsoleId = consoleId;
+    closeReview(spaceId);
     if (center[spaceId]?.file) setCenter(spaceId, pickCenterConsole(center[spaceId]));
     mode = "terminal";
     page = "console";
@@ -449,6 +489,7 @@
 
   function pickConsole(id: string | null) {
     activeConsoleId = id;
+    closeReview();
     if (strip.file) setCenter(activeSpaceId, pickCenterConsole(strip));
     focusConsole();
   }
@@ -462,7 +503,54 @@
   /** A file picked in the explorer (desktop): a center tab next to the consoles; a single click there previews it. */
   function openFile(path: string, how?: "preview") {
     setCenter(activeSpaceId, openCenterFile(strip, path, how === "preview"));
+    closeReview();
     mode = "terminal";
+  }
+
+  /** The review tab of the space on screen (the changed files or a pull request), shown instead of the console. */
+  let centerReview = $derived(activeSpaceId ? (reviews[activeSpaceId] ?? null) : null);
+  let reviewContext = $derived(activeSpaceId ? contexts[activeSpaceId] : undefined);
+  let reviewPr = $derived(centerReview?.view === "pr" ? centerReview.number : 0);
+
+  /** Opens Changes or a PR in the centre (the context bar's two buttons), replacing the review tab on screen. */
+  function openReviewTab(next: CenterReview) {
+    const id = activeSpaceId;
+    if (!id) return;
+    const current = reviews[id] ?? null;
+    const tab = openReview(current, next);
+    if (tab === current) return;
+    reviews = { ...reviews, [id]: tab };
+  }
+
+  function openChanges() {
+    openReviewTab(changesTab());
+  }
+
+  function openPr(number: number) {
+    openReviewTab(prTab(number));
+  }
+
+  /** Back to the console: the tab's × or Esc. */
+  function closeReview(spaceId = activeSpaceId) {
+    if (!spaceId || !reviews[spaceId]) return;
+    const { [spaceId]: _, ...rest } = reviews;
+    reviews = rest;
+  }
+
+  /** The context bar reports what it knows; the same answer is not stored twice. */
+  function setContext(c: { changed: number | null; pr: number | null }) {
+    const id = activeSpaceId;
+    if (!id) return;
+    const before = contexts[id];
+    if (before && before.changed === c.changed && before.pr === c.pr) return;
+    contexts = { ...contexts, [id]: c };
+  }
+
+  /** The narrow window's mode switch: a review view replaces the console, so the centre tab closes first. */
+  function switchMode(m: "terminal" | View) {
+    closeReview();
+    if (m === "terminal") mode = "terminal";
+    else openView(m);
   }
 
   function setDirty(path: string, on: boolean) {
@@ -698,20 +786,17 @@
     if (leaving && leaving !== id && leavingConsole) consoleMemory = rememberConsole(consoleMemory, leaving, leavingConsole);
     activeSpaceId = id;
     activeConsoleId = recallConsole(consoleMemory, id, spaces.find((s) => s.id === id)?.consoles.map((c) => c.id) ?? []);
-    drawerOpen = false;
     focusConsole();
   }
 
   function openPage(p: "processes") {
     page = page === p ? "console" : p;
     creating = false;
-    drawerOpen = false;
   }
 
   function openSettings() {
     settingsOpen = true;
     creating = false;
-    drawerOpen = false;
   }
 
   function closeSettings() {
@@ -755,8 +840,8 @@
   }
 
   /**
-   * The strip's "+" (phone too). A plain click opens this device's default console kind, and until one is chosen the
-   * question the app always asked (Windows or WSL, on a machine with WSL). `anchor` is a right click (Shift+F10, the
+   * The strip's "+" (phone too). A plain click opens this device's default console kind, and with none chosen the
+   * machine's Windows default console at once (no Windows/WSL question, S6). `anchor` is a right click (Shift+F10, the
    * menu key): it asks which kind to start instead, from the machine's own list.
    */
   async function newConsole(anchor?: HTMLElement) {
@@ -771,8 +856,8 @@
       const pick = await k.pickConsoleKind(await consoleKinds(), machineKey(), anchor);
       return pick ? startConsole(s, m.consoleBody(pick.shell)) : undefined;
     }
-    const def = m.defaultShell(await consoleKinds(), m.savedDefault(localStorage, machineKey()));
-    return startConsole(s, def ? m.consoleBody(def) : await (await loadDialog()).consoleKind(session!, s));
+    const shells = await m.machineShells(session!, api);
+    return startConsole(s, m.consoleBody(m.clickShell(shells, m.savedDefault(localStorage, machineKey()))));
   }
 
   async function closeConsole(id: string) {
@@ -879,7 +964,7 @@
       const path = await attachImage(session, id, file, remote(session), credentials(session));
       // A slow upload may finish after the user moved to another console: never type into that one.
       if (activeConsoleId === id) terminal?.sendKey(promptPath(path));
-      else attachNote = "Image sent; its console is no longer open";
+      else attachNote = "Imagen enviada; su consola ya no está abierta";
     } catch (e) {
       attachNote = errorMessage(e);
     } finally {
@@ -934,7 +1019,7 @@
 <Sprite />
 <svelte:window onkeydown={shortcutKey} />
 {#snippet chunkFail(e: unknown)}
-  <div class="alert chunk-fail" role="alert">{errorMessage(e)} <button class="btn tonal sm" onclick={() => location.reload()}>Reload</button></div>
+  <div class="alert chunk-fail" role="alert">{errorMessage(e)} <button class="btn tonal sm" onclick={() => location.reload()}>Recargar</button></div>
 {/snippet}
 {#if chrome}
 {#await loadTitleBar() then bar}
@@ -992,9 +1077,9 @@
       {@const m = navMachine}
       {@const look = machineState(!m.current && probes[m.id]?.state === "revoked" ? "revoked" : reachable ? "online" : "offline")}
       <header class="ptop">
-        <button class="icon-btn" aria-label="Back to machines" onclick={goBack}><Icon name="i-back" /></button>
+        <button class="icon-btn" aria-label="Volver a equipos" onclick={goBack}><Icon name="i-back" /></button>
         <span class="t"><b>{m.name}</b><span><span class="dot {look.dot}"></span> {look.text}{m.os ? ` · ${m.os}` : ""}</span></span>
-        <button class="icon-btn" aria-label="Machine menu" onclick={() => (menu = "machine")}><Icon name="i-more" /></button>
+        <button class="icon-btn" aria-label="Menú del equipo" onclick={() => (menu = "machine")}><Icon name="i-more" /></button>
       </header>
       {#if error}<div class="error">{error}</div>{/if}
       <div class="pbody">
@@ -1025,7 +1110,7 @@
       <header class="ptop">
         <span class="logo"><Icon name="i-hydro" size={18} /></span>
         <span class="t gap"><b>{section === "machines" ? "Hydro" : sections.find((x) => x[0] === section)?.[1]}</b><span>{homeSubtitle(machines.length, everyWaiting)}</span></span>
-        {#if section === "machines"}<button class="icon-btn" aria-label="Link a machine" title="Link a machine" onclick={() => (linking = { url: "" })}><Icon name="i-add" /></button>{/if}
+        {#if section === "machines"}<button class="icon-btn" aria-label="Vincular un equipo" title="Vincular un equipo" onclick={() => (linking = { url: "" })}><Icon name="i-add" /></button>{/if}
       </header>
       {#if error && section !== "settings"}<div class="error">{error}</div>{/if}
       <div class="pbody">
@@ -1054,49 +1139,62 @@
     {#if creating && !linking}{@render openProject(navMachine?.name ?? machines[0].name)}{/if}
   </div>
 {:else}
-  <div class="shell" class:wide class:drawer-open={drawerOpen} class:left-hidden={wide && leftHidden} class:dragging={dragging !== null}>
-    <nav class="drawer" aria-label="Projects and agents" style:width={wide ? `${leftWidth}px` : null}>
-      {#await loadDrawer() then view}
+  <div class="shell" class:wide class:dragging={dragging !== null}>
+    <!-- The frame, its width and its background stay here; the panel itself arrives in its own chunk. -->
+    <nav class="drawer" class:rail={leftRail} aria-label="Proyectos y agentes" style:width="{sidebarWidth}px">
+      {#await loadSidebar() then view}
         <view.default
+          rail={leftRail}
+          ontoggle={() => setLeftRail(!leftRail)}
           {spaces}
           {branches}
+          {changed}
           agents={allAgents}
           {activeSpaceId}
           {activeConsoleId}
           {page}
           {settingsOpen}
-          {owner}
           {error}
           {now}
           {hooks}
           tip={agentTip}
-          oncreate={() => { creating = true; drawerOpen = false; }}
+          oncreate={() => (creating = true)}
           onselect={selectSpace}
           ondelete={deleteSpace}
-          onopen={(s: string, c: string) => { openConsole(s, c); drawerOpen = false; }}
+          onopen={(s: string, c: string) => openConsole(s, c)}
           onprocesses={() => openPage("processes")}
           onsettings={openSettings}
         />
       {:catch e}{@render chunkFail(e)}{/await}
     </nav>
-    {#if wide && !leftHidden}
-      {@render handle("left", "Resize spaces panel")}
+    {#if wide && !leftRail}
+      {@render handle("left", "Redimensionar el panel de proyectos")}
     {/if}
-    <button class="scrim" aria-label="Close menu" onclick={() => (drawerOpen = false)}></button>
 
     <section class="main">
-      <!-- The project's name and path sit beside the console tabs; this row only switches views in narrow windows. -->
-      {#if activeSpace && !wide && onConsole}
-        <header class="appbar">
-          <div class="segmented modes">
-            <button class:on={mode === "terminal"} onclick={() => (mode = "terminal")}>Terminal</button>
-            {#each views as [v, label]}
-              <button class:on={mode === v} onclick={() => openView(v)}>{label}</button>
-            {/each}
-          </div>
-        </header>
-      {/if}
       {#if activeSpace && consoleShown && !chrome}{@render consoleTabs(activeSpace)}{/if}
+      <!-- Narrow desktop (761-999 px): the context bar sits UNDER the tab strip, as artboard 01 cases 5-6 draw it, and
+           carries branch, the mode switch and the counts (sidebar-redesign S3), since there is no review panel there. -->
+      {#if activeSpace && !wide && onConsole}
+        <div class="ctxbar">
+          {#await loadStatus() then view}
+            <view.default
+              token={token!}
+              space={activeSpace}
+              consoleId={activeConsoleId}
+              machine={machines[0]?.name}
+              {now}
+              {hooks}
+              narrow
+              tight={!leftRail}
+              {mode}
+              review={centerReview?.view ?? null}
+              onmode={switchMode}
+              oncontext={setContext}
+            />
+          {:catch e}{@render chunkFail(e)}{/await}
+        </div>
+      {/if}
       {#if error}<div class="error">{error}</div>{/if}
       {#if banner}{@render bannerBar(banner)}{/if}
       <div class="viewport" class:card={wide && onConsole && !!(activeConsoleId || fileOn)} id="center-panel" role="tabpanel" aria-labelledby={fileOn ? `tab-f${strip.files.indexOf(fileOn)}` : `tab-c${activeConsoleId}`}>
@@ -1106,7 +1204,7 @@
           {/await}
         {:else if activeSpace && !wide && mode !== "terminal"}
           {#await loaders[mode]()}
-            <div class="placeholder">Loading…</div>
+            <div class="placeholder">Cargando…</div>
           {:then view}
             <view.default token={token!} space={activeSpace} compact={narrowScreen} onopen={openFile} opened={strip} />
           {:catch e}
@@ -1116,15 +1214,26 @@
           <!-- The status line keeps its height while it loads, so the terminal never resizes for it. -->
           <div class="cstatus">
             {#await loadStatus() then view}
-              <view.default token={token!} space={activeSpace} consoleId={activeConsoleId} machine={machines[0]?.name} {now} {hooks} />
+              <view.default
+                token={token!}
+                space={activeSpace}
+                consoleId={activeConsoleId}
+                machine={machines[0]?.name}
+                {now}
+                {hooks}
+                review={centerReview?.view ?? null}
+                onchanges={openChanges}
+                onpr={openPr}
+                oncontext={setContext}
+              />
             {:catch e}{@render chunkFail(e)}{/await}
           </div>
-          <!-- Kept running under a file tab; inert so typing never reaches the hidden console. -->
-          <div class="layer con" inert={!!fileOn}>{@render terminalView()}</div>
+          <!-- Kept running under a file or review tab; inert so typing never reaches the hidden console. -->
+          <div class="layer con" inert={!!fileOn || !!centerReview}>{@render terminalView()}</div>
         {:else if activeSpace}
-          <div class="placeholder"><button class="btn tonal" onclick={() => newConsole()}><Icon name="i-add" size={18} />Open a console in {activeSpace.name}</button></div>
+          <div class="placeholder"><button class="btn tonal" onclick={() => newConsole()}><Icon name="i-add" size={18} />Abrir una consola en {activeSpace.name}</button></div>
         {:else}
-          <div class="placeholder"><button class="btn tonal" onclick={() => (creating = true)}><Icon name="i-add" size={18} />Open a project folder</button></div>
+          <div class="placeholder"><button class="btn tonal" onclick={() => (creating = true)}><Icon name="i-add" size={18} />Abrir una carpeta de proyecto</button></div>
         {/if}
         {#if fileOn && activeSpace}
           <div class="layer fileon">
@@ -1140,6 +1249,19 @@
             </div>
           </div>
         {/if}
+        {#if activeSpace && centerReview?.view === "changes"}
+          <div class="layer reviewon">
+            {#await loadCenterChanges() then view}
+              <view.default token={token!} space={activeSpace} />
+            {:catch e}{@render chunkFail(e)}{/await}
+          </div>
+        {:else if activeSpace && centerReview?.view === "pr"}
+          <div class="layer reviewon">
+            {#await loadCenterPr() then view}
+              <view.default token={token!} space={activeSpace} number={reviewPr} onclose={() => closeReview()} />
+            {:catch e}{@render chunkFail(e)}{/await}
+          </div>
+        {/if}
         {#if quick && activeSpace}
           {#await loadQuick() then view}
             <view.default token={token!} space={activeSpace} {strip} onopen={openFile} onclose={() => (quick = false)} />
@@ -1150,8 +1272,8 @@
     </section>
 
     {#if wide}
-      {#if !collapsed}{@render handle("right", "Resize review panel")}{/if}
-      <aside class="panel" class:collapsed aria-label="Review" style:width="{collapsed ? RAIL : rightWidth}px">
+      {#if !collapsed}{@render handle("right", "Redimensionar el panel de revisión")}{/if}
+      <aside class="panel" class:collapsed aria-label="Revisión" style:width="{collapsed ? RAIL : rightWidth}px">
         {#await loadReview() then view}
           <view.default {views} {panel} {collapsed} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} />
         {:catch e}{@render chunkFail(e)}{/await}
@@ -1159,7 +1281,9 @@
     {/if}
     {#if creating}{@render openProject(location.hostname)}{/if}
     {#if settingsOpen}
-      <Sheet title="Settings" dialog large onclose={closeSettings}>{@render settings()}</Sheet>
+      {#await loadSheet() then view}
+        <view.default title="Ajustes" dialog large onclose={closeSettings}>{@render settings()}</view.default>
+      {:catch e}{@render chunkFail(e)}{/await}
     {/if}
   </div>
 {/if}
@@ -1185,17 +1309,19 @@
 {/if}
 
 {#snippet openProject(machine: string)}
-  <Sheet title="Open project" dialog onclose={closeCreating}>
-    {#await loadNewSpace() then view}
-      <view.default token={session!} {machine} oncreated={spaceCreated} oncancel={closeCreating} />
-    {/await}
-  </Sheet>
+  {#await loadSheet() then sheet}
+    <sheet.default title="Abrir proyecto" dialog onclose={closeCreating}>
+      {#await loadNewSpace() then view}
+        <view.default token={session!} {machine} oncreated={spaceCreated} oncancel={closeCreating} />
+      {/await}
+    </sheet.default>
+  {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
-    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={() => newConsole()} onnewmenu={(a: HTMLElement) => newConsole(a)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} review={centerReview} reviewCount={reviewContext?.changed ?? null} onclosereview={() => closeReview()} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={() => newConsole()} onnewmenu={(a: HTMLElement) => newConsole(a)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
@@ -1214,11 +1340,11 @@
 {#snippet keyBar()}
   <div class="keys">
     <!-- pointerdown default would move focus off the keyboard field and close the keyboard. -->
-    {#if touch}<button class="kbd" class:on={typing} aria-pressed={typing} onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Keyboard" aria-label="Keyboard"><Icon name="i-keyboard" size={18} /></button>{/if}
+    {#if touch}<button class="kbd" class:on={typing} aria-pressed={typing} onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Teclado" aria-label="Teclado"><Icon name="i-keyboard" size={18} /></button>{/if}
     {#each keys as [label, seq]}
       <button onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.sendKey(seq)}>{label}</button>
     {/each}
-    <button onpointerdown={(e) => e.preventDefault()} onclick={() => attachPicker?.click()} disabled={attaching} title={attaching ? "Sending image…" : "Send an image to the agent"} aria-label="Send an image to the agent"><Icon name="i-attach" size={18} /></button>
+    <button onpointerdown={(e) => e.preventDefault()} onclick={() => attachPicker?.click()} disabled={attaching} title={attaching ? "Enviando la imagen…" : "Enviar una imagen al agente"} aria-label="Enviar una imagen al agente"><Icon name="i-attach" size={18} /></button>
     <input type="file" accept="image/*" hidden bind:this={attachPicker} onchange={onAttach} />
     {#if attachNote}<span class="attach-note" role="alert">{attachNote}</span>{/if}
   </div>
@@ -1226,12 +1352,12 @@
 
 {#snippet settings()}
   {#await loadSettings() then view}
-    <view.default token={settingsToken!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Spaces {leftWidth} px · review {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
+    <view.default token={settingsToken!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Proyectos {leftWidth} px · revisión {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
   {/await}
 {/snippet}
 
 {#snippet homeNav(on: Section)}
-  <nav class="pnav" aria-label="Main">
+  <nav class="pnav" aria-label="Principal">
     {#each sections as [s, label, icon]}
       <button class:on={on === s} aria-current={on === s ? "page" : undefined} onclick={() => go(home(s))}>
         <span class="pill"><Icon name={icon} />{#if s === "agents" && everyWaiting}<span class="app-badge waiting">{everyWaiting}</span>{/if}</span>{label}
@@ -1257,7 +1383,7 @@
     onpointerdown={(e) => startResize(side, e)}
     onkeydown={(e) => resizeKey(side, e)}
   >
-    {#if dragging === side}<span class="tip {side}">↔ {shown(side)} px · saved on release</span>{/if}
+    {#if dragging === side}<span class="tip {side}">↔ {shown(side)} px · se guarda al soltar</span>{/if}
   </div>
 {/snippet}
 
@@ -1266,12 +1392,10 @@
   .shell.dragging { cursor: col-resize; user-select: none; }
   .logo { width: 28px; height: 28px; border-radius: 7px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
 
-  /* Navigation drawer: a flat sidebar, its rows and labels draw the structure (Drawer.svelte); the resize handle's
-     hairline is its edge on wide windows. */
-  .drawer { width: 260px; flex-shrink: 0; background: var(--surface-low); border-right: var(--hair); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  .shell.left-hidden .drawer { display: none; }
-  .shell.wide .drawer { border-right: 0; }
-  .scrim { display: none; }
+  /* The left column (Sidebar.svelte, lazy): a flat panel or its 52 px rail; on wide windows the resize handle draws the
+     edge, so the panel itself has none there. */
+  .drawer { flex-shrink: 0; background: var(--surface-low); border-right: var(--hair); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .shell.wide .drawer:not(.rail) { border-right: 0; }
 
   /* Resize handles: a hairline against their panel; the grip shows on hover, focus and drag. */
   .handle { position: relative; width: 6px; flex-shrink: 0; cursor: col-resize; display: grid; place-items: center; touch-action: none; }
@@ -1287,9 +1411,8 @@
 
   /* Center */
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
-  .appbar { display: flex; align-items: center; justify-content: flex-end; min-height: 36px; padding: 0 6px; min-width: 0; background: var(--surface-low); border-bottom: var(--hair); }
-  .modes { flex-shrink: 0; }
-  .modes button { padding: 0 10px; white-space: nowrap; }
+  /* The narrow window's context bar over the centre; the console frame below it has no status line of its own. */
+  .ctxbar { flex: none; }
   /* The tab strip (lazy TabStrip.svelte) and the file tab's breadcrumbs keep their height while they load. */
   .strip-wait { height: var(--strip); flex: none; background: var(--surface-low); border-bottom: var(--hair); }
   :global(.titlebar) .strip-wait { flex: 1; height: 100%; background: transparent; border-bottom: 0; }
@@ -1302,8 +1425,12 @@
   .fileon { display: flex; flex-direction: column; }
   .crumbs { height: var(--status); flex: none; }
   .fbody { position: relative; flex: 1; min-height: 0; }
-  .cstatus { position: absolute; inset: 0 0 auto; height: var(--status); }
-  .layer.con { top: var(--status); }
+  .cstatus { position: absolute; inset: 0 0 auto; height: var(--row); }
+  /* The 32 px context bar sits inside the console frame on a wide window only; under it is the terminal, then a file
+     or review tab over both. */
+  .shell.wide .layer.con { top: var(--row); }
+  .layer.reviewon { display: flex; flex-direction: column; background: var(--surface-lowest); }
+  .shell.wide .layer.reviewon { top: var(--row); }
   /* Key bar (artboard 03): 40×36 keys, 4 px gaps, essential keys first. */
   .keys { display: none; align-items: center; gap: 4px; min-height: var(--p-keys); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-container); border-top: var(--hair); overflow-x: auto; scrollbar-width: none; flex: none; }
   .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--mono); }
@@ -1316,10 +1443,7 @@
   .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); }
   .panel.collapsed { border-left: var(--hair); }
 
-  /* Windows narrower than the three columns: the drawer stays, review views replace the console. */
-  @media (max-width: 999px) {
-    .drawer { width: 240px; }
-  }
+  /* Windows narrower than the three columns: same panel and rail, review views replace the console. */
   @media (pointer: coarse) { .keys { display: flex; } }
 
   /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03). */

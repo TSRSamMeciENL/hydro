@@ -15,7 +15,7 @@ export function showGroupHeading(groupCount: number, distro: string | null): boo
 /** The agents section's label: "AGENTS" while the drawer lists a single machine, and "AGENTS · THIS COMPUTER" once
  * there is more than one machine group to tell it apart from. */
 export function agentsHeading(machineGroups: number): string {
-  return machineGroups > 1 ? "AGENTS · THIS COMPUTER" : "AGENTS";
+  return machineGroups > 1 ? "AGENTES · ESTE EQUIPO" : "AGENTES";
 }
 
 /** An agent row's one-line detail: what it is doing and how long ago it said so (`ago` is empty without a time), else

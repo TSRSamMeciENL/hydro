@@ -119,7 +119,7 @@ export const VIEW_CONSOLE_ACTION = "open";
 
 /** The actions a notification the app shows offers; the plugin's `register_action_types` takes this shape. */
 export function consoleActions() {
-  return [{ id: VIEW_CONSOLE, actions: [{ id: VIEW_CONSOLE_ACTION, title: "View console" }] }];
+  return [{ id: VIEW_CONSOLE, actions: [{ id: VIEW_CONSOLE_ACTION, title: "Ver consola" }] }];
 }
 
 /** The page's end of the app's `hydroPushClick` bridge (MainActivity/PushClicks.kt); null without it. */

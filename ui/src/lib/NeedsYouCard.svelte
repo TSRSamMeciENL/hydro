@@ -32,11 +32,11 @@
       <b>{waitingText(a)}</b>
       <span>{it.machine ? `${it.machine.name} › ` : ""}{it.ref.space.name} · {it.ref.console.name?.trim() || it.ref.console.title}{ago ? ` · ${ago}` : ""}</span>
     </button>
-    <button class="btn filled sm reply" onclick={() => onopen(it)}>Reply</button>
+    <button class="btn filled sm reply" onclick={() => onopen(it)}>Responder</button>
   </div>
 {/each}
 {#if onmore && items.length > shown.length}
-  <button class="more" onclick={onmore}>{items.length - shown.length} more need you · Agents</button>
+  <button class="more" onclick={onmore}>{items.length - shown.length} más te necesitan · Agentes</button>
 {/if}
 
 <style>

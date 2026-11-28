@@ -9,8 +9,8 @@ const tokens = new Map([...root.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => 
 
 test("the compact design's tokens are defined once in :root with the approved values (design/hydro-compact 05-08)", () => {
   const want: Record<string, string> = {
-    "--row": "26px",
-    "--strip": "32px",
+    "--row": "32px",
+    "--strip": "36px",
     "--status": "24px",
     "--p-top": "48px",
     "--p-nav": "56px",

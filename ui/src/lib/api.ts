@@ -368,7 +368,7 @@ export function errorText(status: number, statusText: string, body: string): str
 
 /** Never empty, so an error is never shown as a blank or a bare "error". */
 export const errorMessage = (e: unknown): string =>
-  (e instanceof Error ? e.message || e.name : e == null ? "" : String(e)) || "Unknown error";
+  (e instanceof Error ? e.message || e.name : e == null ? "" : String(e)) || "Error desconocido";
 
 export async function api<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -383,13 +383,13 @@ export async function api<T>(token: string, method: string, path: string, body?:
       credentials: credentials(token),
     });
   } catch (e) {
-    throw new Error(`Cannot reach hydrod: ${errorMessage(e)}`);
+    throw new Error(`No se puede llegar a hydrod: ${errorMessage(e)}`);
   }
   if (res.status === 401) throw new Unauthorized("unauthorized");
   if (!res.ok) throw new HttpError(res.status, errorText(res.status, res.statusText, await res.text().catch(() => "")));
   if (res.status === 204) return undefined as T;
   return res.json().catch((e) => {
-    throw new Error(`Invalid answer from hydrod (HTTP ${res.status}): ${errorMessage(e)}`);
+    throw new Error(`Respuesta inválida de hydrod (HTTP ${res.status}): ${errorMessage(e)}`);
   });
 }
 

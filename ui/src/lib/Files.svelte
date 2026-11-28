@@ -312,7 +312,7 @@
       try {
         await upload(token, space.id, currentDir, files, false);
       } catch (e) {
-        if (!(e instanceof Conflict) || !(await ask({ title: "Overwrite?", message: `${e.message}.`, confirm: "Overwrite", danger: true }))) throw e;
+        if (!(e instanceof Conflict) || !(await ask({ title: "¿Sobrescribir?", message: `${e.message}.`, confirm: "Sobrescribir", danger: true }))) throw e;
         await upload(token, space.id, currentDir, files, true);
       }
       await load(currentDir);
@@ -506,7 +506,7 @@
         entries = await countTree(call, space.id, entry.path);
       } catch (e) {
         // Never delete a folder without being able to say how much goes with it.
-        error = `Could not count what ${entry.name} holds: ${(e as Error).message}`;
+        error = `No se pudo contar lo que contiene ${entry.name}: ${(e as Error).message}`;
         return;
       }
     }
@@ -592,28 +592,28 @@
 </script>
 
 <div class="files" class:solo={!!onopen} class:viewing={viewing && active !== null}>
-  <section class="explorer" aria-label="Project files">
+  <section class="explorer" aria-label="Archivos del proyecto">
     <div class="tools">
-      <span class="label-s lb" title={currentDir || space.name}>EXPLORER</span>
+      <span class="label-s lb" title={currentDir || space.name}>EXPLORADOR</span>
       <span class="grow pn" title={space.name}>{space.name}</span>
-      <button class="icon-btn sm ofiles" title="Open files ({tabs.length})" aria-label="Open files ({tabs.length})" aria-haspopup="dialog" onclick={() => apply({ type: "sheet", open: true })}><Icon name="i-files" size={16} />{#if tabs.length}<span class="app-badge" aria-hidden="true">{tabs.length}</span>{/if}</button>
-      <button class="icon-btn sm" title="New file in /{currentDir}" aria-label="New file" onclick={() => startNew("create", currentDir)}><Icon name="i-file-add" size={16} /></button>
-      <button class="icon-btn sm newfolder" title="New folder in /{currentDir}" aria-label="New folder" onclick={() => startNew("mkdir", currentDir)}><Icon name="i-folder-add" size={16} /></button>
-      <button class="icon-btn sm" title={busy ? "Uploading…" : `Upload to /${currentDir}`} aria-label="Upload files" disabled={busy} onclick={() => picker.click()}><Icon name="i-upload" size={16} /></button>
-      <button class="icon-btn sm collapse" title="Collapse all" aria-label="Collapse all" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
-      <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Show ignored files" aria-label="Show ignored files" onclick={toggleIgnored}><Icon name="i-tune" size={16} /></button>
+      <button class="icon-btn sm ofiles" title="Archivos abiertos ({tabs.length})" aria-label="Archivos abiertos ({tabs.length})" aria-haspopup="dialog" onclick={() => apply({ type: "sheet", open: true })}><Icon name="i-files" size={16} />{#if tabs.length}<span class="app-badge" aria-hidden="true">{tabs.length}</span>{/if}</button>
+      <button class="icon-btn sm" title="Nuevo archivo en /{currentDir}" aria-label="Nuevo archivo" onclick={() => startNew("create", currentDir)}><Icon name="i-file-add" size={16} /></button>
+      <button class="icon-btn sm newfolder" title="Nueva carpeta en /{currentDir}" aria-label="Nueva carpeta" onclick={() => startNew("mkdir", currentDir)}><Icon name="i-folder-add" size={16} /></button>
+      <button class="icon-btn sm" title={busy ? "Subiendo…" : `Subir a /${currentDir}`} aria-label="Subir archivos" disabled={busy} onclick={() => picker.click()}><Icon name="i-upload" size={16} /></button>
+      <button class="icon-btn sm collapse" title="Contraer todo" aria-label="Contraer todo" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
+      <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Mostrar los archivos ignorados" aria-label="Mostrar los archivos ignorados" onclick={toggleIgnored}><Icon name="i-tune" size={16} /></button>
       <input type="file" multiple hidden bind:this={picker} onchange={onPick} />
     </div>
     <label class="filter">
       <Icon name="i-search" size={16} />
-      <input type="search" placeholder="Filter files…" bind:this={filterEl} bind:value={filter} aria-label="Filter files" />
+      <input type="search" placeholder="Filtrar archivos…" bind:this={filterEl} bind:value={filter} aria-label="Filtrar archivos" />
     </label>
     <!-- Phones (artboard 03 screen 6): the folder on screen under the toolbar, 30 px, the project at its root. -->
     <div class="crumbrow" title={absolutePath(space.cwd, currentDir)} aria-hidden="true"><span>{space.name}</span>{#each currentDir.split("/").filter(Boolean) as part, i (i)}<span class="sep">/</span><span>{part}</span>{/each}</div>
     {#if error}<div class="error">{error}</div>{/if}
     {#if searching}
       <!-- A filter searches the project's whole file list (the one quick open uses), files and folders alike. -->
-      <div class="tree" role="tree" aria-label="Files matching {filter}" bind:this={tree}>
+      <div class="tree" role="tree" aria-label="Archivos que coinciden con {filter}" bind:this={tree}>
         {#each found.rows as hit (hit.path)}
           <div class="rowline">
             <button
@@ -635,29 +635,29 @@
         {:else}
           <div class="empty">
             {#if listingError}{listingError}
-            {:else if listingLoading || !listing}Loading the project's files…
-            {:else}No file or folder matches.{/if}
+            {:else if listingLoading || !listing}Cargando los archivos del proyecto…
+            {:else}Ningún archivo o carpeta coincide.{/if}
           </div>
         {/each}
         {#if listing}
-          <div class="note label-s">{found.folders + found.files} {found.folders + found.files === 1 ? "match" : "matches"}{found.more ? `, first ${found.rows.length} shown` : ""}</div>
+          <div class="note label-s">{found.folders + found.files} {found.folders + found.files === 1 ? "coincidencia" : "coincidencias"}{found.more ? `, se muestran las primeras ${found.rows.length}` : ""}</div>
           {#if listing.truncated}<div class="note label-s">{footer(listing.files.length, true)}</div>{/if}
         {/if}
       </div>
     {:else}
-    <div class="tree" role="tree" aria-label="Files" bind:this={tree}>
+    <div class="tree" role="tree" aria-label="Archivos" bind:this={tree}>
       {#if edit && edit.kind !== "rename" && edit.dir === ""}{@render field(0, edit.kind === "mkdir" ? "f-folder" : "f-file")}{/if}
       {#each rows as row (row.entry.path)}
         {@const e = row.entry}
         {@const st = rowStatus(row, git)}
         {#if row.deleted}
-          <div class="rowline ghost" role="treeitem" aria-level={row.depth + 1} aria-selected="false" aria-disabled="true" aria-label="{e.name}, deleted" title="{e.path} · deleted in the working tree: not on disk (its diff is in Changes)">
+          <div class="rowline ghost" role="treeitem" aria-level={row.depth + 1} aria-selected="false" aria-disabled="true" aria-label="{e.name}, eliminado" title="{e.path} · eliminado en el árbol de trabajo: no está en disco (su diff está en Cambios)">
             <span class="row del" style:padding-left="{8 + row.depth * 12}px">
               {#each { length: row.depth } as _, i}<span class="guide" style:left="{14 + i * 12}px"></span>{/each}
               <span class="chev"></span>
               <Icon name={fileIcon(e.path, false)} size={16} />
               <span class="name">{e.name}</span>
-              <span class="g del" title="Deleted">D</span>
+              <span class="g del" title="Eliminado">D</span>
             </span>
           </div>
         {:else if edit?.kind === "rename" && edit.from === e.path}
@@ -689,80 +689,80 @@
               <span class="chev">{e.dir ? (row.expanded ? "▾" : "▸") : ""}</span>
               <Icon name={fileIcon(e.path, e.dir)} size={16} />
               <span class="name">{e.name}</span>
-              {#if st.tone === "ign" && ignored.has(e.path) && !ignored.has(parentPath(e.path))}<span class="ign-tag">ignored</span>{/if}
-              {#if st.dot}<span class="dotg {st.tone}" role="img" aria-label="has changes" title="Has changes"></span>
+              {#if st.tone === "ign" && ignored.has(e.path) && !ignored.has(parentPath(e.path))}<span class="ign-tag">ignorado</span>{/if}
+              {#if st.dot}<span class="dotg {st.tone}" role="img" aria-label="tiene cambios" title="Tiene cambios"></span>
               {:else if st.letter}<span class="g {st.tone}">{st.letter}</span>
               {:else if compact && !e.dir}<span class="size">{formatSize(e.size)}</span>{/if}
             </button>
             <span class="racts">
-              <button class="icon-btn sm hover" tabindex="-1" title="Rename (F2)" aria-label="Rename {e.name}" onclick={() => startRename(e)}><Icon name="i-edit" size={16} /></button>
-              <button class="icon-btn sm hover" tabindex="-1" title="Delete (Del)" aria-label="Delete {e.name}" onclick={() => remove(e)}><Icon name="i-trash" size={16} /></button>
-              <button class="icon-btn sm more" title="More (Shift+F10)" aria-label="Actions for {e.name}" aria-haspopup="menu" onclick={(ev) => openActions(e, ev.currentTarget)}><Icon name="i-more" size={16} /></button>
+              <button class="icon-btn sm hover" tabindex="-1" title="Renombrar (F2)" aria-label="Renombrar {e.name}" onclick={() => startRename(e)}><Icon name="i-edit" size={16} /></button>
+              <button class="icon-btn sm hover" tabindex="-1" title="Eliminar (Del)" aria-label="Eliminar {e.name}" onclick={() => remove(e)}><Icon name="i-trash" size={16} /></button>
+              <button class="icon-btn sm more" title="Más (Shift+F10)" aria-label="Acciones de {e.name}" aria-haspopup="menu" onclick={(ev) => openActions(e, ev.currentTarget)}><Icon name="i-more" size={16} /></button>
             </span>
           </div>
         {/if}
         {#if edit && edit.kind !== "rename" && edit.dir === e.path && e.dir && row.expanded}{@render field(row.depth + 1, edit.kind === "mkdir" ? "f-folder" : "f-file")}{/if}
       {:else}
-        {#if !edit}<div class="empty">Empty folder.</div>{/if}
+        {#if !edit}<div class="empty">Carpeta vacía.</div>{/if}
       {/each}
     </div>
     {/if}
     {#if showIgnored || status?.branch}
-      <footer class="pfoot"><span>{showIgnored ? "Ignored files shown · this machine" : ""}</span><span class="grow"></span><span class="branch">{status?.branch ?? ""}</span></footer>
+      <footer class="pfoot"><span>{showIgnored ? "Archivos ignorados a la vista · este equipo" : ""}</span><span class="grow"></span><span class="branch">{status?.branch ?? ""}</span></footer>
     {/if}
   </section>
   {#if !onopen}
-  <section class="editor" aria-label="Open files">
+  <section class="editor" aria-label="Archivos abiertos">
     {#if tabs.length}
       <div class="otabs-row">
-      <div class="otabs" role="tablist" aria-label="Open files">
+      <div class="otabs" role="tablist" aria-label="Archivos abiertos">
         {#each tabs as path (path)}
           {@const mark = git.files.get(path)}
           <div class="otab" class:active={path === active}>
             <button role="tab" aria-selected={path === active} title={path} onclick={() => { active = path; viewing = true; }} onauxclick={(ev) => ev.button === 1 && close(path)}>
               <Icon name={fileIcon(path)} size={16} />{baseName(path)}{#if mark}<span class="g {mark.tone}">{mark.letter}</span>{/if}
             </button>
-            <button class="x" title="Close" aria-label="Close {baseName(path)}" onclick={() => close(path)}><Icon name="i-close" size={16} /></button>
+            <button class="x" title="Cerrar" aria-label="Cerrar {baseName(path)}" onclick={() => close(path)}><Icon name="i-close" size={16} /></button>
           </div>
         {/each}
       </div>
-      <button class="icon-btn sm list" title="Open files" aria-label="Open files list" onclick={() => apply({ type: "sheet", open: true })}><Icon name="i-files" size={18} /></button>
+      <button class="icon-btn sm list" title="Archivos abiertos" aria-label="Lista de archivos abiertos" onclick={() => apply({ type: "sheet", open: true })}><Icon name="i-files" size={18} /></button>
       </div>
     {/if}
     <div class="view">
       {#if active}
         <Viewer bind:this={viewer} {token} spaceId={space.id} path={active} change={kinds.get(active) ?? null} onback={() => (viewing = false)} onopen={(path) => apply({ type: "open", path })} oneditdirty={(dirty) => (editDirty = dirty)} />
       {:else}
-        <div class="placeholder">Select a file to view it.</div>
+        <div class="placeholder">Selecciona un archivo para verlo.</div>
       {/if}
     </div>
   </section>
   {/if}
 </div>
 {#if sheet}
-  <Sheet title="Open files · {tabs.length}" onclose={() => apply({ type: "sheet", open: false })}>
+  <Sheet title="Archivos abiertos · {tabs.length}" onclose={() => apply({ type: "sheet", open: false })}>
     {#each openFileRows(tabs, active, git) as f (f.path)}
       <div class="of" class:on={f.active}>
         <button class="pick" onclick={() => apply({ type: "open", path: f.path })}>
           <Icon name={fileIcon(f.path)} size={24} />
           <span class="tx"><b>{f.name}</b><span>{f.folder}{f.status ? ` · ${f.status}` : ""}</span></span>
         </button>
-        <button class="icon-btn" aria-label="Close {f.name}" onclick={() => close(f.path)}><Icon name="i-close" size={18} /></button>
+        <button class="icon-btn" aria-label="Cerrar {f.name}" onclick={() => close(f.path)}><Icon name="i-close" size={18} /></button>
       </div>
     {/each}
     <div class="acts">
       {#if active}
-        <a href={downloadUrl(token, space.id, active)} onclick={(e) => download(e, active!)} download><span class="ci down"><Icon name="i-upload" /></span>Download</a>
-        <button onclick={() => copyPath(active!)}><span class="ci"><Icon name="i-link" /></span>Copy path</button>
+        <a href={downloadUrl(token, space.id, active)} onclick={(e) => download(e, active!)} download><span class="ci down"><Icon name="i-upload" /></span>Descargar</a>
+        <button onclick={() => copyPath(active!)}><span class="ci"><Icon name="i-link" /></span>Copiar ruta</button>
       {/if}
-      <button onclick={() => apply({ type: "closeAll" })}><span class="ci"><Icon name="i-close" /></span>Close all</button>
+      <button onclick={() => apply({ type: "closeAll" })}><span class="ci"><Icon name="i-close" /></span>Cerrar todos</button>
     </div>
     {#if saved}<div class="saved" class:error={saved.failed} role="status">{saved.text}</div>{/if}
   </Sheet>
 {/if}
 {#snippet field(depth: number, icon: string)}
   {#if edit}
-    {@const what = edit.kind === "rename" ? `New name for ${edit.from}` : edit.kind === "mkdir" ? `New folder in /${edit.dir}` : `New file in /${edit.dir}`}
+    {@const what = edit.kind === "rename" ? `Nombre nuevo para ${edit.from}` : edit.kind === "mkdir" ? `Nueva carpeta en /${edit.dir}` : `Nuevo archivo en /${edit.dir}`}
     {@const name = edit.value.trim() || "…"}
     <div class="rowline editing">
       <div class="row edit" role="treeitem" aria-level={depth + 1} aria-selected="false" style:padding-left="{8 + depth * 12}px">
@@ -775,7 +775,7 @@
           aria-label={what}
           aria-invalid={!!edit.error}
           aria-describedby="tree-tip"
-          placeholder={edit.kind === "mkdir" ? "folder name" : "name.txt"}
+          placeholder={edit.kind === "mkdir" ? "nombre de carpeta" : "nombre.txt"}
           enterkeyhint="done"
           autocomplete="off"
           autocapitalize="off"
@@ -792,7 +792,7 @@
       <div class="tip err" id="tree-tip" role="alert" style:margin-left="{30 + depth * 12}px">{edit.error}</div>
     {:else}
       <div class="tip" id="tree-tip" style:margin-left="{30 + depth * 12}px">
-        Enter {edit.kind === "rename" ? "renames" : "creates"} <b>{edit.kind === "rename" ? `${baseName(edit.from)} → ${name}` : name}</b> · Esc cancels
+        Enter {edit.kind === "rename" ? "cambia el nombre" : "crea"} <b>{edit.kind === "rename" ? `${baseName(edit.from)} → ${name}` : name}</b> · Esc cancela
       </div>
     {/if}
   {/if}
@@ -800,12 +800,12 @@
 {#if actions}
   {@const entry = actions}
   <Sheet title={entry.name} onclose={() => closeActions()}>
-    <button class="menu" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={20} />New file<span class="at">/{folderOf(entry)}</span></button>
-    <button class="menu" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={20} />New folder<span class="at">/{folderOf(entry)}</span></button>
-    <button class="menu" onclick={() => startRename(entry)}><Icon name="i-edit" size={20} />Rename</button>
-    <button class="menu danger" onclick={() => remove(entry)}><Icon name="i-trash" size={20} />Delete…</button>
-    <button class="menu" onclick={() => copyText(absolutePath(space.cwd, entry.path))}><Icon name="i-link" size={20} />Copy path</button>
-    <button class="menu" onclick={() => copyText(entry.path)}><Icon name="i-link" size={20} />Copy relative path</button>
+    <button class="menu" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={20} />Nuevo archivo<span class="at">/{folderOf(entry)}</span></button>
+    <button class="menu" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={20} />Nueva carpeta<span class="at">/{folderOf(entry)}</span></button>
+    <button class="menu" onclick={() => startRename(entry)}><Icon name="i-edit" size={20} />Renombrar</button>
+    <button class="menu danger" onclick={() => remove(entry)}><Icon name="i-trash" size={20} />Eliminar…</button>
+    <button class="menu" onclick={() => copyText(absolutePath(space.cwd, entry.path))}><Icon name="i-link" size={20} />Copiar ruta</button>
+    <button class="menu" onclick={() => copyText(entry.path)}><Icon name="i-link" size={20} />Copiar ruta relativa</button>
   </Sheet>
 {/if}
 {#if menu}
@@ -813,21 +813,21 @@
   <div
     class="cmenu"
     role="menu"
-    aria-label="Actions for {entry.name}"
+    aria-label="Acciones de {entry.name}"
     tabindex="-1"
     bind:this={menuEl}
     onkeydown={menuKeys}
     style:left="{Math.max(4, Math.min(menu.x, innerWidth - 244))}px"
     style:top="{Math.max(4, Math.min(menu.y, innerHeight - 216))}px"
   >
-    <button role="menuitem" tabindex="-1" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={16} />New file<span class="r">/{folderOf(entry)}</span></button>
-    <button role="menuitem" tabindex="-1" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={16} />New folder</button>
+    <button role="menuitem" tabindex="-1" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={16} />Nuevo archivo<span class="r">/{folderOf(entry)}</span></button>
+    <button role="menuitem" tabindex="-1" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={16} />Nueva carpeta</button>
     <div role="separator"></div>
-    <button role="menuitem" tabindex="-1" onclick={() => startRename(entry)}><Icon name="i-edit" size={16} />Rename<kbd>F2</kbd></button>
-    <button role="menuitem" tabindex="-1" class="danger" onclick={() => remove(entry)}><Icon name="i-trash" size={16} />Delete<kbd>Del</kbd></button>
+    <button role="menuitem" tabindex="-1" onclick={() => startRename(entry)}><Icon name="i-edit" size={16} />Renombrar<kbd>F2</kbd></button>
+    <button role="menuitem" tabindex="-1" class="danger" onclick={() => remove(entry)}><Icon name="i-trash" size={16} />Eliminar<kbd>Del</kbd></button>
     <div role="separator"></div>
-    <button role="menuitem" tabindex="-1" title={absolutePath(space.cwd, entry.path)} onclick={() => copyText(absolutePath(space.cwd, entry.path))}>Copy path</button>
-    <button role="menuitem" tabindex="-1" onclick={() => copyText(entry.path)}>Copy relative path</button>
+    <button role="menuitem" tabindex="-1" title={absolutePath(space.cwd, entry.path)} onclick={() => copyText(absolutePath(space.cwd, entry.path))}>Copiar ruta</button>
+    <button role="menuitem" tabindex="-1" onclick={() => copyText(entry.path)}>Copiar ruta relativa</button>
   </div>
 {/if}
 
@@ -840,17 +840,17 @@
   /* Explorer head (artboard 07): label-caps title, the project in mono, then the tools; the filter under it. */
   .tools { display: flex; align-items: center; gap: 1px; height: 28px; padding: 0 4px 0 12px; color: var(--on-surface-variant); flex: none; min-width: 0; }
   .tools .lb { letter-spacing: 0.08em; flex: none; }
-  .tools .pn { flex: 1; min-width: 0; margin-left: 6px; font: 11px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tools .pn { flex: 1; min-width: 0; margin-left: 6px; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tools .on { background: var(--secondary-container); color: var(--on-secondary-container); }
   /* Phone only (artboard 03 screen 6): the open-files button and the folder crumbs; desktop keeps its head. */
   .ofiles, .crumbrow { display: none; }
-  .crumbrow { align-items: center; gap: 4px; height: 30px; padding: 0 16px; font: 11.5px/1 var(--mono); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; flex: none; }
+  .crumbrow { align-items: center; gap: 4px; height: 30px; padding: 0 16px; font: var(--t-meta); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; flex: none; }
   .crumbrow .sep { color: var(--outline); }
   .crumbrow span { overflow: hidden; text-overflow: ellipsis; }
   .filter { display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 8px 4px; padding: 0 8px; border: 1px solid var(--outline); border-radius: var(--r-xs); background: var(--surface-lowest); color: var(--on-surface-variant); flex: none; }
   .filter:focus-within { border-color: var(--primary); }
   .filter :global(svg) { width: 14px; height: 14px; flex: none; }
-  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 12px; min-width: 0; }
+  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font: var(--t-body); min-width: 0; }
   .tree { overflow: auto; flex: 1; padding: 2px 0 8px; }
   .rowline { display: flex; align-items: center; min-width: 0; padding-right: 4px; }
   .rowline .row { flex: 1; min-width: 0; }
@@ -865,34 +865,35 @@
   .racts { display: none; align-items: center; gap: 1px; flex: none; }
   .rowline:hover .racts, .rowline:focus-within .racts { display: flex; }
   .racts .icon-btn.sm { width: 20px; height: 20px; }
-  .menu { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 20px; border-radius: 0; background: transparent; text-align: left; font-size: 14px; color: var(--on-surface); }
+  /* Phone sheet items (design/hydro-sidebar 03): 52 px rows with the value at the right. */
+  .menu { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--p-row); padding: 0 20px; border-radius: 0; background: transparent; text-align: left; font: var(--t-body); color: var(--on-surface); }
   .menu.danger { color: var(--error); }
-  .menu .at { margin-left: auto; max-width: 55%; font: 12px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu .at { margin-left: auto; max-width: 55%; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A file git reports deleted: struck through with its D, not openable, no actions. */
   .ghost .row { cursor: default; }
   .ghost .row .name { text-decoration: line-through; }
   /* The inline name field and the line under it: the hint, or the reason the name is refused. */
   .rowline.editing { background: transparent; }
-  .row.edit .name-in { flex: 1; min-width: 0; height: 20px; padding: 0 4px; border: 1px solid var(--primary); border-radius: var(--r-xs); background: var(--surface-lowest); font-size: 12.5px; }
+  .row.edit .name-in { flex: 1; min-width: 0; height: 20px; padding: 0 4px; border: 1px solid var(--primary); border-radius: var(--r-xs); background: var(--surface-lowest); font: var(--t-body); }
   .row.edit .name-in[aria-invalid="true"] { border-color: var(--error); }
-  .tip { margin: 0 8px 2px 30px; padding: 3px 8px; border: 1px solid var(--outline); border-top: 0; border-radius: 0 0 var(--r-xs) var(--r-xs); background: var(--surface-high); font-size: 11.5px; line-height: 16px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
-  .tip b { font: 500 11.5px var(--mono); color: var(--on-surface); }
+  .tip { margin: 0 8px 2px 30px; padding: 3px 8px; border: 1px solid var(--outline); border-top: 0; border-radius: 0 0 var(--r-xs) var(--r-xs); background: var(--surface-high); font: var(--t-meta); color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  .tip b { font: 500 12px var(--mono); color: var(--on-surface); }
   .tip.err { border-color: var(--error); color: var(--error); }
-  /* The menu at the pointer (as the tab menu, 08 state 15): 24 px rows on --surface-high, the key at the right. */
-  .cmenu { position: fixed; z-index: 45; min-width: 240px; max-width: min(320px, calc(100vw - 8px)); padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-xs); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
-  .cmenu [role="menuitem"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; background: transparent; border-radius: var(--r-xs); text-align: left; font-size: 12px; font-weight: 400; color: var(--on-surface); white-space: nowrap; }
-  .cmenu [role="menuitem"] > :global(svg) { width: 14px; height: 14px; flex: none; color: var(--on-surface-variant); }
+  /* The menu recipe (design/hydro-sidebar 03): 32 px rows on --surface-high, --r-sm, --shadow-pop, the key at the right. */
+  .cmenu { position: fixed; z-index: 45; min-width: 240px; max-width: min(320px, calc(100vw - 8px)); padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); }
+  .cmenu [role="menuitem"] { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; background: transparent; border-radius: var(--r-xs); text-align: left; font: var(--t-body); font-weight: 400; color: var(--on-surface); white-space: nowrap; }
+  .cmenu [role="menuitem"] > :global(svg) { width: 16px; height: 16px; flex: none; color: var(--on-surface-variant); }
   .cmenu [role="menuitem"]:hover, .cmenu [role="menuitem"]:focus-visible { background: var(--row-on); box-shadow: none; }
   .cmenu [role="menuitem"].danger { color: var(--error); }
-  .cmenu kbd, .cmenu .r { margin-left: auto; font: 11px/14px var(--mono); color: var(--outline); }
+  .cmenu kbd, .cmenu .r { margin-left: auto; font: var(--t-meta); color: var(--outline); }
   .cmenu .r { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
   .cmenu [role="menuitem"]:hover :is(kbd, .r), .cmenu [role="menuitem"]:focus-visible :is(kbd, .r) { color: var(--on-surface-variant); }
   .cmenu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--outline-variant); }
-  /* Tree rows at --row (26 px; artboard 07 draws 22 px): 12 px per level, 1 px guides, a 2 px accent when selected. */
-  .row { display: flex; align-items: center; gap: 5px; width: 100%; height: var(--row); padding: 0 4px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font-size: 12.5px; white-space: nowrap; color: var(--on-surface); }
+  /* Tree rows at --row (32 px): 12 px per level, 1 px guides, a 2 px accent when selected. */
+  .row { display: flex; align-items: center; gap: 5px; width: 100%; height: var(--row); padding: 0 4px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font: var(--t-body); white-space: nowrap; color: var(--on-surface); }
   .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
   .row :global(svg) { width: 14px; height: 14px; flex: none; }
-  .row .chev { width: 12px; color: var(--on-surface-variant); font-size: 9px; text-align: center; flex: none; }
+  .row .chev { width: 12px; color: var(--on-surface-variant); font-size: 10px; text-align: center; flex: none; }
   .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* A search row's folder, at the right: where the file or folder is in the project. */
   .row .sfolder { flex: 0 1 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--on-surface-variant); }
@@ -913,9 +914,9 @@
   .dotg { width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; flex: none; background: var(--waiting); }
   .dotg.new { background: var(--done); }
   .dotg.del, .dotg.conflict { background: var(--del-fg); }
-  .size { font: 11px var(--mono); color: var(--on-surface-variant); flex: none; }
-  .empty { padding: 8px 12px; font-size: 12px; color: var(--on-surface-variant); }
-  .pfoot { display: flex; align-items: center; gap: 6px; height: var(--status); padding: 0 10px; border-top: var(--hair); color: var(--outline); font: 11px var(--mono); white-space: nowrap; overflow: hidden; flex: none; }
+  .size { font: var(--t-meta); color: var(--on-surface-variant); flex: none; }
+  .empty { padding: 8px 12px; font: var(--t-body); color: var(--on-surface-variant); }
+  .pfoot { display: flex; align-items: center; gap: 6px; height: var(--status); padding: 0 10px; border-top: var(--hair); color: var(--outline); font: var(--t-meta); white-space: nowrap; overflow: hidden; flex: none; }
   .pfoot span { overflow: hidden; text-overflow: ellipsis; }
   .pfoot .grow { flex: 1; }
   .pfoot .branch { flex: none; max-width: 50%; }
@@ -925,11 +926,11 @@
   .otabs { display: flex; align-items: flex-end; gap: 2px; height: 40px; padding: 0 6px; overflow-x: auto; flex: 1; min-width: 0; }
   .otab { display: flex; align-items: center; height: 34px; padding-right: 4px; border-radius: var(--r-sm) var(--r-sm) 0 0; color: var(--on-surface-variant); flex-shrink: 0; }
   .otab.active { background: var(--surface-lowest); color: var(--on-surface); }
-  .otab > button[role="tab"] { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 4px 0 12px; background: transparent; color: inherit; font-size: 13px; white-space: nowrap; border-radius: var(--r-sm) 0 0 0; }
+  .otab > button[role="tab"] { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 4px 0 12px; background: transparent; color: inherit; font: var(--t-body); white-space: nowrap; border-radius: var(--r-sm) 0 0 0; }
   .otab .g { font-size: 10px; }
   .otab .x { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: transparent; color: var(--on-surface-variant); }
   .view { flex: 1; min-width: 0; min-height: 0; }
-  .error { background: var(--closed-bg); color: var(--error); padding: 6px 10px; font-size: 12px; }
+  .error { background: var(--closed-bg); color: var(--error); padding: 6px 10px; font: var(--t-meta); }
   /* Touch: 40 px rows and an always visible actions button (05 §3). */
   @media (max-width: 760px), (pointer: coarse) {
     .tools { height: 44px; }
@@ -944,7 +945,7 @@
     /* No ⋮ on a D row: its letter still lines up with the others. */
     .rowline.ghost { padding-right: 44px; }
     .row.edit .name-in { height: 32px; padding: 0 8px; font-size: 14px; }
-    .tip { font-size: 12.5px; line-height: 18px; padding: 5px 10px; }
+    .tip { font: var(--t-meta); padding: 5px 10px; }
   }
   /* Phones (artboard 03 screen 6): dense 36 px tree rows whose whole line is the target, a 40×36 ⋮ per row, a 36 px
      filter with 40 px show-ignored / new / upload buttons, the 30 px crumbs and the open-files badge in the head. This
@@ -981,11 +982,11 @@
   .of .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 100%; padding: 0 0 0 20px; background: transparent; border-radius: 0; text-align: left; }
   .of .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 17px; }
   .of .tx b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .of .tx span { font-size: 12px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .of .tx span { font: var(--t-meta); color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 10px 12px 0; border-top: 1px solid var(--outline-variant); margin-top: 6px; }
-  .acts > * { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; border-radius: var(--r-md); font-size: 12px; color: var(--on-surface-variant); background: transparent; text-decoration: none; }
+  .acts > * { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; border-radius: var(--r-md); font: var(--t-meta); color: var(--on-surface-variant); background: transparent; text-decoration: none; }
   .ci { width: 48px; height: 48px; border-radius: 16px; background: var(--surface-high); display: grid; place-items: center; color: var(--on-surface); }
   .ci.down :global(svg) { rotate: 180deg; }
-  .saved { margin: 6px 12px 0; padding: 6px 10px; border-radius: var(--r-sm); background: var(--surface-high); color: var(--on-surface); font-size: 13px; overflow-wrap: anywhere; }
+  .saved { margin: 6px 12px 0; padding: 6px 10px; border-radius: var(--r-sm); background: var(--surface-high); color: var(--on-surface); font: var(--t-body); overflow-wrap: anywhere; }
   .saved.error { background: var(--closed-bg); color: var(--error); }
 </style>

@@ -154,7 +154,7 @@ async fn bad_refs_are_rejected_without_side_effects() {
             .query(&[("source", "refs"), ("base", base), ("head", "main")])
             .send()
     };
-    assert_eq!(error(get("nope").await.unwrap()).await, (StatusCode::BAD_REQUEST, "unknown ref: nope".into()));
+    assert_eq!(error(get("nope").await.unwrap()).await, (StatusCode::BAD_REQUEST, "ref desconocida: nope".into()));
     for bad in ["--output=pwned.txt", "-p", "main;rm", "a b", "main..x", ""] {
         let res = srv
             .get(&format!("/api/spaces/{}/git/diff", space.id))
@@ -162,7 +162,7 @@ async fn bad_refs_are_rejected_without_side_effects() {
             .send()
             .await
             .unwrap();
-        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid ref".into()), "{bad:?}");
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "ref inválida".into()), "{bad:?}");
     }
     assert!(!root.join("pwned.txt").exists());
     let res = srv.get(&format!("/api/spaces/{}/git/diff?source=bogus", space.id)).send().await.unwrap();
@@ -177,7 +177,7 @@ async fn path_filter_limits_the_diff_and_is_sandboxed() {
     let d = diff(&srv, &space, &[("path", "new.txt")]).await;
     assert_eq!(d.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["new.txt"]);
     let res = srv.get(&format!("/api/spaces/{}/git/diff", space.id)).query(&[("path", "../x")]).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "path escapes the space".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "la ruta se sale del espacio".into()));
 }
 
 #[tokio::test]
@@ -221,7 +221,7 @@ async fn non_repositories_and_missing_tokens_are_rejected() {
     let space = srv.create_space("plain", &plain).await;
     for ep in ["status", "diff", "branches"] {
         let res = srv.get(&format!("/api/spaces/{}/git/{ep}", space.id)).send().await.unwrap();
-        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "not a git repository".into()), "{ep}");
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no es un repositorio git".into()), "{ep}");
         let res = srv.client().get(srv.url(&format!("/api/spaces/{}/git/{ep}", space.id))).send().await.unwrap();
         assert_eq!(res.status(), 401);
     }
@@ -393,12 +393,12 @@ async fn history_rejects_bad_refs_without_side_effects() {
         ("commit", vec![("rev", "")]),
     ] {
         let res = srv.get(&format!("/api/spaces/{}/git/{path}", space.id)).query(&query).send().await.unwrap();
-        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "invalid ref".into()), "{path} {query:?}");
+        assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "ref inválida".into()), "{path} {query:?}");
     }
     let res = srv.get(&format!("/api/spaces/{}/git/commit?rev=nope", space.id)).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "unknown ref: nope".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "ref desconocida: nope".into()));
     let res = srv.get(&format!("/api/spaces/{}/git/log?limit=0", space.id)).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "limit must be between 1 and 200".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "limit debe estar entre 1 y 200".into()));
     assert!(!root.join("pwned.txt").exists());
     for path in ["log", "commit?rev=HEAD"] {
         let res = srv.client().get(srv.url(&format!("/api/spaces/{}/git/{path}", space.id))).send().await.unwrap();
@@ -414,7 +414,7 @@ async fn git_failures_say_what_git_reported() {
         let res = srv.get(&format!("/api/spaces/{}/git/{query}", space.id)).send().await.unwrap();
         assert_eq!(
             error(res).await,
-            (StatusCode::INTERNAL_SERVER_ERROR, "git failed: .git/index: index file smaller than expected".into()),
+            (StatusCode::INTERNAL_SERVER_ERROR, "git falló: .git/index: index file smaller than expected".into()),
             "{query}"
         );
     }

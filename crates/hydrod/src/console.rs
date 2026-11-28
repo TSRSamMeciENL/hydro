@@ -203,7 +203,7 @@ impl Console {
         let (program, args) = req
             .command
             .split_first()
-            .ok_or_else(|| anyhow::anyhow!("command must not be empty"))?;
+            .ok_or_else(|| anyhow::anyhow!("el comando no puede estar vacío"))?;
         let pair = native_pty_system().openpty(PtySize {
             rows: req.rows,
             cols: req.cols,

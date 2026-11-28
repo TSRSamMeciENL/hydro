@@ -17,5 +17,5 @@ export function windowControls(invoke: Invoke) {
 
 /** The maximize button: one square to maximize, two overlapping to restore, as Windows draws them. */
 export function maximizeLook(maximized: boolean): { label: string; path: string } {
-  return maximized ? { label: "Restore", path: "M3.5 5.5h7v7h-7zM5.5 5.5v-2h7v7h-2" } : { label: "Maximize", path: "M3.5 3.5h9v9h-9z" };
+  return maximized ? { label: "Restaurar", path: "M3.5 5.5h7v7h-7zM5.5 5.5v-2h7v7h-2" } : { label: "Maximizar", path: "M3.5 3.5h9v9h-9z" };
 }

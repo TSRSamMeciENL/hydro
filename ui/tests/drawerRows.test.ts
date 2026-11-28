@@ -1,4 +1,4 @@
-// The desktop drawer's compact standard (S3): a lone "This computer" heading is dropped, agents sit on one line with
+// The desktop drawer's compact standard (S3): a lone "Este equipo" heading is dropped, agents sit on one line with
 // the most useful short detail, and the full detail stays in the row's tooltip.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { agentsHeading, agentRowDetail, showGroupHeading } from "../src/lib/drawerRows.ts";
 import { branchLabel } from "../src/lib/sidebar.ts";
 
-test("a lone 'This computer' group draws no heading row; a WSL distro keeps its heading even alone", () => {
+test("a lone 'Este equipo' group draws no heading row; a WSL distro keeps its heading even alone", () => {
   assert.equal(showGroupHeading(1, null), false, "one Windows group: no heading");
   assert.equal(showGroupHeading(1, "Ubuntu-24.04"), true, "one WSL distro still says which distro it is");
   assert.equal(showGroupHeading(2, null), true, "This computer beside a distro keeps its heading");
@@ -15,20 +15,20 @@ test("a lone 'This computer' group draws no heading row; a WSL distro keeps its 
 });
 
 test("the agents section names the machine only when the drawer lists more than one machine group", () => {
-  assert.equal(agentsHeading(1), "AGENTS");
-  assert.equal(agentsHeading(0), "AGENTS");
-  assert.equal(agentsHeading(2), "AGENTS · THIS COMPUTER");
-  assert.equal(agentsHeading(3), "AGENTS · THIS COMPUTER");
+  assert.equal(agentsHeading(1), "AGENTES");
+  assert.equal(agentsHeading(0), "AGENTES");
+  assert.equal(agentsHeading(2), "AGENTES · ESTE EQUIPO");
+  assert.equal(agentsHeading(3), "AGENTES · ESTE EQUIPO");
 });
 
 test("an agent row's one-line detail: its activity and how long ago it said so", () => {
-  assert.deepEqual(agentRowDetail({ text: "Editing Drawer.svelte", since: "2026-11-25T11:58:00Z" }, "api-work", "2m"), {
-    detail: "Editing Drawer.svelte · 2m",
-    title: "Editing Drawer.svelte · 2m",
+  assert.deepEqual(agentRowDetail({ text: "Editing Drawer.svelte", since: "2026-11-25T11:58:00Z" }, "api-work", "2 min"), {
+    detail: "Editing Drawer.svelte · 2 min",
+    title: "Editing Drawer.svelte · 2 min",
   });
-  assert.deepEqual(agentRowDetail({ text: "Bash: npm test", since: "2026-11-25T11:59:45Z" }, "api-work", "15s"), {
-    detail: "Bash: npm test · 15s",
-    title: "Bash: npm test · 15s",
+  assert.deepEqual(agentRowDetail({ text: "Bash: npm test", since: "2026-11-25T11:59:45Z" }, "api-work", "15 s"), {
+    detail: "Bash: npm test · 15 s",
+    title: "Bash: npm test · 15 s",
   });
 });
 
@@ -56,5 +56,5 @@ test("every project row draws its branch, with the whole name in its title", () 
   assert.ok(rules.length > 0, "the branch has its own rules");
   for (const rule of rules) assert.doesNotMatch(rule, /visibility\s*:\s*hidden|display\s*:\s*none|opacity\s*:\s*0/, rule.trim());
   assert.match(style, /\.br \{[^}]*text-overflow: ellipsis/, "a long branch truncates with an ellipsis");
-  assert.deepEqual(branchLabel("feat/migracion-de-datos"), { text: "feat/migracion-de-datos", title: "Branch feat/migracion-de-datos" });
+  assert.deepEqual(branchLabel("feat/migracion-de-datos"), { text: "feat/migracion-de-datos", title: "Rama feat/migracion-de-datos" });
 });

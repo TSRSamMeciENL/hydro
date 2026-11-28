@@ -45,13 +45,13 @@
 {:else}
   <Sheet title={m.name} {onclose}>
     <p class="sheet-sub">{machineDetail(m)}{m.version ? ` · Hydro ${m.version}` : ""}</p>
-    <button class="opt" onclick={() => (processes = true)}><Icon name="i-cpu" /><span class="tx"><b>Processes</b><span>Its consoles, CPU and memory</span></span></button>
+    <button class="opt" onclick={() => (processes = true)}><Icon name="i-cpu" /><span class="tx"><b>Procesos</b><span>Sus consolas, CPU y memoria</span></span></button>
     {#if m.current}
-      <button class="opt" onclick={onsettings}><Icon name="i-tune" /><span class="tx"><b>Settings</b><span>Connection on this phone</span></span></button>
-      <button class="opt danger" onclick={ondisconnect}><Icon name="i-close" /><span class="tx"><b>Disconnect</b><span>Forget this machine's token</span></span></button>
+      <button class="opt" onclick={onsettings}><Icon name="i-tune" /><span class="tx"><b>Ajustes</b><span>Conexión en este teléfono</span></span></button>
+      <button class="opt danger" onclick={ondisconnect}><Icon name="i-close" /><span class="tx"><b>Desconectar</b><span>Olvida el token de este equipo</span></span></button>
     {:else}
-      <button class="opt" onclick={onlink}><Icon name="i-link" /><span class="tx"><b>Link again</b><span>With a new code from {m.name}</span></span></button>
-      <button class="opt danger" onclick={onforget}><Icon name="i-close" /><span class="tx"><b>Forget this machine</b><span>Deletes its key from this phone</span></span></button>
+      <button class="opt" onclick={onlink}><Icon name="i-link" /><span class="tx"><b>Vincular de nuevo</b><span>Con un código nuevo de {m.name}</span></span></button>
+      <button class="opt danger" onclick={onforget}><Icon name="i-close" /><span class="tx"><b>Olvidar este equipo</b><span>Borra su clave de este teléfono</span></span></button>
     {/if}
   </Sheet>
 {/if}

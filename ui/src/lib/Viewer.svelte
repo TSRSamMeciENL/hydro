@@ -236,9 +236,9 @@
   async function copyPath() {
     try {
       await navigator.clipboard.writeText(shownPath);
-      note("Path copied.");
+      note("Ruta copiada.");
     } catch {
-      note("This browser did not allow copying the path.", true);
+      note("Este navegador no permitió copiar la ruta.", true);
     }
   }
 
@@ -253,7 +253,7 @@
 {/snippet}
 
 {#snippet pathCrumbs()}
-  <button class="icon-btn sm back" onclick={onback} aria-label="Back to files"><Icon name="i-back" size={18} /></button>
+  <button class="icon-btn sm back" onclick={onback} aria-label="Volver a los archivos"><Icon name="i-back" size={18} /></button>
   <span class="crumbs" title={shownPath}>
     {#each crumbs as part, i}
       {#if i < crumbs.length - 1}<span class="dir">{part}</span><span class="sep" aria-hidden="true">›</span>{:else}<b>{part}</b>{/if}
@@ -263,20 +263,20 @@
 
 {#snippet tools()}
   {#if doc}
-    <button class="ib marks" aria-pressed={showChanges} aria-label="Mark changed lines" title="Mark changed lines" onclick={toggleMarks}><Icon name="i-diff" size={16} /></button>
+    <button class="ib marks" aria-pressed={showChanges} aria-label="Marcar las líneas cambiadas" title="Marcar las líneas cambiadas" onclick={toggleMarks}><Icon name="i-diff" size={16} /></button>
   {/if}
-  <a class="ib download" href={downloadUrl(token, spaceId, shownPath)} onclick={download} download title="Download" aria-label="Download"><Icon name="i-upload" size={16} /></a>
+  <a class="ib download" href={downloadUrl(token, spaceId, shownPath)} onclick={download} download title="Descargar" aria-label="Descargar"><Icon name="i-upload" size={16} /></a>
 {/snippet}
 
 {#snippet getIt()}
-  <a class="act" href={downloadUrl(token, spaceId, shownPath)} onclick={download} download>Download</a>
+  <a class="act" href={downloadUrl(token, spaceId, shownPath)} onclick={download} download>Descargar</a>
 {/snippet}
 
 <div class="viewer">
   {#if doc}
     {#await loadEditor()}
       <header class="crumbbar">{@render crumbbar()}</header>
-      <div class="notice">Loading…</div>
+      <div class="notice">Cargando…</div>
     {:then ed}
       {#key doc.n}
         <ed.default
@@ -311,24 +311,24 @@
     {#if error}
       <div class="notice error">{error}</div>
     {:else if !view}
-      <div class="notice">Loading…</div>
+      <div class="notice">Cargando…</div>
     {:else}
       <!-- Binary, or over 2 MiB and not text the daemon can cut (design/hydro-compact 08, states 07 and 08). -->
       <div class="void">
         <Icon name="i-files" size={24} />
         {#if view.content.kind === "binary"}
-          <h3>Binary file · {formatSize(view.size)}</h3>
-          <p>Hydro opens text only. Download it to open it with another program.</p>
+          <h3>Archivo binario · {formatSize(view.size)}</h3>
+          <p>Hydro solo abre texto. Descárgalo para abrirlo con otro programa.</p>
         {:else}
-          <h3>Too large to open · {formatSize(view.size)}</h3>
-          <p>Hydro opens and edits files up to 2 MiB. Download it, or open it from a console.</p>
+          <h3>Demasiado grande para abrirlo · {formatSize(view.size)}</h3>
+          <p>Hydro abre y edita archivos de hasta 2 MiB. Descárgalo, o ábrelo desde una consola.</p>
         {/if}
         <div class="row">
           {@render getIt()}
-          <button class="act" onclick={copyPath}>Copy path</button>
+          <button class="act" onclick={copyPath}>Copiar ruta</button>
         </div>
       </div>
-      <footer class="sbar"><span>Read-only · {view.content.kind === "binary" ? "binary" : "too large"}</span><span class="grow"></span><span>{formatSize(view.size)}</span></footer>
+      <footer class="sbar"><span>Solo lectura · {view.content.kind === "binary" ? "binario" : "demasiado grande"}</span><span class="grow"></span><span>{formatSize(view.size)}</span></footer>
     {/if}
   {/if}
   {#if saved}<div class="saved" class:failed={saved.failed} role="status">{saved.text}</div>{/if}
@@ -336,9 +336,9 @@
 
 <style>
   .viewer { position: relative; display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--surface-lowest); container: viewer / inline-size; }
-  .crumbbar { display: flex; align-items: center; gap: 4px; height: var(--crumb); padding: 0 4px 0 8px; border-bottom: var(--hair); font-size: 12px; color: var(--on-surface-variant); min-width: 0; flex: none; }
+  .crumbbar { display: flex; align-items: center; gap: 4px; height: var(--crumb); padding: 0 4px 0 8px; border-bottom: var(--hair); font: var(--t-meta); color: var(--on-surface-variant); min-width: 0; flex: none; }
   .back { display: none; }
-  .crumbs { display: flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; flex-shrink: 1; font-size: 12px; color: var(--on-surface-variant); }
+  .crumbs { display: flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; flex-shrink: 1; font: var(--t-meta); color: var(--on-surface-variant); }
   .crumbs .dir { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 1px 3px; }
   .crumbs .sep { padding: 0 1px; color: var(--outline); flex: none; }
   .crumbs b { padding: 1px 3px; color: var(--on-surface); font-weight: 500; flex: none; }
@@ -347,17 +347,17 @@
   .ib[aria-pressed="true"] { background: var(--surface-highest); color: var(--on-surface); }
   .ib:hover { background: var(--hover); }
   .download :global(svg) { rotate: 180deg; }
-  .act { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; font-size: 11.5px; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: var(--r-xs); text-decoration: none; flex: none; }
+  .act { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; font: var(--t-meta); color: inherit; background: transparent; border: 1px solid currentColor; border-radius: var(--r-xs); text-decoration: none; flex: none; }
   .void .act { color: var(--on-surface-variant); border-color: var(--outline); height: 24px; }
   .act:hover { background: var(--hover); }
   .notice { padding: 24px; color: var(--on-surface-variant); }
   .notice.error { color: var(--error); }
   .void { flex: 1; min-height: 0; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 16px; text-align: center; color: var(--outline); }
-  .void h3 { margin: 0; font: 600 13px/18px var(--font); color: var(--on-surface); }
-  .void p { margin: 0; max-width: 420px; font-size: 12px; line-height: 17px; color: var(--on-surface-variant); }
+  .void h3 { margin: 0; font: var(--t-title); color: var(--on-surface); }
+  .void p { margin: 0; max-width: 420px; font: var(--t-body); color: var(--on-surface-variant); }
   .void .row { display: flex; gap: 6px; justify-content: center; margin-top: 2px; }
-  .sbar { display: flex; align-items: center; gap: 14px; height: var(--status); padding: 0 12px 0 15px; border-top: var(--hair); background: var(--surface-low); font: 11.5px/1 var(--mono); color: var(--on-surface-variant); white-space: nowrap; flex: none; }
-  .saved { position: absolute; left: 50%; bottom: 36px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 12px; border: var(--hair); border-radius: var(--r-xs); background: var(--surface-high); color: var(--on-surface); font-size: 13px; overflow-wrap: anywhere; box-shadow: var(--pop-shadow); z-index: 5; }
+  .sbar { display: flex; align-items: center; gap: 14px; height: var(--status); padding: 0 12px 0 15px; border-top: var(--hair); background: var(--surface-low); font: 12px/1 var(--mono); color: var(--on-surface-variant); white-space: nowrap; flex: none; }
+  .saved { position: absolute; left: 50%; bottom: 36px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 12px; border: var(--hair); border-radius: var(--r-xs); background: var(--surface-high); color: var(--on-surface); font: var(--t-body); overflow-wrap: anywhere; box-shadow: var(--shadow-pop); z-index: 5; }
   .saved.failed { background: var(--closed-bg); color: var(--error); }
   /* A phone-wide bar keeps Find, Save and Download; the marks stay as they were last set. */
   @container viewer (max-width: 480px) {

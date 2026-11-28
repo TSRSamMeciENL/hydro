@@ -77,21 +77,21 @@ async fn a_name_is_set_trimmed_and_cleared_back_to_the_title() {
 
     // A new console has the automatic title and no name, and the wire omits it (older clients keep parsing).
     let fresh = console_json(&srv, space.id, c.id).await;
-    assert_eq!(fresh["title"], "console 1");
+    assert_eq!(fresh["title"], "consola 1");
     assert!(fresh.get("name").is_none(), "an unnamed console omits name: {fresh}");
 
     let res = rename(&srv, c.id, json!({ "name": "  build  " })).await;
     assert_eq!(res.status(), 200);
     let renamed = body(res).await;
     assert_eq!(renamed["name"], "build");
-    assert_eq!(renamed["title"], "console 1", "the automatic title stays");
+    assert_eq!(renamed["title"], "consola 1", "the automatic title stays");
     assert_eq!(renamed["id"], c.id.to_string());
     assert_eq!(renamed["space_id"], space.id.to_string());
 
     // The name is shared: every client reads it from `GET /api/spaces`, next to an unchanged title.
     let listed = console_json(&srv, space.id, c.id).await;
     assert_eq!(listed["name"], "build");
-    assert_eq!(listed["title"], "console 1");
+    assert_eq!(listed["title"], "consola 1");
 
     // `null` clears it.
     let res = rename(&srv, c.id, json!({ "name": null })).await;
@@ -125,10 +125,10 @@ async fn a_name_holds_at_most_64_characters() {
     assert_eq!(console_json(&srv, space.id, c.id).await["name"], fits.as_str());
 
     let res = rename(&srv, c.id, json!({ "name": "é".repeat(65) })).await;
-    error(res, 400, "a console name has at most 64 characters").await;
+    error(res, 400, "el nombre de la consola tiene como máximo 64 caracteres").await;
 
     let res = rename(&srv, c.id, json!({ "name": "a".repeat(65) })).await;
-    error(res, 400, "a console name has at most 64 characters").await;
+    error(res, 400, "el nombre de la consola tiene como máximo 64 caracteres").await;
     // The refused name changed nothing.
     assert_eq!(console_json(&srv, space.id, c.id).await["name"], fits.as_str());
 }
@@ -143,7 +143,7 @@ async fn control_characters_are_refused_and_change_nothing() {
 
     for bad in ["a\tb", "a\nb", "a\rb", "a\u{0}b", "a\u{7f}b", "\u{1b}[31mred"] {
         let res = rename(&srv, c.id, json!({ "name": bad })).await;
-        error(res, 400, "a console name cannot contain control characters").await;
+        error(res, 400, "el nombre de la consola no puede tener caracteres de control").await;
         assert_eq!(console_json(&srv, space.id, c.id).await["name"], "kept", "{bad:?} changed the name");
     }
 }
@@ -153,7 +153,7 @@ async fn renaming_an_unknown_console_is_404() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir).await;
     let res = rename(&srv, Uuid::new_v4(), json!({ "name": "ghost" })).await;
-    error(res, 404, "console not found").await;
+    error(res, 404, "consola no encontrada").await;
 }
 
 #[tokio::test]
@@ -257,7 +257,7 @@ async fn an_order_that_is_not_a_permutation_is_refused_and_changes_nothing() {
         assert_eq!(res.status(), 400, "{what}");
         assert_eq!(
             body(res).await["error"],
-            "the order must list each console of the space once",
+            "el orden debe listar cada consola del espacio una vez",
             "{what}"
         );
         assert_eq!(listed(&srv, space.id).await, before, "{what} changed the order");
@@ -272,7 +272,7 @@ async fn reordering_an_unknown_space_is_404() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir).await;
     let res = order(&srv, Uuid::new_v4(), &[]).await;
-    error(res, 404, "space not found").await;
+    error(res, 404, "espacio no encontrado").await;
 }
 
 #[tokio::test]

@@ -61,9 +61,9 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const USER_AGENT: &str = concat!("hydrod/", env!("CARGO_PKG_VERSION"));
 /// Answers every `POST /api/updates/sign-in`, `DELETE …`, `…/check`, `…/request` and `…/install` refusal a device
 /// key gets.
-const OWNER_ONLY: &str = "only the PC's owner can do this";
+const OWNER_ONLY: &str = "solo el propietario del PC puede hacer esto";
 /// Why a check signed the user out when GitHub refused their token (S8): kept in the status until they act on it.
-const REFUSED: &str = "GitHub refused the token; sign in again";
+const REFUSED: &str = "GitHub rechazó el token; inicia sesión de nuevo";
 
 /// Starts a downloaded installer. [`Process`] outside tests; a test records the path instead of running anything.
 pub trait Launcher: Send + Sync {
@@ -276,7 +276,7 @@ impl Updates {
         let (status, body) = self.token_call(&format!("{}/login/device/code", self.web), &form).await.map_err(gateway)?;
         let code = body["user_code"].as_str().filter(|c| !c.is_empty());
         let (Some(code), Some(device_code)) = (code, body["device_code"].as_str().filter(|c| !c.is_empty())) else {
-            return Err(ApiErr(StatusCode::BAD_GATEWAY, format!("GitHub answered {status} to the sign-in request")));
+            return Err(ApiErr(StatusCode::BAD_GATEWAY, format!("GitHub respondió {status} a la petición de inicio de sesión")));
         };
         let flow = Flow {
             device_code: device_code.to_string(),
@@ -358,10 +358,10 @@ impl Updates {
             return Some(REFUSED.into());
         }
         if status != 200 {
-            return Some(format!("GitHub answered {status} for the account"));
+            return Some(format!("GitHub respondió {status} al leer la cuenta"));
         }
         let Some(login) = user["login"].as_str().filter(|l| !l.is_empty()) else {
-            return Some("GitHub sent no account login".into());
+            return Some("GitHub no envió el usuario de la cuenta".into());
         };
         report.account = Some(UpdateAccount { login: login.to_string() });
 
@@ -380,7 +380,7 @@ impl Updates {
                 self.refuse(REFUSED.into()).await;
                 return Some(REFUSED.into());
             }
-            other => return Some(format!("GitHub answered {other} for {REPO}")),
+            other => return Some(format!("GitHub respondió {other} para {REPO}")),
         }
         if report.access != UpdateAccess::Granted {
             return None;
@@ -400,11 +400,11 @@ impl Updates {
             Err(e) => return Some(e),
         };
         if status != 200 {
-            return Some(format!("GitHub answered {status} for {ACCESS_REPO}"));
+            return Some(format!("GitHub respondió {status} para {ACCESS_REPO}"));
         }
         // A body that is not a list (a proxy's page, an object) is as unreadable as a failed request.
         let Some(issues) = body.as_array() else {
-            return Some(format!("GitHub sent an unreadable list for {ACCESS_REPO}"));
+            return Some(format!("GitHub envió una lista ilegible para {ACCESS_REPO}"));
         };
         // No access and no request *is* a state of its own: `none` unless the issue says otherwise.
         report.access = UpdateAccess::None;
@@ -430,12 +430,12 @@ impl Updates {
             return None;
         }
         if status != 200 {
-            return Some(format!("GitHub answered {status} for the latest release"));
+            return Some(format!("GitHub respondió {status} a la última versión"));
         }
         let tag = body["tag_name"].as_str().unwrap_or_default();
         let name = tag.strip_prefix('v').unwrap_or(tag);
         let Some(version) = parse_version(name) else {
-            return Some(format!("cannot read the release version from the tag {tag}"));
+            return Some(format!("no se puede leer la versión de la etiqueta {tag}"));
         };
         let version = format!("{}.{}.{}", version.0, version.1, version.2);
         let notes_url = body["html_url"].as_str().map(str::to_string).unwrap_or_else(|| format!("{}/{REPO}/releases/tag/{tag}", self.web));
@@ -467,25 +467,25 @@ impl Updates {
     /// invitation: then it answers the status it found (or refuses).
     pub async fn request_access(&self) -> ApiResult<UpdateStatus> {
         if !self.signed_in() {
-            return Err(ApiErr(StatusCode::CONFLICT, "sign in first".into()));
+            return Err(ApiErr(StatusCode::CONFLICT, "inicia sesión primero".into()));
         }
         self.check().await;
         // A refresh GitHub refused signed the user out: that is what to tell them.
         if !self.signed_in() {
-            return Err(ApiErr(StatusCode::CONFLICT, "sign in first".into()));
+            return Err(ApiErr(StatusCode::CONFLICT, "inicia sesión primero".into()));
         }
         let report = self.report.lock().unwrap().clone();
         match report.access {
-            UpdateAccess::Granted => return Err(ApiErr(StatusCode::CONFLICT, "this account already has access".into())),
+            UpdateAccess::Granted => return Err(ApiErr(StatusCode::CONFLICT, "esta cuenta ya tiene acceso".into())),
             UpdateAccess::Requested | UpdateAccess::Invited => return Ok(self.status(true)),
             UpdateAccess::None => {}
             // Signed in, but the check could not tell: the reason is GitHub's answer, not a missing sign-in.
             UpdateAccess::Unknown => {
-                return Err(gateway(report.error.unwrap_or_else(|| "cannot read the update state from GitHub".into())))
+                return Err(gateway(report.error.unwrap_or_else(|| "no se puede leer el estado de las actualizaciones desde GitHub".into())))
             }
         }
         let Some(login) = report.account.map(|a| a.login) else {
-            return Err(gateway(report.error.unwrap_or_else(|| "cannot read the account from GitHub".into())));
+            return Err(gateway(report.error.unwrap_or_else(|| "no se puede leer la cuenta desde GitHub".into())));
         };
         let body = format!(
             "I would like to receive Hydro updates.\n\nHydro version: {}",
@@ -501,11 +501,11 @@ impl Updates {
             .json(&payload)
             .send()
             .await
-            .map_err(|e| gateway(format!("cannot reach GitHub: {e}")))?;
+            .map_err(|e| gateway(format!("no se puede conectar con GitHub: {e}")))?;
         let status = res.status().as_u16();
         let issue: Value = res.json().await.unwrap_or(Value::Null);
         if status != 201 {
-            return Err(gateway(format!("GitHub answered {status} to the access request")));
+            return Err(gateway(format!("GitHub respondió {status} a la solicitud de acceso")));
         }
         let mut report = self.report.lock().unwrap();
         report.access = UpdateAccess::Requested;
@@ -518,14 +518,14 @@ impl Updates {
     /// the release back so the caller downloads it in the background ([`install_worker`]).
     fn begin_install(&self) -> ApiResult<(String, HashMap<String, Asset>)> {
         if !self.available() {
-            return Err(ApiErr(StatusCode::CONFLICT, "no update is available".into()));
+            return Err(ApiErr(StatusCode::CONFLICT, "no hay ninguna actualización disponible".into()));
         }
         let Some(release) = self.release.lock().unwrap().clone() else {
-            return Err(ApiErr(StatusCode::CONFLICT, "no update is available".into()));
+            return Err(ApiErr(StatusCode::CONFLICT, "no hay ninguna actualización disponible".into()));
         };
         // One install at a time: a second request answers at once and downloads and launches nothing.
         if self.installing.swap(true, Ordering::SeqCst) {
-            return Err(ApiErr(StatusCode::CONFLICT, "an update is already being installed".into()));
+            return Err(ApiErr(StatusCode::CONFLICT, "ya se está instalando una actualización".into()));
         }
         self.set_install(UpdateInstallState::Downloading, None);
         Ok((release.version, release.assets))
@@ -534,10 +534,10 @@ impl Updates {
     /// Downloads the latest installer, checks its sha256 against the release's [`ASSET`] and starts it detached.
     async fn download_and_launch(&self, version: &str, assets: &HashMap<String, Asset>) -> Result<(), String> {
         let name = installer_name(version);
-        let installer = assets.get(&name).ok_or_else(|| format!("the latest release has no {name}"))?;
-        let sums_asset = assets.get(ASSET).ok_or_else(|| format!("the latest release has no {ASSET}"))?;
+        let installer = assets.get(&name).ok_or_else(|| format!("la última versión no tiene {name}"))?;
+        let sums_asset = assets.get(ASSET).ok_or_else(|| format!("la última versión no tiene {ASSET}"))?;
         let dir = self.state_dir.join("updates");
-        std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("no se puede crear {}: {e}", dir.display()))?;
         let path = dir.join(&name);
         // A failed attempt leaves no half-downloaded or unverified installer behind.
         let digest = match self.download_file(&name, installer, &path).await {
@@ -558,10 +558,10 @@ impl Updates {
         let sums = String::from_utf8_lossy(&sums);
         if !sums_match(&sums, &name, &digest) {
             self.discard(&path);
-            return Err("checksum did not match".into());
+            return Err("la suma de verificación no coincide".into());
         }
         self.set_install(UpdateInstallState::Launching, None);
-        self.launcher.launch(&path).map_err(|e| format!("cannot start the installer: {e:#}"))
+        self.launcher.launch(&path).map_err(|e| format!("no se puede iniciar el instalador: {e:#}"))
     }
 
     /// Removes a download that was not verified; an absent file is not a failure.
@@ -584,7 +584,7 @@ impl Updates {
         if res.content_length().is_some_and(|len| len > LIMIT) {
             return Err(too_large());
         }
-        let mut file = std::fs::File::create(path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        let mut file = std::fs::File::create(path).map_err(|e| format!("no se puede escribir {}: {e}", path.display()))?;
         let mut hasher = Sha256::new();
         let mut total: u64 = 0;
         loop {
@@ -594,7 +594,7 @@ impl Updates {
                 Err(e) => {
                     drop(file);
                     self.discard(path);
-                    return Err(format!("cannot download {name}: {e}"));
+                    return Err(format!("no se puede descargar {name}: {e}"));
                 }
             };
             total += chunk.len() as u64;
@@ -604,7 +604,7 @@ impl Updates {
                 return Err(too_large());
             }
             hasher.update(&chunk);
-            file.write_all(&chunk).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            file.write_all(&chunk).map_err(|e| format!("no se puede escribir {}: {e}", path.display()))?;
         }
         Ok(hex(&hasher.finalize()))
     }
@@ -627,7 +627,7 @@ impl Updates {
                     bytes.extend_from_slice(&chunk);
                 }
                 Ok(None) => break,
-                Err(e) => return Err(format!("cannot download {name}: {e}")),
+                Err(e) => return Err(format!("no se puede descargar {name}: {e}")),
             }
         }
         Ok((bytes, hex(&hasher.finalize())))
@@ -644,34 +644,34 @@ impl Updates {
             if with_token {
                 req = req.bearer_auth(&token);
             }
-            let res = req.send().await.map_err(|e| format!("cannot download {name}: {e}"))?;
+            let res = req.send().await.map_err(|e| format!("no se puede descargar {name}: {e}"))?;
             let status = res.status();
             if !status.is_redirection() {
                 // A refused download is its own failure, never a checksum mismatch.
                 if !status.is_success() {
-                    return Err(format!("GitHub answered {} for {name}", status.as_u16()));
+                    return Err(format!("GitHub respondió {} para {name}", status.as_u16()));
                 }
                 return Ok(res);
             }
             let Some(location) = res.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()) else {
-                return Err("the update download redirected without a location".into());
+                return Err("la descarga de la actualización redirigió sin destino".into());
             };
             let Ok(base) = reqwest::Url::parse(&current) else {
-                return Err("the update download redirected to an invalid address".into());
+                return Err("la descarga de la actualización redirigió a una dirección inválida".into());
             };
             let Ok(next) = base.join(location) else {
-                return Err("the update download redirected to an invalid address".into());
+                return Err("la descarga de la actualización redirigió a una dirección inválida".into());
             };
             // GitHub hands an asset to another host (and to another scheme); that host never gets the user's token.
             with_token = with_token && same_origin(&current, next.as_str());
             current = next.to_string();
         }
-        Err("the update download redirected too many times".into())
+        Err("la descarga de la actualización redirigió demasiadas veces".into())
     }
 
     /// The tokens on this machine, or the reason there are none to use.
     async fn current_tokens(&self) -> Result<Tokens, String> {
-        self.tokens.lock().await.clone().ok_or_else(|| "sign in first".to_string())
+        self.tokens.lock().await.clone().ok_or_else(|| "inicia sesión primero".to_string())
     }
 
     /// Whether `tokens` is within [`REFRESH_MARGIN`] of its expiry (never, for a token GitHub issued without one).
@@ -704,16 +704,16 @@ impl Updates {
         let form = [("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())];
         let url = format!("{}/login/oauth/access_token", self.web);
         let answer = self.token_call(&url, &form).await;
-        match answer.and_then(|(status, body)| parse_tokens(&body, now).ok_or_else(|| format!("GitHub answered {status} to the token refresh"))) {
+        match answer.and_then(|(status, body)| parse_tokens(&body, now).ok_or_else(|| format!("GitHub respondió {status} al renovar el token"))) {
             Ok(next) => {
                 let token = next.access_token.clone();
                 if !self.store_tokens(next, generation).await {
-                    return Err("sign in first".into());
+                    return Err("inicia sesión primero".into());
                 }
                 Ok(token)
             }
             Err(e) => {
-                let why = format!("cannot refresh the GitHub token: {e}");
+                let why = format!("no se puede renovar el token de GitHub: {e}");
                 self.refuse(why.clone()).await;
                 Err(why)
             }
@@ -744,9 +744,9 @@ impl Updates {
         loop {
             let token = self.access(forced).await?;
             let req = self.client.get(url).bearer_auth(&token).header(header::ACCEPT, "application/vnd.github+json");
-            let res = req.send().await.map_err(|e| format!("cannot reach GitHub: {e}"))?;
+            let res = req.send().await.map_err(|e| format!("no se puede conectar con GitHub: {e}"))?;
             let status = res.status().as_u16();
-            let body = res.bytes().await.map_err(|e| format!("cannot read GitHub's answer: {e}"))?.to_vec();
+            let body = res.bytes().await.map_err(|e| format!("no se puede leer la respuesta de GitHub: {e}"))?.to_vec();
             if status == 401 && !forced {
                 forced = true;
                 continue;
@@ -769,9 +769,9 @@ impl Updates {
             .form(form)
             .send()
             .await
-            .map_err(|e| format!("cannot reach GitHub: {e}"))?;
+            .map_err(|e| format!("no se puede conectar con GitHub: {e}"))?;
         let status = res.status().as_u16();
-        let body = res.bytes().await.map_err(|e| format!("cannot read GitHub's answer: {e}"))?;
+        let body = res.bytes().await.map_err(|e| format!("no se puede leer la respuesta de GitHub: {e}"))?;
         Ok((status, serde_json::from_slice(&body).unwrap_or(Value::Null)))
     }
 
@@ -798,10 +798,10 @@ impl Updates {
             // The user refused, the code expired, or GitHub gave another error: the flow is over either way, and the
             // status keeps why, so a client never just shows the code vanish (S8, A3).
             Some(error) => {
-                tracing::info!("GitHub sign-in ended: {error}");
+                tracing::info!("el inicio de sesión con GitHub terminó: {error}");
                 Ok(Poll::Ended(sign_in_reason(error)))
             }
-            None => Err(format!("GitHub answered {status} to the sign-in")),
+            None => Err(format!("GitHub respondió {status} al inicio de sesión")),
         }
     }
 
@@ -836,9 +836,9 @@ fn sign_in_view(flow: &Flow) -> UpdateSignIn {
 /// Why a device flow ended without signing in, in the status's words (S8, A3): the user reads what stopped the code.
 fn sign_in_reason(error: &str) -> String {
     match error {
-        "access_denied" => "GitHub sign-in was cancelled".into(),
-        "expired_token" => "The sign-in code expired; sign in again".into(),
-        other => format!("GitHub sign-in failed: {other}"),
+        "access_denied" => "el inicio de sesión con GitHub se canceló".into(),
+        "expired_token" => "el código de inicio de sesión venció; inicia sesión otra vez".into(),
+        other => format!("el inicio de sesión con GitHub falló: {other}"),
     }
 }
 
@@ -847,7 +847,7 @@ fn gateway(message: String) -> ApiErr {
 }
 
 fn too_large() -> String {
-    format!("the update is larger than {} MiB", LIMIT / (1024 * 1024))
+    format!("la actualización pesa más de {} MiB", LIMIT / (1024 * 1024))
 }
 
 /// The installer's asset name in a release of `version`.
@@ -900,8 +900,8 @@ fn read_tokens(state_dir: &Path) -> Option<Tokens> {
 
 /// Saves the tokens for this user only; errors never quote them.
 fn write_tokens(state_dir: &Path, tokens: &Tokens) -> anyhow::Result<()> {
-    let plain = serde_json::to_vec(tokens).context("cannot encode the GitHub token")?;
-    let sealed = seal(&plain).context("protecting the GitHub token")?;
+    let plain = serde_json::to_vec(tokens).context("no se puede codificar el token de GitHub")?;
+    let sealed = seal(&plain).context("protegiendo el token de GitHub")?;
     std::fs::create_dir_all(state_dir).with_context(|| format!("creating {}", state_dir.display()))?;
     let path = token_path(state_dir);
     let tmp = path.with_extension("tmp");
@@ -1043,7 +1043,7 @@ async fn poll_flow(inner: Weak<crate::Inner>) {
             }
             Err(e) => {
                 tracing::warn!("GitHub sign-in stopped: {e}");
-                updates.leave_reason(format!("GitHub sign-in failed: {e}"));
+                updates.leave_reason(format!("el inicio de sesión con GitHub falló: {e}"));
                 end_flow(&inner, &device_code);
                 return;
             }
@@ -1101,7 +1101,7 @@ pub async fn sign_in(
     owner_only(&principal)?;
     // Already signed in: a new flow would only sign the same account in again and answer a code nobody needs (S8).
     if d.updates().signed_in() {
-        return Err(ApiErr(StatusCode::CONFLICT, "already signed in".into()));
+        return Err(ApiErr(StatusCode::CONFLICT, "ya hay una sesión iniciada".into()));
     }
     let started = d.updates().start_sign_in().await?;
     if started {

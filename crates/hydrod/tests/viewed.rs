@@ -188,13 +188,13 @@ async fn notify_events_still_reach_the_socket_byte_for_byte() {
         console_id: c,
         space_id: s,
         kind: "pi".into(),
-        title: "Pi is waiting in demo".into(),
-        body: "Waiting for your input".into(),
+        title: "Pi te espera en demo".into(),
+        body: "Esperando tu respuesta".into(),
     });
     assert_eq!(
         next_notify(&mut ws).await,
         Some(format!(
-            r#"{{"type":"notify","console_id":"{c}","space_id":"{s}","kind":"pi","title":"Pi is waiting in demo","body":"Waiting for your input"}}"#
+            r#"{{"type":"notify","console_id":"{c}","space_id":"{s}","kind":"pi","title":"Pi te espera en demo","body":"Esperando tu respuesta"}}"#
         ))
     );
 }
@@ -206,7 +206,7 @@ async fn the_viewed_set_needs_a_key() {
 
     let res = srv.client().get(srv.url("/api/consoles/viewed")).send().await.unwrap();
     assert_eq!(res.status(), 401);
-    assert_eq!(res.text().await.unwrap(), r#"{"error":"unauthorized"}"#);
+    assert_eq!(res.text().await.unwrap(), r#"{"error":"no autorizado"}"#);
 
     // A paired machine reads it with its device key, like the owner.
     let (_phone, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();

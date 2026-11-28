@@ -178,7 +178,7 @@ async fn a_refused_change_streams_nothing() {
     // An empty space name, nothing to reorder the consoles by, and a name too long: each is refused and changes nothing.
     let res = srv.patch(&format!("/api/spaces/{}", space.id)).json(&json!({ "name": "  " })).send().await.unwrap();
     assert_eq!(res.status(), 400);
-    assert_eq!(res.text().await.unwrap(), r#"{"error":"name must not be empty"}"#);
+    assert_eq!(res.text().await.unwrap(), r#"{"error":"el nombre no puede estar vacío"}"#);
     let res = srv
         .client()
         .put(srv.url(&format!("/api/spaces/{}/consoles/order", space.id)))
@@ -188,10 +188,10 @@ async fn a_refused_change_streams_nothing() {
         .await
         .unwrap();
     assert_eq!(res.status(), 400);
-    assert_eq!(res.text().await.unwrap(), r#"{"error":"the order must list each console of the space once"}"#);
+    assert_eq!(res.text().await.unwrap(), r#"{"error":"el orden debe listar cada consola del espacio una vez"}"#);
     let res = srv.patch(&format!("/api/consoles/{}", console.id)).json(&json!({ "name": "a".repeat(65) })).send().await.unwrap();
     assert_eq!(res.status(), 400);
-    assert_eq!(res.text().await.unwrap(), r#"{"error":"a console name has at most 64 characters"}"#);
+    assert_eq!(res.text().await.unwrap(), r#"{"error":"el nombre de la consola tiene como máximo 64 caracteres"}"#);
 
     assert_eq!(next_text(&mut ws, QUIET).await, None);
 }

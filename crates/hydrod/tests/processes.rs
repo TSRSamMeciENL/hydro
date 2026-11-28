@@ -147,7 +147,7 @@ async fn only_recorded_orphans_can_be_killed() {
     let me = std::process::id();
     let res = srv.delete(&format!("/api/orphans/{me}")).send().await.unwrap();
     let status = res.status();
-    assert_eq!((status, res.json::<ApiError>().await.unwrap().error), (StatusCode::NOT_FOUND, "process not found".into()));
+    assert_eq!((status, res.json::<ApiError>().await.unwrap().error), (StatusCode::NOT_FOUND, "proceso no encontrado".into()));
     assert!(alive(me));
 }
 

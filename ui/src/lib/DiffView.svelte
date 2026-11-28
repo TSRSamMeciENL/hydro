@@ -104,14 +104,14 @@
 
 {#snippet num(line: DiffLine, value: number | null)}
   {#if onpick && value != null && line.kind !== "no_newline"}
-    <button class="lnbtn" title="Comment on this line" onclick={() => onpick(line, sideOf(line))}>{value}</button>
+    <button class="lnbtn" title="Comentar esta línea" onclick={() => onpick(line, sideOf(line))}>{value}</button>
   {:else}{value ?? ""}{/if}
 {/snippet}
 
 {#if file.binary}
-  <div class="notice">Binary file changed.</div>
+  <div class="notice">El archivo binario cambió.</div>
 {:else if file.hunks.length === 0}
-  <div class="notice">No content changes{file.old_path ? ` (renamed from ${file.old_path})` : ""}.</div>
+  <div class="notice">Sin cambios de contenido{file.old_path ? ` (renombrado desde ${file.old_path})` : ""}.</div>
 {:else}
   <div class="diff">
     <table class:split>
@@ -162,14 +162,14 @@
 
 <style>
   .notice { padding: 20px; color: var(--on-surface-variant); }
-  .diff { overflow: auto; height: 100%; font: 12.5px/20px var(--mono); tab-size: 4; -moz-tab-size: 4; }
+  .diff { overflow: auto; height: 100%; font: 13px/20px var(--mono); tab-size: 4; -moz-tab-size: 4; }
   table { border-collapse: collapse; min-width: 100%; }
   table.split { table-layout: fixed; width: 100%; }
   table.split .lncol { width: 4.5em; }
   table.split .code { white-space: pre-wrap; word-break: break-all; }
   td { padding: 0 8px; vertical-align: top; }
   /* Hunk header as artboard 08: a 24 px mono strip on the panel surface between hairlines. */
-  .hunk td { height: 24px; background: var(--surface-low); border-block: var(--hair); color: var(--on-surface-variant); font-size: 11.5px; padding: 2px 12px; position: sticky; left: 0; }
+  .hunk td { height: 24px; background: var(--surface-low); border-block: var(--hair); color: var(--on-surface-variant); font: var(--t-meta); padding: 2px 12px; position: sticky; left: 0; }
   .ln { color: var(--outline); text-align: right; user-select: none; min-width: 3.5ch; padding: 0 6px; }
   .sign { user-select: none; width: 1ch; padding: 0 4px; color: var(--outline); }
   .code { white-space: pre; color: var(--on-surface); width: 100%; }

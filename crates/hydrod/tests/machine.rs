@@ -61,9 +61,9 @@ async fn machine_requires_authentication() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir).await;
 
-    assert_error(srv.client().get(srv.url("/api/machine")).send().await.unwrap(), 401, "unauthorized").await;
+    assert_error(srv.client().get(srv.url("/api/machine")).send().await.unwrap(), 401, "no autorizado").await;
     let res = srv.client().get(srv.url("/api/machine")).bearer_auth("not-a-key").send().await.unwrap();
-    assert_error(res, 401, "unauthorized").await;
+    assert_error(res, 401, "no autorizado").await;
 }
 
 #[tokio::test]
@@ -137,7 +137,7 @@ async fn cors_never_bypasses_authentication_roles_or_the_lockout() {
 
     let res = cross(srv.client().get(srv.url("/api/spaces"))).send().await.unwrap();
     assert_cors(&res);
-    assert_error(res, 401, "unauthorized").await;
+    assert_error(res, 401, "no autorizado").await;
 
     // A preflight carries no key: it is answered without reaching the route, and never authenticates anything.
     let res = cross(srv.client().request(reqwest::Method::OPTIONS, srv.url("/api/devices")))
@@ -149,12 +149,12 @@ async fn cors_never_bypasses_authentication_roles_or_the_lockout() {
     assert_eq!(res.text().await.unwrap(), "");
     // An OPTIONS that is not a preflight is routed (and guarded) as usual.
     let res = cross(srv.client().request(reqwest::Method::OPTIONS, srv.url("/api/devices"))).send().await.unwrap();
-    assert_error(res, 401, "unauthorized").await;
+    assert_error(res, 401, "no autorizado").await;
 
     let (_, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
     let res = cross(srv.client().get(srv.url("/api/devices")).bearer_auth(&key)).send().await.unwrap();
     assert_cors(&res);
-    assert_error(res, 403, "owner only").await;
+    assert_error(res, 403, "solo el propietario").await;
 
     for _ in 0..10 {
         let res = cross(srv.client().get(srv.url("/api/spaces")).bearer_auth("not-a-key")).send().await.unwrap();
@@ -162,13 +162,13 @@ async fn cors_never_bypasses_authentication_roles_or_the_lockout() {
     }
     let res = cross(srv.client().get(srv.url("/api/machine")).bearer_auth(&key)).send().await.unwrap();
     assert_cors(&res);
-    assert_error(res, 429, "too many attempts, try again later").await;
+    assert_error(res, 429, "demasiados intentos, inténtalo más tarde").await;
     let res = cross(srv.client().post(srv.url("/api/pair")))
         .json(&json!({ "code": "HYD-AAAA-AAAA", "name": "Pixel", "platform": "android" }))
         .send()
         .await
         .unwrap();
-    assert_error(res, 429, "too many attempts, try again later").await;
+    assert_error(res, 429, "demasiados intentos, inténtalo más tarde").await;
 }
 
 #[tokio::test]
@@ -210,5 +210,5 @@ async fn same_origin_requests_without_origin_answer_as_before() {
 
     let res = srv.client().get(srv.url("/api/spaces")).send().await.unwrap();
     assert_no_cors(&res);
-    assert_error(res, 401, "unauthorized").await;
+    assert_error(res, 401, "no autorizado").await;
 }

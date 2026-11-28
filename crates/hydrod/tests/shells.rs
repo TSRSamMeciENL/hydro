@@ -71,7 +71,7 @@ async fn the_route_needs_a_key() {
     let srv = common::start(&dir.join("state")).await;
     let res = srv.client().get(srv.url("/api/shells")).send().await.unwrap();
     assert_eq!(res.status(), 401);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "unauthorized");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "no autorizado");
 }
 
 /// Git Bash installed under a Program Files root is offered with the absolute path of its own `bash.exe` and the login

@@ -37,7 +37,7 @@
   let following = $state(false);
   let install = $derived(phone ? null : installText(status?.install));
   /** The phone's primary action is the APK itself; without that asset its notes page; the PC's is always the notes. */
-  let download = $derived(phone ? phoneDownload({ apk_url: apkUrl ?? undefined, notes_url: notesUrl ?? undefined }) : notesUrl ? { label: "Release notes", url: notesUrl } : null);
+  let download = $derived(phone ? phoneDownload({ apk_url: apkUrl ?? undefined, notes_url: notesUrl ?? undefined }) : notesUrl ? { label: "Notas de la versión", url: notesUrl } : null);
 
   /** `GET /api/updates` with the PC's own key (the page stored it as it started): a failed read keeps what is shown. */
   async function refresh() {
@@ -74,8 +74,8 @@
 
 <div class="notice" class:phone role="status">
   <span class="tx">
-    <b>{phone ? `A new phone app (v${version}) is available` : `Hydro ${version} is available`}</b>
-    <span>{phone ? "The download opens in your browser and asks GitHub to sign you in (the repository is private)." : "Install it when you are ready; Hydro keeps working as it is."}</span>
+    <b>{phone ? `Hay una nueva app para el teléfono (v${version})` : `Hydro ${version} ya está disponible`}</b>
+    <span>{phone ? "La descarga se abre en tu navegador y te pide iniciar sesión en GitHub (el repositorio es privado)." : "Instálala cuando quieras; Hydro sigue funcionando tal como está."}</span>
   </span>
   <div class="acts">
     {#if download}
@@ -83,11 +83,12 @@
       <a class="btn {phone ? "filled" : "text"} sm" href={download.url} target="_blank" rel="noopener noreferrer">{#if !phone}<Icon name="i-link" size={16} />{/if}{download.label}</a>
     {/if}
     {#if phone}
-      <button class="btn tonal sm" onclick={onclose}>Not now</button>
+      <button class="btn tonal sm" onclick={onclose}>Ahora no</button>
     {:else}
-      <button class="btn text sm" onclick={ondismiss}>Not now</button>
-      <button class="btn filled sm" disabled={busy || (install !== null && !install.failed)} onclick={startInstall}>{busy ? "Starting…" : "Install"}</button>
+      <button class="btn text sm" onclick={ondismiss}>Ahora no</button>
+      <button class="btn filled sm" disabled={busy || (install !== null && !install.failed)} onclick={startInstall}>{busy ? "Iniciando…" : "Instalar"}</button>
     {/if}
+    <button class="icon-btn sm" aria-label="Descartar" title="Descartar" onclick={onclose}><Icon name="i-close" size={16} /></button>
   </div>
   {#if install}
     <span class="prog" class:failed={install.failed} role="status"><b>{install.title}</b><span>{install.detail}</span></span>
@@ -105,20 +106,19 @@
     flex-direction: column;
     gap: 8px;
     width: min(340px, calc(100vw - 32px));
-    padding: 12px 14px;
-    background: var(--surface-container);
-    border: var(--hair);
+    padding: 10px 8px 10px 16px;
+    background: var(--surface-highest);
     border-radius: var(--r-sm);
-    box-shadow: var(--pop-shadow);
+    box-shadow: var(--shadow-pop);
   }
   /* The phone's bottom navigation is 56 px tall, plus the inset of a gesture bar. */
   .notice.phone { left: 12px; right: 12px; bottom: calc(var(--p-nav) + 12px + env(safe-area-inset-bottom)); width: auto; }
   .tx { display: flex; flex-direction: column; gap: 2px; }
-  .tx b { font-weight: 500; }
-  .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
+  .tx b { font: var(--t-body); font-weight: 600; }
+  .tx span { font: var(--t-meta); color: var(--on-surface-variant); }
   .acts { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap; }
-  .failure { font-size: 12px; line-height: 16px; color: var(--error); overflow-wrap: anywhere; }
-  .prog { display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
+  .failure { font: var(--t-meta); color: var(--error); overflow-wrap: anywhere; }
+  .prog { display: flex; flex-direction: column; gap: 2px; font: var(--t-meta); color: var(--on-surface-variant); }
   .prog b { font-weight: 500; color: var(--on-surface); }
   .prog.failed b, .prog.failed span { color: var(--error); }
 </style>

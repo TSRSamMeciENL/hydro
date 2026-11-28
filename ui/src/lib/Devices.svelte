@@ -8,6 +8,7 @@
   import { afterStart, fromError, fromNetwork, fromStart, networkLine, TAILSCALE_DOWNLOAD, type NetState, type Network } from "./pairingNetwork";
   import { encodeQr, qrPath } from "./qr";
   import Icon from "./Icon.svelte";
+  import { isTopLayer } from "./Sheet.svelte";
 
   /** Desktop, owner only: linked devices, rename, revoke, and the "Link a phone" QR (artboard 05). */
   let { token, machine }: { token: string; machine: MachineInfo | null } = $props();
@@ -29,6 +30,7 @@
   let editing = $state<string | null>(null);
   let draft = $state("");
   let dialog = $state(false);
+  let box = $state<HTMLDivElement>();
   let pairing = $state<Pairing | null>(null);
   let pairingError = $state<string | null>(null);
   /** The address the phone should use, as last confirmed; asked for when the daemon's own is loopback. */
@@ -142,6 +144,14 @@
     check();
   }
 
+  // Capture runs before the views' own key handlers; only the top layer answers Escape (S5).
+  function onKey(ev: KeyboardEvent) {
+    if (!dialog || ev.key !== "Escape" || !isTopLayer(box)) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    closeDialog();
+  }
+
   function closeDialog() {
     dialog = false;
     pairing = null;
@@ -153,8 +163,8 @@
   function useAddress(ev: SubmitEvent) {
     ev.preventDefault();
     const url = pairing && withAddress(pairing.url, typed);
-    if (!url) return void (pairingError = "Enter an address such as fl-pc.tail1234.ts.net or 100.125.66.87.");
-    if (isLoopback(url)) return void (pairingError = "That address is this computer's loopback; a phone cannot reach it.");
+    if (!url) return void (pairingError = "Escribe una dirección como fl-pc.tail1234.ts.net o 100.125.66.87.");
+    if (isLoopback(url)) return void (pairingError = "Esa dirección es el loopback de este ordenador; un teléfono no puede llegar a ella.");
     pairingError = null;
     address = url.startsWith("https:") ? url : new URL(url).host;
     localStorage.setItem(ADDRESS_KEY, address);
@@ -179,8 +189,8 @@
   }
 
   async function revoke(id: string, name: string) {
-    const message = "Its key stops working at once and its open consoles are closed. It stays listed as revoked.";
-    if (!(await ask({ title: `Revoke "${name}"?`, message, confirm: "Revoke", danger: true }))) return;
+    const message = "Su clave deja de funcionar al instante y sus consolas abiertas se cierran. Sigue en la lista como revocada.";
+    if (!(await ask({ title: `¿Revocar "${name}"?`, message, confirm: "Revocar", danger: true }))) return;
     let failure: string | null = null;
     try {
       await api(token, "DELETE", `/devices/${id}`);
@@ -209,20 +219,20 @@
   <div class="thispc">
     <Icon name="i-terminal" size={24} />
     <span class="tx">
-      <b>{machine?.name ?? location.hostname} (this computer)</b>
-      <span>{[machine?.version && `Hydro ${machine.version}`, machine?.os, `listening on ${location.host}`].filter(Boolean).join(" · ")}</span>
+      <b>{machine?.name ?? location.hostname} (este ordenador)</b>
+      <span>{[machine?.version && `Hydro ${machine.version}`, machine?.os, `escuchando en ${location.host}`].filter(Boolean).join(" · ")}</span>
       {#if line && network}<span class="tsline"><span class="dot {network.tailscale.listening ? 'done' : 'off'}"></span>{line}</span>{/if}
     </span>
-    <span class="dstate active"><span class="dot done"></span>Online</span>
+    <span class="dstate active"><span class="dot done"></span>En línea</span>
   </div>
   <div class="sec">
-    <h2>Linked devices · {activeCount(devices)} active</h2>
-    <button class="btn filled" onclick={openDialog}><Icon name="i-add" size={18} />Link a phone</button>
+    <h2>Dispositivos vinculados · {activeCount(devices)} activo{activeCount(devices) === 1 ? "" : "s"}</h2>
+    <button class="btn filled" onclick={openDialog}><Icon name="i-add" size={18} />Vincular un teléfono</button>
   </div>
   {#if error}<div class="err" role="alert">{error}</div>{/if}
   <div class="tablewrap">
     <table>
-      <thead><tr><th>Device</th><th>Paired</th><th>First login</th><th>Last seen</th><th>Address</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Dispositivo</th><th>Vinculado</th><th>Primer inicio</th><th>Última vez</th><th>Dirección</th><th>Estado</th><th></th></tr></thead>
       <tbody>
         {#each rows as r (r.id)}
           <tr class:revoked={r.revoked}>
@@ -232,137 +242,143 @@
                 {#if editing === r.id}
                   <form class="rename" onsubmit={(e) => rename(e, r.id)}>
                     <!-- svelte-ignore a11y_autofocus -->
-                    <input bind:value={draft} maxlength="64" aria-label="Device name" autofocus onkeydown={(e) => e.key === "Escape" && (editing = null)} />
-                    <button class="btn text sm" type="submit">Save</button>
+                    <input bind:value={draft} maxlength="64" aria-label="Nombre del dispositivo" autofocus onkeydown={(e) => e.key === "Escape" && (editing = null)} />
+                    <button class="btn text sm" type="submit">Guardar</button>
                   </form>
                 {:else}
                   <span class="tx"><b>{r.name}</b><span>{r.platform}</span></span>
                 {/if}
               </span>
             </td>
-            <td data-label="Paired">{r.paired}</td>
-            <td data-label="First login">{r.firstSeen}</td>
-            <td data-label="Last seen">{r.lastSeen}</td>
-            <td data-label="Address" class="ip">{r.ip}</td>
+            <td data-label="Vinculado">{r.paired}</td>
+            <td data-label="Primer inicio">{r.firstSeen}</td>
+            <td data-label="Última vez">{r.lastSeen}</td>
+            <td data-label="Dirección" class="ip">{r.ip}</td>
             <td><span class="dstate {r.tone}">{#if !r.revoked}<span class="dot {r.tone === 'active' ? 'done' : 'off'}"></span>{/if}{r.status}</span></td>
             <td class="acts">
               {#if !r.revoked && editing !== r.id}
-                <button class="btn text sm" onclick={() => startRename(devices.find((d) => d.id === r.id)!)}>Rename</button>
-                <button class="btn text sm danger" onclick={() => revoke(r.id, r.name)}>Revoke</button>
+                <button class="btn text sm" onclick={() => startRename(devices.find((d) => d.id === r.id)!)}>Renombrar</button>
+                <button class="btn text sm danger" onclick={() => revoke(r.id, r.name)}>Revocar</button>
               {/if}
             </td>
           </tr>
         {:else}
-          <tr><td colspan="7" class="empty">No phones linked yet. Use “Link a phone” and scan the code with the phone.</td></tr>
+          <tr><td colspan="7" class="empty">Aún no hay teléfonos vinculados. Usa “Vincular un teléfono” y escanea el código con el teléfono.</td></tr>
         {/each}
       </tbody>
     </table>
   </div>
   <div class="note">
     <Icon name="i-check" size={18} />
-    <span>Each device has its own key: revoking it closes its sessions at once, the others keep working. Pairing codes work once and expire after 5 minutes. Every link, rename and revoke is recorded in the audit log.</span>
+    <span>Cada dispositivo tiene su propia clave: revocarla cierra sus sesiones al instante y las demás siguen funcionando. Los códigos de vinculación sirven una vez y caducan a los 5 minutos. Cada vinculación, cambio de nombre y revocación queda en el registro de auditoría.</span>
   </div>
 </div>
 
+<svelte:window onkeydowncapture={onKey} />
 {#if dialog}
-  <button class="scrim" aria-label="Close" onclick={closeDialog}></button>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pair-title">
-    <h3 id="pair-title">Link a phone</h3>
+  <button class="scrim" aria-label="Cerrar" onclick={closeDialog}></button>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pair-title" data-layer bind:this={box}>
+    <div class="dhead">
+      <h3 id="pair-title">Vincular un teléfono</h3>
+      <button class="icon-btn sm" aria-label="Cerrar" title="Cerrar · Esc" onclick={closeDialog}><Icon name="i-close" size={18} /></button>
+    </div>
+    <div class="dbody">
     {#if linked}
       <div class="linkedbox">
         <Icon name="i-check" size={24} />
-        <span><b>{linked.name}</b> is linked. It can now open this computer's projects with its own key.</span>
+        <span><b>{linked.name}</b> está vinculado. Ya puede abrir los proyectos de este ordenador con su propia clave.</span>
       </div>
-      <div class="dactions"><button class="btn filled" onclick={closeDialog}>Done</button></div>
+      <div class="dactions"><button class="btn filled" onclick={closeDialog}>Hecho</button></div>
     {:else}
       <div class="qrbox" class:blank={!qr}>
         {#if !codeStep}
-          {#if net.kind === "checking"}<span>Checking Tailscale…</span>
-          {:else if net.kind === "starting"}<span class="busy"><span class="spinner" aria-hidden="true"></span>Turning on Tailscale…</span>
-          {:else if net.kind === "not-installed"}<span>Install Tailscale first</span>
-          {:else if net.kind === "needs-login"}<span>Sign in to Tailscale first</span>
-          {:else}<span>No code</span>{/if}
+          {#if net.kind === "checking"}<span>Comprobando Tailscale…</span>
+          {:else if net.kind === "starting"}<span class="busy"><span class="spinner" aria-hidden="true"></span>Activando Tailscale…</span>
+          {:else if net.kind === "not-installed"}<span>Instala Tailscale primero</span>
+          {:else if net.kind === "needs-login"}<span>Inicia sesión en Tailscale primero</span>
+          {:else}<span>Sin código</span>{/if}
         {:else if qr && left}
-          <svg viewBox="0 0 {qr.size + 8} {qr.size + 8}" role="img" aria-label="Pairing QR code" shape-rendering="crispEdges">
+          <svg viewBox="0 0 {qr.size + 8} {qr.size + 8}" role="img" aria-label="Código QR de vinculación" shape-rendering="crispEdges">
             <rect width={qr.size + 8} height={qr.size + 8} fill="#fff" />
             <path d={qrPath(qr)} fill="#000" />
           </svg>
         {:else if pairing && !left}
-          <span>Code expired</span>
+          <span>El código caducó</span>
         {:else if pairing}
-          <span>Choose the phone's address first</span>
+          <span>Elige antes la dirección del teléfono</span>
         {:else}
-          <span>{pairingError ? "No code" : "Creating a code…"}</span>
+          <span>{pairingError ? "Sin código" : "Creando un código…"}</span>
         {/if}
       </div>
       <div class="side">
         {#if net.kind === "not-installed"}
-          <p class="lead">Install Tailscale to link a phone. It lets the phone reach this computer securely from anywhere.</p>
+          <p class="lead">Instala Tailscale para vincular un teléfono. Permite que el teléfono llegue a este ordenador de forma segura desde cualquier sitio.</p>
           <ol class="steps">
-            <li><a href={TAILSCALE_DOWNLOAD} target="_blank" rel="noopener noreferrer">Download Tailscale for Windows</a>, install it and sign in.</li>
-            <li>Install Tailscale on the phone too, with the same account.</li>
-            <li>Come back here and check again.</li>
+            <li><a href={TAILSCALE_DOWNLOAD} target="_blank" rel="noopener noreferrer">Descarga Tailscale para Windows</a>, instálalo e inicia sesión.</li>
+            <li>Instala Tailscale también en el teléfono, con la misma cuenta.</li>
+            <li>Vuelve aquí y comprueba de nuevo.</li>
           </ol>
-          <div><button class="btn filled" onclick={check}>I installed it — check again</button></div>
+          <div><button class="btn filled" onclick={check}>Ya lo instalé — comprobar de nuevo</button></div>
         {:else if net.kind === "needs-login"}
-          <p class="lead">Tailscale is installed but needs you to sign in before the phone can reach this computer.</p>
+          <p class="lead">Tailscale está instalado, pero tienes que iniciar sesión para que el teléfono pueda llegar a este ordenador.</p>
           {#if net.url}
-            <a class="btn tonal signin" href={net.url} target="_blank" rel="noopener noreferrer">Sign in to Tailscale</a>
+            <a class="btn tonal signin" href={net.url} target="_blank" rel="noopener noreferrer">Iniciar sesión en Tailscale</a>
           {:else}
-            <p class="lead">Open Tailscale from the taskbar and sign in.</p>
+            <p class="lead">Abre Tailscale desde la barra de tareas e inicia sesión.</p>
           {/if}
-          <div><button class="btn filled" onclick={check}>I signed in — check again</button></div>
+          <div><button class="btn filled" onclick={check}>Ya inicié sesión — comprobar de nuevo</button></div>
         {:else if net.kind === "error"}
           <div class="err" role="alert">{net.message}</div>
-          <div><button class="btn tonal" onclick={check}>Check again</button></div>
+          <div><button class="btn tonal" onclick={check}>Comprobar de nuevo</button></div>
         {:else if net.kind === "checking" || net.kind === "starting"}
-          <p class="lead">{net.kind === "starting" ? "Tailscale is installed; Hydro is turning it on so the phone can reach this computer." : "Checking that the phone can reach this computer…"}</p>
+          <p class="lead">{net.kind === "starting" ? "Tailscale está instalado; Hydro lo está activando para que el teléfono llegue a este ordenador." : "Comprobando que el teléfono puede llegar a este ordenador…"}</p>
         {:else}
           <ol class="steps">
-            <li>Open Hydro on the phone ({net.kind === "ready" ? "signed in to Tailscale with the same account" : "it must reach this computer, e.g. on your tailnet"}).</li>
-            <li>Tap <b>Link a machine</b>.</li>
-            <li>Scan this code, or type the address and code:</li>
+            <li>Abre Hydro en el teléfono ({net.kind === "ready" ? "con sesión iniciada en Tailscale con la misma cuenta" : "tiene que llegar a este ordenador, por ejemplo en tu tailnet"}).</li>
+            <li>Toca <b>Vincular un equipo</b>.</li>
+            <li>Escanea este código, o escribe la dirección y el código:</li>
           </ol>
         {/if}
         {#if pairing && codeStep}
           <div>
             <div class="code">{pairing.code}</div>
             {#if left}
-              <span class="expires"><span class="ring" style:--f="{fraction * 100}%" aria-hidden="true"></span>Expires in {left} · single use</span>
+              <span class="expires"><span class="ring" style:--f="{fraction * 100}%" aria-hidden="true"></span>Caduca en {left} · un solo uso</span>
             {:else}
-              <span class="expires gone">Expired · create a new code</span>
+              <span class="expires gone">Caducado · crea un código nuevo</span>
             {/if}
           </div>
           {#if loopback && (!phoneUrl || editAddress)}
             <div class="warn" role="alert">
-              This code points to <code>{new URL(pairing.url).host}</code>, which only this computer can reach. Enter the address the phone uses,
-              for example this computer's Tailscale name or IP.
+              Este código apunta a <code>{new URL(pairing.url).host}</code>, al que solo llega este ordenador. Escribe la dirección que usa el teléfono,
+              por ejemplo el nombre de Tailscale de este ordenador o su IP.
             </div>
           {/if}
           {#if net.kind === "ready"}
-            <div class="field">Address for the phone (Tailscale)
+            <div class="field">Dirección para el teléfono (Tailscale)
               <span class="addrline"><code>{phoneUrl}</code></span>
             </div>
           {:else if !phoneUrl || editAddress}
             <form class="addr" onsubmit={useAddress}>
-              <label class="field">Address for the phone
+              <label class="field">Dirección para el teléfono
                 <input bind:value={typed} placeholder="fl-pc.tail1234.ts.net" autocomplete="off" spellcheck="false" />
               </label>
-              <button class="btn tonal sm" type="submit">Use</button>
+              <button class="btn tonal sm" type="submit">Usar</button>
             </form>
           {:else}
-            <div class="field">Address for the phone
-              <span class="addrline"><code>{phoneUrl}</code><button class="btn text sm" onclick={() => { typed = address; editAddress = true; }}>Change</button></span>
+            <div class="field">Dirección para el teléfono
+              <span class="addrline"><code>{phoneUrl}</code><button class="btn text sm" onclick={() => { typed = address; editAddress = true; }}>Cambiar</button></span>
             </div>
           {/if}
         {/if}
         {#if pairingError}<div class="err" role="alert">{pairingError}</div>{/if}
       </div>
       <div class="dactions">
-        <button class="btn text" onclick={closeDialog}>Cancel</button>
-        {#if codeStep}<button class="btn tonal" onclick={newCode}>New code</button>{/if}
+        <button class="btn text" onclick={closeDialog}>Cancelar</button>
+        {#if codeStep}<button class="btn tonal" onclick={newCode}>Código nuevo</button>{/if}
       </div>
     {/if}
+    </div>
   </div>
 {/if}
 
@@ -371,59 +387,62 @@
   .thispc { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r-lg); background: var(--surface-container); }
   .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .tx b { font-weight: 500; }
-  .tx span { font-size: 12px; color: var(--on-surface-variant); }
+  .tx span { font: var(--t-meta); color: var(--on-surface-variant); }
   .sec { display: flex; align-items: center; gap: 12px; }
-  .sec h2 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; }
+  .sec h2 { margin: 0; font: var(--t-title); flex: 1; }
   .tablewrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th { text-align: left; font-size: 12px; font-weight: 500; color: var(--on-surface-variant); padding: 8px 10px; border-bottom: 1px solid var(--outline-variant); white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; font: var(--t-body); }
+  th { text-align: left; font: var(--t-meta); font-weight: 500; color: var(--on-surface-variant); padding: 8px 10px; border-bottom: 1px solid var(--outline-variant); white-space: nowrap; }
   td { padding: 10px; border-bottom: 1px solid var(--outline-variant); vertical-align: middle; white-space: nowrap; }
   td.empty { color: var(--on-surface-variant); white-space: normal; }
   .dev { display: flex; align-items: center; gap: 12px; }
   .dicon { flex: none; color: var(--on-surface-variant); }
-  .ip { font: 12px var(--mono); color: var(--on-surface-variant); }
+  .ip { font: var(--t-meta); color: var(--on-surface-variant); }
   tr.revoked td { color: var(--on-surface-variant); }
   tr.revoked .tx b { text-decoration: line-through; }
   .acts { text-align: right; }
   .rename { display: flex; gap: 6px; align-items: center; }
   .rename input { width: 200px; }
-  .dstate { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; flex: none; white-space: nowrap; }
+  .dstate { display: inline-flex; align-items: center; gap: 6px; font: var(--t-meta); font-weight: 500; flex: none; white-space: nowrap; }
   .dstate.active { color: var(--done); }
   .dstate.idle { color: var(--on-surface-variant); }
   .dstate.revoked { color: var(--error); }
   .dot.off { background: var(--outline); }
   .btn.danger:hover { color: var(--error); }
-  .note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r-md); background: color-mix(in srgb, var(--primary) 8%, transparent); font-size: 12.5px; line-height: 18px; color: var(--on-surface-variant); }
+  .note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r-md); background: color-mix(in srgb, var(--primary) 8%, transparent); font: var(--t-body); color: var(--on-surface-variant); }
   .note :global(svg) { color: var(--primary); margin-top: 1px; }
-  .err { background: var(--closed-bg); color: var(--error); padding: 8px 12px; border-radius: var(--r-sm); font-size: 13px; }
-  .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: rgba(0, 0, 0, 0.55); }
+  .err { background: var(--closed-bg); color: var(--error); padding: 8px 12px; border-radius: var(--r-sm); font: var(--t-body); }
+  /* The dialog recipe (design/hydro-sidebar 03): --surface-container, --r-md, --shadow-dialog, 48 px header with ×. */
+  .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: var(--scrim); }
   .scrim:hover, .scrim:active { box-shadow: none; }
-  .dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 41; width: min(600px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border-radius: var(--r-xl); background: var(--surface-high); padding: 24px; display: grid; grid-template-columns: 220px 1fr; gap: 16px 24px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
-  .dialog h3 { grid-column: 1 / -1; margin: 0; font-size: 22px; line-height: 28px; font-weight: 500; }
+  .dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 41; width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: var(--hair); border-radius: var(--r-md); background: var(--surface-container); box-shadow: var(--shadow-dialog); display: flex; flex-direction: column; }
+  .dhead { position: sticky; top: 0; z-index: 1; flex: none; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 8px 0 20px; border-bottom: var(--hair); background: var(--surface-container); }
+  .dhead h3 { flex: 1; min-width: 0; margin: 0; font: var(--t-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dbody { display: grid; grid-template-columns: 220px 1fr; gap: 16px 24px; padding: 20px 24px 24px; }
   .qrbox { width: 220px; height: 220px; padding: 4px; border-radius: var(--r-md); background: #fff; display: grid; place-items: center; }
   .qrbox svg { width: 100%; height: 100%; }
-  .qrbox.blank { background: var(--surface-highest); color: var(--on-surface-variant); text-align: center; padding: 16px; font-size: 13px; }
+  .qrbox.blank { background: var(--surface-highest); color: var(--on-surface-variant); text-align: center; padding: 16px; font: var(--t-body); }
   .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-  .steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 20px; }
+  .steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font: var(--t-body); }
   .code { font: 600 20px var(--mono); letter-spacing: 0.08em; color: var(--on-surface); margin-top: 4px; user-select: all; }
-  .expires { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--on-surface-variant); }
+  .expires { display: inline-flex; align-items: center; gap: 8px; font: var(--t-meta); color: var(--on-surface-variant); }
   .expires.gone { color: var(--error); }
   .ring { width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(var(--primary) 0 var(--f), var(--outline-variant) var(--f) 100%); }
   .tsline { display: inline-flex; align-items: center; gap: 6px; }
-  .lead { margin: 0; font-size: 14px; line-height: 20px; }
+  .lead { margin: 0; font: var(--t-body); }
   .steps a { color: var(--primary); }
   .signin { align-self: flex-start; text-decoration: none; }
   .busy { display: inline-flex; flex-direction: column; align-items: center; gap: 12px; }
   .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--outline-variant); border-top-color: var(--primary); animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .warn { padding: 10px 12px; border-radius: var(--r-sm); background: var(--waiting-container); color: var(--on-waiting-container); font-size: 12.5px; line-height: 18px; }
+  .warn { padding: 10px 12px; border-radius: var(--r-sm); background: var(--waiting-container); color: var(--on-waiting-container); font: var(--t-body); }
   .warn code { color: inherit; font-weight: 600; }
   .addr { display: flex; align-items: flex-end; gap: 8px; }
   .addr .field { flex: 1; }
-  .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--on-surface-variant); }
+  .field { display: flex; flex-direction: column; gap: 4px; font: var(--t-meta); color: var(--on-surface-variant); }
   .field input { height: 40px; border-color: var(--outline); }
   .addrline { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .addrline code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .addrline code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-meta); }
   .linkedbox { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: var(--r-md); background: var(--done-container); color: var(--done); }
   .dactions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
   /* A narrow center column: each device becomes a small card with labelled values. */
@@ -431,15 +450,15 @@
     thead { display: none; }
     table, tbody, td { display: block; }
     tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--outline-variant); }
-    td { border: 0; padding: 0; white-space: normal; font-size: 12px; }
+    td { border: 0; padding: 0; white-space: normal; font: var(--t-meta); }
     td:first-child, td.acts, td.empty { grid-column: 1 / -1; }
-    td:first-child { font-size: 13px; margin-bottom: 4px; }
-    td[data-label]::before { content: attr(data-label) " "; color: var(--on-surface-variant); font: 12px var(--font); }
+    td:first-child { font: var(--t-body); margin-bottom: 4px; }
+    td[data-label]::before { content: attr(data-label) " "; color: var(--on-surface-variant); font: var(--t-meta); }
     td.acts { text-align: left; }
     td.acts:empty { display: none; }
   }
   @media (max-width: 760px) {
-    .dialog { grid-template-columns: 1fr; }
+    .dbody { grid-template-columns: 1fr; padding: 16px; }
     .qrbox { margin: 0 auto; }
   }
 </style>

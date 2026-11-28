@@ -20,7 +20,7 @@ Android build: `references/android-app.md`; incidents: `references/pitfalls.md`.
 
 ## Hard rules
 
-1. Flow is Machines → Projects → Project; top-level nav Machines, Agents, Alerts, Settings; a project's nav Consoles, Agents, Review, Files, History (phase 18 T6); Processes lives in the machine menu. Every step forward is one `history.pushState` (`mobile.ts`).
+1. Flow is Equipos → Proyectos → Proyecto; top-level nav Equipos, Agentes, Alertas, Ajustes; a project's nav Consolas, Agentes, Revisión, Archivos, Historial (phase 18 T6); Procesos lives in the machine menu. Every step forward is one `history.pushState` (`mobile.ts`).
 2. Each paired machine is `{url, device_id, key, name}` in `localStorage hydro.machines` (`machines.ts`); talk to it with its own key (`api.ts` origin map; `probe.ts` sends the Bearer header with `credentials: "omit"`). Keys go in a URL only as the WebSocket `?token=`. Never log keys or push tokens.
 3. Pairing: QR text `hydro://pair?url=…&code=HYD-XXXX-XXXX` → `POST <url>/api/pair` (`pairing.ts`). App scanner via plugin with `windowed: true` and a Cancel overlay; manual address + code (or pasted `hydro://` text) always works.
 4. Push (app only, `native.ts`): token from `register_for_push_notifications`, `PUT /api/devices/self/push {token}` per machine not yet sent (`hydro.push`), re-sent on `push-token`, `DELETE` before forgetting. Foreground pushes become a system notification on channel `agents`, ignoring `source: "local"` echoes; `notificationClicked` opens machine by `device_id` + console by `console_id`, then `set_click_listener_active`.
@@ -32,13 +32,13 @@ Android build: `references/android-app.md`; incidents: `references/pitfalls.md`.
    `var(--vh, 100dvh)` set from `visualViewport` (`keyboard.ts`); top bars, key bar and bottom nav pad with
    `env(safe-area-inset-*)`. Only panels scroll. The nav and status line hide while the keyboard field is focused.
    Breakpoint: phone ≤ 760 px or the Android app, desktop ≥ 761 px.
-7. Phone chrome (03, phase 18 T6): top bar with the section's title (Machines: "Hydro" + Link a machine); console
+7. Phone chrome (03, phase 18 T6): top bar with the section's title (Equipos: "Hydro" + Vincular un equipo); console
    chips 30 px with a state dot and **no ✕** (project menu or long press); a question bar over a waiting terminal; a
-   26 px status line over the key bar; a NeedsYouCard on the Machines home; project rows grouped This computer / WSL.
-8. Agents is per machine: an offline, revoked or unchecked machine reads `<state> · agents unknown`, never zero
+   26 px status line over the key bar; a NeedsYouCard on the Equipos home; project rows grouped Este equipo / WSL.
+8. Agents is per machine: an offline, revoked or unchecked machine reads `<estado> · agentes desconocidos`, never zero
    agents; a linked machine's project never lists another machine's agents.
-9. Settings on the phone is a page and names the machine it writes to ("Ignored files … saved on <machine>").
-10. The phone editor is always live with a 40 px Save button (no Ctrl+S) and Revert; dense 36 px Files tree; syntax
+9. Settings on the phone is a page and names the machine it writes to ("Archivos ignorados … guardado en <equipo>").
+10. The phone editor is always live with a 40 px Guardar button (no Ctrl+S) and Revertir; dense 36 px Archivos tree; syntax
     colours hide while the field has focus.
 
 ## Decision table
@@ -68,7 +68,7 @@ Android build: `references/android-app.md`; incidents: `references/pitfalls.md`.
 ## Pitfalls (from incidents)
 
 All of them, with phase/Log ids: `references/pitfalls.md`. Never break these: keep `--vh` and the inset padding so the
-keyboard never covers the WebView (phase13 L13); the Agents tab probes every machine (phase13 L13); the phone's
+keyboard never covers the WebView (phase13 L13); the Agentes tab probes every machine (phase13 L13); the phone's
 `in_use` size never loses to another client (phase13 L22, L35); swipes go through `term.scrollLines` (phase14); 118.68
 of 121.00 KiB used, so phone views stay lazy (phase16 L26, phase 18 L18).
 

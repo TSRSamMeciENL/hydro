@@ -55,7 +55,7 @@ test("a daemon without the updates routes shows no Updates section at all", () =
 
 test("signed out: the owner signs in with GitHub, a device key's client only sees that the PC is signed out", () => {
   const out = status({ access: "unknown", account: null });
-  assert.deepEqual(updatesView(out, "owner"), { state: "signed_out", readOnly: false, action: "sign_in", label: "Get updates", link: null, canSignOut: false, error: null });
+  assert.deepEqual(updatesView(out, "owner"), { state: "signed_out", readOnly: false, action: "sign_in", label: "Obtener actualizaciones", link: null, canSignOut: false, error: null });
   assert.deepEqual(updatesView(out, "device"), { state: "signed_out", readOnly: true, action: null, label: "", link: null, canSignOut: false, error: null });
 });
 
@@ -66,7 +66,7 @@ test("signed in but the check could not read the access: the account, the reason
     state: "signed_in_unknown",
     readOnly: false,
     action: "check",
-    label: "Check again",
+    label: "Comprobar de nuevo",
     link: null,
     canSignOut: true,
     error: why,
@@ -76,9 +76,9 @@ test("signed in but the check could not read the access: the account, the reason
   const blind = updatesView(status({ access: "unknown", account: { login: "octo" } }), "owner");
   assert.equal(blind.state, "signed_in_unknown");
   assert.equal(blind.action, "check");
-  assert.equal(blind.label, "Check again");
+  assert.equal(blind.label, "Comprobar de nuevo");
   assert.equal(blind.canSignOut, true);
-  assert.equal(blind.error, "Could not read your access on GitHub");
+  assert.equal(blind.error, "No se pudo leer tu acceso en GitHub");
   assert.notEqual(blind.action, "sign_in", "an account is signed in: Get updates would start a new code");
 
   // A device key's client (the phone) only reads that state.
@@ -100,7 +100,7 @@ test("signed in without an account is still not the signed-out view: it offers S
     state: "signed_in_unknown",
     readOnly: false,
     action: "check",
-    label: "Check again",
+    label: "Comprobar de nuevo",
     link: null,
     canSignOut: true,
     error: UNKNOWN_ACCESS,
@@ -135,23 +135,23 @@ test("while the device flow runs the section shows the code's page and offers no
   const owner = updatesView(signIn, "owner");
   assert.equal(owner.state, "signing_in");
   assert.equal(owner.action, null);
-  assert.deepEqual(owner.link, { label: "Open GitHub", url: "https://github.com/login/device" });
+  assert.deepEqual(owner.link, { label: "Abrir GitHub", url: "https://github.com/login/device" });
   assert.equal(updatesView(signIn, "device").state, "signed_out", "devices never get the code");
 });
 
 test("no access yet: Request access; requested: waiting, with the issue; invited: accept, then check again", () => {
-  assert.deepEqual(updatesView(status({ access: "none" }), "owner"), { state: "none", readOnly: false, action: "request", label: "Request access", link: null, canSignOut: true, error: null });
+  assert.deepEqual(updatesView(status({ access: "none" }), "owner"), { state: "none", readOnly: false, action: "request", label: "Pedir acceso", link: null, canSignOut: true, error: null });
 
   const requested = updatesView(status({ access: "requested", request_url: "https://github.com/Hydro-APP/access/issues/3" }), "owner");
   assert.equal(requested.state, "requested");
   assert.equal(requested.action, null);
-  assert.deepEqual(requested.link, { label: "View the request", url: "https://github.com/Hydro-APP/access/issues/3" });
+  assert.deepEqual(requested.link, { label: "Ver la solicitud", url: "https://github.com/Hydro-APP/access/issues/3" });
 
   const invited = updatesView(status({ access: "invited", invitation_url: "https://github.com/Hydro-APP/hydro/invitations" }), "owner");
   assert.equal(invited.state, "invited");
   assert.equal(invited.action, "check");
-  assert.equal(invited.label, "Check again");
-  assert.deepEqual(invited.link, { label: "Accept the invitation", url: "https://github.com/Hydro-APP/hydro/invitations" });
+  assert.equal(invited.label, "Comprobar de nuevo");
+  assert.deepEqual(invited.link, { label: "Aceptar la invitación", url: "https://github.com/Hydro-APP/hydro/invitations" });
 
   assert.equal(updatesView(status({ access: "requested" }), "owner").link, null, "no link without the URL");
 });
@@ -160,7 +160,7 @@ test("granted: Check now, or Install with the release notes when a newer release
   const granted = updatesView(status({ latest: { version: "0.1.2", published_at: "2025-01-01T00:00:00Z" } }), "owner");
   assert.equal(granted.state, "granted");
   assert.equal(granted.action, "check");
-  assert.equal(granted.label, "Check now");
+  assert.equal(granted.label, "Comprobar ahora");
   assert.equal(granted.link, null);
 
   const available = updatesView(
@@ -168,8 +168,8 @@ test("granted: Check now, or Install with the release notes when a newer release
     "owner",
   );
   assert.equal(available.action, "install");
-  assert.equal(available.label, "Install");
-  assert.deepEqual(available.link, { label: "Release notes", url: "https://github.com/Hydro-APP/hydro/releases/tag/v0.1.3" });
+  assert.equal(available.label, "Instalar");
+  assert.deepEqual(available.link, { label: "Notas de la versión", url: "https://github.com/Hydro-APP/hydro/releases/tag/v0.1.3" });
 
   const noNotes = updatesView(status({ available: true, latest: { version: "0.1.3" } }), "owner");
   assert.equal(noNotes.action, "install");
@@ -232,15 +232,15 @@ test("the phone notices a newer release than the app it runs", () => {
 });
 
 test("the install's progress words name each state, and its failure carries the daemon's error", () => {
-  assert.equal(installWords("downloading"), "Downloading the installer…");
-  assert.equal(installWords("verifying"), "Checking the installer…");
-  assert.equal(installWords("launching"), "Launching the installer…");
-  assert.equal(installWords("failed"), "The install failed");
-  assert.deepEqual(installText({ state: "downloading" }), { title: "Installing", detail: "Downloading the installer…", failed: false });
-  assert.deepEqual(installText({ state: "verifying" }), { title: "Installing", detail: "Checking the installer…", failed: false });
-  assert.deepEqual(installText({ state: "launching" }), { title: "Installing", detail: "Launching the installer…", failed: false });
-  assert.deepEqual(installText({ state: "failed", error: "the checksum did not match" }), { title: "Install failed", detail: "the checksum did not match", failed: true });
-  assert.deepEqual(installText({ state: "failed" }), { title: "Install failed", detail: "The install failed", failed: true }, "a failure without a reason still says something");
+  assert.equal(installWords("downloading"), "Descargando el instalador…");
+  assert.equal(installWords("verifying"), "Comprobando el instalador…");
+  assert.equal(installWords("launching"), "Iniciando el instalador…");
+  assert.equal(installWords("failed"), "La instalación falló");
+  assert.deepEqual(installText({ state: "downloading" }), { title: "Instalando", detail: "Descargando el instalador…", failed: false });
+  assert.deepEqual(installText({ state: "verifying" }), { title: "Instalando", detail: "Comprobando el instalador…", failed: false });
+  assert.deepEqual(installText({ state: "launching" }), { title: "Instalando", detail: "Iniciando el instalador…", failed: false });
+  assert.deepEqual(installText({ state: "failed", error: "the checksum did not match" }), { title: "Instalación fallida", detail: "the checksum did not match", failed: true });
+  assert.deepEqual(installText({ state: "failed" }), { title: "Instalación fallida", detail: "La instalación falló", failed: true }, "a failure without a reason still says something");
   assert.equal(installText(null), null, "nothing to say while no install runs");
   assert.equal(installText(undefined), null);
 });
@@ -310,9 +310,9 @@ test("a sign-in the section started keeps asking until the account or the error 
 test("the phone downloads the APK asset directly, and falls back to the release notes when the release has none", () => {
   const apk = "https://github.com/Hydro-APP/hydro/releases/download/v0.1.3/hydro-0.1.3.apk";
   const notes = "https://github.com/Hydro-APP/hydro/releases/tag/v0.1.3";
-  assert.deepEqual(phoneDownload({ apk_url: apk, notes_url: notes }), { label: "Download APK", url: apk }, "the APK asset wins over the notes page");
-  assert.deepEqual(phoneDownload({ notes_url: notes }), { label: "Release notes", url: notes }, "no asset in that release: the notes page");
-  assert.deepEqual(phoneDownload({ apk_url: "", notes_url: notes }), { label: "Release notes", url: notes }, "an empty URL is no URL");
+  assert.deepEqual(phoneDownload({ apk_url: apk, notes_url: notes }), { label: "Descargar APK", url: apk }, "the APK asset wins over the notes page");
+  assert.deepEqual(phoneDownload({ notes_url: notes }), { label: "Notas de la versión", url: notes }, "no asset in that release: the notes page");
+  assert.deepEqual(phoneDownload({ apk_url: "", notes_url: notes }), { label: "Notas de la versión", url: notes }, "an empty URL is no URL");
   assert.equal(phoneDownload({ notes_url: "" }), null, "nothing to open");
   assert.equal(phoneDownload({}), null);
   assert.equal(phoneDownload(null), null);

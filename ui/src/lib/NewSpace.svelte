@@ -55,20 +55,20 @@
 
 <div class="picker">
   <header>
-    <span class="hint">Choose the project folder{machine ? ` on ${machine}` : ""}</span>
-    <button class="ghost" onclick={oncancel} aria-label="Cancel">✕</button>
+    <span class="hint">Elige la carpeta del proyecto{machine ? ` en ${machine}` : ""}</span>
+    <button class="ghost" onclick={oncancel} aria-label="Cancelar">✕</button>
   </header>
   <div class="nav">
-    <button onclick={() => listing?.parent && go(listing.parent)} disabled={!listing?.parent || loading} title="Up one folder">↑</button>
-    <button onclick={() => go(listing?.home ?? undefined)} disabled={loading} title="Home">⌂</button>
+    <button onclick={() => listing?.parent && go(listing.parent)} disabled={!listing?.parent || loading} title="Subir una carpeta">↑</button>
+    <button onclick={() => go(listing?.home ?? undefined)} disabled={loading} title="Inicio">⌂</button>
     {#if roots.length > 1}
-      <select aria-label={roots.some((r) => r.wsl) ? "Drive or WSL distro" : "Drive"} value="" onchange={(e) => go((e.currentTarget as HTMLSelectElement).value)}>
-        <option value="" disabled>Drive</option>
+      <select aria-label={roots.some((r) => r.wsl) ? "Unidad o distro WSL" : "Unidad"} value="" onchange={(e) => go((e.currentTarget as HTMLSelectElement).value)}>
+        <option value="" disabled>Unidad</option>
         {#each roots as r (r.path)}<option value={r.path}>{r.name}</option>{/each}
       </select>
     {/if}
     <span class="path" title={listing?.path}>{listing?.path ?? "…"}</span>
-    {#if listing && wslDistro(listing.path)}<span class="wsl" title="In {wslDistro(listing.path)} (WSL): its consoles run in WSL">WSL</span>{/if}
+    {#if listing && wslDistro(listing.path)}<span class="wsl" title="En {wslDistro(listing.path)} (WSL): sus consolas corren en WSL">WSL</span>{/if}
   </div>
   {#if error}<div class="error">{error}</div>{/if}
   <div class="list">
@@ -79,43 +79,43 @@
         {#if e.git}<span class="git">git</span>{/if}
       </button>
     {:else}
-      <div class="empty">{loading ? "Loading…" : "No folders here."}</div>
+      <div class="empty">{loading ? "Cargando…" : "No hay carpetas aquí."}</div>
     {/each}
   </div>
   <form class="footer" onsubmit={(ev) => { ev.preventDefault(); create(); }}>
     <label>
-      <span>Name {#if listing && !nameEdited}<em>({listing.name_source === "git" ? "from git" : "from folder"})</em>{/if}</span>
-      <input bind:value={name} oninput={() => (nameEdited = true)} placeholder="Space name" required />
+      <span>Nombre {#if listing && !nameEdited}<em>({listing.name_source === "git" ? "desde git" : "desde la carpeta"})</em>{/if}</span>
+      <input bind:value={name} oninput={() => (nameEdited = true)} placeholder="Nombre del proyecto" required />
     </label>
     <button type="submit" disabled={!listing || !name.trim() || creating}>
-      {creating ? "Creating…" : "Open this folder"}
+      {creating ? "Creando…" : "Abrir esta carpeta"}
     </button>
   </form>
 </div>
 
 <style>
-  .picker { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
-  .hint { flex: 1; color: var(--muted); font-size: 12px; }
-  .nav { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  .picker { display: flex; flex-direction: column; height: 100%; min-height: 0; font: var(--t-body); }
+  header { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 8px 0 20px; border-bottom: var(--hair); }
+  .hint { flex: 1; color: var(--on-surface-variant); font: var(--t-body); }
+  .nav { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: var(--hair); }
   .nav button { padding: 5px 10px; }
-  .nav select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px; }
-  .path { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-  .wsl { flex-shrink: 0; padding: 0 5px; border-radius: var(--r-sm); background: var(--surface-highest); color: var(--on-surface-variant); font-size: 10px; font-weight: 600; line-height: 16px; letter-spacing: 0.04em; }
+  .nav select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--outline); border-radius: var(--r-xs); padding: 4px 6px; }
+  .path { flex: 1; min-width: 0; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .wsl { flex-shrink: 0; padding: 0 5px; border-radius: var(--r-sm); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/16px var(--mono); letter-spacing: 0.04em; }
   .list { flex: 1; overflow: auto; }
-  .row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border-radius: 0; padding: 9px 14px; border-bottom: 1px solid var(--surface-container); }
+  .row { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; text-align: left; background: transparent; border-radius: 0; padding: 0 14px; border-bottom: var(--hair); }
   .row:hover { background: var(--panel); }
   .icon { width: 18px; text-align: center; color: var(--muted); }
   .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .git { font: 600 10.5px/16px var(--mono); color: var(--done); background: var(--done-container); border-radius: var(--r-xs); padding: 0 6px; }
   .empty { color: var(--muted); padding: 16px; }
   .error { background: var(--closed-bg); color: var(--danger); padding: 8px 12px; }
-  .footer { display: flex; align-items: flex-end; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
-  .footer label { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-  .footer em { font-style: normal; color: var(--accent); }
-  .footer input { font-size: 16px; }
+  .footer { display: flex; align-items: flex-end; gap: 10px; padding: 10px 20px calc(10px + env(safe-area-inset-bottom)); border-top: var(--hair); background: var(--surface-container); }
+  .footer label { flex: 1; display: flex; flex-direction: column; gap: 4px; font: var(--t-meta); color: var(--outline); text-transform: uppercase; letter-spacing: 0.08em; }
+  .footer em { font-style: normal; text-transform: none; letter-spacing: 0; color: var(--accent); }
+  .footer input { font: var(--t-body); text-transform: none; letter-spacing: 0; }
   @container (max-width: 760px) {
     .footer { flex-direction: column; align-items: stretch; }
-    .row { padding: 12px 14px; }
+    .row { height: 48px; }
   }
 </style>

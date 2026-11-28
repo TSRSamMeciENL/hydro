@@ -30,7 +30,7 @@ impl Hydrod {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        cmd.output().map_err(|e| format!("cannot run {}: {e}", self.exe.display()))
+        cmd.output().map_err(|e| format!("no se puede ejecutar {}: {e}", self.exe.display()))
     }
 
     fn state_arg(&self) -> [String; 2] {
@@ -50,7 +50,7 @@ impl Hydrod {
         if out.status.success() {
             return Ok(());
         }
-        Err(format!("hydrod did not start:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+        Err(format!("hydrod no arrancó:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
     }
 
     /// `hydrod stop`: the daemon closes its consoles and exits.
@@ -101,5 +101,5 @@ pub fn wait_healthy(base: &str, timeout: Duration) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    Err(format!("hydrod at {base} did not answer /api/health"))
+    Err(format!("hydrod en {base} no respondió a /api/health"))
 }

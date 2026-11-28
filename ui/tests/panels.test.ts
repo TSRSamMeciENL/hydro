@@ -20,11 +20,11 @@ test("the left panel stays between its min and max", () => {
 });
 
 test("the right panel can grow only while the console keeps its minimum width", () => {
-  const b = bounds("right", 1440, 272);
-  assert.ok(b.max <= 1440 - 272 - CENTER_MIN, `max ${b.max} leaves room for the console`);
-  assert.equal(clampWidth("right", 5000, 1440, 272), b.max);
-  assert.equal(clampWidth("right", 10, 1440, 272), b.min);
-  assert.equal(clampWidth("right", 816, 1440, 272), 816, "artboard 02 width fits");
+  const b = bounds("right", 1440, 296);
+  assert.ok(b.max <= 1440 - 296 - CENTER_MIN, `max ${b.max} leaves room for the console`);
+  assert.equal(clampWidth("right", 5000, 1440, 296), b.max);
+  assert.equal(clampWidth("right", 10, 1440, 296), b.min);
+  assert.equal(clampWidth("right", 600, 1440, 296), 600);
   // On a window too small for both bounds the minimum wins over the maximum.
   assert.equal(clampWidth("right", 900, 1000, 400), bounds("right", 1000, 400).min);
 });
@@ -34,21 +34,32 @@ test("widths are rounded and non-numbers fall back to the default", () => {
   assert.equal(clampWidth("left", NaN, 1440, 540), DEFAULTS.left);
 });
 
+// S4 of the sidebar redesign: the left panel is 296 px by default and resizable 240-420 px.
+test("the left panel's own bounds are 240-420 px with a 296 px default", () => {
+  assert.deepEqual(DEFAULTS, { left: 296, right: 540 });
+  assert.deepEqual(bounds("left", 1440, 540), { min: 240, max: 420 });
+  assert.equal(clampWidth("left", 240, 1440, 540), 240);
+  assert.equal(clampWidth("left", 420, 1440, 540), 420);
+  // A half window still leaves the panel its 296 px and the console its own minimum.
+  assert.deepEqual(bounds("left", 960, 0), { min: 240, max: 420 });
+  assert.equal(clampWidth("left", 296, 960, 0), 296, "half of a 1920 px monitor leaves the panel its 296 px");
+});
+
 test("dragging moves the handle with the pointer: left grows to the right, right grows to the left", () => {
-  assert.equal(dragWidth("left", 272, 100, 140), 312);
+  assert.equal(dragWidth("left", 296, 100, 140), 336);
   assert.equal(dragWidth("right", 540, 900, 860), 580);
 });
 
 test("arrow keys on a focused handle move it 16 px, 64 px with Shift; Home/End jump to the bounds", () => {
-  const b = { min: 220, max: 400 };
+  const b = { min: 240, max: 420 };
   assert.equal(keyResize("left", 300, "ArrowRight", false, b), 316);
-  assert.equal(keyResize("left", 300, "ArrowLeft", true, b), 236);
+  assert.equal(keyResize("left", 300, "ArrowLeft", true, b), 240, "clamped at the new 240 px minimum");
   assert.equal(keyResize("right", 300, "ArrowLeft", false, b), 316, "right panel grows when its handle moves left");
   assert.equal(keyResize("right", 300, "ArrowRight", false, b), 284);
-  assert.equal(keyResize("left", 395, "ArrowRight", true, b), 400, "never past the max");
-  assert.equal(keyResize("left", 230, "ArrowLeft", true, b), 220, "never below the min");
-  assert.equal(keyResize("left", 300, "Home", false, b), 220);
-  assert.equal(keyResize("left", 300, "End", false, b), 400);
+  assert.equal(keyResize("left", 395, "ArrowRight", true, b), 420, "never past the max");
+  assert.equal(keyResize("left", 230, "ArrowLeft", true, b), 240, "never below the min");
+  assert.equal(keyResize("left", 300, "Home", false, b), 240);
+  assert.equal(keyResize("left", 300, "End", false, b), 420);
   assert.equal(keyResize("left", 300, "Enter", false, b), null, "other keys are left alone");
 });
 
