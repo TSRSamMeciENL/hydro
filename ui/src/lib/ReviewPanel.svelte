@@ -3,6 +3,7 @@
   // view. Loaded right after the shell paints; the panel itself (its width and border) stays in App.svelte.
   import type { Component } from "svelte";
   import { errorMessage, type Space } from "./api";
+  import { changesTab, commitTab, prTab, type CenterReview } from "./centerTabs";
   import { RAIL_ICON, type View } from "./panels";
   import type { CenterFiles } from "./tabs";
   import Icon from "./Icon.svelte";
@@ -18,6 +19,7 @@
     loaders,
     onpick,
     onopen,
+    onreview,
   }: {
     views: [View, string, string][];
     panel: View;
@@ -29,6 +31,9 @@
     loaders: Record<View, () => Promise<{ default: Component<any> }>>;
     onpick: (v: View) => void;
     onopen: (path: string) => void;
+    /** A wide desktop opens every diff in the centre (S11): Cambios hands over its file, Historial its commit, PRs its
+     * pull request. The panel itself stays a list and keeps the highlight. */
+    onreview: (r: CenterReview) => void;
   } = $props();
 </script>
 
@@ -55,7 +60,15 @@
         {#await loaders[panel]()}
           <div class="placeholder">Cargando…</div>
         {:then view}
-          <view.default {token} {space} compact={width < 760} {onopen} {opened} />
+          {@const centre =
+            panel === "changes"
+              ? { onselect: (path: string) => onreview(changesTab(path)) }
+              : panel === "history"
+                ? { onopencommit: (c: { sha: string; short: string; subject: string }) => onreview(commitTab(c)) }
+                : panel === "prs"
+                  ? { onopenpr: (n: number) => onreview(prTab(n)) }
+                  : {}}
+          <view.default {token} {space} compact={width < 760} {onopen} {opened} {...centre} />
         {:catch e}
           <div class="alert">{errorMessage(e)}</div>
         {/await}

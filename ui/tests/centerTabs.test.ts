@@ -2,7 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { closeCenterFiles, closeCenterTab, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, saveCenter, type CenterFiles } from "../src/lib/tabs.ts";
-import { changesTab, closeReviewTab, escapeReview, openReview, prTab, reviewTab } from "../src/lib/centerTabs.ts";
+import { changesTab, closeReviewTab, commitTab, escapeReview, openReview, prTab, reviewTab } from "../src/lib/centerTabs.ts";
+
+const src = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
+/** A component's markup, its <style> dropped, so a handler is read and not a comment about it. */
+const markup = (file: string) => src(file).slice(0, src(file).indexOf("<style>"));
+const style = (file: string) => ((src(file).match(/<style>([\s\S]*?)<\/style>/) ?? ["", ""])[1]).replace(/\/\*[\s\S]*?\*\//g, "");
 
 /** An in-memory stand-in for localStorage. */
 function store(initial: Record<string, string> = {}) {
@@ -187,11 +192,84 @@ test("the tab is labelled Changes N next to the consoles, and #N for a pull requ
   assert.equal(reviewTab(prTab(42), null).label, "#42", "the PR label does not depend on the changed files");
 });
 
+// T10 (S11): any diff opened from the right review panel shows in the CENTRE, with that file or commit picked; the
+// panel stays a list and keeps its highlight. Cambios hands its file to the Changes tab, Historial opens the commit's
+// own tab, PRs opens the "#N" tab (with the file picked inside it).
+test("a changed file clicked in the right panel opens the Changes tab with that file selected", () => {
+  assert.deepEqual(changesTab("ui/src/App.svelte"), { view: "changes", file: "ui/src/App.svelte" });
+  assert.deepEqual(changesTab(), { view: "changes" }, "the context bar's button picks no file");
+  assert.deepEqual(changesTab(null), { view: "changes" });
+});
+
+test("a pull request opened with one of its files carries it into the centre tab", () => {
+  assert.deepEqual(prTab(42, "crates/hydrod/src/api.rs"), { view: "pr", number: 42, file: "crates/hydrod/src/api.rs" });
+  assert.deepEqual(prTab(42), { view: "pr", number: 42 }, "the context bar's button picks no file");
+});
+
+test("a commit opens as its own centre tab, labelled with its short SHA and closing like the others", () => {
+  const c = commitTab({ sha: "abc1234def", short: "abc1234", subject: "fix: el diff en el centro" });
+  assert.deepEqual(c, { view: "commit", sha: "abc1234def", short: "abc1234", subject: "fix: el diff en el centro" });
+  assert.deepEqual(reviewTab(c, 7), {
+    label: "abc1234",
+    title: "abc1234 · fix: el diff en el centro",
+    icon: "i-history",
+    closeLabel: "Cerrar el commit",
+  }, "its label is the short SHA, never the changed-file count");
+  assert.deepEqual(escapeReview(c), { closed: true, review: null }, "× or Esc returns to the console");
+});
+
+test("picking another file of the same tab reopens it on that file, the same one changes nothing", () => {
+  const a = changesTab("a.ts");
+  assert.equal(openReview(a, changesTab("a.ts")), a);
+  assert.deepEqual(openReview(a, changesTab("b.ts")), { view: "changes", file: "b.ts" });
+  const pr = prTab(42, "a.ts");
+  assert.equal(openReview(pr, prTab(42, "a.ts")), pr);
+  assert.deepEqual(openReview(pr, prTab(42, "b.ts")), { view: "pr", number: 42, file: "b.ts" });
+  const c = commitTab({ sha: "s1", short: "s1", subject: "x" });
+  assert.equal(openReview(c, commitTab({ sha: "s1", short: "s1", subject: "x" })), c, "the same commit does not re-render");
+  assert.deepEqual(openReview(c, changesTab()), { view: "changes" }, "another view takes its place");
+  assert.deepEqual(openReview(changesTab("a.ts"), changesTab()), { view: "changes" }, "a file-picked tab gives way to the plain one");
+});
+
+test("the right panel hands its pick to the centre on a wide desktop, and tells only the view that has one", () => {
+  const panel = markup("lib/ReviewPanel.svelte");
+  assert.match(panel, /onselect: \(path: string\) => onreview\(changesTab\(path\)\)/, "Cambios hands its file to the centre");
+  assert.match(panel, /onopencommit: \(c: \{[^}]+\}\) => onreview\(commitTab\(c\)\)/, "Historial hands its commit");
+  assert.match(panel, /onopenpr: \(n: number\) => onreview\(prTab\(n\)\)/, "PRs hands its pull request");
+  assert.match(panel, /\{\.\.\.centre\}/, "and the open view gets only its own");
+  const app = markup("App.svelte");
+  assert.match(app, /onreview=\{openReviewTab\}/, "the panel opens the centre's tab");
+  assert.match(app, /import\("\.\/lib\/CenterCommit\.svelte"\)/, "the commit's diff loads in its own lazy chunk");
+  assert.match(app, /loadCenterReview\(centerReview\) then view[\s\S]*\{:catch e\}/, "one branch draws whichever review tab is open, with its catch");
+});
+
+test("the right panel keeps its list and highlight; the diff is rendered in the centre", () => {
+  const changes = markup("lib/Changes.svelte");
+  assert.match(changes, /onclick=\{\(\) => choose\(f\.path\)\}/, "a row hands its file over instead of opening a diff");
+  assert.match(changes, /class:only-list=\{!!onselect\}/, "the panel draws one column, its list");
+  assert.match(changes, /\{#if !onselect\}/, "its diff pane only exists where the view is the centre (narrow, phone)");
+  assert.match(style("lib/Changes.svelte"), /\.changes\.only-list \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  const history = markup("lib/History.svelte");
+  assert.match(history, /onclick=\{\(\) => pickCommit\(c\)\}/);
+  assert.match(history, /\{#if !onopencommit\}/, "no commit detail inside the panel");
+  const pulls = markup("lib/Pulls.svelte");
+  assert.match(pulls, /onclick=\{\(\) => pickPr\(pr\.number\)\}/);
+});
+
+// Preserve (narrow desktop 761-999 px, where the switch already uses the full centre, and the phone): without a centre
+// callback the views keep selecting inside themselves, one level at a time.
+test("without the centre callback the panel views keep their own selection: narrow desktop and phone unchanged", () => {
+  assert.match(markup("lib/Changes.svelte"), /if \(onselect\) onselect\(path\);\s*else picked = path;/, "a click selects in place");
+  assert.match(markup("lib/History.svelte"), /if \(!onopencommit\) return void open\(c\);/, "a commit opens its own detail there");
+  assert.match(markup("lib/Pulls.svelte"), /onopenpr \? onopenpr\(n\) : \(opened = n\)/, "a PR opens PrView there");
+  assert.match(markup("App.svelte"), /onopen=\{openFile\} opened=\{strip\}/, "the narrow centre views still get the file opener, not a panel hand-off");
+});
+
 test("App shows the review tab in the centre strip and closes it from the console's bar", () => {
   const src = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
   assert.match(src, /review=\{centerReview\}/, "the strip draws the review tab");
-  assert.match(src, /loadCenterChanges/, "the Changes view loads in its own chunk");
-  assert.match(src, /loadCenterPr/, "the PR view loads in its own chunk");
+  assert.match(src, /import\("\.\/lib\/CenterChanges\.svelte"\)/, "the Changes view loads in its own chunk");
+  assert.match(src, /import\("\.\/lib\/CenterPr\.svelte"\)/, "the PR view loads in its own chunk");
   assert.match(src, /escapeReview/, "Esc on the review tab returns to the console");
   assert.match(src, /CenterChanges\.svelte/, "the centre view is its own lazy component");
   assert.match(src, /CenterPr\.svelte/);

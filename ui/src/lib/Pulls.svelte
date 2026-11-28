@@ -4,7 +4,18 @@
   import PrView from "./PrView.svelte";
   import Icon from "./Icon.svelte";
 
-  let { token, space, compact = false }: { token: string; space: Space; compact?: boolean } = $props();
+  let {
+    token,
+    space,
+    compact = false,
+    onopenpr,
+  }: {
+    token: string;
+    space: Space;
+    compact?: boolean;
+    /** On a wide desktop the right panel is a list: a pull request opens its "#N" tab in the centre (S11). */
+    onopenpr?: (number: number) => void;
+  } = $props();
 
   let prState = $state<"open" | "closed" | "all">("open");
   let list = $state<PullList | null>(null);
@@ -53,6 +64,11 @@
     return `${Math.round(s / 86400)}d`;
   }
 
+  /** A PR opens PrView here (narrow desktop, phone) or its own centre tab on a wide one. */
+  function pickPr(n: number) {
+    return onopenpr ? onopenpr(n) : (opened = n);
+  }
+
   const states: [typeof prState, string][] = [
     ["open", "Abiertos"],
     ["closed", "Cerrados"],
@@ -79,7 +95,7 @@
     {:else if list}
       <div class="list">
         {#each list.prs as pr (pr.number)}
-          <button class="pr" onclick={() => (opened = pr.number)} title="#{pr.number} {pr.title}">
+          <button class="pr" onclick={() => pickPr(pr.number)} title="#{pr.number} {pr.title}">
             <span class="state {pr.draft ? 'draft' : pr.state}"><Icon name={pr.state === "closed" && !pr.draft ? "i-close" : "i-pr"} size={16} />{pr.draft ? "draft" : pr.state}</span>
             <span class="main">
               <span class="title">{pr.title}<span class="num">#{pr.number}</span></span>

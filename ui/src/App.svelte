@@ -70,9 +70,10 @@
   const loadReview = () => import("./lib/ReviewPanel.svelte");
   const loadBanner = () => import("./lib/WaitingBanner.svelte");
   const loadQuick = () => import("./lib/QuickOpen.svelte");
-  // The centre's review tabs (sidebar-redesign S3): the changed files and a pull request, each in its own chunk.
-  const loadCenterChanges = () => import("./lib/CenterChanges.svelte");
-  const loadCenterPr = () => import("./lib/CenterPr.svelte");
+  // The centre's one review tab (sidebar-redesign S3, S11) — the changed files, a pull request or a commit — is its own
+  // lazy chunk, chosen by the view; the right panel's Cambios, PRs and Historial open them on a wide desktop.
+  const loadCenterReview = (r: CenterReview) =>
+    r.view === "changes" ? import("./lib/CenterChanges.svelte") : r.view === "pr" ? import("./lib/CenterPr.svelte") : import("./lib/CenterCommit.svelte");
   // The update notice is its own lazy chunk, fetched only once GET /api/updates says there is something to tell.
   const loadUpdateNotice = () => import("./lib/UpdateNotice.svelte");
   import Terminal from "./lib/Terminal.svelte";
@@ -507,10 +508,9 @@
     mode = "terminal";
   }
 
-  /** The review tab of the space on screen (the changed files or a pull request), shown instead of the console. */
+  /** The review tab of the space on screen — the changed files, a pull request or a commit — shown instead of the console. */
   let centerReview = $derived(activeSpaceId ? (reviews[activeSpaceId] ?? null) : null);
   let reviewContext = $derived(activeSpaceId ? contexts[activeSpaceId] : undefined);
-  let reviewPr = $derived(centerReview?.view === "pr" ? centerReview.number : 0);
 
   /** Opens Changes or a PR in the centre (the context bar's two buttons), replacing the review tab on screen. */
   function openReviewTab(next: CenterReview) {
@@ -1249,16 +1249,10 @@
             </div>
           </div>
         {/if}
-        {#if activeSpace && centerReview?.view === "changes"}
+        {#if activeSpace && centerReview}
           <div class="layer reviewon">
-            {#await loadCenterChanges() then view}
-              <view.default token={token!} space={activeSpace} />
-            {:catch e}{@render chunkFail(e)}{/await}
-          </div>
-        {:else if activeSpace && centerReview?.view === "pr"}
-          <div class="layer reviewon">
-            {#await loadCenterPr() then view}
-              <view.default token={token!} space={activeSpace} number={reviewPr} onclose={() => closeReview()} />
+            {#await loadCenterReview(centerReview) then view}
+              <view.default token={token!} space={activeSpace} review={centerReview} onclose={() => closeReview()} />
             {:catch e}{@render chunkFail(e)}{/await}
           </div>
         {/if}
@@ -1275,7 +1269,7 @@
       {#if !collapsed}{@render handle("right", "Redimensionar el panel de revisión")}{/if}
       <aside class="panel" class:collapsed aria-label="Revisión" style:width="{collapsed ? RAIL : rightWidth}px">
         {#await loadReview() then view}
-          <view.default {views} {panel} {collapsed} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} />
+          <view.default {views} {panel} {collapsed} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
         {:catch e}{@render chunkFail(e)}{/await}
       </aside>
     {/if}

@@ -20,7 +20,7 @@ tabs: `references/layout.md`; internals: `references/tauri-app.md`; incidents: `
   shows "Starting Hydro…".
 - **Lifecycle**: close hides to tray (no window-less exit); tray "Quit Hydro (closes consoles)" runs `hydrod stop` and
   exits; left-click shows.
-- **Single instance**: a second launch only shows the window.
+- **Single instance**: a second launch shows the window.
 - **Autostart** with `--minimized`, once (an opt-out sticks); `HYDRO_NO_AUTOSTART` skips.
 - **Notifications**: the `/api/events` socket's `type:"notify"` → native toast (body ≤240 chars, backoff 1-30 s,
   `plan.rs`); clicks open `hydro://console/<uuid>` (references/tauri-app.md).
@@ -31,23 +31,23 @@ tabs: `references/layout.md`; internals: `references/tauri-app.md`; incidents: `
 
 ## Desktop UI shell
 
-- Breakpoints (`panels.ts`): ≥1000 px three columns (left 296 px, 240-420; review ≥360; centre ≥320); 761-999 px the
+- Breakpoints (`panels.ts`): ≥1000 px three columns (left 296, 240-420; review ≥360; centre ≥320); 761-999 px the
   same panel and rail + the mode switch in the context bar; ≤760 px or the Android app = phone layout, no collapsible
   panel.
 - Left panel (`Sidebar.svelte` lazy: `Drawer.svelte` open, `SidebarRail.svelte` the 52 px rail): it runs the window's
-  full height and its brand row IS the title bar's left end (drag region); folded state saved
-  per width class (`hydro.sidebar.wide`/`.half`); 40 px project rows, a flat 56 px
-  two-line agents list anchored at 40-50 % of the panel, each section scrolling inside its half.
+  full height and its brand row IS the title bar's left end (drag region); folded state saved per width class
+  (`hydro.sidebar.wide`/`.half`); 40 px project rows, a flat 56 px two-line agents list anchored at 40-50 % of the
+  panel, each section scrolling inside its half.
 - Review panel collapses to a 52 px rail of icon + 10 px label (Archivos, Cambios, Historial, PRs are never clipped;
-  the open tab collapses, any tab expands), collapsed unless
-  `hydro.panelCollapsed` is `"0"`.
+  the open tab collapses, any tab expands), collapsed unless `hydro.panelCollapsed` is `"0"`; its views are lists: a
+  pick opens the diff in the centre (S11).
 - Context bar: 32 px over the console — branch, "N cambios" and "#N abierto" (the branch's open PR) opening the
-  centre's review tabs, agent + state, activity; a narrow window shows the mode switch there instead
+  centre's review tabs, agent + state, activity; a narrow window shows the mode switch there
   (`ConsoleStatus.svelte`, `contextBar.ts`, `centerTabs.ts`).
-- Center tabs: ONE strip for consoles, files and the Cambios N / #N review tab (`TabStrip.svelte`, `tabs.ts` +
-  `tabStrip.ts`, saved in `hydro.centerFiles`): preview/kept/unsaved tabs, menu, overflow; a console tab is 14 px with
-  an 18 px agent icon and the project's name under the console's. A file tab shows lazy `FileTab.svelte` over the
-  `inert` console. Detail: `references/layout.md`.
+- Center tabs: ONE strip for consoles, files and the Cambios N / #N / commit review tab (`TabStrip.svelte`, `tabs.ts`
+  + `tabStrip.ts`, saved in `hydro.centerFiles`): preview/kept/unsaved tabs, menu, overflow; a console tab is 14 px with
+  an 18 px agent icon and the project's name under it. A file tab shows lazy `FileTab.svelte` over the `inert` console.
+  Detail: `references/layout.md`.
 - Ajustes = lazy `Sheet dialog large` (min(960px, 92vw) × min(720px, 88dvh)), Devices only for the owner outside the
   phone layout.
 - Shortcuts: `shortcuts.ts` + Ajustes → Atajos (`Shortcuts.svelte`), overrides in `hydro.shortcuts`, one action per
@@ -66,7 +66,7 @@ tabs: `references/layout.md`; internals: `references/tauri-app.md`; incidents: `
 - Never print environment variables or dump `HKCU\Environment`.
 - Keep the 6 window commands; a change updates `tests/capabilities.rs` too.
 - Inside the app show only native notifications (`showsToast`, `events.ts`).
-- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 120.87 KiB used: 0.13 KiB left.
+- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 120.94 KiB used: 0.06 KiB left.
 - No new dependencies; only `master` is long-lived.
 
 ## Decision table
@@ -93,7 +93,7 @@ tabs: `references/layout.md`; internals: `references/tauri-app.md`; incidents: `
 
 ## Pitfalls
 
-All of them with ids: `references/pitfalls.md`. Top ones: keep the 6 window commands (12 L10);
-native toasts only from the installed build (10 L4, L11); keep `showsToast` (11 L1, L6); `ask()` instead of
-`confirm()` (10 L12, L13); with 0.13 KiB of the budget left, Sidebar/Drawer, Sheet, TitleBar, FileTab, Settings,
-Ask, TabStrip, FileEditor and QuickOpen stay lazy (18 L8).
+All of them with ids: `references/pitfalls.md`. Top ones: keep the 6 window commands (12 L10); native toasts only from
+the installed build (10 L4, L11); keep `showsToast` (11 L1, L6); `ask()` instead of `confirm()` (10 L12, L13); with
+0.06 KiB left, Sidebar/Drawer, Sheet, TitleBar, FileTab, Settings, Ask, TabStrip, FileEditor and QuickOpen stay lazy
+(18 L8).

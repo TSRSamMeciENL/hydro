@@ -43,7 +43,8 @@
     tight?: boolean;
     mode?: "terminal" | "files" | "changes" | "history" | "prs";
     /** The review tab on screen, so its button draws as pressed. */
-    review?: "changes" | "pr" | null;
+    /** The review tab on screen, so its button draws as pressed (a commit's tab is neither button). */
+    review?: "changes" | "pr" | "commit" | null;
     onmode?: (m: ModeKey) => void;
     onchanges?: () => void;
     onpr?: (number: number) => void;

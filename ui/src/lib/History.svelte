@@ -9,7 +9,12 @@
   import { fileIcon } from "./fileIcons";
   import { commitAgent, splitPath } from "./review";
 
-  let { token, space, compact }: { token: string; space: Space; compact: boolean } = $props();
+  let {
+    token,
+    space,
+    compact,
+    onopencommit,
+  }: { token: string; space: Space; compact: boolean; onopencommit?: (c: CommitInfo) => void } = $props();
 
   const PAGE = 50;
   let commits = $state<CommitInfo[]>([]);
@@ -95,13 +100,20 @@
     }
   }
 
+  /** On a wide desktop the right panel is a list: a commit opens its diff in the centre (S11). */
+  function pickCommit(c: CommitInfo) {
+    if (!onopencommit) return void open(c);
+    selected = c.sha;
+    onopencommit(c);
+  }
+
   const when = (iso: string) => {
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   };
 </script>
 
-<div class="history" class:compact class:open={selected !== null} class:file-open={file !== null}>
+<div class="history" class:compact class:open={selected !== null && !onopencommit} class:file-open={file !== null} class:list-only={!!onopencommit}>
   <div class="list">
     <div class="colhead">
       <span class="chip" title="Rama actual"><Icon name="i-branch" size={16} />{branches?.current ?? "separada (detached)"}</span>
@@ -118,7 +130,7 @@
     <div class="commits">
       {#each commits as c, i (c.sha)}
         {@const agent = commitAgent(c)}
-        <button class="commit" class:active={c.sha === selected} onclick={() => open(c)} title="{c.short} · {c.subject}">
+        <button class="commit" class:active={c.sha === selected} onclick={() => pickCommit(c)} title="{c.short} · {c.subject}">
           {#if i < commits.length - 1 || hasMore}<span class="line"></span>{/if}
           <span class="node"></span>
           <span class="subj">{c.subject}{#if c.parents.length > 1}<span class="merge">merge</span>{/if}</span>
@@ -133,6 +145,7 @@
   </div>
 
   <div class="detail">
+    {#if !onopencommit}
     {#if detail}
       <header class="dhead">
         <button class="icon-btn sm back" onclick={back} aria-label="Volver"><Icon name="i-back" size={18} /></button>
@@ -175,11 +188,15 @@
     {:else}
       <div class="empty center">Selecciona un commit para ver sus archivos y cambios.</div>
     {/if}
+    {/if}
   </div>
 </div>
 
 <style>
   .history { display: grid; grid-template-columns: minmax(240px, 300px) 1fr; height: 100%; min-height: 0; }
+  /* The right panel (S11): its commit list alone, highlighted on the picked one; the diff is the centre's job. */
+  .history.list-only { grid-template-columns: minmax(0, 1fr); }
+  .list-only .detail { display: none; }
   .list { display: flex; flex-direction: column; min-height: 0; border-right: var(--hair); }
   /* Compact tools row (artboard 07): branch chip, then "Only this branch vs <base>" and its switch. */
   .colhead { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; min-height: 32px; flex-wrap: wrap; flex: none; }

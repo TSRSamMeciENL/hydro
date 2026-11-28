@@ -13,7 +13,16 @@
     number,
     onback,
     compact = false,
-  }: { token: string; space: Space; number: number; onback: () => void; compact?: boolean } = $props();
+    file: pickedFile = null,
+  }: {
+    token: string;
+    space: Space;
+    number: number;
+    onback: () => void;
+    compact?: boolean;
+    /** The file the centre's "#N" tab opens on, when the PR was opened from one of its files. */
+    file?: string | null;
+  } = $props();
 
   /** Where the comment form is open: under a diff line, under a thread (reply), or in the conversation. */
   type Compose =
@@ -33,7 +42,7 @@
   let narrow = $derived(compact);
 
   let base = $derived(`/spaces/${space.id}/github/prs/${number}`);
-  let file = $derived(detail?.diff.files.find((f) => f.path === selected) ?? null);
+  let shown = $derived(detail?.diff.files.find((f) => f.path === selected) ?? null);
 
   async function load() {
     try {
@@ -44,7 +53,8 @@
       detail = d;
       comments = c;
       error = null;
-      if (selected === null && !narrow) selected = d.diff.files[0]?.path ?? CONVERSATION;
+      const first = pickedFile && d.diff.files.some((f) => f.path === pickedFile) ? pickedFile : (d.diff.files[0]?.path ?? CONVERSATION);
+      if (selected === null && !narrow) selected = first;
     } catch (e) {
       error = (e as Error).message;
     }
@@ -118,16 +128,16 @@
   });
 
   function pick(line: DiffLine, side: Side) {
-    if (!file) return;
+    if (!shown) return;
     const n = side === "LEFT" ? line.old : line.new;
     if (n === null) return;
-    compose = { key: lineKey(file.path, line, side), mode: "line", path: file.path, line: n, side };
+    compose = { key: lineKey(shown.path, line, side), mode: "line", path: shown.path, line: n, side };
     text = "";
   }
 
   function hasExtra(line: DiffLine, side: Side): boolean {
-    if (!file) return false;
-    const k = lineKey(file.path, line, side);
+    if (!shown) return false;
+    const k = lineKey(shown.path, line, side);
     return threads.has(k) || compose?.key === k;
   }
 
@@ -193,7 +203,7 @@
 {/snippet}
 
 {#snippet extra(line: DiffLine, side: Side)}
-  {@const k = file ? lineKey(file.path, line, side) : ""}
+  {@const k = shown ? lineKey(shown.path, line, side) : ""}
   {@const thread = threads.get(k) ?? []}
   <div class="thread">
     {#each thread as c (c.id)}{@render bubble(c, false)}{/each}
@@ -251,10 +261,10 @@
               <button class="btn tonal sm add" onclick={() => { compose = { key: CONVERSATION, mode: "pr" }; text = ""; }}><Icon name="i-comment" size={16} />Añadir un comentario</button>
             {/if}
           </div>
-        {:else if file}
+        {:else if shown}
           <div class="filebar">
-            <Icon name={fileIcon(file.path)} size={18} />
-            <span class="path label-l" title={file.path}>{file.path}</span>
+            <Icon name={fileIcon(shown.path)} size={18} />
+            <span class="path label-l" title={shown.path}>{shown.path}</span>
             <span class="hint">{narrow ? "Toca" : "Haz clic en"} un número de línea para comentar</span>
             {#if !narrow}
               <div class="segmented" role="group" aria-label="Diseño del diff">
@@ -263,7 +273,7 @@
               </div>
             {/if}
           </div>
-          <div class="body"><DiffView {file} split={split && !narrow} onpick={pick} {hasExtra} {extra} /></div>
+          <div class="body"><DiffView file={shown} split={split && !narrow} onpick={pick} {hasExtra} {extra} /></div>
         {:else}
           <div class="placeholder">Selecciona un archivo.</div>
         {/if}

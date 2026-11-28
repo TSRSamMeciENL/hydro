@@ -1,21 +1,42 @@
-// The centre's review tabs (odd/tasks/sidebar-redesign.md S3, artboard design/hydro-sidebar/01 cases 3-4): the console's
-// context bar opens the changed files and the branch's pull request in the centre, as tabs next to the consoles, and
-// their × or Esc returns to the console. The console and file tabs keep their own model (tabs.ts); these are the plain
-// helpers App and TabStrip share, with no value imports so the node tests can load them (ui-code.md).
-export type CenterReview = { view: "changes" } | { view: "pr"; number: number };
+// The centre's review tabs (odd/tasks/sidebar-redesign.md S3 and S11, artboard design/hydro-sidebar/01 cases 3-4): the
+// console's context bar and the right review panel open a diff, a pull request or a commit in the centre, as a tab next
+// to the consoles, and its × or Esc returns to the console. Only ever one at a time; the right panel stays a list.
+// The console and file tabs keep their own model (tabs.ts); these are the plain helpers App and TabStrip share, with no
+// value imports so the node tests can load them (ui-code.md).
+export type CenterReview =
+  | { view: "changes"; file?: string | null }
+  | { view: "pr"; number: number; file?: string | null }
+  | { view: "commit"; sha: string; short: string; subject: string };
 
 const CHANGES: CenterReview = { view: "changes" };
 
-/** The tab the context bar's "N changes" button opens. */
-export const changesTab = (): CenterReview => CHANGES;
+/** The tab the context bar's "N changes" button (no file) and the right panel's Cambios (that file) open. */
+export const changesTab = (file?: string | null): CenterReview =>
+  file ? { view: "changes", file } : CHANGES;
 
-/** The tab the context bar's "#N open" button opens: that pull request, by its number. */
-export const prTab = (number: number): CenterReview => ({ view: "pr", number });
+/** The tab the context bar's "#N open" button and the right panel's PRs open: that pull request, by its number, and
+ * the file picked inside it, when one was. */
+export const prTab = (number: number, file?: string | null): CenterReview =>
+  file ? { view: "pr", number, file } : { view: "pr", number };
+
+export interface CommitRef {
+  sha: string;
+  short: string;
+  subject: string;
+}
+
+/** The tab the right panel's Historial opens: that commit's own diff, labelled with its short SHA. */
+export const commitTab = (c: CommitRef): CenterReview => ({ view: "commit", sha: c.sha, short: c.short, subject: c.subject });
+
+function sameFile(a: { file?: string | null }, b: { file?: string | null }): boolean {
+  return (a.file ?? null) === (b.file ?? null);
+}
 
 function sameReview(a: CenterReview | null, b: CenterReview): boolean {
   if (!a || a.view !== b.view) return false;
-  if (a.view === "changes") return true;
-  return b.view === "pr" && a.number === b.number;
+  if (a.view === "commit") return b.view === "commit" && a.sha === b.sha;
+  if (a.view === "changes") return b.view === "changes" && sameFile(a, b);
+  return b.view === "pr" && a.number === b.number && sameFile(a, b);
 }
 
 /** Opens a review tab in place of the one on screen (there is never more than one); the same object when it is that
@@ -42,8 +63,12 @@ export interface ReviewTab {
   closeLabel: string;
 }
 
-/** The tab's label ("Changes 7", "#42") and its texts; the changed-file count may not be known yet. */
+/** The tab's label ("Cambios 7", "#42", the commit's short SHA) and its texts; the changed-file count may not be known
+ * yet. */
 export function reviewTab(r: CenterReview, changed: number | null): ReviewTab {
+  if (r.view === "commit") {
+    return { label: r.short, title: `${r.short} · ${r.subject}`, icon: "i-history", closeLabel: "Cerrar el commit" };
+  }
   if (r.view === "pr") {
     return { label: `#${r.number}`, title: `PR #${r.number}`, icon: "i-pr", closeLabel: `Cerrar el PR #${r.number}` };
   }

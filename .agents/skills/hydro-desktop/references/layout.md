@@ -76,16 +76,33 @@ Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` cases 1 and 5-6 (si
 
 ## Centre review tabs (artboard 01 cases 3-4; `ui/src/lib/centerTabs.ts`)
 
-- One at a time per space, in state only (not saved): `{view: "changes"}` or `{view: "pr", number}`; `openReview`
-  returns the same object when that tab is already open.
-- `TabStrip.svelte` draws it after the file tabs (`review`, `reviewCount`, `onclosereview`): "Changes 3" (`reviewTab`;
-  count unknown → "Changes") or "#42". Its × or Esc closes it and shows the console again (App's `shortcutKey`, before
-  the console's own keys); picking a console or file tab closes it too (`pick`). The console stays mounted and `inert`
-  under the review layer, which starts below the context bar.
-- The body is lazy: `CenterChanges.svelte` wraps `Changes.svelte` + `DiffView.svelte` (list, diff, unified/split; no
-  commit box, there is no commit API), `CenterPr.svelte` wraps `PrView.svelte` (title, state, head → base, author,
-  GitHub link, conversation with the Markdown body, files + diff; the first file is selected, the body under
-  Conversation). The right panel's four views are unchanged.
+- One at a time per space, in state only (not saved): `{view: "changes", file?}`, `{view: "pr", number, file?}` or
+  `{view: "commit", sha, short, subject}`; `openReview` returns the same object when that tab is already open, and a
+  different `file` reopens the same tab on it.
+- `TabStrip.svelte` draws it after the file tabs (`review`, `reviewCount`, `onclosereview`): "Cambios 3" (`reviewTab`;
+  count unknown → "Cambios"), "#42", or the commit's short SHA (the subject in its `title`). Its × or Esc closes it and
+  shows the console again (App's `shortcutKey`, before the console's own keys); picking a console or file tab closes it
+  too (`pick`). The console stays mounted and `inert` under the review layer, which starts below the context bar.
+- The body is lazy and chosen by the view (`App.svelte` `loadCenterReview`, one `{#await}` with its `{:catch}`):
+  `CenterChanges.svelte` wraps `Changes.svelte` + `DiffView.svelte` (list, diff, unified/split; no commit box, there is
+  no commit API), `CenterPr.svelte` wraps `PrView.svelte` (title, state, head → base, author, GitHub link, conversation
+  with the Markdown body, files + diff; the picked file is selected, else the first, the body under Conversation),
+  `CenterCommit.svelte` is the commit's own view (subject, meta, message, files + diff) beside `History.svelte`'s detail.
+
+### S11: the right panel is a list, the centre holds the diff
+
+On a wide desktop every diff picked in the right panel opens in the centre, with that file or commit selected, and the
+panel keeps its list and its highlight. `ReviewPanel.svelte` gives the open view one callback and nothing else:
+
+- Cambios: `Changes.svelte`'s `onselect` (the panel) makes a row hand its path over — `onselect: (p) => onreview(changesTab(p))`
+  — and draws `class:only-list`, one column with no `.view`. Its `file` prop then comes from the tab, so the highlight
+  follows the centre. Without `onselect` (the centre's own tab, the narrow desktop, the phone) a click selects in place,
+  one level at a time under 760 px (`picked`).
+- Historial: `onopencommit` makes a commit open `commitTab(c)`; `class:list-only` hides the detail pane and drops the
+  `open`/`compact` level switching so the list stays visible. Without it, `open(c)` fetches the detail inline.
+- PRs: `onopenpr` opens `prTab(number)`; without it, `opened = number` shows `PrView` inside the panel.
+- `PrView.svelte`'s `file` prop preselects a PR file (the tab carries `file`); a file picked inside the centre stays in
+  the centre.
 
 ## Tab strip (`ui/src/lib/TabStrip.svelte`, lazy; logic in `tabs.ts` + `tabStrip.ts`)
 
@@ -203,7 +220,8 @@ paired PC's update state read-only instead.
 
 ## Not done here (decisions and open items)
 
-The waiting banner still sits above the frame (01 draws it inside, under the status line). Diffs stay in the right
-panel (T4d, by decision) and a `D` row opens nothing. Not built: git letters on tabs, diff/PR tabs in the strip, the
+The waiting banner still sits above the frame (01 draws it inside, under the status line). A `D` row opens nothing,
+and the right panel's rows keep no diff of their own on a wide desktop (S11). Not built: git letters on tabs, diff/PR
+tabs in the strip, the
 WSL group's "Open a project in <distro>" button (needs the Open project picker to start at a root), Compare, dashed
 unsaved-line bars, ruler ticks, Ctrl+H, the editor's "⋯" overflow and "Reveal in Files" (phase 18 L12-L13).
