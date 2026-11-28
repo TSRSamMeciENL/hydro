@@ -3,7 +3,7 @@
   import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Shell, type Space } from "./lib/api";
   import type { UpdateStatus } from "./lib/updates";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, refreshesSpaces, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
-  import { bounds, clampWidth, DEFAULTS, desktopClass, dragWidth, keyResize, LEFT_RAIL, loadCollapsed, loadLeftCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveLeftCollapsed, saveWidth, tabClick, type Side, type View } from "./lib/panels";
+  import { bounds, clampWidth, DEFAULTS, desktopClass, dragWidth, keyResize, LEFT_RAIL, loadCollapsed, loadLeftCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveLeftCollapsed, saveWidth, tabClick, titleBarLeft, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { orderConsoles, moveBy } from "./lib/consoleTabs";
   import { changesTab, escapeReview, openReview, prTab, type CenterReview } from "./lib/centerTabs";
@@ -1023,7 +1023,7 @@
 {/snippet}
 {#if chrome}
 {#await loadTitleBar() then bar}
-    <bar.default {error}>{#if token && !phone && activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}</bar.default>
+    <bar.default left={titleBarLeft({ phone, rail: leftRail, width: sidebarWidth })}>{#if token && !phone && activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}</bar.default>
   {/await}
 {/if}
 {#if !token && !app}
@@ -1197,7 +1197,7 @@
       {/if}
       {#if error}<div class="error">{error}</div>{/if}
       {#if banner}{@render bannerBar(banner)}{/if}
-      <div class="viewport" class:card={wide && onConsole && !!(activeConsoleId || fileOn)} id="center-panel" role="tabpanel" aria-labelledby={fileOn ? `tab-f${strip.files.indexOf(fileOn)}` : `tab-c${activeConsoleId}`}>
+      <div class="viewport" id="center-panel" role="tabpanel" aria-labelledby={fileOn ? `tab-f${strip.files.indexOf(fileOn)}` : `tab-c${activeConsoleId}`}>
         {#if page === "processes"}
           {#await loadProcesses() then view}
             <view.default token={token!} onopen={openConsole} onchange={refresh} {spaces} live={!!token && !!live[token]} />
@@ -1396,6 +1396,11 @@
      edge, so the panel itself has none there. */
   .drawer { flex-shrink: 0; background: var(--surface-low); border-right: var(--hair); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .shell.wide .drawer:not(.rail) { border-right: 0; }
+  /* The desktop app's window is frameless: its title bar floats above the page (app.css pads #app for it) and the panel
+     climbs over that row, so the brand row IS the bar's left end and no empty row is left at the top of the panel
+     (sidebar-redesign S10). The panel's own hairline is then the bar's left divider, at any width. */
+  :global(.chrome) .drawer { margin-top: calc(-1 * var(--bar)); border-right: var(--hair); }
+  :global(.chrome) .drawer + .handle::before { display: none; }
 
   /* Resize handles: a hairline against their panel; the grip shows on hover, focus and drag. */
   .handle { position: relative; width: 6px; flex-shrink: 0; cursor: col-resize; display: grid; place-items: center; touch-action: none; }
@@ -1419,8 +1424,6 @@
   .phone .strip-wait { height: 44px; }
   div.error { background: var(--closed-bg); color: var(--error); padding: 4px 10px; margin: 6px 6px 0; border-radius: var(--r-xs); font-size: 12px; }
   .viewport { position: relative; flex: 1; min-height: 0; container-type: inline-size; }
-  /* The console's frame: a hairline box on the darkest surface. */
-  .viewport.card { margin: 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
   .layer { position: absolute; inset: 0; }
   .fileon { display: flex; flex-direction: column; }
   .crumbs { height: var(--status); flex: none; }

@@ -77,7 +77,8 @@
   .ptab.on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--primary); }
   /* Collapsed: a rail of tabs; the panel's border is the divider, so no handle and no gap. */
   .ptabs.rail { flex-direction: column; align-items: stretch; height: auto; padding: 4px 2px; gap: 2px; border-bottom: 0; }
-  .ptabs.rail .ptab { flex-direction: column; gap: 2px; width: 100%; padding: 6px 0; border-radius: var(--r-xs); font: 500 10px/12px var(--font); }
+  /* 10 px labels on one line inside the 52 px rail, so "Archivos", "Cambios", "Historial" and "PRs" are never clipped (S10). */
+  .ptabs.rail .ptab { flex-direction: column; gap: 2px; width: 100%; padding: 6px 0; border-radius: var(--r-xs); font: 500 10px/12px var(--font); white-space: nowrap; overflow: hidden; }
   .ptabs.rail .ptab .pill :global(svg) { width: 18px; height: 18px; }
   .panel-body { flex: 1; min-height: 0; position: relative; container-type: inline-size; }
 </style>

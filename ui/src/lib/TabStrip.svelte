@@ -503,8 +503,9 @@
                 {#if chip.kind}<AgentIcon kind={chip.kind} label={c.agent?.label ?? ""} size={16} />{:else}<Icon name="i-terminal" size={16} />{/if}<span class="t">{chip.label}</span>{#if chip.dot}<span class="dot {chip.dot}"></span>{/if}
               {:else}
                 {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{:else}<Icon name="i-terminal" size={18} />{/if}
-                <span class="t">{c.name?.trim() || c.agent?.label || c.title}</span>
-                {#if c.agent}<span class="sub label-m">{c.title}</span>{/if}
+                <!-- The console's own label, not the agent's: the artboard's tab reads "console 1 proyect-hydro" (S10). -->
+                <span class="t">{consoleLabel(c)}</span>
+                <span class="sub label-m">{space.name}</span>
               {/if}
             </button>
             {#if !phone}<button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Cerrar consola" aria-label="Cerrar {consoleLabel(c)}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>{/if}
@@ -655,13 +656,14 @@
   .scroll.fade { -webkit-mask-image: linear-gradient(to left, transparent, var(--surface-low) 36px); mask-image: linear-gradient(to left, transparent, var(--surface-low) 36px); }
   .tabs { display: flex; align-items: stretch; height: 100%; width: max-content; padding-left: 4px; }
   .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; border-right: var(--hair); }
-  .tab > button[role="tab"] { display: flex; align-items: center; gap: 6px; height: 100%; max-width: 280px; padding: 0 4px 0 10px; background: transparent; color: var(--on-surface-variant); font-size: 12px; font-weight: 400; border-radius: 0; white-space: nowrap; }
+  /* The S4 body size with an 18 px agent icon and the project's name under the console's (artboard 01, S10). */
+  .tab > button[role="tab"] { display: flex; align-items: center; gap: 7px; height: 100%; max-width: 300px; padding: 0 4px 0 12px; background: transparent; color: var(--on-surface-variant); font-size: 14px; font-weight: 400; border-radius: 0; white-space: nowrap; }
   .tab > button[role="tab"] > :global(svg) { width: 14px; height: 14px; flex: none; }
-  .tab :global(.agent-ring svg) { width: 16px; height: 16px; }
+  .tab :global(.agent-ring svg) { width: 18px; height: 18px; }
   .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .file .t { max-width: 200px; }
   .tab.preview .t { font-style: italic; }
-  .tab .sub { font: 11px/14px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; }
+  .tab .sub { font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; }
   .tab.active { background: var(--surface); }
   .tab.active > button[role="tab"] { color: var(--on-surface); }
   .tab.active .sub, .tab:hover .sub { color: var(--on-surface-variant); }
@@ -676,8 +678,8 @@
   /* Rename in place: the agent's icon stays beside the field, which is the tab's own label. */
   .edit { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px 0 10px; }
   .edit > :global(svg) { width: 14px; height: 14px; flex: none; }
-  .edit :global(.agent-ring svg) { width: 16px; height: 16px; }
-  .rt { width: 120px; height: 20px; padding: 0 4px; font-size: 12px; }
+  .edit :global(.agent-ring svg) { width: 18px; height: 18px; }
+  .rt { width: 120px; height: 20px; padding: 0 4px; font-size: 14px; }
   .tab .x { width: 18px; height: 18px; padding: 0; margin-right: 6px; display: grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--outline); }
   .tab .x :global(svg) { width: 14px; height: 14px; }
   .tab .x:hover { color: var(--on-surface); }
@@ -696,7 +698,9 @@
   .ovf .n { position: absolute; top: 3px; right: 1px; font: 600 9.5px/12px var(--mono); color: var(--on-surface-variant); }
   /* Go to file (artboard 06): a 22 px search box at the right end; a 28 px icon when the strip is narrow. */
   .strip { container-type: inline-size; }
-  .goto { display: flex; align-items: center; gap: 8px; flex: none; align-self: center; width: 236px; height: 22px; padding: 0 6px 0 8px; margin: 0 8px 0 auto; border: var(--hair); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); font-size: 12px; font-weight: 400; white-space: nowrap; }
+  /* Wide enough for the project, "Ir a un archivo…" and the shortcut at 1920 and 1440 (S10); the strip folds it into
+     its icon under 600 px, which a window at 999 px or narrower already is with the panel open. */
+  .goto { display: flex; align-items: center; gap: 8px; flex: none; align-self: center; width: 288px; height: 22px; padding: 0 6px 0 8px; margin: 0 8px 0 auto; border: var(--hair); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); font-size: 12px; font-weight: 400; white-space: nowrap; }
   .goto :global(svg) { width: 14px; height: 14px; flex: none; }
   .goto .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   .goto b { font-weight: 600; color: var(--on-surface); }

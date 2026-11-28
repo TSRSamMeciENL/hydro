@@ -12,8 +12,10 @@ Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` (sidebar-redesign S
 
 - Width: 296 px by default, resizable 240-420 px on a wide window only (`panels.ts`: `DEFAULTS.left`, `LEFT_RAIL` 52);
   a half window (761-999 px) gets the same 296 px and no handle.
-- Brand row (`--strip`): mark, name, connection dot + host, then the collapse button at the right (hidden mark/name/host
-  in the desktop app, whose title bar carries them). Folded, the row holds only the expand button.
+- Brand row (`--strip`): mark, name, connection dot + host, then the collapse button at the right. In the desktop app it
+  IS the title bar's left end (`TitleBar.svelte` starts at the panel's right edge, `panels.ts` `titleBarLeft`), so the
+  row spans the window's full height and its empty parts drag the window (`data-tauri-drag-region`; the buttons do not).
+  Folded, the row holds only the expand button.
 - Collapse: the button or Ctrl+Shift+B (`shortcuts.ts` `toggleSidebar`, a Ctrl+Shift key so a focused console keeps its
   plain Ctrl+letter); the state is saved per width class in `hydro.sidebar.wide` / `hydro.sidebar.half`
   (`loadLeftCollapsed`/`saveLeftCollapsed`), so the panel can be open full screen and folded at half.
@@ -33,6 +35,24 @@ Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` (sidebar-redesign S
   reversed: always two-line 56 px rows — agent icon 24 px, project 14/500 with the console label in mono, state as dot +
   text, then the activity `· <elapsedShort(activity.since)>` on one line with an ellipsis ("15s", "2m", "1h", "3d").
   The row's tooltip carries the hook tip and the whole activity.
+
+## Window geometry in the desktop app (frameless, `TitleBar.svelte`; sidebar-redesign S10)
+
+- app.css pads `#app` by `--bar` and the fixed title bar covers that row; the drawer alone takes it back
+  (`.chrome .drawer { margin-top: calc(-1 * var(--bar)) }` in App.svelte, `align-items: stretch` gives it the height), so
+  the panel runs from y 0 to the window's bottom and no empty row is left under its brand row.
+- The bar starts where the panel ends: `titleBarLeft({phone, rail, width})` = 0 on a phone, `LEFT_RAIL` 52 folded, the
+  panel's width open; `TitleBar.svelte` applies it as `left` and draws the panel's hairline as the divider. The bar
+  holds the tabs, `+`, the search and the three window buttons; the mark, the name and the dot are the panel's.
+- The centre is not a framed card: `#center-panel` (`.viewport`) has no margin, border or radius, so the context bar and
+  the terminal run edge to edge (artboard 01).
+- Checking it in a browser (ego lite, never the user's app): open `?client=desktop` with
+  `window.__TAURI_INTERNALS__ = { invoke: (cmd) => Promise.resolve(cmd === "plugin:window|is_maximized" ? false : null) }`
+  set before the page loads (CDP `Page.addScriptToEvaluateOnNewDocument`, then reload); that is all `desktopChrome`
+  reads, so the `chrome` class and `TitleBar.svelte` appear exactly as in the window. Measure `.titlebar`'s `left`
+  (296 open / 52 on the rail), the drawer's `top` 0 and height = window height, `#center-panel` border 0, the tab's
+  font size 14 and `.goto .grow` unclipped at 1440 and 1920. The rail's labels fit in the 52 px rail: "Historial" is
+  38 px of the 47 px a button gets.
 
 ## Context bar (`ui/src/lib/ConsoleStatus.svelte`, lazy; model in `contextBar.ts`)
 
@@ -75,6 +95,8 @@ Artboard 06 and 08 states 15-17. App's `consoleTabs` snippet renders it in a slo
 - One strip: consoles, then files after a 6 px gap (`stripOrder`), then the centre's review tab; each file tab has its
   `fileIcons.ts` icon, the name ellipsized at 200 px, the full path in `title`. `+` New console at the right; the old
   project name+path button is gone.
+- A console tab follows the S4 scale: 14 px label (`consoleLabel(c)`, never the agent's name), an 18 px agent icon and
+  the project's name in `--t-meta` under it ("consola 1 · proyect-hydro", artboard 01).
 - Preview: a single click in Files opens `openCenterFile(c, path, true)`; the next one replaces that tab in place
   (`CenterFiles.preview`, italic). A double click on the tab or the tree row, the menu's Keep open, or the editor's first
   unsaved change (`FileTab` `ondirty` → App `setDirty` → `pinCenterFile`) keeps it. Opening an open file only focuses

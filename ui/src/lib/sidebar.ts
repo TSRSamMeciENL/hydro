@@ -96,17 +96,23 @@ export interface SidebarAgentRow {
   project: string;
   console: string;
   state: AgentState;
-  /** What it is doing and how long ago it said so, else the console's label; "" when neither is known. */
+  /** What it is doing and how long ago it said so; else its state in words (`agentLook`), so the line is never empty. */
   activity: string;
   /** The row's tooltip: the activity, since the row truncates it with an ellipsis. */
   title: string;
 }
 
 /** The agents list, in the order it is handed (top to bottom: the first agent sits right under the header, never
- * reversed and never regrouped, S1: "Los agentes deben estar de arriba hacia abajo"). */
-export function agentRows(agents: readonly { space: Space; console: Console; agent: AgentInfo }[], now: number): SidebarAgentRow[] {
+ * reversed and never regrouped, S1: "Los agentes deben estar de arriba hacia abajo"). Its second line is never empty
+ * (sidebar-redesign S10): the last activity, else the state in words (`words`, agentState.ts `agentLook().label`, passed
+ * in because this file takes no value imports). */
+export function agentRows(
+  agents: readonly { space: Space; console: Console; agent: AgentInfo }[],
+  now: number,
+  words: (state: AgentState) => string,
+): SidebarAgentRow[] {
   return agents.map(({ space, console, agent }) => {
-    const activity = agent.activity ? activityAgo(agent.activity, now) : "";
+    const activity = agent.activity ? activityAgo(agent.activity, now) : words(agent.state);
     return { key: console.id, project: space.name, console: consoleName(console), state: agent.state, activity, title: activity };
   });
 }
