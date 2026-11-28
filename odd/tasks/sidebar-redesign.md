@@ -79,7 +79,7 @@ T6 (S8) Default console choice in Settings, shared with the "+" menu. Route: wor
 T7 (S9) Spanish UI copy, desktop and phone, after T4 so it covers the new views. Route: worker. Commit: 15e29c3.
 T8 (S9) Spanish daemon API errors, CLI help/output and notification/push texts. Route: worker (now, disjoint from ui/). Commit: b3f597a.
 T9 (S10) Desktop app fidelity: full-height left panel up to the tab row, unframed centre, tab scale, agent row text, right rail labels, title-bar search label; verified in the desktop app mode at 1920x1080. Route: worker, then gentle-ai-verify. Commit: 7b39e7d.
-T10 (S11) Right-panel diffs open in the centre (Cambios, Historial, PRs). Route: worker after T9 (same files). Commit: —.
+T10 (S11) Right-panel diffs open in the centre (Cambios, Historial, PRs). Route: worker after T9 (same files). Commit: 4ce3ef7.
 
 ## Log
 
@@ -133,3 +133,4 @@ L23. User: "realmente deeria parecerse al mockup, el panel derecho yo lo colapse
 L24. User: "otro tema no se supone que el diff de los cambios iba a verse en medio ?" (screenshot: diff of design/hydro-m3/01-desktop-comp… inside the right panel). Parent: the context-bar button opens the centre (T4), but the right panel still opened its own diff (T4 kept the panel "working as before").
 L25. Decision (ask): "Diff en el centro desde Cambios, Historial y PRs (Recomendado)".
 L26. T9 (worker mwzstsua-1-vm34): `titleBarLeft` in panels.ts; in the app chrome the drawer is full height and its brand row is the title bar's left end (drag region), TitleBar starts at 296 / 52 / 0; centre unframed; console tabs 14 px + 18 px icon + project sub-label; agent row keeps the project name whole, second line falls back to the Spanish state word; review rail 52 px; search box 288 px. New ui/tests/desktopFidelity.test.ts (RED 10/10 on base, GREEN). ui 597/597, check 0/0, first load 120.871 KiB. Verified by emulating the app chrome in ego lite (`?client=desktop` + __TAURI_INTERNALS__) at 1920x1080, 1440x900, 960x1000 and the phone; the real Tauri app was not run (same identifier as the installed app: single instance would hand off to the user's window). Residual: with a non-reporting agent the hooks dot can truncate the console label.
+L27. T10 (worker mwztdxf0-2-b6jq): centerTabs.ts `file` on changes/pr + `commit` tab; ReviewPanel `onreview`; Changes/History/Pulls hand their pick to the centre on wide desktop (list-only panel with highlight), lazy CenterCommit; 6 lazy-only symbols moved to sprite-lazy.svg (new sprite.test.ts). RED then GREEN, ui 606/606, check 0/0, first load 120.937 KiB (0.063 left). Browser (scratch daemon, emulated chrome) 1920: Cambios file → "Cambios 3" with that file, commit → "a99d06c" tab, PR #42 (stubbed) → "#42"; 960 and 390 keep in-place views.
