@@ -159,7 +159,7 @@ jobs:
         shell: pwsh
         run: |
           $out = & "target\release\hydrod.exe" push status --state-dir "$env:RUNNER_TEMP\push-check" 2>$null
-          if ($LASTEXITCODE -ne 0 -or -not $out -or -not @($out)[0].StartsWith("push: built in (")) {
+          if ($LASTEXITCODE -ne 0 -or -not $out -or -not @($out)[0].StartsWith("push: incluido en la build (")) {
             throw "the built-in push credential does not open (`hydrod push status` exited $LASTEXITCODE)"
           }
 
