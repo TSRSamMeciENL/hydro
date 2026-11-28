@@ -62,6 +62,7 @@ user-facing string of the UI (desktop and phone: screens, dialogs, menus, agent 
 native and push notification texts and the daemon's API error messages and CLI help/output are Spanish (natural,
 neutral Spanish; product names, file paths, git terms such as branch names and commands stay as they are). Code,
 identifiers, comments, commit messages and docs stay English (AGENTS.md rule 9 covers artifacts, not UI copy).
+S10. User (screenshot of the installed v0.1.9 desktop app at 1920x1080): "el ejecutable de pc casi no se parece al mockup". Then: "realmente deeria parecerse al mockup, el panel derecho yo lo colapse a proposito ese esta bien, pero toca acomodar el panel izquierdo a como deberia ser para aprovechar mejor el espacio, el layout debe ocupar hasta donde aparece las consolas". In the desktop app (Tauri, frameless window with the page title bar) the layout matches artboard 01: the left panel spans the full window height, its top row (Hydro brand + connection dot + collapse button, 36 px) sits on the same row as the console tabs, and the tab strip / title bar starts at the panel's right edge (rail: at 52 px); no empty row at the top of the panel. The centre console is not a framed card: context bar and terminal fill the centre edge to edge. Console tabs follow the S4 scale (14 px, agent icon, project sub-label) like the artboard. Agent rows never cut the console name to "con…" before the project name is shown (artboard: "proyect-hydro console 1" + state, activity on the second line; an idle agent shows its last activity or the state words, never an empty second line). The right panel keeps starting collapsed (user's choice) but its rail labels (Archivos, Cambios, Historial, PRs) are not clipped. The title-bar search keeps its label readable ("Ir a un archivo"). Checked in the desktop app mode at 1920x1080 and 1440x900, and at half screen 960 wide.
 
 ## Tasks
 
@@ -76,6 +77,7 @@ Commit: 0bccbce (fixes; verification L17-L18).
 T6 (S8) Default console choice in Settings, shared with the "+" menu. Route: worker (after T2). Commit: fda6340.
 T7 (S9) Spanish UI copy, desktop and phone, after T4 so it covers the new views. Route: worker. Commit: 15e29c3.
 T8 (S9) Spanish daemon API errors, CLI help/output and notification/push texts. Route: worker (now, disjoint from ui/). Commit: b3f597a.
+T9 (S10) Desktop app fidelity: full-height left panel up to the tab row, unframed centre, tab scale, agent row text, right rail labels, title-bar search label; verified in the desktop app mode at 1920x1080. Route: worker, then gentle-ai-verify. Commit: —.
 
 ## Log
 
@@ -124,3 +126,5 @@ L18. T5 fixes (worker mwzmys9m-a-hp7w): agent rows 56 px (row-gap 0) with 26 px 
 L19. User: "si mergea y genera para la actualizacion". Merged feat/sidebar-redesign into master (723eabb, branch deleted), pushed; release v0.1.9 started (run 46086223772, version given).
 L20. Release run 46086223772 failed in Desktop installer at "Check the built-in push credential opens": the step parsed `hydrod push status` for the English `push: built in (`, which T8 translated to `push: incluido en la build (` (exit 0, the credential did open). An item-3 consumer the T8 grep and the verifier missed (.github/workflows/release.yml). Test and Android APK succeeded; release skipped, no tag. Fix: the step matches the Spanish prefix; release re-run as v0.1.9 on the fixed commit.
 L21. Release run 46087310404 on `77fdbc2`: Test, Desktop installer, Android APK and GitHub release succeeded (~11 min). Release `v0.1.9`. Not yet installed or tested by the user.
+L22. User: "el ejecutable de pc casi no se parece al mockup" (screenshot of v0.1.9 at 1920x1080). Parent diagnosis: T5 verified the browser UI at 1440x900, never the desktop app's chrome (TitleBar) nor 1920 px; gaps: empty 36 px row at the top of the left panel (brand lives in the title bar), framed centre console, 12 px tabs, agent row "proyect-hydro con…" with an empty second line, right rail labels clipped in Spanish, title-bar search "Ir a un ar…".
+L23. User: "realmente deeria parecerse al mockup, el panel derecho yo lo colapse a proposito ese esta bien, pero toca acomodar el panel izquierdo a como deberia ser para aprovechar mejor el espacio, el layout debe ocupar hasta donde aparece las consolas". Branch fix/desktop-fidelity.
