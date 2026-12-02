@@ -2,7 +2,7 @@
 // branch labels, waiting badges and the short elapsed time of an agent's activity.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { branchLabel, changedLabel, consoleChip, elapsedShort, groupSpaces, projectAvatar, projectRow, questionBar, spaceBadge, statusText } from "../src/lib/sidebar.ts";
+import { branchLabel, changedLabel, consoleChip, elapsedShort, groupSpaces, projectAvatar, projectRow, questionBar, repoName, spaceBadge, statusText, worktreeEntries } from "../src/lib/sidebar.ts";
 import { wslDistro } from "../src/lib/wsl.ts";
 import { machineStatus } from "../src/lib/machines.ts";
 import type { AgentState, Console, Space } from "../src/lib/api.ts";
@@ -169,4 +169,28 @@ test("the question bar shows only while the agent waits: its question (or that i
   assert.equal(questionBar(agent("working", "Editing"), NOW), null);
   assert.equal(questionBar(agent("idle"), NOW), null);
   assert.equal(questionBar(null, NOW), null);
+});
+
+test("worktrees of one repository list under its name; a repo with one open project stays a plain row", () => {
+  const spaces = [space("a"), space("hydro"), space("other"), space("hydro-feat"), space("plain"), space("hydro-fix")];
+  const repos = { a: "C:/dev/a/.git", hydro: "D:/Varios/hydro/.git", other: null, "hydro-feat": "D:/Varios/hydro/.git", "hydro-fix": "D:/Varios/hydro/.git" };
+  assert.deepEqual(
+    worktreeEntries(spaces, repos).map((e) => (e.kind === "space" ? e.space.id : [e.name, e.spaces.map((s) => s.id)])),
+    ["a", ["hydro", ["hydro", "hydro-feat", "hydro-fix"]], "other", "plain"],
+  );
+});
+
+test("without repository names (older daemon, not fetched yet, not git) every project stays a plain row", () => {
+  const spaces = [space("x"), space("y")];
+  assert.deepEqual(worktreeEntries(spaces, {}).map((e) => e.kind), ["space", "space"]);
+  assert.deepEqual(worktreeEntries(spaces, { x: null, y: null }).map((e) => e.kind), ["space", "space"]);
+  assert.deepEqual(worktreeEntries([], {}), []);
+});
+
+test("the repository's name is the folder holding its shared git dir; a bare repo drops the .git suffix", () => {
+  assert.equal(repoName("D:/Varios/hydro/.git"), "hydro");
+  assert.equal(repoName("D:\\Varios\\hydro\\.git\\"), "hydro");
+  assert.equal(repoName("/home/fl/api/.git"), "api");
+  assert.equal(repoName("/srv/git/billing.git"), "billing");
+  assert.equal(repoName("/srv/git/billing"), "billing");
 });

@@ -17,8 +17,15 @@ context, cost or subagent counts, and no machine switcher (S6).
   `--primary-container`), name (regular weight), `spaceBadge` (amber dot + count of agents waiting, else a working dot,
   words from `machineStatus`), branch dimmed at the right (`branchLabel`: "—" for no repository or a detached HEAD,
   max 92 px). Title = cwd + console count. The delete ✕ shows on hover/focus over the branch.
-- Branches come from `App.svelte` `branches` (`GET /spaces/{id}/git/status` per space), fetched on desktop and on the
-  phone's projects screen whenever the list of spaces changes (not on a checkout made later).
+- Worktrees: when 2+ projects of one heading share `GitStatus.repo` (same repository: its main checkout and/or its
+  worktrees), `worktreeEntries` (`sidebar.ts`) lists them where the first one sits, under a non-clickable repository
+  row (avatar + `repoName` + count; its chip on `--primary-container` while one of them is open). Each worktree row is
+  indented: branch icon + branch name where the project name goes (the project name when there is no branch), badge,
+  no branch at the right; its title starts with the project name. A repo with one open project, or an unknown `repo`
+  (not git, older daemon, not fetched yet) stays a plain row. Desktop only; the phone lists are unchanged.
+- Branches and repositories come from `App.svelte` `branches`/`repos` (`GET /spaces/{id}/git/status` per space),
+  fetched on desktop and on the phone's projects screen whenever the list of spaces changes (not on a checkout made
+  later).
 - `AGENTS · THIS COMPUTER` + count; agents grouped by project (`byProject`); each row: icon, name, state as dot + text,
   then the activity text and `· <elapsedShort(activity.since)>` ("15s", "2m", "1h", "3d"; only when the agent reported
   an activity), and a WSL chip for a WSL console.

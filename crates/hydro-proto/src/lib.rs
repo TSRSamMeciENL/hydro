@@ -311,6 +311,10 @@ pub struct GitStatus {
     /// Commit HEAD points at; None before the first commit.
     pub head: Option<String>,
     pub files: Vec<ChangedFile>,
+    /// The repository's shared git dir, absolute (a Linux path for a WSL space): the same for every worktree of one
+    /// repository, so clients can list them together. Absent from older daemons, or when git cannot tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -722,6 +726,14 @@ mod tests {
         let listing: DirListing = serde_json::from_str(listing).unwrap();
         assert_eq!(listing.named_roots, None);
         assert!(serde_json::to_value(&listing).unwrap().get("named_roots").is_none());
+    }
+
+    #[test]
+    fn a_git_status_from_before_worktree_grouping_parses_and_omits_repo() {
+        let old = r#"{"branch":"main","head":null,"files":[]}"#;
+        let status: GitStatus = serde_json::from_str(old).unwrap();
+        assert_eq!(status.repo, None);
+        assert_eq!(serde_json::to_value(&status).unwrap(), serde_json::json!({ "branch": "main", "head": null, "files": [] }));
     }
 
     #[test]

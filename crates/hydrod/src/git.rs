@@ -223,7 +223,17 @@ async fn space_dir(d: &Daemon, space: Uuid) -> Result<std::path::PathBuf, ApiErr
 pub async fn status(State(d): State<Daemon>, UrlPath(space): UrlPath<Uuid>) -> Result<Json<GitStatus>, ApiErr> {
     let dir = space_dir(&d, space).await?;
     let repo = Repo::open(&dir, &d.inner.wsl_command).await?;
-    Ok(Json(read_status(&repo, ":(literal).").await?))
+    let mut status = read_status(&repo, ":(literal).").await?;
+    status.repo = common_dir(&repo).await;
+    Ok(Json(status))
+}
+
+/// The repository's shared git dir, absolute: equal for its main checkout and every worktree. None when git cannot
+/// tell (`--path-format` needs git 2.31+), so clients just do not group.
+async fn common_dir(repo: &Repo<'_>) -> Option<String> {
+    let out = repo.run(["rev-parse", "--path-format=absolute", "--git-common-dir"]).await.ok()?;
+    let dir = String::from_utf8_lossy(&out).trim().to_string();
+    (!dir.is_empty()).then_some(dir)
 }
 
 async fn read_status(repo: &Repo<'_>, spec: &str) -> Result<GitStatus, GitErr> {
@@ -245,7 +255,7 @@ fn change_kind(code: char) -> ChangeKind {
 }
 
 fn parse_status(text: &str) -> GitStatus {
-    let mut status = GitStatus { branch: None, head: None, files: Vec::new() };
+    let mut status = GitStatus { branch: None, head: None, files: Vec::new(), repo: None };
     let mut records = text.split('\0');
     while let Some(rec) = records.next() {
         if let Some(oid) = rec.strip_prefix("# branch.oid ") {

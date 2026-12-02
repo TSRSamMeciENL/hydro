@@ -69,6 +69,31 @@ async fn status_reports_branch_and_changes() {
     );
 }
 
+async fn status(srv: &common::TestServer, space: &Space) -> GitStatus {
+    let res = srv.get(&format!("/api/spaces/{}/git/status", space.id)).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    res.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn status_names_the_repository_so_worktrees_of_one_repo_match() {
+    let (_d, srv, main, root) = repo().await;
+    let wt = root.parent().unwrap().join("repo-feat");
+    git(&root, &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()]);
+    let feat = srv.create_space("repo-feat", &wt).await;
+    let other_root = root.parent().unwrap().join("other");
+    std::fs::create_dir_all(&other_root).unwrap();
+    git(&other_root, &["init", "-q", "-b", "main"]);
+    let other = srv.create_space("other", &other_root).await;
+
+    let (a, b, c) = (status(&srv, &main).await, status(&srv, &feat).await, status(&srv, &other).await);
+    assert_eq!(b.branch.as_deref(), Some("feat"));
+    let repo = a.repo.clone().expect("the main checkout names its repository");
+    assert!(repo.ends_with("repo/.git"), "the shared git dir, absolute: {repo}");
+    assert_eq!(b.repo, a.repo, "a worktree names the same repository as its main checkout");
+    assert!(c.repo.is_some() && c.repo != a.repo, "another repository has another name");
+}
+
 #[tokio::test]
 async fn status_reports_renames_with_old_path() {
     let (_d, srv, space, root) = repo().await;

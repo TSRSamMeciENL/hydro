@@ -176,6 +176,8 @@
   /** Settings changes the preference of the machine in scope (on the app, the last one or its only paired machine). */
   let settingsToken = $derived(session ?? lastKey ?? paired[0]?.key ?? null);
   let branches = $state<Record<string, string | null>>({});
+  /** Each space's repository (`GitStatus.repo`, null: unknown), so the drawer lists worktrees of one repo together. */
+  let repos = $state<Record<string, string | null>>({});
   let menu = $state<"machine" | "project" | null>(null);
   let review = $state<"changes" | "prs">("changes");
   /** The phone keyboard is up while the console's keyboard field has focus; the bottom navigation steps aside. */
@@ -227,8 +229,9 @@
   async function loadBranches(ids: string[]) {
     if (!session) return;
     const t = session;
-    const found = await Promise.all(ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => s.branch, () => null)));
-    branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]])) };
+    const found = await Promise.all(ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).catch(() => null)));
+    branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]?.branch ?? null])) };
+    repos = { ...repos, ...Object.fromEntries(ids.map((id, i) => [id, found[i]?.repo ?? null])) };
   }
 
   /** Name, OS and address of this machine from `GET /api/machine`; until it answers the card shows the page's host. */
@@ -250,6 +253,7 @@
       shownSession = s;
       spaces = [];
       branches = {};
+      repos = {};
       activeSpaceId = null;
       activeConsoleId = null;
       consoleMemory = {};
@@ -861,6 +865,7 @@
         <view.default
           {spaces}
           {branches}
+          {repos}
           agents={allAgents}
           {activeSpaceId}
           {activeConsoleId}

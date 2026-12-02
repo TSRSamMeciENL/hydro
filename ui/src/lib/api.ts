@@ -126,6 +126,9 @@ export interface GitStatus {
   branch: string | null;
   head: string | null;
   files: ChangedFile[];
+  /** The repository's shared git dir (absolute): the same for every worktree of one repository. Absent from older
+   * daemons, or when git cannot tell. */
+  repo?: string;
 }
 
 export interface Branches {

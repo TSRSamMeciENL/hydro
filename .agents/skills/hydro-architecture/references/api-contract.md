@@ -126,7 +126,7 @@ A WSL space runs the distro's own git in its Linux path, same routes and answers
 
 | Method path | Query → response | Code |
 |---|---|---|
-| `GET /api/spaces/{id}/git/status` | → `{branch, head, files:[{path, old_path, kind, staged, unstaged}]}`; `kind` ∈ added, modified, deleted, renamed, copied, type_changed, untracked, conflicted. Paths are repo-relative. | `git.rs:215-219` |
+| `GET /api/spaces/{id}/git/status` | → `{branch, head, files:[{path, old_path, kind, staged, unstaged}], repo?}`; `kind` ∈ added, modified, deleted, renamed, copied, type_changed, untracked, conflicted. Paths are repo-relative. `repo` = the shared git dir, absolute (`rev-parse --path-format=absolute --git-common-dir`; a Linux path for WSL spaces): equal for every worktree of one repository; absent from older daemons or when git cannot tell (git < 2.31). | `git.rs` `status` |
 | `GET /api/spaces/{id}/git/branches` | → `{current, local[], remote[]}` | `git.rs:292-312` |
 | `GET /api/spaces/{id}/git/diff` | `source=worktree` (default; + untracked) \| `staged` \| `refs&base=&head=` (`base...head`), `path=` → `{files: FileDiff[], truncated}` (8 MiB / 200 000 lines cut) | `git.rs:332-378` |
 | `GET /api/spaces/{id}/git/log` | `ref=`, `base=`, `limit=` (1-200, default 50; else 400 `limit must be between 1 and 200`), `skip=` → `{commits: CommitInfo[], has_more}` | `git.rs:412-446` |

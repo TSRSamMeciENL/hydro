@@ -8,13 +8,14 @@
   import { byProject } from "./agents";
   import { agentLook } from "./agentState";
   import { wslDistro } from "./wsl";
-  import { branchLabel, elapsedShort, groupSpaces, projectAvatar, spaceBadge } from "./sidebar";
+  import { branchLabel, elapsedShort, groupSpaces, projectAvatar, spaceBadge, worktreeEntries } from "./sidebar";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
   let {
     spaces,
     branches,
+    repos,
     agents,
     activeSpaceId,
     activeConsoleId,
@@ -35,6 +36,8 @@
     spaces: Space[];
     /** Each space's branch from `git/status` (null: none), absent until fetched. */
     branches: Record<string, string | null>;
+    /** Each space's repository (`GitStatus.repo`; null or absent: unknown): worktrees of one repo list together. */
+    repos: Record<string, string | null>;
     agents: AgentRef[];
     activeSpaceId: string | null;
     activeConsoleId: string | null;
@@ -57,6 +60,30 @@
   let groups = $derived(groupSpaces(spaces, wslDistro));
 </script>
 
+<!-- A project row; a worktree (`wt`) under its repository shows its branch where the name goes, nothing at the right. -->
+{#snippet row(space: Space, wt: boolean)}
+  {@const on = space.id === activeSpaceId && page === "console"}
+  {@const badge = spaceBadge(space, machineStatus)}
+  {@const br = branchLabel(branches[space.id])}
+  <li class:wt>
+    <button class="nav-item" class:active={on} aria-current={on ? "page" : undefined} onclick={() => onselect(space.id)} title="{wt ? `${space.name}\n` : ''}{space.cwd}
+{plural(space.consoles.length, 'console')}">
+      {#if wt}
+        <Icon name="i-branch" size={16} />
+        <span class="text"><b>{br.text && br.text !== "—" ? br.text : space.name}</b></span>
+      {:else}
+        <span class="av" aria-hidden="true">{projectAvatar(space.name)}</span>
+        <span class="text"><b>{space.name}</b></span>
+      {/if}
+      {#if badge}
+        <span class="badge {badge.tone}" title={badge.text}><span class="dot {badge.tone}"></span>{#if badge.tone === "waiting"}<span aria-hidden="true">{badge.count}</span>{/if}<span class="sr">{badge.text}</span></span>
+      {/if}
+      {#if !wt && br.text}<span class="br" title={br.title}>{br.text}</span>{/if}
+    </button>
+    <button class="icon-btn sm del" title="Delete space" aria-label="Delete space {space.name}" onclick={() => ondelete(space)}><Icon name="i-close" size={16} /></button>
+  </li>
+{/snippet}
+
 <div class="brand">
   <span class="logo"><Icon name="i-hydro" size={18} /></span>
   <span class="title-m">Hydro</span>
@@ -71,22 +98,18 @@
       <span class="n" title={plural(g.spaces.length, "project")}>{g.spaces.length}</span>
     </div>
     <ul class="spaces">
-      {#each g.spaces as space (space.id)}
-        {@const on = space.id === activeSpaceId && page === "console"}
-        {@const badge = spaceBadge(space, machineStatus)}
-        {@const br = branchLabel(branches[space.id])}
-        <li>
-          <button class="nav-item" class:active={on} aria-current={on ? "page" : undefined} onclick={() => onselect(space.id)} title="{space.cwd}
-{plural(space.consoles.length, 'console')}">
-            <span class="av" aria-hidden="true">{projectAvatar(space.name)}</span>
-            <span class="text"><b>{space.name}</b></span>
-            {#if badge}
-              <span class="badge {badge.tone}" title={badge.text}><span class="dot {badge.tone}"></span>{#if badge.tone === "waiting"}<span aria-hidden="true">{badge.count}</span>{/if}<span class="sr">{badge.text}</span></span>
-            {/if}
-            {#if br.text}<span class="br" title={br.title}>{br.text}</span>{/if}
-          </button>
-          <button class="icon-btn sm del" title="Delete space" aria-label="Delete space {space.name}" onclick={() => ondelete(space)}><Icon name="i-close" size={16} /></button>
-        </li>
+      {#each worktreeEntries(g.spaces, repos) as e (e.kind === "space" ? e.space.id : `r:${e.key}`)}
+        {#if e.kind === "space"}
+          {@render row(e.space, false)}
+        {:else}
+          <!-- Worktrees of one repository: its name, then one row per open worktree named by its branch. -->
+          <li class="repo" title={e.key}>
+            <span class="av" class:on={page === "console" && e.spaces.some((s) => s.id === activeSpaceId)} aria-hidden="true">{projectAvatar(e.name)}</span>
+            <span class="rn">{e.name}</span>
+            <span class="n" title={plural(e.spaces.length, "worktree")}>{e.spaces.length}</span>
+          </li>
+          {#each e.spaces as space (space.id)}{@render row(space, true)}{/each}
+        {/if}
       {/each}
     </ul>
   {:else}
@@ -172,6 +195,15 @@
   .spaces .del :global(svg) { width: 14px; height: 14px; }
   .spaces li:hover .del, .spaces .del:focus-visible { opacity: 1; }
   .spaces li:hover .br, .spaces li:has(.del:focus-visible) .br { visibility: hidden; }
+  /* A repository whose worktrees are open (26 px, not a button): avatar, name, how many; its rows sit indented below,
+     led by a branch icon under the name. */
+  .repo { display: flex; align-items: center; gap: 8px; min-height: var(--row); padding: 3px 8px; font-size: 12.5px; line-height: 16px; color: var(--on-surface); }
+  .repo .rn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .repo .n { flex: none; font: 11px/14px var(--mono); color: var(--outline); }
+  .repo .av.on { background: var(--primary-container); color: var(--on-primary-container); }
+  .wt .nav-item { padding-left: 36px; }
+  .wt .nav-item > :global(svg) { width: 12px; height: 12px; flex: none; color: var(--outline); }
+  .wt .nav-item.active > :global(svg) { color: var(--on-surface-variant); }
   .divider { height: 1px; background: var(--outline-variant); margin: 6px 12px; }
   .agents { padding: 0 6px; }
   .agents .pj { padding: 4px 6px 2px 8px; font: 11px/14px var(--mono); color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
