@@ -7,11 +7,17 @@
 /** How long after the page is shown (the app opened, the window brought back) its terminal counts as in use. */
 export const SHOWN_GRACE = 5000;
 
+/** The smallest grid a terminal shows and a console accepts: narrower or shorter is a hidden layer or a minimized
+ *  window, not a screen. */
+export const MIN_COLS = 10;
+export const MIN_ROWS = 3;
+
 /**
  * Whether a measured size (FitAddon's proposal, undefined when it cannot measure) is one to fit and send: at least 10
  * columns by 3 rows. A minimized window or a hidden layer measures as a couple of cells.
  */
-export const usable = (size: { cols: number; rows: number } | undefined): boolean => size?.cols! >= 10 && size!.rows >= 3;
+export const usable = (size: { cols: number; rows: number } | undefined): boolean =>
+  size?.cols! >= MIN_COLS && size!.rows >= MIN_ROWS;
 
 /**
  * Whether the user is on this device: the page is visible and was just tapped, clicked or typed in (`activated`, the
@@ -44,4 +50,22 @@ export const sizeToSend = (measured: Grid | undefined, last: Grid | undefined, f
   const grid = { cols: measured!.cols, rows: measured!.rows };
   if (force || !last) return grid;
   return grid.cols === last.cols && grid.rows === last.rows ? null : grid;
+};
+
+/**
+ * The two resize frames that force the console's program to repaint its screen, or none when there is no usable grid.
+ *
+ * A TUI (Claude, Codex, Pi) draws by moving the cursor, and the daemon trims those modes from the scrollback it replays
+ * when a client attaches: a freshly attached terminal can stay blank or half-drawn until new output arrives. A resize
+ * makes the shell re-lay out and the TUI redraw every row, so the repaint changes the grid and gives it back. It shrinks
+ * one column, borrows a row when the width is already the smallest usable, and grows one column when both are.
+ */
+export const nudge = (grid: Grid | undefined): Grid[] => {
+  if (!usable(grid)) return [];
+  const at = { cols: grid!.cols, rows: grid!.rows };
+  const narrower = { cols: at.cols - 1, rows: at.rows };
+  if (usable(narrower)) return [narrower, at];
+  const shorter = { cols: at.cols, rows: at.rows - 1 };
+  if (usable(shorter)) return [shorter, at];
+  return [{ cols: at.cols + 1, rows: at.rows }, at];
 };

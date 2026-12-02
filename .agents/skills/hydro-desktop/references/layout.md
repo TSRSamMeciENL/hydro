@@ -42,6 +42,13 @@ context, cost or subagent counts, and no machine switcher (S6).
   reported tool call, which would run git once per call), and every 30 s while the page is visible.
 - Only the activity shrinks (`flex: 0 1000 auto`, min 40 px), then the breadcrumb; names are capped in `ch`. The frame is
   a size container: ≤ 860 px drops the hooks segment and caps the branch at 16 ch, ≤ 560 px drops the breadcrumb.
+- `Redraw` sits at the right end (`icon-btn sm`, `i-refresh` from `sprite-lazy.svg`, `aria-label`/`title` "Redraw
+  terminal"). App passes `onredraw` → the active `Terminal.svelte` `redraw()`: measure the host again, rebuild the WebGL
+  glyph atlas, repaint every row, then make the console's program redraw (a forced size and `nudge`'s two frames in
+  `terminalSize.ts`, the grid one column narrower and back, so the PTY re-lays out and a TUI redraws its screen). The
+  button is the manual half of a fix for a terminal that comes up blank or blurry after switching console; the terminal
+  does the same on its own when the renderer loads and when the replayed scrollback ends. It is absent on the phone (its
+  line is one compact row) and while the status chunk or `onredraw` is missing.
 
 ## Tab strip (`ui/src/lib/TabStrip.svelte`, lazy; logic in `tabs.ts` + `tabStrip.ts`)
 

@@ -24,6 +24,13 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   (phase 6 L4).
 - `hydrod start` inherited the caller's stdout pipe and hung the caller. Closing a console missed re-parented
   children (phase 5 L4-L5).
+- Ctrl+C did nothing in a console of a daemon started with `hydrod start` (the desktop app's launch path):
+  CREATE_NEW_PROCESS_GROUP implies `SetConsoleCtrlHandler(NULL, TRUE)`, and children inherit "ignore Ctrl+C", so
+  every console's program ignored the `\x03` ConPTY turns into a CTRL_C_EVENT. `serve` now clears that flag before
+  it starts any console (`windows_ctrl_c::enable`, `main.rs`); pinned by
+  `tests/service.rs ctrl_c_in_a_console_interrupts_the_program_it_runs`, which runs the real binary, sends `\x03`
+  over the console WebSocket and waits for the `exit` frame. A test daemon started in-process inherits the same flag
+  from whoever runs the tests, so a Ctrl+C test must clear it (or start the binary through `start`) to be meaningful.
 - CORS lacked `PUT`, which broke push registration from the app (phase 13 L8).
 - gentle-shell sets its modes once; after 512 KiB of repaints the blind trim dropped them, so a console switch or
   app reopen replayed into a normal-buffer terminal without mouse tracking: taps selected text and swipes never

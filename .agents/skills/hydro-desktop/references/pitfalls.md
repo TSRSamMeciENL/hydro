@@ -19,6 +19,16 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   the right, the shell wrapping early) and the PTY kept it until something else resized the window. Every mount, the
   renderer arriving and `document.fonts.ready` ask for one more fit, and `terminalSize.ts` `sizeToSend` sends it
   (phase 17 L10, S6).
+- Switching console was reported as a terminal that is "blurry or blank" (SamDev, no phase Log id). Two causes:
+  `{#key activeConsoleId}` disposes and recreates xterm, and (a) the replay sends the scrollback without the cursor moves
+  a TUI draws with, so with an unchanged grid (`sizeToSend` skips it) the PTY never got a resize and the screen stayed
+  half-drawn until the agent wrote again; (b) the WebGL addon's glyph atlas is built at the cell it could measure when it
+  loads, before the font and the fit settle, and nothing rebuilt it, so glyphs stayed blurry. `Terminal.svelte` now keeps
+  the addon, clears the atlas and `term.refresh`es every row when the renderer loads and when `replayed` arrives, and
+  follows the replay with a forced resize and `nudge` (`terminalSize.ts`: the grid one column narrower and back, never
+  below the usable minimum, so the shell re-lays out and the TUI redraws). The status line's `Redraw` button
+  (`ConsoleStatus.svelte` → App → `Terminal` `redraw()`) does the same on demand. Rendering has no automated test: the
+  pure part is `nudge` in `tests/terminalSize.test.ts`; check the real screen in the desktop app.
 - A component class named like a global one inherits its rules: the status line's state text used `.st`, app.css's git
   status letter (fixed 12 px wide), and "Working" showed as "Wor" (phase 18 T4). Check `app.css` before naming a class.
 - Flex items shrink in proportion to their basis: a long agent activity made the branch and project name shrink to

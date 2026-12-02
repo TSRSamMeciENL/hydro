@@ -18,6 +18,7 @@
     now,
     hooks,
     phone = false,
+    onredraw,
   }: {
     token: string;
     space: Space | null;
@@ -26,6 +27,8 @@
     now: number;
     hooks: typeof import("./hooks") | null;
     phone?: boolean;
+    /** Shows the console again after a blank or blurry screen (App's active terminal); absent on the phone. */
+    onredraw?: () => void;
   } = $props();
 
   let con = $derived(space?.consoles.find((c) => c.id === consoleId) ?? null);
@@ -93,6 +96,9 @@
       <span class="seg hk" title={hooks?.hookTip(health)}>{#if health === "reporting"}<span class="ok">✓</span> hooks reporting{:else}hooks not reporting{/if}</span>
     {/if}
     <span class="seg where" title={space.cwd}><span class="t">{machine ? `${machine} › ` : ""}<b>{space.name}</b></span></span>
+    {#if onredraw}
+      <button class="icon-btn sm rd" title="Redraw terminal" aria-label="Redraw terminal" onclick={onredraw}><Icon name="i-refresh" size={16} /></button>
+    {/if}
   </div>
 {/if}
 
@@ -119,6 +125,10 @@
   .hk { flex: none; }
   .where b { font-weight: 600; color: var(--on-surface); }
   .wsl { flex: none; padding: 0 4px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/14px var(--font); letter-spacing: 0.04em; }
+  /* Redraw: the last control on the line, on the terminal's own palette so it reads as chrome. 24 px, the row's height,
+     also on a coarse pointer, where app.css makes icon buttons 32 px and the line would clip it. */
+  .cs .icon-btn.rd { width: 24px; height: 24px; margin-left: 4px; color: var(--outline); }
+  .cs .icon-btn.rd:hover { color: var(--on-surface); }
   /* Phone: 26 px over the key bar, on the terminal's surface; the branch and the activity share the line. */
   .cs.phone { height: 26px; gap: 8px; border-bottom: 0; border-top: var(--hair); background: var(--surface-lowest); font-size: 11px; }
   .pbr { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 55%; overflow: hidden; color: var(--on-surface); }

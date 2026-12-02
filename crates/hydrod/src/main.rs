@@ -307,6 +307,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<ExitCode> {
         )
         .init();
 
+    #[cfg(windows)]
+    windows_ctrl_c::enable();
+
     let addr = bind::resolve(
         &BindOpts { bind: args.bind, tailscale: args.tailscale, port: args.port },
         bind::tailscale_ipv4,
@@ -462,6 +465,33 @@ mod windows_std {
                     SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
                 }
             }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod windows_ctrl_c {
+    use std::ffi::c_void;
+
+    const FALSE: i32 = 0;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const c_void, add: i32) -> i32;
+    }
+
+    /// `start` creates this `serve` with CREATE_NEW_PROCESS_GROUP, which Windows documents as an implicit
+    /// `SetConsoleCtrlHandler(NULL, TRUE)`: Ctrl+C is ignored, and every child process inherits that. A console's
+    /// program is such a child, so the `\x03` the UI sends (ConPTY turns it into a CTRL_C_EVENT) did nothing and nobody
+    /// could interrupt an agent. Undoing the flag here, before any console exists, gives every console normal Ctrl+C
+    /// back. `serve` itself keeps listening with `tokio::signal::ctrl_c`, so a Ctrl+C that reaches its hidden console
+    /// stops it gracefully instead of killing it.
+    pub fn enable() {
+        // SAFETY: a NULL handler only clears this process's "ignore Ctrl+C" flag; nothing is dereferenced.
+        let cleared = unsafe { SetConsoleCtrlHandler(std::ptr::null(), FALSE) };
+        if cleared == 0 {
+            // Without this, every console's program ignores Ctrl+C; leave a reason in the log.
+            tracing::warn!("could not re-enable Ctrl+C for consoles: {}", std::io::Error::last_os_error());
         }
     }
 }

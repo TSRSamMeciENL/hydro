@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
 
-use hydro_proto::{ProcessReport, Space};
+use futures_util::{SinkExt, StreamExt};
+use hydro_proto::{Console, ProcessReport, ServerMsg, Space};
 use serde_json::json;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use tokio_tungstenite::tungstenite::Message;
 
 fn hydrod(args: &[&str]) -> Output {
     // A home without agents: a started daemon installs no hooks into the user's own.
@@ -138,6 +140,74 @@ fn start_reports_a_daemon_that_cannot_start() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.starts_with("hydrod did not start; see "), "{err}");
     assert!(Path::new(err.trim_start_matches("hydrod did not start; see ").lines().next().unwrap()).is_file(), "{err}");
+}
+
+/// The program a console runs, which only Ctrl+C stops: `ping -t` prints until it is interrupted.
+#[cfg(windows)]
+fn ping_forever() -> Vec<String> {
+    vec!["ping".into(), "-t".into(), "127.0.0.1".into()]
+}
+
+/// Ctrl+C typed into a console reaches the program inside it. `hydrod start` creates `serve` with
+/// CREATE_NEW_PROCESS_GROUP, which Windows documents as an implicit `SetConsoleCtrlHandler(NULL, TRUE)`: Ctrl+C is
+/// ignored, and every child process inherits that. A console's program is such a child, so the `\x03` the UI sends
+/// (ConPTY turns it into a CTRL_C_EVENT) did nothing and nobody could interrupt an agent.
+#[cfg(windows)]
+#[tokio::test]
+async fn ctrl_c_in_a_console_interrupts_the_program_it_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let s = state.to_string_lossy().into_owned();
+    let port = free_port().to_string();
+    let _guard = StopOnDrop(state.clone());
+    let o = hydrod(&["start", "--port", &port, "--state-dir", &s]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+
+    let token = std::fs::read_to_string(state.join("token")).unwrap();
+    let token = token.trim();
+    let api = |path: &str| format!("http://127.0.0.1:{port}/api{path}");
+    let c = reqwest::Client::new();
+    let res = c.post(api("/spaces")).bearer_auth(token).json(&json!({ "name": "ctrlc", "cwd": tmp.path() })).send().await.unwrap();
+    assert_eq!(res.status(), 201);
+    let space: Space = res.json().await.unwrap();
+    let body = json!({ "title": "ping", "command": ping_forever() });
+    let res = c.post(api(&format!("/spaces/{}/consoles", space.id))).bearer_auth(token).json(&body).send().await.unwrap();
+    assert_eq!(res.status(), 201);
+    let console: Console = res.json().await.unwrap();
+    let pid = console.pid.expect("the console reports its pid");
+    assert!(alive(pid), "the console's program runs");
+
+    let url = format!("ws://127.0.0.1:{port}/api/consoles/{}/ws?token={token}", console.id);
+    let mut ws = tokio_tungstenite::connect_async(url).await.expect("ws connects").0;
+    // Its own first line proves the program is running in the console these keys go to (its header names 127.0.0.1 in
+    // every language): a Ctrl+C typed before it attached would go nowhere.
+    let mut out = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !String::from_utf8_lossy(&out).contains("127.0.0.1") {
+        match tokio::time::timeout_at(deadline, ws.next()).await.expect("the console prints") {
+            Some(Ok(Message::Binary(b))) => out.extend_from_slice(&b),
+            Some(Ok(_)) => {}
+            _ => panic!("the console's output ends before Ctrl+C is typed: {:?}", String::from_utf8_lossy(&out)),
+        }
+    }
+    // What the terminal's Ctrl+C key sends.
+    ws.send(Message::Text(json!({ "type": "input", "data": "\u{3}" }).to_string().into())).await.unwrap();
+
+    let mut exit = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while exit.is_none() {
+        match tokio::time::timeout_at(deadline, ws.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => match serde_json::from_str::<ServerMsg>(&text).unwrap() {
+                ServerMsg::Exit { code } => exit = Some(code),
+                ServerMsg::Replayed => {}
+            },
+            Ok(Some(Ok(_))) => {}
+            _ => break,
+        }
+    }
+    let reply = String::from_utf8_lossy(&out).into_owned();
+    assert!(exit.is_some(), "Ctrl+C must interrupt the console's program; pid {pid} is still running; it printed {reply:?}");
+    assert!(!alive(pid), "the console's program ended");
 }
 
 /// A run file whose pid is not a live hydrod must not be trusted, even if its URL answers (another daemon there).

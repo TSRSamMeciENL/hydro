@@ -448,6 +448,11 @@ you rely on one.
   running), `autostart on|off|status`, `hook <agent> [json]`, `hooks status|install|uninstall`,
   `push setup <file>|status`.
 - `fill_profile_env` (`:228`) runs first, except for `hook`.
+- `serve` starts with `windows_ctrl_c::enable`: `start` creates it with
+  CREATE_NEW_PROCESS_GROUP, which Windows documents as an implicit `SetConsoleCtrlHandler(NULL, TRUE)`, and that
+  "ignore Ctrl+C" is inherited by every child — including the programs in the consoles, which then swallowed the
+  `\x03` the UI sends. `serve` clears the flag before any console exists, and its own Ctrl+C stays graceful because
+  the shutdown races `tokio::signal::ctrl_c`.
 - `serve` warns without the sideloaded `conpty.dll`, installs hooks in the background, enables Tailscale with
   paired devices, and prints `open: …?token=<owner token>` (`:342`).
 - `hook` (`:488`): silent and always exit 0. No-op without `HYDRO_*`. Stdin capped at 16 MiB; the body must fit

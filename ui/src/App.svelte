@@ -922,7 +922,7 @@
           <!-- The status line keeps its height while it loads, so the terminal never resizes for it. -->
           <div class="cstatus">
             {#await loadStatus() then view}
-              <view.default token={token!} space={activeSpace} consoleId={activeConsoleId} machine={machines[0]?.name} {now} {hooks} />
+              <view.default token={token!} space={activeSpace} consoleId={activeConsoleId} machine={machines[0]?.name} {now} {hooks} onredraw={() => terminal?.redraw()} />
             {:catch e}{@render chunkFail(e)}{/await}
           </div>
           <!-- Kept running under a file tab; inert so typing never reaches the hidden console. -->

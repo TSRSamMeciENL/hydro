@@ -119,7 +119,8 @@
   <div class="section"><span>AGENTS · THIS COMPUTER</span>{#if agents.length}<span class="n">{agents.length}</span>{/if}</div>
   <div class="agents">
     {#each byProject(agents) as p (p.space.id)}
-      <div class="pj">{p.space.name}</div>
+      {@const pb = branches[p.space.id]}
+      <div class="pj" title={p.space.cwd}><span class="pn">{p.space.name}</span>{#if pb}<span class="pb"> / {pb}</span>{/if}</div>
       {#each p.agents as a (a.console.id)}
         {@const ago = a.agent.activity ? elapsedShort(a.agent.activity.since, now) : ""}
         <button
@@ -206,7 +207,10 @@
   .wt .nav-item.active > :global(svg) { color: var(--on-surface-variant); }
   .divider { height: 1px; background: var(--outline-variant); margin: 6px 12px; }
   .agents { padding: 0 6px; }
+  /* A project heading of the agents: its name in the primary colour, its branch dimmed after it. */
   .agents .pj { padding: 4px 6px 2px 8px; font: 11px/14px var(--mono); color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agents .pj .pn { color: var(--primary); }
+  .agents .pj .pb { color: var(--outline); }
   /* An agent row (40 px): icon, name and state (dot + text, no chip) on the first line, its activity and how long
      ago it said so below. */
   .agents .nav-item { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-rows: 16px 14px; column-gap: 8px; align-items: center; padding: 4px 8px; }

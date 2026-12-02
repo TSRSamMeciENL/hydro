@@ -2,7 +2,7 @@
 // daemon whether it is in use with each size, and never sends a size from a hidden or collapsed container.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inUse, sizeToSend, usable, SHOWN_GRACE } from "../src/lib/terminalSize.ts";
+import { inUse, nudge, sizeToSend, usable, SHOWN_GRACE } from "../src/lib/terminalSize.ts";
 
 test("a hidden or collapsed terminal has no usable size", () => {
   assert.equal(usable(undefined), false, "fit cannot measure a hidden element");
@@ -71,4 +71,34 @@ test("attaching or the window coming back sends the size again, so this device t
   const last = { cols: 137, rows: 56 };
   assert.deepEqual(sizeToSend({ cols: 137, rows: 56 }, last, true), { cols: 137, rows: 56 });
   assert.deepEqual(sizeToSend({ cols: 150, rows: 56 }, last, true), { cols: 150, rows: 56 });
+});
+
+// A cursor-addressed TUI (Claude, Codex, Pi) draws by moving the cursor, and the daemon trims those modes from the
+// scrollback it replays on attach. Nothing on screen changes until the PTY gets a resize, so switching console shows a
+// blank or half-drawn terminal. The repaint changes the size and gives it back: the shell re-lays out and the TUI
+// redraws every row.
+test("a forced repaint shrinks one column and gives the grid back", () => {
+  const frames = nudge({ cols: 120, rows: 40 });
+  assert.deepEqual(frames, [
+    { cols: 119, rows: 40 },
+    { cols: 120, rows: 40 },
+  ]);
+});
+
+test("the nudge never asks for a grid too small to use", () => {
+  // The smallest usable width has no column to give away: it borrows a row instead.
+  assert.deepEqual(nudge({ cols: 10, rows: 40 }), [
+    { cols: 10, rows: 39 },
+    { cols: 10, rows: 40 },
+  ]);
+  // The smallest usable grid can only grow and come back.
+  assert.deepEqual(nudge({ cols: 10, rows: 3 }), [
+    { cols: 11, rows: 3 },
+    { cols: 10, rows: 3 },
+  ]);
+});
+
+test("a grid too small to use is not nudged, so a hidden terminal keeps the console's size", () => {
+  assert.deepEqual(nudge(undefined), []);
+  assert.deepEqual(nudge({ cols: 2, rows: 1 }), []);
 });
