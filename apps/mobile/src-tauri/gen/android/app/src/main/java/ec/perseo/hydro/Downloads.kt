@@ -166,7 +166,7 @@ class Downloads(private val context: Context) : WebViewCompat.WebMessageListener
 
   /** Opens the system downloads app (DownloadManager's own UI), where the saved file is listed. */
   private fun openDownloads() {
-    val intent = Intent(android.provider.Downloads.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val intent = Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
       context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
