@@ -55,13 +55,13 @@ Android 10+: MediaStore Downloads with `IS_PENDING`, name read back (MediaStore 
 
 The phone tells the user when a newer app exists (`odd/tasks/updates.md` S7, T4): it reads its **own** version and compares it with the release the paired PC reports. `core:app:allow-version` is what makes that read possible — `ui/src/lib/updates.ts` `appVersion(window)` calls `window.__TAURI_INTERNALS__.invoke("plugin:app|version")` and returns null in a browser or when the command is refused, so the notice simply stays away. It is read-only: no path, no privilege, nothing of the user's.
 
-"Download APK" is a plain `target="_blank"` link to the release asset's `browser_download_url`
-(`hydro-<version>.apk`, from `latest.apk_url` of `GET /api/updates`). In the app the click goes through the `hydroOpen`
+"Descargar desde GitHub" is a plain `target="_blank"` link to the release page (`latest.notes_url` of
+`GET /api/updates`; hydro-floating S12 — the APK asset is never opened directly). In the app the click goes through the `hydroOpen`
 bridge (§`hydroOpen`): `externalLinks.ts` stops the WebView and `ExternalLinks.kt` starts an `ACTION_VIEW` intent, so
-the **system browser** opens the URL, the WebView never sees the bytes, and nothing is proxied through the PC. In a
+Android opens the URL in the GitHub app when installed, else the **system browser**; the WebView never sees the bytes, and nothing is proxied through the PC. In a
 plain browser the page opens it itself. `Hydro-APP/hydro` is private, so that browser must be signed in to GitHub with
 an invited account; without that session GitHub answers its 404 page, which the row's text warns about. A release
-without the APK asset has no `apk_url` and the link falls back to the release notes (`phoneDownload`).
+without a release page shows no button (`phoneDownload`).
 
 ## Manifest, insets, network
 
