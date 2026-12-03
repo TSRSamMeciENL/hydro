@@ -150,8 +150,8 @@
   </div>
 {:else}
 <header class="ptop">
-  <button class="icon-btn" aria-label="Volver" onclick={oncancel}><Icon name="i-back" /></button>
-  <span class="t"><b>Vincular un equipo</b><span>{subtitle}</span></span>
+  <button class="icon-btn" aria-label="Volver" onclick={oncancel}><Icon name="i-back" size={20} /></button>
+  <span class="t"><b>Vincular un equipo</b><span class="ps">{subtitle}</span></span>
 </header>
 <div class="body">
   {#if scanning}
@@ -190,10 +190,12 @@
 {/if}
 
 <style>
-  .ptop { display: flex; align-items: center; gap: 6px; min-height: 56px; padding: env(safe-area-inset-top) 4px 0 8px; flex: none; }
-  .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .ptop .t b { font-size: 16px; font-weight: 600; line-height: 22px; }
-  .ptop .t span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); }
+  /* The compact phone header (S13, artboard 08 `.ptop`): 44 px, a 15 px one-line title, an 11.5 px second line. */
+  .ptop { display: flex; align-items: center; gap: 4px; min-height: calc(var(--p-top-compact) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0 6px; flex: none; }
+  .ptop .icon-btn { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--on-surface-variant); }
+  .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; }
+  .ptop .t b { font-size: 15px; font-weight: 600; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .ps { font-size: 11.5px; line-height: 14px; color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
   .cam { flex: 1; min-height: 260px; position: relative; display: grid; place-items: center; overflow: hidden; background: linear-gradient(160deg, var(--surface-high), var(--surface-lowest)); }
   .cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }

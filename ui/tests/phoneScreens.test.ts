@@ -1,0 +1,155 @@
+// The phone screens of the floating redesign (odd/tasks/hydro-floating.md S1, S5, S13, artboards
+// design/hydro-floating/08-mobile-flow.html and 17-mobile-download-update.html): compact 44 px headers, floating
+// cards with hairline edges, tiles, and the violet "Needs you" card. Svelte files cannot be imported by node (there
+// are no component tests, ui-code.md), so these tests read the components' markup and scoped styles and pin the
+// values the artboards draw. Colours are always read by token name; the violet itself lives in app.css `:root`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const src = (name: string) => readFileSync(new URL(`../src/lib/${name}.svelte`, import.meta.url), "utf8");
+/** The component's scoped styles, comments stripped (a comment may name a value without using it). */
+const style = (name: string) => (src(name).match(/<style>([\s\S]*?)<\/style>/) ?? ["", ""])[1].replace(/\/\*[\s\S]*?\*\//g, "");
+/** The declarations of every rule whose selector list names `sel` exactly. */
+function decls(name: string, sel: string): string {
+  const want = sel.replace(/\s+/g, " ");
+  const out: string[] = [];
+  for (const m of style(name).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = m[1].split(",").map((s) => s.trim().replace(/\s+/g, " "));
+    if (selectors.includes(want)) out.push(m[2]);
+  }
+  return out.join("\n");
+}
+const has = (css: string, re: RegExp, what: string) => assert.match(css, re, what);
+
+// S13: "en movil haz este header mas compacto en todo el diseño movil porque ocupa mucho espacio" — 44 px bar, a
+// 15 px one-line title, an 11.5 px subtitle and 34 px back/menu buttons (artboard 08 `.ptop`).
+for (const screen of ["PhoneProject", "LinkMachine"]) {
+  test(`${screen}: the phone header is 44 px with a 15 px one-line title (S13)`, () => {
+    const bar = decls(screen, ".ptop");
+    has(bar, /min-height: calc\(var\(--p-top-compact\)/, "the bar reads the 44 px compact header token");
+    has(bar, /align-items:\s*center/, "its parts sit on one line");
+    const title = decls(screen, ".ptop .t b");
+    has(title, /font-size:\s*15px/, "the title is 15 px");
+    has(title, /line-height:\s*19px/, "on 19 px");
+    has(title, /white-space:\s*nowrap/, "the title never wraps");
+    has(title, /text-overflow:\s*ellipsis/, "a long title truncates");
+    has(decls(screen, ".ptop .ps"), /font-size:\s*11\.5px/, "the subtitle is 11.5 px");
+    has(decls(screen, ".ptop .icon-btn"), /width:\s*34px/, "the back/menu buttons are 34 px");
+    has(decls(screen, ".ptop .icon-btn"), /height:\s*34px/, "the back/menu buttons are 34 px");
+  });
+}
+
+test("the project screen keeps one 44 px header line and no duplicate bottom navigation (S13, S1)", () => {
+  const markup = src("PhoneProject");
+  assert.match(markup, /<header class="ptop">/, "the project screen draws its own compact header");
+  assert.match(markup, /<span class="ps">/, "the title has a second line for the state and the console");
+  has(decls("PhoneProject", ".ptop .ps"), /font-size:\s*11\.5px/, "that second line is 11.5 px");
+  assert.doesNotMatch(markup, /<nav class="pnav"/, "the project tabs are not the bottom navigation any more");
+  assert.doesNotMatch(markup, /class="chip status waiting"/, "the state reads in the header's second line, not a chip");
+});
+
+// S1 (artboard 08 screens 3-4): the project tabs are a row of 34 px segmented tabs under the header, the active one on
+// --surface-high, and the Revisión Cambios/PRs switch sits in the body above the list.
+test("the project tabs are 34 px tabs under the header with the active one on --surface-high (S1)", () => {
+  const markup = src("PhoneProject");
+  const tabs = markup.indexOf('class="ptabs"');
+  assert.ok(tabs > markup.indexOf('<header class="ptop">'), "the tab row follows the header");
+  assert.ok(tabs < markup.indexOf('<div class="pbody">'), "and sits above the body");
+  const tab = decls("PhoneProject", ".ptabs button");
+  has(tab, /height:\s*34px/, "each tab is 34 px");
+  has(tab, /border-radius:\s*var\(--r-sm\)/, "on the small radius");
+  has(decls("PhoneProject", ".ptabs button.on"), /background:\s*var\(--surface-high\)/, "the open tab is filled");
+  has(decls("PhoneProject", ".ptabs button.on"), /color:\s*var\(--on-surface\)/, "its text is the body colour");
+  const seg = markup.indexOf('class="seg"');
+  assert.ok(seg > markup.indexOf('<div class="pbody">'), "Cambios/PRs moved into the body");
+});
+
+// S5: "para las decisiones en general cambia ese color naranje [...] y mejora las formas" — a violet tonal card: a
+// tinted gradient, a hairline violet edge, the question in its own box, and a pill "Responder".
+test("the Needs you card is a violet tonal shape with an accent bar and a question box (S5)", () => {
+  const card = decls("NeedsYouCard", ".mini");
+  has(card, /color-mix\(in srgb, var\(--waiting\) 13%, transparent\)/, "the card is tinted from --waiting");
+  has(card, /border:\s*1px solid var\(--waiting-line/, "a thin violet edge");
+  has(card, /border-radius:\s*var\(--r-lg\)/, "the large radius, not a plain row");
+  const bar = decls("NeedsYouCard", ".mini::before");
+  has(bar, /width:\s*3px/, "the accent bar is 3 px");
+  has(bar, /background:\s*var\(--waiting\)/, "in the waiting colour");
+  has(decls("NeedsYouCard", ".q"), /border-radius:\s*var\(--r-sm\)/, "the question sits in a tonal box");
+});
+
+test("the Needs you card offers Ver consola and a pill Responder (S5, artboard 08 screen 1)", () => {
+  const markup = src("NeedsYouCard");
+  assert.match(markup, />Ver consola</, "the card names the console button");
+  assert.match(markup, />Responder</, "and the reply pill");
+  has(decls("NeedsYouCard", ".acts button.reply"), /border-radius:\s*var\(--r-full\)/, "Responder is a pill");
+  has(decls("NeedsYouCard", ".acts button.reply"), /background:\s*var\(--waiting-container\)/, "on the waiting container");
+  has(decls("NeedsYouCard", ".who b"), /color:\s*var\(--on-waiting-container\)/, "the headline is the on-waiting tone");
+});
+
+// S1: the phone lists are floating cards (surface + hairline + 12 px radius) under uppercase section labels.
+for (const screen of ["PhoneMachines", "PhoneProjects", "AgentsList", "Alerts"]) {
+  test(`${screen}: cards float on a hairline edge under an uppercase section label (S1)`, () => {
+    const card = decls(screen, ".card");
+    has(card, /background:\s*var\(--panel-bg/, "the card surface is the panel token");
+    has(card, /border:\s*1px solid var\(--panel-line/, "with a hairline edge");
+    has(card, /border-radius:\s*var\(--r-md\)/, "and the card radius");
+    const sec = decls(screen, ".sec");
+    has(sec, /text-transform:\s*uppercase/, "section labels are uppercase");
+    has(sec, /color:\s*var\(--outline\)/, "in the dim label colour");
+    assert.match(src(screen), /class="sec"/, "and the screen draws one");
+  });
+}
+
+test("a machine card names the machine, its detail and its state in words (S1, artboard 08 screen 1)", () => {
+  const markup = src("PhoneMachines");
+  assert.match(markup, /machineState\(/, "the state comes from machineState");
+  assert.match(markup, /\{m\.name\}/, "the machine's name");
+  assert.match(markup, /machineDetail\(m\)/, "its OS and address");
+  assert.match(markup, /class="dot \{look\.dot\}"/, "and its state dot");
+});
+
+test("a project card is a tile, its name and a mono branch/console line (S1, artboard 08 screen 2)", () => {
+  const markup = src("PhoneProjects");
+  assert.match(markup, /class="ptile/, "each project has its tile");
+  assert.match(markup, /projectAvatar\(/, "with the project's initials");
+  assert.match(markup, /projectDetail\(/, "and the branch and consoles on the mono line");
+  has(decls("PhoneProjects", ".meta"), /font-size:\s*11\.5px/, "the meta line is 11.5 px");
+  has(decls("PhoneProjects", ".meta"), /var\(--mono\)/, "in the mono stack");
+  for (const [tone, token] of [["t-a", "--primary-container"], ["t-c", "--done-container"], ["t-e", "--closed-bg"]]) {
+    has(decls("PhoneProjects", `.${tone}`), new RegExp(`background:\\s*var\\(${token}\\)`), `${tone} reads ${token}`);
+  }
+  has(decls("PhoneProjects", ".fab"), /background:\s*var\(--primary\)/, "the FAB is the primary pill");
+});
+
+test("the projects screen filters with the shared helper (S1, artboard 08 screen 2)", () => {
+  const markup = src("PhoneProjects");
+  assert.match(markup, /placeholder="Filtrar proyectos"/, "the filter field says what it does, in Spanish");
+  assert.match(markup, /matchesProject\(/, "it reuses sidebar.ts matchesProject");
+});
+
+test("an agent row is a card: its project and console, its activity and its state chip (S1, artboard 08 screen 5)", () => {
+  const markup = src("AgentsList");
+  assert.match(markup, /class="card/, "agents are cards on the phone");
+  assert.match(markup, /AgentIcon/, "with the agent's icon and ring");
+  assert.match(markup, /chip status \{a\.agent\.state\}/, "and its state chip");
+  assert.match(markup, /class="l1"/, "the first line names the project and console");
+  assert.match(markup, /class="l2"/, "the second its activity");
+});
+
+test("an alert card shows the agent, its title, its detail and how long ago (S1, artboard 08 screen 6)", () => {
+  const markup = src("Alerts");
+  assert.match(markup, /class="card/, "alerts are cards");
+  assert.match(markup, /AgentIcon/, "with the agent's icon");
+  assert.match(markup, /class="ago"/, "and when it arrived");
+  has(decls("Alerts", ".ago"), /var\(--mono\)/, "the time reads in the mono stack");
+});
+
+// The screens read colours by token name only: a raw value would be a second palette (hydro-design hard rule 2).
+test("the phone screens write no raw colour, only tokens (S1)", () => {
+  for (const screen of ["PhoneMachines", "PhoneProjects", "PhoneProject", "AgentsList", "Alerts", "NeedsYouCard", "MachineMenu", "LinkMachine"]) {
+    const raw = [...(style(screen).match(/#[0-9a-f]{3,8}\b/gi) ?? []), ...(style(screen).match(/rgba?\([^)]*\)/gi) ?? [])];
+    const allowed = raw.filter((c) => /^rgba\(0, 0, 0, 0?\.\d+\)$/.test(c));
+    assert.deepEqual(raw, allowed, screen);
+  }
+});

@@ -4,7 +4,8 @@
   import Sheet from "./Sheet.svelte";
   import Icon from "./Icon.svelte";
 
-  /** Phone: a machine's menu (artboard 03) and its Processes, which left the bottom navigation for Alerts. */
+  /** Phone: a machine's menu (hydro-floating S1: a hairline sheet of 48 px rows) and its Processes, which left the
+   * bottom navigation for Alerts. */
   let {
     machine: m,
     token,
@@ -57,10 +58,12 @@
 {/if}
 
 <style>
-  .sheet-sub { margin: 0; padding: 0 20px 8px; font-size: 13px; color: var(--on-surface-variant); overflow-wrap: anywhere; }
-  .opt { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 24px; border-radius: 0; background: transparent; text-align: left; }
+  .sheet-sub { margin: 0; padding: 2px 20px 8px; font: 11.5px/16px var(--mono); color: var(--on-surface-variant); overflow-wrap: anywhere; }
+  /* Options are 48 px rows split by hairlines (artboard 08 `.prow`, the floating sheet of artboard 07). */
+  .opt { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 6px 20px; border-radius: 0; background: transparent; border-top: 1px solid var(--panel-line); text-align: left; }
   .opt .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .opt .tx b { font-weight: 500; }
+  .opt .tx b { font-size: 14px; line-height: 19px; font-weight: 500; }
   .opt .tx span { font-size: 12px; line-height: 16px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .opt.danger:hover { color: var(--error); }
+  .opt > :global(svg) { flex: none; color: var(--on-surface-variant); }
+  .opt.danger, .opt.danger > :global(svg) { color: var(--error); }
 </style>
