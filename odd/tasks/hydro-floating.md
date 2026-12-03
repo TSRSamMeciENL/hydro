@@ -53,7 +53,7 @@ S15. User: "Cuando termines de hacer los cambios sube a github y envia release".
 | T8 | S7 desktop machine switcher + PC linking (Risk: item 2) | writer, after T1 | 282c426, b13ccb1 |
 | T9 | verify all, budget, browser checks | verify | 409a339 (fixes) |
 | T11 | S1, S5, S8, S13 icon and style fidelity to the artboards (L6) | verify audit + writer | 81b5a2e, 7a7cbf7 |
-| T10 | S15 merge, push, release (v0.1.11) | parent | merge |
+| T10 | S15 merge, push, release (v0.1.11) | parent | 192e86c, 8025da0 |
 
 ## Log
 
@@ -76,3 +76,5 @@ L8. T11 audit (on b13ccb1): S1 unmet — every chrome icon kept its old shape, t
 L9. Side-by-side shots on b594679 shown to the user (S11 verified in a phone-sized browser: card 4 % → 100 % → "Guardado en Descargas"). Remaining known differences accepted for now: phone project keeps 5 tabs and its extra rows, a tap on a phone file opens it (sheet via ⋮/long press), two mono labels, 100 % pause while saving, branch row above the centre diff. Not verified: Tauri window (S14), real phone (S11 Abrir/Ver, S12), real Explorer.
 
 L10. User: "Asi esta bien de momento lanza la release". Merge feat/hydro-floating into master, push, run release.yml with version 0.1.11.
+
+L11. Release run 47174559127 failed on the APK: Downloads.kt used android.provider.Downloads.ACTION_VIEW_DOWNLOADS (does not exist); fixed to DownloadManager.ACTION_VIEW_DOWNLOADS in 8025da0. Run 47176466352: test, desktop, android, release all success. v0.1.11 published with Hydro_0.1.11_x64-setup.exe, hydro-0.1.11.apk, SHA256SUMS.txt.
