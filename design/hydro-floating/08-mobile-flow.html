@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hydro · flujo en el teléfono</title><style>
+:root{
+--primary:#9ecaff;--on-primary:#003258;--primary-container:#00497d;--on-primary-container:#d1e4ff;
+--secondary-container:#3b4858;--on-secondary-container:#d7e3f8;
+--surface:#111418;--surface-lowest:#0b0e12;--surface-low:#191c20;--surface-container:#1d2024;--surface-high:#272a2f;--surface-highest:#32353a;
+--on-surface:#e1e2e8;--on-surface-variant:#c3c7cf;--outline:#8d9199;--outline-variant:#43474e;
+--working:#9ecaff;--waiting:#c9b6ff;--on-waiting:#2a1659;--waiting-container:#352a5a;--on-waiting-container:#e9ddff;--waiting-tint:rgba(201,182,255,0.07);--waiting-line:rgba(201,182,255,0.32);--git-mod:#e2c08d;
+--done:#7ddb9a;--done-container:#00391c;--error:#ffb4ab;--on-error:#690005;--merged:#c792ea;--merged-bg:rgba(199,146,234,0.16);--closed-bg:#3a1d26;
+--add-bg:rgba(46,160,67,0.16);--add-fg:#7ddb9a;--del-bg:rgba(248,81,73,0.16);--del-fg:#ffb4ab;--add-word:rgba(46,160,67,0.1);--del-word:rgba(248,81,73,0.1);
+--hover:rgba(225,226,232,0.08);--pressed:rgba(225,226,232,0.12);--row-on:rgba(158,202,255,0.14);
+--r-xs:4px;--r-sm:8px;--r-md:12px;--r-lg:16px;--r-xl:28px;--r-full:999px;
+--font:"Segoe UI Variable Text","Segoe UI",Roboto,system-ui,sans-serif;
+--mono:"Cascadia Code","Cascadia Mono","JetBrains Mono",Consolas,ui-monospace,Menlo,monospace;
+--pop-shadow:0 4px 12px rgba(0,0,0,0.4);--shadow-dialog:0 8px 24px rgba(0,0,0,0.5);--scrim:rgba(0,0,0,0.5);
+--cur-line:rgba(225,226,232,0.045);--sel:rgba(158,202,255,0.24);--guide:rgba(225,226,232,0.09);
+/* proposed for this direction */
+--gutter:8px;--panel-bg:rgba(17,20,24,0.78);--panel-line:rgba(67,71,78,0.6);--tree-row:26px;--title-h:40px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font:13px/18px var(--font);color:var(--on-surface);background:var(--surface-lowest);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--primary);outline-offset:1px;border-radius:var(--r-xs)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.i{flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.logo{width:18px;height:18px;flex:none}
+.mono{font-family:var(--mono)}
+.muted{color:var(--outline)}
+.var{color:var(--on-surface-variant)}
+.sp{flex:1}
+.backdrop{background:
+ radial-gradient(900px 600px at 12% 108%,rgba(0,73,125,0.38),transparent 70%),
+ radial-gradient(800px 520px at 92% -8%,rgba(59,72,88,0.42),transparent 70%),
+ radial-gradient(700px 500px at 55% 55%,rgba(0,50,88,0.18),transparent 70%),
+ var(--surface-lowest)}
+.panel{background:var(--panel-bg);border:1px solid var(--panel-line);border-radius:var(--r-sm);display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+/* app grid — Hydro's distribution: left drawer full height, title bar from the left panel's edge, center, Revisión + its rail */
+.app{width:100vw;height:100vh;display:grid;grid-template-rows:var(--title-h) 1fr;grid-template-columns:var(--lw,280px) 1fr var(--rw,0px) var(--rr,44px);column-gap:var(--gutter);padding:0 var(--gutter) var(--gutter);overflow:hidden}
+.app.norr{grid-template-columns:var(--lw,280px) 1fr}
+.app > .left{grid-row:1/3;margin-top:var(--gutter)}
+.app > .tbar{grid-column:2/-1}
+.app > .center{grid-row:2;grid-column:2}
+.app > .right{grid-row:2;grid-column:3}
+.app > .rrail{grid-row:2;grid-column:4}
+/* buttons */
+.ib{width:28px;height:28px;border-radius:var(--r-xs);display:inline-grid;place-items:center;color:var(--on-surface-variant)}
+.ib:hover{background:var(--hover);color:var(--on-surface)}
+.ib.s{width:24px;height:24px}
+.ib.on{background:var(--surface-high);color:var(--primary)}
+.btn{height:30px;padding:0 12px;border-radius:var(--r-sm);display:inline-flex;align-items:center;gap:8px;font-size:13px;border:1px solid var(--panel-line);background:rgba(39,42,47,0.5);color:var(--on-surface)}
+.btn:hover{background:var(--surface-high)}
+.btn.pri{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:600}
+.btn.ghost{background:none;border-color:transparent;color:var(--on-surface-variant)}
+.btn.danger{background:var(--error);border-color:var(--error);color:var(--on-error);font-weight:600}
+.btn.warn{background:var(--waiting-container);border-color:var(--waiting-line);color:var(--on-waiting-container);font-weight:600}
+.btn.warn:hover{background:#41356b}
+.search{height:30px;margin:8px 10px;border:1px solid var(--panel-line);border-radius:var(--r-sm);display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--outline);background:rgba(11,14,18,0.35);font-size:13px}
+.search .k{margin-left:auto;font:11px/16px var(--mono);color:var(--outline);border:1px solid var(--panel-line);border-radius:var(--r-xs);padding:0 4px}
+.sec{display:flex;align-items:center;gap:6px;height:28px;padding:0 10px 0 14px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--outline);font-weight:600}
+.sec .n{font-family:var(--mono);letter-spacing:0}
+.sec .ib{margin-left:auto}
+/* tree rows (reference style: 26px, chevron + icon 15 + name) */
+.row{height:var(--tree-row);display:flex;align-items:center;gap:7px;padding:0 8px;margin:0 6px;border-radius:var(--r-xs);color:var(--on-surface);white-space:nowrap;position:relative;font-size:13px}
+.row:hover{background:var(--hover)}
+.row.on{background:var(--row-on)}
+.row.sel{background:rgba(158,202,255,0.08);box-shadow:inset 0 0 0 1px rgba(158,202,255,0.45)}
+.row .chev{color:var(--outline);width:12px}
+.row .nm{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row .meta{margin-left:auto;display:flex;align-items:center;gap:8px;font:11px/16px var(--mono);color:var(--outline)}
+.row .fi{color:var(--on-surface-variant)}
+.row .gm{font:600 11px/16px var(--mono)}
+.gm.M{color:var(--git-mod)}.gm.U,.gm.A{color:var(--done)}.gm.D{color:var(--error)}
+.row.mod .nm{color:var(--git-mod)}
+.row.new .nm{color:var(--done)}
+.row.ign .nm{color:var(--outline)}
+.ptile,.atile{display:inline-grid;place-items:center;border-radius:var(--r-xs);font:700 11px/1 var(--font);flex:none}
+.t-a{background:#00497d;color:#d1e4ff}.t-b{background:#3b4858;color:#d7e3f8}.t-c{background:#00391c;color:#7ddb9a}.t-d{background:#4a3400;color:#ffddb3}.t-e{background:#3a1d26;color:#ffb4ab}
+.badge{min-width:16px;height:16px;padding:0 5px;border-radius:var(--r-full);font:600 10.5px/16px var(--mono);text-align:center}
+.badge.w{background:var(--waiting);color:var(--on-waiting)}
+.badge.p{background:var(--primary);color:var(--on-primary)}
+.badge.n{background:var(--surface-highest);color:var(--on-surface-variant)}
+.add{color:var(--add-fg)}.del{color:var(--del-fg)}
+/* chips & dots */
+.chip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--r-full);font:600 11px/16px var(--font);white-space:nowrap}
+.chip.working{background:rgba(158,202,255,0.14);color:var(--working)}
+.chip.waiting{background:var(--waiting-container);color:var(--on-waiting-container);box-shadow:inset 0 0 0 1px var(--waiting-line)}
+.chip.starting{background:var(--surface-highest);color:var(--on-surface-variant)}
+.chip.idle{box-shadow:inset 0 0 0 1px var(--outline-variant);color:var(--outline)}
+.chip.open{background:rgba(46,160,67,0.16);color:var(--done)}
+.chip.draft{background:var(--surface-highest);color:var(--on-surface-variant)}
+.chip.merged{background:var(--merged-bg);color:var(--merged)}
+.chip.closed{background:var(--closed-bg);color:var(--error)}
+.chip.wsl{background:var(--secondary-container);color:var(--on-secondary-container);font-family:var(--mono)}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;display:inline-block}
+.dot.working{background:var(--working);animation:pulse 1.6s ease-in-out infinite}
+.dot.waiting{background:var(--waiting)}
+.dot.starting{background:var(--outline)}
+.dot.idle{box-shadow:inset 0 0 0 1.5px var(--outline)}
+.dot.ok{background:var(--done)}
+@keyframes pulse{50%{opacity:.35}}
+/* left drawer */
+.brand{height:44px;display:flex;align-items:center;gap:9px;padding:0 8px 0 14px;border-bottom:1px solid rgba(67,71,78,0.4)}
+.brand b{font-weight:600;font-size:14px}
+.brand .host{font:11px/16px var(--mono);color:var(--outline);display:flex;align-items:center;gap:5px}
+.arow{display:flex;gap:9px;padding:6px 10px 6px 12px;margin:0 6px;border-radius:var(--r-xs);position:relative}
+.arow:hover{background:var(--hover)}
+.arow.on{background:var(--row-on)}
+.arow.on::before,.row.bar::before{content:"";position:absolute;left:-2px;top:6px;bottom:6px;width:2px;border-radius:2px;background:var(--primary)}
+.arow.wait.on::before{background:var(--waiting)}
+.arow .t1{display:flex;align-items:center;gap:6px;font-size:13px;min-width:0}
+.arow .t1 .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arow .t2{font-size:12px;color:var(--outline);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px}
+.arow .t2.w{color:var(--on-waiting-container)}
+.arow.wait.on{background:var(--waiting-tint)}
+.lproj{flex:1;min-height:0;overflow:hidden}
+.lagents{border-top:1px solid rgba(67,71,78,0.4);padding:6px 0 8px}
+.lfoot{padding:10px;border-top:1px solid rgba(67,71,78,0.4)}
+.lfoot .st{display:flex;gap:12px;font-size:12px;padding:0 4px 10px}
+.lfoot .st .w{color:var(--waiting)}.lfoot .st .r{color:var(--working)}
+.lfoot .bb{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.lfoot .bb .btn{justify-content:center;height:32px;color:var(--on-surface-variant)}
+/* left rail (collapsed) */
+.lrail{align-items:center;padding:8px 0;gap:4px}
+.lrail .ib{width:34px;height:34px}
+.lrail .sepv{width:22px;height:1px;background:var(--panel-line);margin:6px 0}
+.ring{position:relative;display:inline-grid}
+.ring.waiting::after,.ring.working::after{content:"";position:absolute;right:-3px;top:-3px;width:8px;height:8px;border-radius:50%;border:2px solid var(--surface)}
+.ring.waiting::after{background:var(--waiting)}.ring.working::after{background:var(--working)}
+/* title bar */
+.tbar{display:flex;align-items:center;gap:2px;min-width:0}
+.tab{height:30px;display:flex;align-items:center;gap:7px;padding:0 8px 0 10px;border-radius:var(--r-sm);color:var(--outline);font-size:13px;white-space:nowrap;max-width:220px}
+.tab .nm{overflow:hidden;text-overflow:ellipsis}
+.tab:hover{background:var(--hover);color:var(--on-surface-variant)}
+.tab.on{background:rgba(39,42,47,0.75);color:var(--on-surface);box-shadow:inset 0 0 0 1px var(--panel-line)}
+.tab .x{opacity:0;color:var(--outline)}
+.tab.on .x,.tab:hover .x{opacity:1}
+.tab .dirty{width:7px;height:7px;border-radius:50%;background:var(--on-surface-variant)}
+.tsep{width:1px;height:16px;background:var(--panel-line);margin:0 6px}
+.tsearch{height:28px;width:260px;flex:none;white-space:nowrap;border:1px solid var(--panel-line);border-radius:var(--r-sm);display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--outline);font-size:12.5px;background:rgba(11,14,18,0.35);margin-right:6px}
+.tsearch-ic{display:none}.app.norr .tsearch-ic{display:inline-grid}
+.tsearch .k{margin-left:auto;font:11px/16px var(--mono)}
+.wb{width:40px;height:32px;display:grid;place-items:center;color:var(--on-surface-variant);border-radius:var(--r-xs)}
+.wb:hover{background:var(--hover)}.wb.cl:hover{background:#c42b1c;color:#fff}
+/* center */
+.ctx{height:34px;display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px solid rgba(67,71,78,0.4);font-size:12.5px;color:var(--on-surface-variant);white-space:nowrap}
+.ctx .it{display:flex;align-items:center;gap:6px}
+.ctx .mono{font-size:12px}
+.term{flex:1;overflow:hidden;padding:14px 20px;font:13px/20px var(--mono);color:var(--on-surface);white-space:pre}
+.term .c1{color:var(--primary)}.term .c2{color:var(--done)}.term .c3{color:var(--git-mod)}.term .c4{color:var(--outline)}.term .c5{color:var(--merged)}.term .c6{color:var(--error)}
+.term .bx{border:1px solid var(--outline-variant);border-radius:var(--r-sm);padding:6px 12px;margin-top:8px;display:block}
+.cursor{display:inline-block;width:8px;height:16px;background:var(--on-surface);vertical-align:-3px;animation:pulse 1.1s steps(1) infinite}
+.banner{display:flex;align-items:center;gap:12px;padding:10px 14px;background:linear-gradient(90deg,rgba(201,182,255,0.12),rgba(201,182,255,0.03));border-bottom:1px solid var(--waiting-line);box-shadow:inset 3px 0 0 var(--waiting)}
+.banner .q{font-size:13px}.banner .q b{color:var(--waiting);font-weight:600}
+.banner .sub{font-size:12px;color:var(--outline)}
+/* right */
+.rhead{height:44px;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-bottom:1px solid rgba(67,71,78,0.4)}
+.rhead b{font-weight:600;font-size:13.5px}
+.rfoot{margin-top:auto;height:34px;display:flex;align-items:center;gap:8px;padding:0 14px;border-top:1px solid rgba(67,71,78,0.4);font:11.5px/16px var(--mono);color:var(--on-surface-variant)}
+.rrail{align-items:center;padding:6px 0;gap:4px}
+.rrail .ib{width:32px;height:32px;position:relative}
+.rrail .ib .badge{position:absolute;right:-3px;top:-2px;height:14px;min-width:14px;font-size:9.5px;line-height:14px;padding:0 3px}
+.seg{display:inline-flex;padding:2px;border:1px solid var(--panel-line);border-radius:var(--r-sm);background:rgba(11,14,18,0.35)}
+.seg button{height:24px;padding:0 10px;border-radius:6px;font-size:12px;color:var(--outline);display:flex;align-items:center;gap:6px}
+.seg button.on{background:var(--surface-high);color:var(--on-surface)}
+.list{overflow:hidden;flex:1;padding:6px 0 4px}
+.crow{display:flex;gap:10px;padding:8px 12px;margin:0 6px;border-radius:var(--r-xs);align-items:flex-start}
+.crow:hover{background:var(--hover)}
+.crow.on{background:var(--row-on)}
+.crow .t{font-size:13px;line-height:18px}
+.crow .s{font:11.5px/16px var(--mono);color:var(--outline);margin-top:2px;display:flex;gap:8px;align-items:center}
+/* diff / code */
+.code{font:12.5px/20px var(--mono);overflow:hidden;flex:1}
+.dl{display:flex;white-space:pre}
+.dl .n{width:44px;text-align:right;padding-right:10px;color:var(--outline);flex:none;user-select:none}
+.dl .g{width:18px;color:var(--outline);flex:none}
+.dl.a{background:var(--add-bg)}.dl.a .g{color:var(--add-fg)}
+.dl.d{background:var(--del-bg)}.dl.d .g{color:var(--del-fg)}
+.dl.h{color:var(--primary);background:rgba(158,202,255,0.06)}
+.dl.cur{background:var(--cur-line)}
+.dl .aw{background:rgba(46,160,67,0.35);border-radius:2px}.dl .dw{background:rgba(248,81,73,0.35);border-radius:2px}
+.sk{color:var(--merged)}.ss{color:var(--done)}.sf{color:var(--primary)}.sn{color:var(--git-mod)}.sc{color:var(--outline);font-style:italic}.st{color:#ffddb3}
+.crumb{height:28px;display:flex;align-items:center;gap:4px;padding:0 14px;font:12px/16px var(--mono);color:var(--outline);border-bottom:1px solid rgba(67,71,78,0.4)}
+.crumb b{color:var(--on-surface);font-weight:400}
+.fh{height:38px;display:flex;align-items:center;gap:10px;padding:0 10px 0 14px;border-bottom:1px solid rgba(67,71,78,0.4);font-size:13px}
+/* overlays */
+.scrim{position:absolute;inset:0;background:var(--scrim)}
+.dlg{background:var(--surface-container);border:1px solid var(--panel-line);border-radius:var(--r-md);box-shadow:var(--shadow-dialog);display:flex;flex-direction:column;overflow:hidden}
+.dlg h2{font:600 15px/22px var(--font)}
+.dlg .dh{display:flex;align-items:center;gap:10px;padding:14px 12px 12px 18px;border-bottom:1px solid rgba(67,71,78,0.4)}
+.dlg .db{padding:16px 18px}
+.dlg .df{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid rgba(67,71,78,0.4)}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.field label{font-size:12px;color:var(--on-surface-variant)}
+.inp{height:32px;border:1px solid var(--panel-line);border-radius:var(--r-sm);background:rgba(11,14,18,0.45);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:13px}
+.inp.focus{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
+.sw{width:34px;height:20px;border-radius:var(--r-full);background:var(--surface-highest);position:relative;flex:none}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--outline)}
+.sw.on{background:var(--primary)}.sw.on::after{left:17px;background:var(--on-primary)}
+.kbd{font:11px/16px var(--mono);border:1px solid var(--panel-line);border-bottom-width:2px;border-radius:var(--r-xs);padding:0 5px;color:var(--on-surface-variant)}
+.note{position:absolute;font:11.5px/16px var(--font);color:var(--outline);background:rgba(11,14,18,0.85);border:1px dashed var(--outline-variant);border-radius:var(--r-sm);padding:6px 10px;max-width:260px;z-index:5}
+.note b{color:var(--primary);font-weight:600}
+body{overflow:auto}.strip{display:flex;gap:32px;padding:32px}
+.cap{font:600 11px/16px var(--font);letter-spacing:.06em;text-transform:uppercase;color:var(--outline);margin:0 0 10px 4px}
+.phone{width:390px;height:844px;border:1px solid var(--panel-line);border-radius:36px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.sbar{height:24px;display:flex;align-items:center;gap:6px;padding:0 26px;font:600 12px/1 var(--font);color:var(--on-surface-variant)}
+.ptop{height:44px;display:flex;align-items:center;gap:4px;padding:0 10px 0 16px}
+.ptop .pt{font:600 15px/19px var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ptop .ps{font-size:11.5px;line-height:14px;color:var(--outline);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ptop .ib{width:34px;height:34px}
+.pbody{flex:1;overflow:hidden;padding:4px 12px 12px;display:flex;flex-direction:column;gap:8px;position:relative}
+.pcard{display:flex;gap:12px;align-items:center;padding:12px;background:var(--panel-bg);border:1px solid var(--panel-line);border-radius:var(--r-md)}
+.pcard.wt{background:var(--waiting-tint);border-color:var(--waiting-line)}
+.needs{padding:14px 14px 12px 16px;border-radius:var(--r-lg);background:linear-gradient(160deg,rgba(201,182,255,0.13),rgba(201,182,255,0.04) 60%);border:1px solid var(--waiting-line);position:relative;overflow:hidden}
+.needs::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:0 3px 3px 0;background:var(--waiting)}
+.needs .q{margin:10px 0 12px;font-size:14px;line-height:20px;padding:10px 12px;border-radius:var(--r-sm);background:rgba(11,14,18,0.35)}
+.pgroup{background:var(--panel-bg);border:1px solid var(--panel-line);border-radius:var(--r-md);overflow:hidden}
+.pgroup .prow+.prow{border-top:1px solid rgba(67,71,78,0.4)}
+.prow{display:flex;gap:12px;align-items:center;min-height:48px;padding:6px 14px}
+.pbody>.prow{background:var(--panel-bg);border:1px solid var(--panel-line);border-radius:var(--r-sm)}
+.pnav{height:64px;display:flex;border-top:1px solid var(--panel-line);background:rgba(11,14,18,0.85);padding-bottom:6px}
+.pnav button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11.5px;color:var(--outline)}
+.pnav .pi{position:relative;width:52px;height:28px;border-radius:var(--r-full);display:grid;place-items:center}
+.pnav .pi .badge{position:absolute;right:6px;top:-2px;height:14px;min-width:14px;font-size:9.5px;line-height:14px;padding:0 3px}
+.pnav button.on{color:var(--on-surface)}.pnav button.on .pi{background:var(--row-on);color:var(--primary)}
+.ptabs{display:flex;gap:4px;padding:0 10px 8px;border-bottom:1px solid rgba(67,71,78,0.4)}
+.ptabs button{flex:1;height:34px;border-radius:var(--r-sm);display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--outline)}
+.ptabs button.on{background:var(--surface-high);color:var(--on-surface)}
+.pterm{flex:1;padding:12px 14px;font:12.5px/19px var(--mono);white-space:pre;overflow:hidden;background:rgba(11,14,18,0.55)}
+.pterm .c1{color:var(--primary)}.pterm .c2{color:var(--done)}.pterm .c3{color:var(--waiting)}.pterm .c4{color:var(--outline)}.pterm .c5{color:var(--merged)}
+.keys{height:52px;display:flex;gap:4px;padding:6px 8px 10px;border-top:1px solid var(--panel-line);background:rgba(11,14,18,0.9)}
+.keys button{flex:1;border-radius:var(--r-sm);background:var(--surface-high);font:600 12px/1 var(--mono);color:var(--on-surface-variant);display:grid;place-items:center}
+.fab{position:absolute;right:16px;bottom:16px;height:48px;padding:0 18px;border-radius:var(--r-lg);background:var(--primary);color:var(--on-primary);font-weight:600;display:flex;align-items:center;gap:8px;box-shadow:var(--pop-shadow)}</style></head>
+<body class="backdrop"><svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol><symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol><symbol id="i-chev-d" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></symbol><symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.2 10H20a2 2 0 0 1 1.9 2.5l-1.5 6A2 2 0 0 1 18.4 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.7.9l.8 1.2a2 2 0 0 0 1.7.9H18a2 2 0 0 1 2 2v2"/></symbol><symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6M9 13h6"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></symbol><symbol id="i-file-text" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></symbol><symbol id="i-file-code" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M10 13l-2 2 2 2M14 13l2 2-2 2"/></symbol><symbol id="i-file-cog" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><circle cx="12" cy="15" r="2"/></symbol><symbol id="i-file-plus" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 12v6M9 15h6"/></symbol><symbol id="i-panel-l" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol><symbol id="i-panel-r" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol><symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol><symbol id="i-diff" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9"/></symbol><symbol id="i-pr" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M6 9v12"/></symbol><symbol id="i-merge" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></symbol><symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></symbol><symbol id="i-files" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16V5a2 2 0 0 1 2-2h11"/></symbol><symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-5-6-5M12 19h8"/></symbol><symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4H8M2 14h2M20 14h2M9 13v2M15 13v2"/></symbol><symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol><symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol><symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol><symbol id="i-more-v" viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3"/></symbol><symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></symbol><symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol><symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></symbol><symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10"/></symbol><symbol id="i-clip" viewBox="0 0 24 24"><path d="m21 11-8.6 8.6a5.7 5.7 0 0 1-8-8L13 3a3.8 3.8 0 0 1 5.4 5.4l-8.6 8.6a1.9 1.9 0 0 1-2.7-2.7L15 6.5"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol><symbol id="i-qr" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M14 21h7v-4"/></symbol><symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol><symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol><symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5"/></symbol><symbol id="i-split" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></symbol><symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></symbol><symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol><symbol id="i-commit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M3 12h6M15 12h6"/></symbol><symbol id="i-comment" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></symbol><symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.6a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 8.8a15 15 0 0 1 20 0M12 20h.01"/></symbol><symbol id="i-dl" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol><symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol><symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/></symbol><symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></symbol><symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol><symbol id="i-md" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 15V9l3 3 3-3v6M16 9v6M14 13l2 2 2-2"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol></svg><div class="strip"><section><div class="cap">01 · Equipos</div><div class="phone backdrop"><div class="sbar"><span>9:41</span><span class="sp"></span><svg class="i " width="13" height="13" aria-hidden="true"><use href="#i-wifi"/></svg><span>87%</span></div><div class="ptop"><span style="margin-right:10px"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="lt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#00497d"/><stop offset="1" stop-color="#003258"/></linearGradient><linearGradient id="lg" gradientUnits="userSpaceOnUse" x1="3.75" y1="3" x2="20.25" y2="21"><stop offset="0" stop-color="#d1e4ff"/><stop offset="1" stop-color="#9ecaff"/></linearGradient></defs><rect width="24" height="24" rx="5" fill="url(#lt)"/><path transform="translate(3 3) scale(.75)" fill="url(#lg)" d="M8 2.5H9A0.5 0.5 0 0 1 9.5 3V4.5A0.5 0.5 0 0 1 9 5H8A0.5 0.5 0 0 1 7.5 4.5V3A0.5 0.5 0 0 1 8 2.5ZM5 9V8A3.5 3.5 0 0 1 12 8V9H5ZM5 7.5H12A1 1 0 0 1 13 8.5V9A1 1 0 0 1 12 10H5A1 1 0 0 1 4 9V8.5A1 1 0 0 1 5 7.5ZM6 9.5H11A0.5 0.5 0 0 1 11.5 10V19A0.5 0.5 0 0 1 11 19.5H6A0.5 0.5 0 0 1 5.5 19V10A0.5 0.5 0 0 1 6 9.5ZM2.5 12H5.5A0.5 0.5 0 0 1 6 12.5V14.5A0.5 0.5 0 0 1 5.5 15H2.5A0.5 0.5 0 0 1 2 14.5V12.5A0.5 0.5 0 0 1 2.5 12ZM11.5 12H13.5A0.5 0.5 0 0 1 14 12.5V14.5A0.5 0.5 0 0 1 13.5 15H11.5A0.5 0.5 0 0 1 11 14.5V12.5A0.5 0.5 0 0 1 11.5 12ZM5 19H12A1 1 0 0 1 13 20V20.5A1 1 0 0 1 12 21.5H5A1 1 0 0 1 4 20.5V20A1 1 0 0 1 5 19ZM6.85 12.89L7.83 13.5L6.85 14.11A0.75 0.75 0 0 0 7.65 15.39L9.65 14.14A0.75 0.75 0 0 0 9.65 12.86L7.65 11.61A0.75 0.75 0 0 0 6.85 12.89ZM16 11A1 1 0 0 1 16 9L20 9A1 1 0 0 1 20 11ZM16 14.5A1 1 0 0 1 16 12.5L22 12.5A1 1 0 0 1 22 14.5ZM16 18A1 1 0 0 1 16 16L18 16A1 1 0 0 1 18 18Z"/></svg></span><div style="flex:1;min-width:0"><div class="pt">Hydro</div><div class="ps">2 equipos · 1 te necesita</div></div></div><div class="pbody"><div class="needs"><div style="display:flex;gap:10px;align-items:flex-start"><span class="atile" style="width:24px;height:24px;background:#d97757;color:#1c0d06;font-size:15px">✳</span><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14px">Claude necesita una decisión</div><div class="muted" style="font-size:12.5px">proyect-hydro · estudio-pc</div></div><span class="chip waiting"><span class="dot waiting"></span>Te necesita</span></div>
+ <div class="q">¿Aplico la migración 0012 a la base local?</div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" style="height:36px">Ver consola</button><button class="btn warn" style="height:36px;padding:0 18px;border-radius:var(--r-full)">Responder</button></div></div>
+   <div class="sec" style="padding:0 4px;margin-top:6px">Equipos</div>
+   <div class="pcard"><svg class="i var" width="20" height="20" aria-hidden="true"><use href="#i-monitor"/></svg><div style="flex:1"><div style="font-size:14px">estudio-pc</div><div class="muted" style="font-size:12.5px">4 consolas · 2 agentes</div></div><span style="font-size:12px;display:flex;gap:6px;align-items:center" class="add"><span class="dot ok"></span>En línea</span></div><div class="pcard"><svg class="i var" width="20" height="20" aria-hidden="true"><use href="#i-monitor"/></svg><div style="flex:1"><div style="font-size:14px">laptop-perseo</div><div class="muted" style="font-size:12.5px">1 consola</div></div><span style="font-size:12px;display:flex;gap:6px;align-items:center" class="add"><span class="dot ok"></span>En línea</span></div><div class="pcard"><svg class="i var" width="20" height="20" aria-hidden="true"><use href="#i-monitor"/></svg><div style="flex:1"><div style="font-size:14px">server-wsl</div><div class="muted" style="font-size:12.5px">visto hace 2 h</div></div><span style="font-size:12px;display:flex;gap:6px;align-items:center" class="muted"><span class="dot idle"></span>Sin conexión</span></div>
+   <button class="btn" style="width:100%;justify-content:center;height:40px;margin-top:8px"><svg class="i " width="16" height="16" aria-hidden="true"><use href="#i-link"/></svg>Vincular un equipo</button></div><nav class="pnav"><button class="on"><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-monitor"/></svg></span>Equipos</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bot"/></svg><span class="badge w">1</span></span>Agentes</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bell"/></svg><span class="badge w">2</span></span>Alertas</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-tune"/></svg></span>Ajustes</button></nav></div></section><section><div class="cap">02 · Proyectos</div><div class="phone backdrop"><div class="sbar"><span>9:41</span><span class="sp"></span><svg class="i " width="13" height="13" aria-hidden="true"><use href="#i-wifi"/></svg><span>87%</span></div><div class="ptop"><button class="ib" aria-label="Volver a equipos"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-back"/></svg></button><div style="flex:1;min-width:0"><div class="pt">estudio-pc</div><div class="ps"><span class="add">● En línea</span></div></div><button class="ib" aria-label="Menú del equipo"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-more-v"/></svg></button></div><div class="pbody">
+   <div class="search" style="margin:0 0 10px;height:38px"><svg class="i " width="15" height="15" aria-hidden="true"><use href="#i-search"/></svg>Filtrar proyectos</div>
+   <div class="pcard"><span class="ptile t-a" style="width:30px;height:30px">H</span><div style="flex:1;min-width:0"><div style="font-size:14.5px">proyect-hydro</div><div class="muted mono" style="font-size:11.5px"><svg class="i " width="11" height="11" aria-hidden="true"><use href="#i-branch"/></svg> master · 12 cambios</div></div><span class="dot waiting"></span><svg class="i muted" width="16" height="16" aria-hidden="true"><use href="#i-chev-r"/></svg></div><div class="pcard"><span class="ptile t-e" style="width:30px;height:30px">P</span><div style="flex:1;min-width:0"><div style="font-size:14.5px">prime-control</div><div class="muted mono" style="font-size:11.5px"><svg class="i " width="11" height="11" aria-hidden="true"><use href="#i-branch"/></svg> feat/billing · 3 cambios</div></div><span class="dot working"></span><svg class="i muted" width="16" height="16" aria-hidden="true"><use href="#i-chev-r"/></svg></div><div class="pcard"><span class="ptile t-c" style="width:30px;height:30px">A</span><div style="flex:1;min-width:0"><div style="font-size:14.5px">perseo-api</div><div class="muted mono" style="font-size:11.5px"><svg class="i " width="11" height="11" aria-hidden="true"><use href="#i-branch"/></svg> main</div></div><span class="dot idle"></span><svg class="i muted" width="16" height="16" aria-hidden="true"><use href="#i-chev-r"/></svg></div><div class="pcard"><span class="ptile t-d" style="width:30px;height:30px">L</span><div style="flex:1;min-width:0"><div style="font-size:14.5px">landing-perseo</div><div class="muted mono" style="font-size:11.5px"><svg class="i " width="11" height="11" aria-hidden="true"><use href="#i-branch"/></svg> redesign · 1 cambio</div></div><svg class="i muted" width="16" height="16" aria-hidden="true"><use href="#i-chev-r"/></svg></div>
+   <button class="fab"><svg class="i " width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg>Proyecto</button></div><nav class="pnav"><button class="on"><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-monitor"/></svg></span>Equipos</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bot"/></svg><span class="badge w">1</span></span>Agentes</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bell"/></svg><span class="badge w">2</span></span>Alertas</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-tune"/></svg></span>Ajustes</button></nav></div></section><section><div class="cap">03 · Consola</div><div class="phone backdrop"><div class="sbar"><span>9:41</span><span class="sp"></span><svg class="i " width="13" height="13" aria-hidden="true"><use href="#i-wifi"/></svg><span>87%</span></div><div class="ptop"><button class="ib" aria-label="Volver"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-back"/></svg></button><div style="flex:1;min-width:0"><div class="pt">proyect-hydro</div><div class="ps"><span style="color:var(--waiting)">● Te necesita</span> · consola 1</div></div><button class="ib" aria-label="Más"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-more-v"/></svg></button></div><div class="ptabs"><button class="on"><svg class="i " width="15" height="15" aria-hidden="true"><use href="#i-terminal"/></svg>Consolas</button><button><svg class="i " width="15" height="15" aria-hidden="true"><use href="#i-bot"/></svg>Agentes</button><button><svg class="i " width="15" height="15" aria-hidden="true"><use href="#i-diff"/></svg>Revisión</button><button><svg class="i " width="15" height="15" aria-hidden="true"><use href="#i-files"/></svg>Archivos</button></div>
+   <div class="pterm"><span class="atile" style="width:14px;height:14px;background:#d97757;color:#1c0d06;font-size:9px">✳</span> <span class="c4">Claude Code · master</span>
+
+<span class="c2">●</span> Bash<span class="c4">(cargo test -p hydrod)</span>
+  <span class="c4">⎿</span> <span class="c2">ok</span><span class="c4">. 23 passed</span>
+
+<span class="c5">●</span> Falta aplicarla a la
+  base local.
+
+<span class="c3">Do you want to run this?</span>
+<span class="c4">sqlx migrate run</span>
+
+<span class="c1">❯ 1. Yes</span>
+  2. Yes, don't ask again
+  3. No <span class="c4">(esc)</span></div>
+   <div class="keys"><button>↑</button><button>↓</button><button>←</button><button>→</button><button>↵</button><button>Esc</button><button>Tab</button><button>^C</button><button aria-label="Teclado"><svg class="i " width="16" height="16" aria-hidden="true"><use href="#i-keyboard"/></svg></button><button aria-label="Enviar una imagen al agente"><svg class="i " width="16" height="16" aria-hidden="true"><use href="#i-clip"/></svg></button></div></div></section><section><div class="cap">04 · Revisión</div><div class="phone backdrop"><div class="sbar"><span>9:41</span><span class="sp"></span><svg class="i " width="13" height="13" aria-hidden="true"><use href="#i-wifi"/></svg><span>87%</span></div><div class="ptop"><button class="ib" aria-label="Volver"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-back"/></svg></button><div style="flex:1;min-width:0"><div class="pt">proyect-hydro</div><div class="ps">Revisión · 12 cambios</div></div></div><div class="ptabs"><button><svg class="i " width="15" height="15" aria-hidden="true"><use href="#i-terminal"/></svg>Consolas</button><button><svg class="i " width="15" height="15" aria-hidden="true"><use href="#i-bot"/></svg>Agentes</button><button class="on"><svg class="i " width="15" height="15" aria-hidden="true"><use href="#i-diff"/></svg>Revisión</button><button><svg class="i " width="15" height="15" aria-hidden="true"><use href="#i-files"/></svg>Archivos</button></div>
+   <div class="pbody" style="padding-top:10px"><div class="seg" style="margin-bottom:10px"><button class="on">Cambios <span class="mono">12</span></button><button>PRs <span class="mono">2</span></button></div>
+   <div class="prow"><svg class="i var" width="17" height="17" aria-hidden="true"><use href="#i-file-code"/></svg><div style="flex:1;min-width:0"><div style="font-size:14px">api.rs</div><div class="muted mono" style="font-size:11px">crates/hydrod/src/</div></div><span class="mono" style="font-size:11.5px"><span class="add">+18</span> <span class="del">−4</span></span><span class="gm M" style="font:600 12px var(--mono)">M</span></div><div class="prow"><svg class="i var" width="17" height="17" aria-hidden="true"><use href="#i-file-code"/></svg><div style="flex:1;min-width:0"><div style="font-size:14px">lib.rs</div><div class="muted mono" style="font-size:11px">crates/hydrod/src/</div></div><span class="mono" style="font-size:11.5px"><span class="add">+9</span> <span class="del">−2</span></span><span class="gm M" style="font:600 12px var(--mono)">M</span></div><div class="prow"><svg class="i var" width="17" height="17" aria-hidden="true"><use href="#i-file-code"/></svg><div style="flex:1;min-width:0"><div style="font-size:14px">App.svelte</div><div class="muted mono" style="font-size:11px">ui/src/</div></div><span class="mono" style="font-size:11.5px"><span class="add">+64</span> <span class="del">−41</span></span><span class="gm M" style="font:600 12px var(--mono)">M</span></div><div class="prow"><svg class="i var" width="17" height="17" aria-hidden="true"><use href="#i-file-code"/></svg><div style="flex:1;min-width:0"><div style="font-size:14px">app.css</div><div class="muted mono" style="font-size:11px">ui/src/</div></div><span class="mono" style="font-size:11.5px"><span class="add">+112</span> <span class="del">−58</span></span><span class="gm M" style="font:600 12px var(--mono)">M</span></div><div class="prow"><svg class="i var" width="17" height="17" aria-hidden="true"><use href="#i-file-code"/></svg><div style="flex:1;min-width:0"><div style="font-size:14px">RightRail.svelte</div><div class="muted mono" style="font-size:11px">ui/src/lib/</div></div><span class="mono" style="font-size:11.5px"><span class="add">+88</span> <span class="del"></span></span><span class="gm A" style="font:600 12px var(--mono)">A</span></div><div class="prow"><svg class="i var" width="17" height="17" aria-hidden="true"><use href="#i-file-code"/></svg><div style="flex:1;min-width:0"><div style="font-size:14px">CHANGELOG.md</div><div class="muted mono" style="font-size:11px">./</div></div><span class="mono" style="font-size:11.5px"><span class="add">+7</span> <span class="del"></span></span><span class="gm U" style="font:600 12px var(--mono)">U</span></div></div><nav class="pnav"><button class="on"><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-monitor"/></svg></span>Equipos</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bot"/></svg><span class="badge w">1</span></span>Agentes</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bell"/></svg><span class="badge w">2</span></span>Alertas</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-tune"/></svg></span>Ajustes</button></nav></div></section><section><div class="cap">05 · Agentes</div><div class="phone backdrop"><div class="sbar"><span>9:41</span><span class="sp"></span><svg class="i " width="13" height="13" aria-hidden="true"><use href="#i-wifi"/></svg><span>87%</span></div><div class="ptop"><div style="flex:1;min-width:0"><div class="pt">Agentes</div><div class="ps">3 activos · 1 te necesita</div></div></div><div class="pbody">
+   <div class="sec" style="padding:0 4px">estudio-pc</div>
+   <div class="pcard" style="align-items:flex-start"><span class="atile" style="width:28px;height:28px;background:#d97757;color:#1c0d06;font-size:17px">✳</span><div style="flex:1;min-width:0"><div style="font-size:14px">proyect-hydro <span class="muted">· consola 1</span></div><div class="muted" style="font-size:12.5px;margin-top:2px">¿Aplico la migración 0012?</div><span class="chip waiting" style="margin-top:8px"><span class="dot waiting"></span>Te necesita</span></div></div><div class="pcard" style="align-items:flex-start"><span class="atile" style="width:28px;height:28px;background:#00497d;color:#d1e4ff;font-size:17px">π</span><div style="flex:1;min-width:0"><div style="font-size:14px">prime-control <span class="muted">· agente</span></div><div class="muted" style="font-size:12.5px;margin-top:2px">Editando src/billing/invoice.rs</div><span class="chip working" style="margin-top:8px"><span class="dot working"></span>Trabajando</span></div></div><div class="pcard" style="align-items:flex-start"><span class="atile" style="width:28px;height:28px;background:#e1e2e8;color:#111418;font-size:17px">◎</span><div style="flex:1;min-width:0"><div style="font-size:14px">perseo-api <span class="muted">· consola 2</span></div><div class="muted" style="font-size:12.5px;margin-top:2px">Terminó hace 4 min</div><span class="chip idle" style="margin-top:8px"><span class="dot idle"></span>Inactivo</span></div></div>
+   <div class="sec" style="padding:0 4px;margin-top:8px">laptop-perseo</div>
+   <div class="pcard"><span class="atile" style="width:28px;height:28px;background:#d97757;color:#1c0d06;font-size:17px">✳</span><div style="flex:1"><div style="font-size:14px">landing-perseo <span class="muted">· consola 1</span></div><span class="chip starting" style="margin-top:6px"><span class="dot starting"></span>Iniciando</span></div></div></div><nav class="pnav"><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-monitor"/></svg></span>Equipos</button><button class="on"><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bot"/></svg><span class="badge w">1</span></span>Agentes</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bell"/></svg><span class="badge w">2</span></span>Alertas</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-tune"/></svg></span>Ajustes</button></nav></div></section><section><div class="cap">06 · Alertas</div><div class="phone backdrop"><div class="sbar"><span>9:41</span><span class="sp"></span><svg class="i " width="13" height="13" aria-hidden="true"><use href="#i-wifi"/></svg><span>87%</span></div><div class="ptop"><div style="flex:1;min-width:0"><div class="pt">Alertas</div></div><button class="btn ghost" style="height:32px">Borrar</button></div><div class="pbody">
+   <div class="sec" style="padding:0 4px">Hoy · 4</div>
+   <div class="pcard wt" style="align-items:flex-start;"><span class="atile" style="width:24px;height:24px;background:#d97757;color:#1c0d06;font-size:15px">✳</span><div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--waiting);font-weight:600">Claude te necesita</div><div class="muted" style="font-size:12.5px">proyect-hydro · ¿Aplico la migración 0012?</div></div><span class="muted" style="font-size:11.5px;white-space:nowrap">hace 1 min</span></div><div class="pcard " style="align-items:flex-start;"><span class="atile" style="width:24px;height:24px;background:#00497d;color:#d1e4ff;font-size:15px">π</span><div style="flex:1;min-width:0"><div style="font-size:14px;">Pi terminó</div><div class="muted" style="font-size:12.5px">prime-control · 3 archivos cambiados</div></div><span class="muted" style="font-size:11.5px;white-space:nowrap">hace 9 min</span></div><div class="pcard " style="align-items:flex-start;"><span class="atile" style="width:24px;height:24px;background:#e1e2e8;color:#111418;font-size:15px">◎</span><div style="flex:1;min-width:0"><div style="font-size:14px;">Codex terminó</div><div class="muted" style="font-size:12.5px">perseo-api · tests en verde</div></div><span class="muted" style="font-size:11.5px;white-space:nowrap">hace 22 min</span></div><div class="pcard " style="align-items:flex-start;opacity:.6"><span class="atile" style="width:24px;height:24px;background:#d97757;color:#1c0d06;font-size:15px">✳</span><div style="flex:1;min-width:0"><div style="font-size:14px;">Claude te necesitó</div><div class="muted" style="font-size:12.5px">landing-perseo · respondido desde el PC</div></div><span class="muted" style="font-size:11.5px;white-space:nowrap">hace 1 h</span></div>
+   <p class="muted" style="text-align:center;font-size:12.5px;margin-top:18px;line-height:18px">Cuando un agente te espera o termina,<br>el aviso aparece acá y en el teléfono.</p></div><nav class="pnav"><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-monitor"/></svg></span>Equipos</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bot"/></svg><span class="badge w">1</span></span>Agentes</button><button class="on"><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bell"/></svg><span class="badge w">2</span></span>Alertas</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-tune"/></svg></span>Ajustes</button></nav></div></section><section><div class="cap">07 · Ajustes</div><div class="phone backdrop"><div class="sbar"><span>9:41</span><span class="sp"></span><svg class="i " width="13" height="13" aria-hidden="true"><use href="#i-wifi"/></svg><span>87%</span></div><div class="ptop"><div style="flex:1;min-width:0"><div class="pt">Ajustes</div></div></div><div class="pbody">
+   <div class="sec" style="padding:0 4px">Este teléfono</div>
+   <div class="pgroup"><div class="prow"><svg class="i var" width="18" height="18" aria-hidden="true"><use href="#i-bell"/></svg><span style="flex:1;font-size:14px">Notificaciones push</span><span class="sw on"></span></div><div class="prow"><svg class="i var" width="18" height="18" aria-hidden="true"><use href="#i-keyboard"/></svg><span style="flex:1;font-size:14px">Barra de teclas</span><span class="sw on"></span></div><div class="prow"><svg class="i var" width="18" height="18" aria-hidden="true"><use href="#i-dl"/></svg><span style="flex:1;font-size:14px">Actualizaciones</span><span class="badge p">1</span></div></div>
+   <div class="sec" style="padding:0 4px;margin-top:10px">Equipos vinculados</div>
+   <div class="pgroup"><div class="prow"><svg class="i var" width="18" height="18" aria-hidden="true"><use href="#i-monitor"/></svg><span style="flex:1;font-size:14px">estudio-pc</span><span class="muted" style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="dot ok"></span>En línea</span><svg class="i muted" width="16" height="16" aria-hidden="true"><use href="#i-chev-r"/></svg></div><div class="prow"><svg class="i var" width="18" height="18" aria-hidden="true"><use href="#i-monitor"/></svg><span style="flex:1;font-size:14px">laptop-perseo</span><span class="muted" style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="dot ok"></span>En línea</span><svg class="i muted" width="16" height="16" aria-hidden="true"><use href="#i-chev-r"/></svg></div><div class="prow"><svg class="i var" width="18" height="18" aria-hidden="true"><use href="#i-monitor"/></svg><span style="flex:1;font-size:14px">server-wsl</span><span class="muted" style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="dot idle"></span>Sin conexión</span><svg class="i muted" width="16" height="16" aria-hidden="true"><use href="#i-chev-r"/></svg></div></div>
+   <button class="btn" style="width:100%;justify-content:center;height:40px;margin-top:12px"><svg class="i " width="16" height="16" aria-hidden="true"><use href="#i-qr"/></svg>Escanear el código QR</button>
+   <p class="muted mono" style="text-align:center;font-size:11px;margin-top:16px">Hydro 0.19.2 · Android</p></div><nav class="pnav"><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-monitor"/></svg></span>Equipos</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bot"/></svg><span class="badge w">1</span></span>Agentes</button><button class=""><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-bell"/></svg><span class="badge w">2</span></span>Alertas</button><button class="on"><span class="pi"><svg class="i " width="20" height="20" aria-hidden="true"><use href="#i-tune"/></svg></span>Ajustes</button></nav></div></section></div></body></html>
