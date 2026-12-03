@@ -3,7 +3,7 @@
   // each with its state in words and the agents waiting there, then "Conectar a otro equipo…" and "Vincular un teléfono
   // o PC…". The row's rules live in machines.ts (`switchRows`); Sidebar.svelte loads this chunk on the first click.
   import { machineState } from "./machines";
-import { machineDetail, machineIcon, type SwitchRow } from "./devices";
+import { machineDetail, type SwitchRow } from "./devices";
   import Icon from "./Icon.svelte";
 
   let { rows, onpick, onconnect, onlink, onclose }: {
@@ -36,7 +36,7 @@ import { machineDetail, machineIcon, type SwitchRow } from "./devices";
   {#each rows as row (row.machine.id)}
     {@const look = machineState(row.state)}
     <button class="mi" class:on={row.active} role="menuitemradio" aria-checked={row.active} onclick={() => onpick(row.machine.id)}>
-      <Icon name={machineIcon(row.machine)} size={16} />
+      <Icon name="i-monitor" size={16} />
       <span class="tx">
         <span class="nm">{row.machine.name}</span>
         <span class="hint">{row.active ? "Este equipo · " : ""}{look.text}{row.state === "online" ? ` · ${machineDetail(row.machine)}` : ""}</span>
@@ -47,7 +47,7 @@ import { machineDetail, machineIcon, type SwitchRow } from "./devices";
   {/each}
   <div class="psep"></div>
   <button class="mi plain" role="menuitem" onclick={onconnect}><Icon name="i-link" size={16} />Conectar a otro equipo…</button>
-  <button class="mi plain" role="menuitem" onclick={onlink}><Icon name="i-add" size={16} />Vincular un teléfono o PC…</button>
+  <button class="mi plain" role="menuitem" onclick={onlink}><Icon name="i-qr" size={16} />Vincular un teléfono o PC…</button>
 </div>
 
 <style>

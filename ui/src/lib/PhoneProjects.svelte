@@ -55,7 +55,7 @@
       {@const lead = leadAgent(s)}
       {@const br = branchLabel(branches[s.id])}
       <button class="card proj" class:wait={lead?.state === "waiting"} onclick={() => onpick(s.id)} title={s.cwd}>
-        <span class="ptile {TONES[(gi + i) % TONES.length]}" aria-hidden="true">{projectAvatar(s.name)}</span>
+        <span class="ptile {TONES[(gi + i) % TONES.length]}" aria-hidden="true">{projectAvatar(s.name).slice(0, 1).toUpperCase()}</span>
         <span class="tx">
           <b>{s.name}</b>
           <span class="meta">{projectDetail(br.text || null, s.consoles.length)}</span>

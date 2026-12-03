@@ -83,6 +83,8 @@
   let changedCount = $derived(shown === undefined ? null : (shown?.files.length ?? 0));
   let bar = $derived(contextModel({ changed: changedCount, prs: prs ?? null, branch: shown === undefined ? null : (shown?.branch ?? null), narrow }));
   let modes = $derived(modeEntries(changedCount, prs?.length ?? null));
+  /** Each Vista central pill's glyph, 13 px as artboard 06 draws it. */
+  const MODE_ICONS: Record<ModeKey, string> = { terminal: "i-terminal", files: "i-files", changes: "i-diff", history: "i-history", prs: "i-pr" };
   // App keeps what the bar knows for the centre's review tab labels; it hears it once per change, not per render.
   $effect(() => {
     const c = { changed: changedCount, pr: bar.pr?.number ?? null };
@@ -110,9 +112,9 @@
     {/if}
     <span class="grow"></span>
     {#if onmode}
-      <div class="modes" role="tablist" aria-label="Vista central">
+      <div class="modes segmented" role="tablist" aria-label="Vista central">
         {#each modes as m (m.key)}
-          <button role="tab" aria-selected={mode === m.key} class:on={mode === m.key} onclick={() => onmode?.(m.key)}>{m.label}{#if m.count}<span class="c">{m.count}</span>{/if}</button>
+          <button role="tab" aria-selected={mode === m.key} class:on={mode === m.key} onclick={() => onmode?.(m.key)}><Icon name={MODE_ICONS[m.key]} size={13} />{m.label}{#if m.count}<span class="c">{m.count}</span>{/if}</button>
         {/each}
       </div>
     {/if}
@@ -127,14 +129,12 @@
   .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .br { max-width: 24ch; color: var(--on-surface); font: 12px/16px var(--mono); }
   .brseg .t.br { max-width: 24ch; }
-  /* The narrow desktop's Vista central selector (cases 5-6): 22 px tabs on one hairline, blocked when selected. Its
-     segments never shrink (a 761 px window cut "Historial" to "His…" and left PRs unreachable), so the strip scrolls
-     instead. */
-  .modes { display: inline-flex; max-width: 100%; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; flex: 0 1 auto; }
-  .modes button { flex: none; height: 22px; padding: 0 7px; border-radius: 0; background: transparent; color: var(--on-surface-variant); font: var(--t-meta); white-space: nowrap; }
-  .modes button + button { border-left: 1px solid var(--outline-variant); }
-  .modes button.on { background: var(--secondary-container); color: var(--on-secondary-container); }
-  .modes .c { margin-left: 4px; font-weight: 600; color: var(--waiting); }
+  /* The narrow desktop's Vista central selector (cases 5-6): the app's segmented pill, its segments never shrinking (a
+     761 px window cut "Historial" to "His…" and left PRs unreachable), so the strip scrolls instead. */
+  .modes { max-width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; flex: 0 1 auto; }
+  .modes button { flex: none; font-size: 12px; white-space: nowrap; }
+  .modes button :global(svg) { width: 13px; height: 13px; flex: none; }
+  .modes .c { margin-left: 4px; font-family: var(--mono); font-weight: 600; color: var(--waiting); }
   /* Phone: 26 px over the key bar, on the terminal's surface; the branch and the activity share the line. */
   .cs.phone { height: 26px; gap: 8px; border-bottom: 0; border-top: var(--hair); background: var(--surface-lowest); font-size: 11px; }
   .pbr { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 55%; overflow: hidden; color: var(--on-surface); }
@@ -144,6 +144,6 @@
   /* The console frame is a size container (App.svelte .viewport): narrow frames cap the branch. */
   @container (max-width: 860px) {
     .br, .brseg .t.br { max-width: 16ch; }
-    .modes button { padding: 0 4px; font-size: 11px; }
+    .modes button { padding: 0 6px; }
   }
 </style>

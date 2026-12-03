@@ -171,8 +171,8 @@ test("the project tabs read at 12 px with a 6 px gap, and stay legible when the 
   assert.match(tab, /font-size: 12px/, "12 px text");
   assert.match(tab, /gap: 6px/, "a 6 px gap before the label");
   assert.match(tab, /height: 34px/, "still the 34 px tab");
-  const narrow = style("PhoneProject").slice(style("PhoneProject").indexOf("@media (max-width: 420px)"));
-  assert.match(narrow, /flex-direction: column/, "the glyph stacks over the label at 420 px");
+  const narrow = style("PhoneProject").slice(style("PhoneProject").indexOf("@media (max-width: 389px)"));
+  assert.match(narrow, /flex-direction: column/, "below 390 px the glyph stacks over the label");
   assert.doesNotMatch(narrow, /font-size: 10\.5px/, "and the label keeps its 12 px");
 });
 

@@ -1274,7 +1274,7 @@
     {#if creating}{@render openProject(machineName)}{/if}
     {#if settingsOpen}
       {#await loadSheet() then view}
-        <view.default title="Ajustes" dialog large onclose={closeSettings}>{@render settings()}</view.default>
+        <view.default title="Ajustes" icon="i-tune" dialog large onclose={closeSettings}>{@render settings()}</view.default>
       {:catch e}{@render chunkFail(e)}{/await}
     {/if}
   </div>
@@ -1302,7 +1302,7 @@
 
 {#snippet openProject(machine: string)}
   {#await loadSheet() then sheet}
-    <sheet.default title="Abrir proyecto" dialog onclose={closeCreating}>
+    <sheet.default title="Abrir proyecto" icon="i-folder-add" dialog onclose={closeCreating}>
       {#await loadNewSpace() then view}
         <view.default token={session!} {machine} oncreated={spaceCreated} oncancel={closeCreating} />
       {/await}
@@ -1325,7 +1325,7 @@
 
 {#snippet bannerBar(b: Banner)}
   {#await loadBanner() then view}
-    <view.default {b} {wide} {now} tip={agentTip} ondiff={() => openView("changes")} onreply={() => terminal?.focus()} onpick={pickConsole} ondismiss={dismissBanner} />
+    <view.default {b} project={activeSpace?.name ?? ""} {wide} {now} tip={agentTip} ondiff={() => openView("changes")} onreply={() => terminal?.focus()} onpick={pickConsole} ondismiss={dismissBanner} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
@@ -1358,7 +1358,7 @@
   <nav class="pnav" aria-label="Principal">
     {#each sections as [s, label, icon]}
       <button class:on={on === s} aria-current={on === s ? "page" : undefined} onclick={() => go(home(s))}>
-        <span class="pill"><Icon name={icon} />{#if s === "agents" && everyWaiting}<span class="app-badge waiting">{everyWaiting}</span>{/if}</span>{label}
+        <span class="pill"><Icon name={icon} size={20} />{#if s === "agents" && everyWaiting}<span class="app-badge waiting">{everyWaiting}</span>{/if}</span>{label}
       </button>
     {/each}
   </nav>

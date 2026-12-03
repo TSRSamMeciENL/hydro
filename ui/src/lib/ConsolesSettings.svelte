@@ -190,9 +190,9 @@
   .row { display: flex; align-items: center; gap: 16px; padding: 8px 4px; border-bottom: var(--hair); }
   .row .text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .row .text b { font-weight: 500; }
-  .row .text span { font: var(--t-meta); color: var(--on-surface-variant); }
+  .row .text span { font: 12px/16px var(--font); color: var(--outline); }
   h3 { margin: 14px 4px 2px; font: var(--t-body); font-weight: 500; }
-  .hint { margin: 0 4px 6px; font: var(--t-meta); color: var(--outline); }
+  .hint { margin: 0 4px 6px; font: 12px/16px var(--font); color: var(--outline); }
   .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
   /* One 32 px row per kind over a hairline, as artboard 11's table: mark, label, the command text, its own actions. */
   .item { display: flex; align-items: center; gap: 8px; min-height: var(--row); padding: 2px 4px; border-bottom: var(--hair); }
@@ -204,6 +204,6 @@
   .nm .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .inp { flex: 1; min-width: 0; height: 26px; padding: 0 8px; background: var(--surface-low); border: var(--hair); border-radius: var(--r-xs); color: var(--on-surface); font: 12px/18px var(--mono); }
   .inp:focus-visible { outline: none; border-color: var(--primary); }
-  .item.muted { font: var(--t-meta); color: var(--outline); }
+  .item.muted { font: 12px/16px var(--font); color: var(--outline); }
   .add { align-self: flex-start; margin: 12px 4px 0; }
 </style>

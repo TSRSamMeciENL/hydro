@@ -314,7 +314,7 @@
   .nm.new { color: var(--add-fg); }
   .nm.del { color: var(--del-fg); text-decoration: line-through; }
   .nm.conflict { color: var(--del-fg); }
-  .dir { margin-left: 6px; font: var(--t-meta); color: var(--outline); }
+  .dir { margin-left: 6px; font: 12px/16px var(--font); color: var(--outline); }
   .row:hover .dir, .row.active .dir { color: var(--on-surface-variant); }
   .row .plus, .row .minus { flex: none; }
   .empty { color: var(--on-surface-variant); padding: 10px 12px; font: var(--t-body); }
@@ -334,7 +334,8 @@
   .diffhead { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 6px 3px 10px; min-width: 0; flex: none; }
   .diffhead .path { flex: 1; min-width: 0; font: 500 12px/20px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .back { display: none; margin-left: -4px; }
-  .body { flex: 1; min-height: 0; margin: 0 6px 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
+  /* The diff runs edge to edge under its header (artboard 02), not inside a second bordered card. */
+  .body { flex: 1; min-height: 0; background: var(--surface-lowest); overflow: hidden; }
   @media (max-width: 760px), (pointer: coarse) {
     .row { height: 44px; }
     .icon-btn.sm { width: 40px; height: 40px; }
@@ -347,7 +348,7 @@
     .row.active::before { display: none; }
     .row .path { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
     .row .nm { font-size: 14px; line-height: 18px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-    .row .dir { margin-left: 0; font: 11px/14px var(--mono); }
+    .row .dir { margin-left: 0; font: 11px/14px var(--font); }
     .row .meta { margin-top: 2px; }
   }
   @container (max-width: 760px) {

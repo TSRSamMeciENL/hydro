@@ -10,16 +10,18 @@
   import Icon from "./Icon.svelte";
   /**
    * A Material overlay (design/hydro-sidebar 03): a bottom sheet on phones, a centered dialog when `dialog`; a scrim
-   * closes it too. `large` makes the dialog fill most of the window (Settings). Every sheet has a 48 px title row with
-   * the close button; Escape closes only the top layer.
+   * closes it too. `large` makes the dialog fill most of the window (Settings). `icon` draws the dialog's own 18 px
+   * glyph before the heading (artboard 07 `.dh`). Every sheet has a 48 px title row with the close button; Escape closes
+   * only the top layer.
    */
   let {
     title,
+    icon,
     onclose,
     dialog = false,
     large = false,
     children,
-  }: { title: string; onclose: () => void; dialog?: boolean; large?: boolean; children: Snippet } = $props();
+  }: { title: string; icon?: string; onclose: () => void; dialog?: boolean; large?: boolean; children: Snippet } = $props();
   let box = $state<HTMLDivElement>();
   onMount(() => box?.focus({ preventScroll: true }));
 
@@ -37,6 +39,7 @@
 <div class="sheet" class:dialog class:large role="dialog" aria-modal="true" aria-label={title} tabindex="-1" data-layer bind:this={box}>
   <div class="grip"></div>
   <div class="title">
+    {#if icon}<Icon name={icon} size={18} />{/if}
     <span>{title}</span>
     <button class="icon-btn sm x" aria-label="Cerrar" title="Cerrar · Esc" onclick={onclose}><Icon name="i-close" size={18} /></button>
   </div>

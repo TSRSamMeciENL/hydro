@@ -39,20 +39,20 @@
 
 {#if processes}
   <!-- Processes has its own heading; the sheet says whose they are. -->
-  <Sheet title={m.name} dialog {onclose}>
+  <Sheet title={m.name} dialog icon="i-cpu" {onclose}>
     {#await loadProcesses() then view}
       <view.default {token} {onopen} {onchange} {spaces} {live} />
     {/await}
   </Sheet>
 {:else}
-  <Sheet title={m.name} {onclose}>
+  <Sheet title={m.name} icon="i-monitor" {onclose}>
     <p class="sheet-sub">{machineDetail(m)}{m.version ? ` · Hydro ${m.version}` : ""}</p>
     <button class="opt" onclick={() => (processes = true)}><Icon name="i-cpu" /><span class="tx"><b>Procesos</b><span>Sus consolas, CPU y memoria</span></span></button>
     {#if m.current}
       <button class="opt" onclick={onsettings}><Icon name="i-tune" /><span class="tx"><b>Ajustes</b><span>Conexión en este teléfono</span></span></button>
       <button class="opt danger" onclick={ondisconnect}><Icon name="i-close" /><span class="tx"><b>Desconectar</b><span>Olvida el token de este equipo</span></span></button>
     {:else}
-      <button class="opt" onclick={onlink}><Icon name="i-link" /><span class="tx"><b>Vincular de nuevo</b><span>Con un código nuevo de {m.name}</span></span></button>
+      <button class="opt" onclick={onlink}><Icon name="i-phone" /><span class="tx"><b>Vincular de nuevo</b><span>Con un código nuevo de {m.name}</span></span></button>
       <button class="opt danger" onclick={onforget}><Icon name="i-close" /><span class="tx"><b>Olvidar este equipo</b><span>Borra su clave de este teléfono</span></span></button>
     {/if}
   </Sheet>

@@ -108,7 +108,7 @@ test("the wide context bar shows the branch alone, never the changes and PR butt
   assert.doesNotMatch(status, /class="pill pr"/);
   assert.doesNotMatch(status, /class="who"/);
   assert.match(status, /class="brseg"/, "the branch stays");
-  assert.match(status, /class="modes"/, "the narrow desktop keeps the Vista central selector on its one line");
+  assert.match(status, /class="modes segmented"/, "the narrow desktop keeps the Vista central selector on its one line");
 });
 
 // ── right Revisión rail and equal panels (S1, S8) ─────────────────────────────────────────────────────────────────

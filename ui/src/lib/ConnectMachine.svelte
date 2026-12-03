@@ -52,7 +52,7 @@
 <button class="scrim" aria-label="Cerrar" onclick={oncancel}></button>
 <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="connect-title" data-layer bind:this={box}>
   <div class="dhead">
-    <Icon name="i-link" size={16} />
+    <Icon name="i-monitor" size={18} />
     <h3 id="connect-title">Conectar a otro equipo</h3>
     <button class="icon-btn sm" aria-label="Cerrar" title="Cerrar · Esc" onclick={oncancel}><Icon name="i-close" size={16} /></button>
   </div>

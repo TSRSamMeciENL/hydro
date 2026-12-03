@@ -253,7 +253,7 @@
   /* Ajustes (artboard 01): a left navigation column of icon rows and the open section beside it, both inside the
      dialog's own surface. The phone keeps its single scrolling page. */
   .settings { display: grid; grid-template-columns: 196px minmax(0, 1fr); column-gap: 8px; height: 100%; overflow: hidden; box-sizing: border-box; padding: 8px 16px 16px 8px; }
-  .settings.phone { display: block; max-width: 640px; padding: 0 0 16px; height: auto; overflow: visible; }
+  .settings.phone { display: block; max-width: 640px; padding: 0 12px 16px; height: auto; overflow: visible; }
   .sbody { min-height: 0; min-width: 0; overflow: auto; padding: 4px 4px 8px; }
   .settings.phone .sbody { overflow: visible; padding: 0; }
   /* The sections as rows in the left column: 13 px label, a 12 px subtitle on --outline, the open one on --row-on. */
@@ -271,14 +271,14 @@
   .setting .text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .setting .text b { font-weight: 500; }
   .settings.phone .setting .text b { font-size: 14px; line-height: 19px; }
-  .setting .text span { font: var(--t-meta); color: var(--on-surface-variant); }
+  .setting .text span { font: 12px/16px var(--font); color: var(--outline); }
   .setting.hooks .text { gap: 4px; }
   /* Phone: label-caps section titles, agent hook rows with their word at the right (ok in green, silent in amber). */
   .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: var(--t-label); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; flex: none; }
   /* A hook row's word: green while its agent reports, amber when it went silent (the phone's grouped card). */
   .hw { flex: none; font: var(--t-meta); color: var(--done); }
   .hw.silent { color: var(--waiting); }
-  .note { margin: 16px 16px 0; padding: 0; font: var(--t-meta); color: var(--outline); }
+  .note { margin: 16px 4px 0; padding: 0; font: 12px/16px var(--font); color: var(--outline); }
   /* Phone (artboard 08 screen 7): the section title, then a grouped card whose rows are 48 px high and split by
      hairlines, each with its icon, its name and the switch or value at the right. */
   .sec { display: flex; align-items: center; height: 28px; margin-top: 10px; padding: 0 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--outline); }
@@ -290,9 +290,9 @@
   .prow.top { align-items: flex-start; }
   .prow .pl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font: var(--t-body); }
   .prow .pl b { font-weight: 500; }
-  .prow .pl span { font: var(--t-meta); color: var(--on-surface-variant); }
+  .prow .pl span { font: 12px/16px var(--font); color: var(--outline); }
   .prow .pl.off span { color: var(--waiting); }
-  .pmeta { padding: 8px 14px 0; font: var(--t-meta); color: var(--outline); }
+  .pmeta { padding: 8px 14px 0; font: 12px/16px var(--font); color: var(--outline); }
   .prow .hw { flex: none; }
   .prow.hook .pl { font-size: 13.5px; }
   .setting .agent b { color: var(--on-surface); }

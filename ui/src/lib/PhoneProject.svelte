@@ -264,9 +264,9 @@
   .ptabs button.on { background: var(--surface-high); color: var(--on-surface); }
   .ptabs .lb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptabs .app-badge { position: static; flex: none; }
-  /* Five tabs on the narrowest phones (T9 advisory): the glyph over its label, so "Agentes" is not cut to "Ag…" at
-     360-390 px and no tab loses its icon. */
-  @media (max-width: 420px) {
+  /* Five tabs on the narrowest phones (T9 advisory): below 390 px the glyph sits over its label, so "Agentes" is not
+     cut to "Ag…" at 360 px and no tab loses its icon; from 390 px they fit side by side, as artboard 08 draws them. */
+  @media (max-width: 389px) {
     .ptabs { gap: 2px; padding: 0 6px 8px; }
     .ptabs button { position: relative; flex-direction: column; gap: 0; padding: 0; }
     .ptabs button :global(svg) { width: 15px; height: 15px; }

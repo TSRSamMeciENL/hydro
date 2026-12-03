@@ -338,6 +338,7 @@
   <button class="scrim" aria-label="Cerrar" onclick={closeDialog}></button>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pair-title" data-layer bind:this={box}>
     <div class="dhead">
+      <Icon name="i-phone" size={18} />
       <h3 id="pair-title">Vincular un teléfono o PC</h3>
       <button class="icon-btn sm" aria-label="Cerrar" title="Cerrar · Esc" onclick={closeDialog}><Icon name="i-close" size={18} /></button>
     </div>

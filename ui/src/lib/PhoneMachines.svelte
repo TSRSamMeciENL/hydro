@@ -4,7 +4,7 @@
   // Loaded right after the phone shell paints; its top bar and bottom navigation stay in App.svelte.
   import type { Space } from "./api";
   import { machineAgents, machineState, machineStatus, type AgentRef, type Machine, type MachineState } from "./machines";
-  import { machineDetail, machineIcon } from "./devices";
+  import { machineDetail } from "./devices";
   import { waitingAcross } from "./agents";
   import NeedsYouCard from "./NeedsYouCard.svelte";
   import Icon from "./Icon.svelte";
@@ -44,7 +44,7 @@
     {@const look = machineState(st)}
     {@const status = st === "online" ? machineStatus(m.current ? spaces : (probe?.spaces ?? [])) : null}
     <button class="card mach" class:off={st !== "online"} onclick={() => onpick(m.id)}>
-      <span class="os"><Icon name={machineIcon(m)} size={20} /></span>
+      <span class="os"><Icon name="i-monitor" size={20} /></span>
       <span class="tx">
         <b>{m.name}</b>
         <span>{machineDetail(m)}{status ? ` · ${status.text}` : ""}</span>

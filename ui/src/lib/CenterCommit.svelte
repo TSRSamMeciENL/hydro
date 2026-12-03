@@ -151,7 +151,7 @@
   .view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .filebar { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 10px; min-width: 0; flex: none; }
   .filebar .path { font: 500 12px/20px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .diffbody { flex: 1; min-height: 0; margin: 0 6px 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
+  .diffbody { flex: 1; min-height: 0; background: var(--surface-lowest); overflow: hidden; }
   .empty { color: var(--on-surface-variant); padding: 10px 12px; font: var(--t-body); }
   .placeholder { display: grid; place-items: center; height: 100%; color: var(--on-surface-variant); }
   /* First-load skeleton (S9): the commit head over a diff-shaped body. */

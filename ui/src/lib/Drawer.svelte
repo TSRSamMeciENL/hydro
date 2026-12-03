@@ -126,7 +126,7 @@
 {row.project} / {row.console}
 {row.title}"
           >
-            <span class="ag"><AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={26} /></span>
+            <span class="ag"><AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={20} /></span>
             <b><span class="proj"><span class="pname">{row.project}</span>{#if hooks?.silent(a.agent, row.key, now)}<span class="nh" aria-hidden="true"></span>{/if}</span></b>
             <span class="chip status {row.state}"><span class="dot {row.state}"></span>{agentLook(row.state).label}</span>
             <span class="act">{row.activity}</span>
@@ -201,19 +201,20 @@
   .spaces li:hover .nav-item, .spaces li:has(.del:focus-visible) .nav-item { padding-right: 26px; }
   .spaces li:hover .br, .spaces li:has(.del:focus-visible) .br { max-width: 52px; }
 
-  /* An agent row: always two lines, 56 px, whatever the number of agents (S1); the first one sits under the header.
-     Space comes from `padding: 8px 10px` alone: `.nav-item`'s 8 px gap would add a third line's worth and make it 64 px. */
+  /* An agent row (artboard 01 `.arow`): always two lines, 52 px, whatever the number of agents (S1); the first one sits
+     under the header. Space comes from `padding: 6px 10px 6px 12px` alone: `.nav-item`'s own gap would add a third
+     line's worth. */
   .alist { padding: 4px 6px 6px; }
   .alist li + li { margin-top: 4px; }
-  /* 8 px between the columns and 4 px before the console's label: enough for "proyect-hydro consola 1" at the panel's
-     296 px, which the artboard draws whole (S10). */
-  .alist .nav-item { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-rows: 22px 18px; row-gap: 0; column-gap: 8px; align-items: center; width: 100%; min-height: 56px; padding: 8px 10px; border-radius: var(--r-sm); }
+  /* The mockup's 9 px between the columns and 4 px before the console's label: enough for "proyect-hydro consola 1" at
+     the panel's 296 px, which the artboard draws whole (S10). */
+  .alist .nav-item { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-rows: 20px 18px; row-gap: 1px; column-gap: 9px; align-items: center; width: 100%; min-height: 52px; padding: 6px 10px 6px 12px; border-radius: var(--r-xs); }
   .alist .nav-item.active { background: var(--row-on); }
   .agents .nav-item.active::before { display: none; }
   .alist .nav-item.waiting { background: var(--waiting-tint); }
   .alist .nav-item.waiting.active { background: var(--row-on); }
-  .alist .ag { grid-row: 1 / 3; width: 26px; height: 26px; display: grid; place-items: center; }
-  .alist b { display: flex; align-items: baseline; font-weight: 500; overflow: hidden; min-width: 0; }
+  .alist .ag { grid-row: 1 / 3; width: 20px; height: 20px; display: grid; place-items: center; }
+  .alist b { display: flex; align-items: baseline; font-weight: 400; overflow: hidden; min-width: 0; }
   /* The project's name is read whole before the console's label gives way (artboard: "proyect-hydro console 1", S10):
      the console shrinks first, and a very long project name keeps its own ellipsis. */
   /* The project keeps its box (flex-shrink 0), so sub-pixel rounding never draws an ellipsis over it; only a name wider
@@ -224,7 +225,7 @@
   .alist .state.working { color: var(--working); }
   .alist .state.waiting { color: var(--waiting); }
   .alist .state.idle, .alist .state.starting { color: var(--on-surface-variant); }
-  .alist .act { grid-column: 2 / 4; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .alist .act { grid-column: 2 / 4; font: 12px/18px var(--font); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .nav-item:hover .act, .nav-item.active .act { color: var(--on-surface-variant); }
   .alist .nav-item.waiting .act { color: var(--on-waiting-container); }
   /* Not reporting through hooks: a muted dot after the project name; the row's tooltip says why. It sits outside the
