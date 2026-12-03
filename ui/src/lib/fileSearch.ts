@@ -36,6 +36,13 @@ function order(a: Hit, b: Hit): number {
   return x < y ? -1 : x > y ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 }
 
+/** The folders above `path`, outermost first: `a/b/c.ts` holds `a` and `a/b`. */
+export function foldersOf(path: string): string[] {
+  const out: string[] = [];
+  for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) out.push(path.slice(0, at));
+  return out;
+}
+
 /**
  * The files and folders whose name contains `query`, any case, searched over a whole listing: `routes/web.php` is found
  * whether or not its folder was ever opened. Folders come from the path prefixes, so each is a row once. An empty query
@@ -47,10 +54,7 @@ export function searchFiles(files: string[], query: string, limit = MAX_HITS): F
   const dirs = new Map<string, Hit>();
   const matched: Hit[] = [];
   for (const path of files) {
-    for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) {
-      const dir = path.slice(0, at);
-      if (!dirs.has(dir)) dirs.set(dir, hitOf(dir, true));
-    }
+    for (const dir of foldersOf(path)) if (!dirs.has(dir)) dirs.set(dir, hitOf(dir, true));
     const file = hitOf(path, false);
     if (file.name.toLowerCase().includes(q)) matched.push(file);
   }

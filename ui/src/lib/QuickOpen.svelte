@@ -5,7 +5,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { api, errorMessage, getPreferences, onPreferences, type Space } from "./api";
   import { fileIcon } from "./fileIcons";
-  import { footer, fresh, listings, loadListing, moveIndex, pieces, recentFiles, search, splitPath, type Listing } from "./quickOpen";
+  import { footer, fresh, idleRemote, listings, loadListing, mergeFiles, moveIndex, pieces, recentFiles, remoteSearch, search, searchUrl, splitPath, type FileList, type Listing, type Remote } from "./quickOpen";
   import type { CenterFiles } from "./tabs";
   import Icon from "./Icon.svelte";
 
@@ -84,9 +84,38 @@
 
   let recent = $derived(recentFiles(strip));
   let typed = $derived(query.trim() !== "");
+  // The daemon's own name search: the listing stops at its cap, so a log under `storage/logs` (or any file the capped
+  // list left out) is only found by asking `?q=`. It follows this machine's ignored-files setting, like the listing.
+  let remote = $state<Remote>(idleRemote());
+  let remoteCtl: ReturnType<typeof remoteSearch> | null = null;
+  $effect(() => {
+    const t = token;
+    const id = space.id;
+    const a = all === true;
+    const ctl = remoteSearch({
+      ask: (text) => api<FileList>(t, "GET", searchUrl(id, text, a)),
+      onchange: (r) => (remote = r),
+    });
+    remoteCtl = ctl;
+    return () => {
+      ctl.stop();
+      remoteCtl = null;
+      remote = idleRemote();
+    };
+  });
+  $effect(() => {
+    const text = query;
+    void all;
+    untrack(() => remoteCtl?.update(text));
+  });
+  /** The listing plus what the name search found past its cap, so an ignored log is found by typing its name. */
+  let searchable = $derived(mergeFiles(listing ? listing.files : recent, remote.files));
   /** Until the list arrives the open files are searched. */
-  let result = $derived(search(listing ? listing.files : recent, query, recent));
+  let result = $derived(search(searchable, query, recent));
   let rows = $derived(result.rows);
+  let ignored = $derived(remote.ignored);
+  /** Shown under the box: the listing's failure, or the name search's. */
+  let failure = $derived(error ?? (remote.error ? errorMessage(remote.error) : null));
 
   /** With nothing typed the file on screen is first: the previous one is picked, so Enter goes back to it. */
   function firstRow() {
@@ -96,7 +125,8 @@
     if (!listing) return loading ? "Cargando archivos…" : "";
     const n = result.matches;
     const shown = n > rows.length ? `, se muestran los primeros ${rows.length}` : "";
-    return footer(listing.files.length, listing.truncated) + (typed ? ` · ${n} ${n === 1 ? "coincidencia" : "coincidencias"}${shown}` : "");
+    const cut = remote.truncated ? " · la búsqueda del proyecto se cortó" : "";
+    return footer(listing.files.length, listing.truncated) + (typed ? ` · ${n} ${n === 1 ? "coincidencia" : "coincidencias"}${shown}` : "") + cut;
   });
   $effect(() => {
     void rows;
@@ -142,6 +172,7 @@
 
   function retry() {
     attempt++;
+    remoteCtl?.update(query);
     input?.focus();
   }
 
@@ -178,8 +209,8 @@
       onkeydown={keys}
     />
   </label>
-  {#if error}
-    <div class="alert" role="alert"><span>{error}</span><button class="btn tonal sm" onclick={retry}>Reintentar</button></div>
+  {#if failure}
+    <div class="alert" role="alert"><span>{failure}</span><button class="btn tonal sm" onclick={retry}>Reintentar</button></div>
   {/if}
   <!-- Rows are never focused: the field keeps the focus and points at the picked row (aria-activedescendant). -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -194,11 +225,12 @@
         <Icon name={fileIcon(row.path)} size={16} />
         <span class="nm">{#each pieces(p.name, row.ranges, p.start) as s}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
         <span class="pa">{#each pieces(p.folder, row.ranges, 0) as s}{#if s.hit}<mark>{s.text}</mark>{:else}{s.text}{/if}{/each}</span>
+        {#if ignored.has(row.path)}<span class="ign">ignorado</span>{/if}
         {#if row.recent && !typed}<span class="sr">, abierto hace poco</span>{/if}
       </li>
     {/each}
   </ul>
-  {#if !rows.length && !error}
+  {#if !rows.length && !failure}
     <div class="none">{loading || all === null ? "Cargando archivos…" : typed ? "Ningún archivo coincide." : "Este proyecto no tiene archivos."}</div>
   {/if}
   <div class="hint">
@@ -224,6 +256,7 @@
   li[aria-selected="true"] { background: var(--row-on); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 40%, transparent); }
   .nm { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; font: var(--t-body); font-weight: 600; }
   .pa { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--t-meta); color: var(--outline); }
+  .ign { flex: none; font: 10px/14px var(--mono); color: var(--outline); }
   li[aria-selected="true"] .pa { color: var(--on-surface-variant); }
   mark { background: none; color: var(--primary); font-weight: 700; }
   .sec { padding: 6px 10px 2px; font: var(--t-label); letter-spacing: 0.08em; text-transform: uppercase; color: var(--outline); }

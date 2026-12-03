@@ -279,6 +279,10 @@ pub struct FileList {
     /// when the list is whole.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+    /// The matches a `?q=&all=1` search found among the space's git-ignored files, so the client marks them as the tree
+    /// does; omitted when there are none (always, for a plain listing).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<String>,
 }
 
 /// A file prepared for the code viewer.
@@ -1059,7 +1063,13 @@ mod tests {
         let list: FileList = serde_json::from_str(r#"{"files":["a.txt"]}"#).unwrap();
         assert!(!list.truncated);
         assert_eq!(serde_json::to_value(&list).unwrap(), serde_json::json!({ "files": ["a.txt"] }));
-        let capped = FileList { truncated: true, ..list };
+        let capped = FileList { truncated: true, ..list.clone() };
         assert_eq!(serde_json::to_value(&capped).unwrap(), serde_json::json!({ "files": ["a.txt"], "truncated": true }));
+        // A name search marks the ignored matches it found; a plain listing never sends the field.
+        let searched = FileList { ignored: vec!["logs/app.log".into()], ..list };
+        assert_eq!(
+            serde_json::to_value(&searched).unwrap(),
+            serde_json::json!({ "files": ["a.txt"], "ignored": ["logs/app.log"] })
+        );
     }
 }

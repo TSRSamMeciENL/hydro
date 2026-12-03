@@ -194,8 +194,88 @@ export function fresh(l: Listing | undefined, space: string, all: boolean, now: 
   return !!l && l.space === space && l.all === all && now - l.at < MAX_AGE;
 }
 
-/** The answer of `GET /spaces/{id}/files` for one space. */
-export interface FileList { files: string[]; truncated?: boolean }
+/** The answer of `GET /spaces/{id}/files` for one space: the whole listing, or the matches of a name search (`?q=`). */
+export interface FileList { files: string[]; truncated?: boolean; ignored?: string[] }
+
+/** Shortest typed text worth asking the daemon for: one letter would match half the project. */
+export const SEARCH_MIN = 2;
+/** How long typing waits before the daemon's name search is asked. */
+export const SEARCH_WAIT = 150;
+
+/** The files a search box sees: the listing this client already holds plus the matches the daemon found past the
+ * listing cap, each path once. The ranking stays local (`search`). */
+export function mergeFiles(listing: string[], found: string[] = []): string[] {
+  if (!found.length) return listing;
+  const held = new Set(listing);
+  return [...listing, ...found.filter((path) => !held.has(path))];
+}
+
+/** The daemon's name search over the whole space: the same route and ignored-files switch as the listing, `q=` instead
+ * of the capped list. */
+export function searchUrl(space: string, q: string, all: boolean): string {
+  return `/spaces/${space}/files?q=${encodeURIComponent(q)}${all ? "&all=1" : ""}`;
+}
+
+/** What the daemon answered for the text in a search box, and whether it is still on its way. */
+export interface Remote {
+  /** The typed text (trimmed) this answer belongs to; "" when there is none. */
+  q: string;
+  files: string[];
+  /** The matches git ignores, to mark them as the tree does ("ignorado"). */
+  ignored: Set<string>;
+  truncated: boolean;
+  loading: boolean;
+  /** The failure, as the API client threw it: the caller formats it (`errorMessage`). */
+  error: unknown;
+}
+
+export function idleRemote(): Remote {
+  return { q: "", files: [], ignored: new Set(), truncated: false, loading: false, error: null };
+}
+
+/**
+ * The `?q=` name search as a search box types: waits `SEARCH_WAIT` after the last keystroke, asks once, and drops an
+ * answer that is not the newest (a slower earlier request never lands on later text). Fewer than `SEARCH_MIN`
+ * characters ask nothing and drop the answer: the local filter over the listing is what answers then.
+ */
+export function remoteSearch(opts: {
+  ask: (q: string) => Promise<FileList>;
+  onchange: (r: Remote) => void;
+  /** The debounce; returns its cancel. Tests replace it to time their own typing. */
+  wait?: (run: () => void) => () => void;
+}): { update(text: string): void; stop(): void } {
+  const wait = opts.wait ?? ((run: () => void) => {
+    const timer = setTimeout(run, SEARCH_WAIT);
+    return () => clearTimeout(timer);
+  });
+  let cancel: (() => void) | null = null;
+  let seq = 0;
+  return {
+    update(text: string) {
+      const q = text.trim();
+      cancel?.();
+      cancel = null;
+      const mine = ++seq;
+      if (q.length < SEARCH_MIN) {
+        opts.onchange(idleRemote());
+        return;
+      }
+      opts.onchange({ ...idleRemote(), q, loading: true });
+      cancel = wait(() => {
+        cancel = null;
+        opts.ask(q).then(
+          (r) => mine === seq && opts.onchange({ q, files: r.files, ignored: new Set(r.ignored ?? []), truncated: r.truncated === true, loading: false, error: null }),
+          (error) => mine === seq && opts.onchange({ ...idleRemote(), q, error }),
+        );
+      });
+    },
+    stop() {
+      cancel?.();
+      cancel = null;
+      seq++;
+    },
+  };
+}
 
 /**
  * The project's file list for `space`, with ignored files too while `all`: the one quick open searches, and the one the
