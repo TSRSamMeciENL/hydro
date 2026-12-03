@@ -31,7 +31,7 @@
 <div class="banner" role="status">
   <AgentIcon kind={b.agent.kind} label={b.agent.label} size={20} />
   <span class="msg" title={tip(b.agent, now, b.console.id)}>
-    <span class="q"><b>{b.agent.label} necesita una decisión</b><span class="rest">{' · '}{project} · {consoleName}</span></span>
+    <span class="q"><b>{b.agent.label} necesita una decisión</b><span class="rest">· {project} · {consoleName}</span></span>
     <span class="sub">{detail}</span>
   </span>
   <button class="btn ghost sm" onclick={dismiss}>Descartar</button>
@@ -48,7 +48,7 @@
   .banner .msg { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .banner .q { display: flex; align-items: baseline; min-width: 0; font: 13px/18px var(--font); overflow: hidden; white-space: nowrap; }
   .banner .q b { flex: none; font-weight: 600; color: var(--waiting); }
-  .banner .q .rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--on-surface); }
+  .banner .q .rest { min-width: 0; margin-left: 0.3em; overflow: hidden; text-overflow: ellipsis; color: var(--on-surface); }
   .banner .sub { font: 12px/16px var(--font); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .banner .btn.ghost { color: var(--on-waiting-container); padding: 0 8px; }
   .banner .btn.sm { height: 26px; }

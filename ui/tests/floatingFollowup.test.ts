@@ -37,7 +37,7 @@ test("a file's phone actions offer Descargar, and the download closes the sheet 
 
 test("the banner renders the separator before the project and says Responder everywhere (items 1 and 6)", () => {
   const banner = src("lib/WaitingBanner.svelte");
-  assert.match(banner, /\{' · '\}\{project\}/, "an explicit separator: a leading space in a text node is trimmed");
+  assert.match(banner, /.rest {[^}]*margin-left: 0.3em/, "a flex item trims its leading space, so the gap before the separator is a margin");
   assert.match(banner, />Responder</, "the primary button");
   assert.doesNotMatch(banner, />Abrir</, "never Abrir");
 });
