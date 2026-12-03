@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { api, getPreferences, isRemote, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
+  import { api, errorMessage, getPreferences, isRemote, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
   import { Conflict, downloadClick, downloadStream, downloadToDevice, downloadUrl, failTransfer, finishTransfer, newTransfer, openSaved, showDownloads, upload, withProgress, type Transfer, type TransferCard } from "./transfer";
   import { filesBridge, saveBlob } from "./saveFile";
   import { beginLoad, finishLoad, loadView, newLoad, resetLoad } from "./loading";
@@ -11,8 +11,8 @@
   import { fileIcon } from "./fileIcons";
   import { openFileRows, openFiles, type OpenFiles, type OpenFilesAction } from "./tabs";
   import { absolutePath, announceMoved, onReveal, revealSteps, type Reveal } from "./tabStrip";
-  import { footer, fresh, listings, loadListing, type Listing } from "./quickOpen";
-  import { searchFiles, type Hit } from "./fileSearch";
+  import { footer, fresh, idleRemote, listings, loadListing, mergeFiles, remoteSearch, searchUrl, type FileList, type Listing, type Remote } from "./quickOpen";
+  import { foldersOf, searchFiles, type Hit } from "./fileSearch";
   import type { MachineInfo } from "./machines";
   import { onFilesCommand } from "./shortcuts";
   import Icon from "./Icon.svelte";
@@ -48,6 +48,13 @@
   let listing = $state<Listing | null>(null);
   let listingLoading = $state(false);
   let listingError = $state<string | null>(null);
+  /** The daemon's own name search: the listing stops at its cap, so a log under an ignored `storage/logs` (or any file
+   * the capped list left out) is only found by asking `?q=`. It follows this machine's ignored-files setting, exactly
+   * as the listing does. */
+  let remote = $state<Remote>(idleRemote());
+  let remoteCtl: ReturnType<typeof remoteSearch> | null = null;
+  /** The folders of the ignored matches, so a row inside an ignored folder is not tagged twice, as in the tree. */
+  let ignoredDirs = $derived(new Set([...remote.ignored].flatMap(foldersOf)));
   let currentDir = $state("");
   /** Open files in tab order and the one on screen. */
   /** The open file's editor holds text that differs from disk; closing its tab must ask first. */
@@ -116,7 +123,7 @@
   let rows = $derived(withDeleted(treeRows(children, expanded, "", ignored), deleted, children, ""));
   /** A non-empty filter searches the whole listing; an empty one leaves the tree exactly as it is. */
   let searching = $derived(filter.trim() !== "");
-  let found = $derived(searchFiles(listing?.files ?? [], filter));
+  let found = $derived(searchFiles(mergeFiles(listing?.files ?? [], remote.files), filter));
   let openPaths = $derived(onopen ? (opened?.files ?? []) : tabs);
   let shownPath = $derived(onopen ? (opened?.file ?? null) : active);
 
@@ -209,6 +216,30 @@
     return () => {
       live = false;
     };
+  });
+
+  // One controller per space and ignored-files setting: flipping the setting asks the daemon again.
+  $effect(() => {
+    const t = token;
+    const id = spaceId;
+    const a = showIgnored;
+    const ctl = remoteSearch({
+      ask: (text) => api<FileList>(t, "GET", searchUrl(id, text, a)),
+      onchange: (r) => (remote = r),
+    });
+    remoteCtl = ctl;
+    return () => {
+      ctl.stop();
+      remoteCtl = null;
+      remote = idleRemote();
+    };
+  });
+
+  // The typed text reaches the daemon's search debounced; an empty filter clears it and leaves the tree.
+  $effect(() => {
+    const text = filter;
+    void showIgnored;
+    untrack(() => remoteCtl?.update(text));
   });
 
   /** A search row: a folder is revealed and opened in the tree (reveal opens the folders above it), a file opens as a
@@ -831,11 +862,13 @@
               <Icon name={hit.dir ? "i-folder" : fileIcon(hit.path)} size={15} />
               <span class="name">{hit.name}</span>
               {#if hit.folder}<span class="sfolder label-s">{hit.folder}</span>{/if}
+              {#if !hit.dir && remote.ignored.has(hit.path) && !ignoredDirs.has(hit.folder)}<span class="ign-tag">ignorado</span>{/if}
             </button>
           </div>
         {:else}
           <div class="empty">
             {#if listingError}{listingError}
+            {:else if remote.error}{errorMessage(remote.error)}
             {:else if listingLoading || !listing}Cargando los archivos del proyecto…
             {:else}Ningún archivo o carpeta coincide.{/if}
           </div>
@@ -843,6 +876,7 @@
         {#if listing}
           <div class="note label-s">{found.folders + found.files} {found.folders + found.files === 1 ? "coincidencia" : "coincidencias"}{found.more ? `, se muestran las primeras ${found.rows.length}` : ""}</div>
           {#if listing.truncated}<div class="note label-s">{footer(listing.files.length, true)}</div>{/if}
+          {#if remote.truncated}<div class="note label-s">La búsqueda en el proyecto se cortó: escribe más para acotarla.</div>{/if}
         {/if}
       </div>
     {:else if treeView.reason}
