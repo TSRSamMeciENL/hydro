@@ -106,7 +106,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | Path | What |
 |---|---|
 | `package.json` | Scripts `sidecar` (copy release hydrod), `icons`, `tauri`; dev dep `@tauri-apps/cli`. |
-| `scripts/prepare-sidecar.mjs` | `target/release/hydrod.exe` → `src-tauri/binaries/hydrod-<host triple>.exe` (ignored). |
+| `scripts/prepare-sidecar.mjs` | `<cargo target dir>/release/hydrod.exe` (from `cargo metadata`, so `CARGO_TARGET_DIR` / `.cargo/config.toml` `build.target-dir` apply) → `src-tauri/binaries/hydrod-<host triple>.exe` (ignored). |
 | `scripts/icons.mjs` | `npm run icons` for both apps: `tauri icon` + hand-built `icon.ico` from `icons-src/`. |
 | `icons-src/` | Brand mark 14 sources (512/24/16 masters, Android layers). |
 | `dist/index.html` | Boot/error page shown before hydrod's UI loads. |

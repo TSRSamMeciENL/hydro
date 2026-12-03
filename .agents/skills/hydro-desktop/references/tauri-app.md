@@ -17,7 +17,7 @@ Tauri v2 app for Windows in `apps/desktop`: its own npm package and its own Carg
 | `src-tauri/tests/capabilities.rs` | pins the capability (2 tests) |
 | `src-tauri/tauri.conf.json` | window, bundle, resources |
 | `src-tauri/binaries/hydrod-<triple>.exe` | sidecar copy (gitignored, `.gitignore:4`) |
-| `scripts/prepare-sidecar.mjs` | copies `target/release/hydrod.exe` → `src-tauri/binaries/hydrod-<host triple>.exe` |
+| `scripts/prepare-sidecar.mjs` | copies `<cargo target dir>/release/hydrod.exe` (`cargo metadata`) → `src-tauri/binaries/hydrod-<host triple>.exe` |
 | `scripts/icons.mjs` | icon pipeline (also used by `apps/mobile`) |
 | `icons-src/` | SVG masters + `icons.json` (brand mark 14) |
 
