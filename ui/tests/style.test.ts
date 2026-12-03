@@ -112,7 +112,11 @@ test("the review views use the body, meta and label styles instead of the old co
 });
 
 test("right-panel lists keep their row height on the density token so 32 px reaches them", () => {
-  for (const name of ["Changes", "History", "Files", "PrView"]) {
+  for (const name of ["History", "PrView"]) {
     assert.match(style(name), /height: var\(--row\)/, `${name} rows follow --row`);
+  }
+  // hydro-floating S8: the files tree and the changes list match the left drawer's 26 px rows.
+  for (const name of ["Changes", "Files"]) {
+    assert.match(style(name), /height: var\(--tree-row\)/, `${name} rows follow --tree-row`);
   }
 });

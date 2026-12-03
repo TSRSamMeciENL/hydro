@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { agentIcon } from "../src/lib/icons.ts";
 import { fileIcon } from "../src/lib/fileIcons.ts";
 
@@ -39,6 +40,15 @@ test("file icons also go by file name, ignore case and the directory part of a p
   assert.equal(fileIcon(".gitattributes"), "f-git");
   assert.equal(fileIcon("ui/src/lib/API.TS"), "f-ts");
   assert.equal(fileIcon("C:\\repo\\ui\\App.svelte"), "f-svelte");
+});
+
+test("the exploded folder and the download card's glyphs ride in the lazy sprite, not the first load", () => {
+  const lazy = readFileSync(new URL("../public/sprite-lazy.svg", import.meta.url), "utf8");
+  const first = readFileSync(new URL("../src/lib/Sprite.svelte", import.meta.url), "utf8");
+  for (const id of ["i-folder-open", "i-external", "i-download"]) {
+    assert.match(lazy, new RegExp(`id="${id}"`), `${id} is in public/sprite-lazy.svg`);
+    assert.doesNotMatch(first, new RegExp(`id="${id}"`), `${id} stays out of the first load`);
+  }
 });
 
 test("folders use the folder icon, src/ its own, and anything unknown the generic file icon", () => {

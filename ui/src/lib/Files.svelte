@@ -1,7 +1,9 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { api, getPreferences, isRemote, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
-  import { Conflict, downloadClick, downloadUrl, formatSize, upload } from "./transfer";
+  import { Conflict, downloadClick, downloadStream, downloadToDevice, downloadUrl, formatSize, openSaved, showDownloads, upload } from "./transfer";
+  import { filesBridge, saveBlob } from "./saveFile";
+  import { beginLoad, finishLoad, loadView, newLoad, resetLoad } from "./loading";
   import { ask } from "./dialog";
   import { focusAfterDelete, ignoredPaths, indexStatus, movedPath, movePaths, nameRange, revealItem, revealKey, rowStatus, showsReveal, treeKey, treeRows, withDeleted } from "./explorer";
   import { deleteMessage, dropDrafts, joinPath, moveDrafts, parentPath, unsavedMessage, validName, type DraftStorage } from "./fileEdit";
@@ -14,6 +16,9 @@
   import type { MachineInfo } from "./machines";
   import { onFilesCommand } from "./shortcuts";
   import Icon from "./Icon.svelte";
+  import DownloadCard from "./DownloadCard.svelte";
+  import LoadBar from "./LoadBar.svelte";
+  import Skeleton from "./Skeleton.svelte";
   import Sheet from "./Sheet.svelte";
   import Viewer from "./Viewer.svelte";
 
@@ -61,6 +66,41 @@
   /** What a download from the open files sheet did (the Android app saves into Downloads), shown briefly. */
   let saved = $state<{ text: string; failed: boolean } | null>(null);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The phone's download card (S11): the streamed transfer and, when done, what the Android app saved. */
+  type TransferCard = {
+    name: string;
+    done: number;
+    total: number | null;
+    bps: number | null;
+    phase: "running" | "done" | "failed";
+    folder: string | null;
+    error: string | null;
+    /** The app's bridge is there: only then can "Abrir" and "Ver en Descargas" do anything. */
+    canopen: boolean;
+  };
+  let transfer = $state<TransferCard | null>(null);
+  let transferCtrl: AbortController | null = null;
+  /** The files tree's first load (S9): the bar at once, a skeleton after 150 ms, then reason + Reintentar on failure. */
+  let treeLoad = $state(newLoad());
+  let treeView = $derived(loadView(treeLoad));
+  /** Skeleton rows shaped like the tree: depth and name width, from artboard 15. */
+  const SKELETON_TREE = [
+    { depth: 0, w: 118 },
+    { depth: 0, w: 103 },
+    { depth: 1, w: 128 },
+    { depth: 1, w: 111 },
+    { depth: 2, w: 138 },
+    { depth: 3, w: 98 },
+    { depth: 3, w: 123 },
+    { depth: 3, w: 114 },
+    { depth: 1, w: 131 },
+    { depth: 0, w: 105 },
+    { depth: 0, w: 126 },
+    { depth: 1, w: 94 },
+    { depth: 2, w: 118 },
+    { depth: 0, w: 103 },
+    { depth: 0, w: 128 },
+  ];
   let picker: HTMLInputElement;
   /** The filter field, which the Search in Files shortcut focuses. */
   let filterEl = $state<HTMLInputElement>();
@@ -87,6 +127,8 @@
   let shownPath = $derived(onopen ? (opened?.file ?? null) : active);
 
   async function load(dir: string) {
+    const first = dir === "" && !treeLoad.loaded;
+    if (first) beginLoad(treeLoad);
     const get = (all: boolean) => {
       const q = new URLSearchParams({ path: dir });
       if (all) q.set("all", "1");
@@ -102,8 +144,10 @@
         children[dir] = await get(false);
       }
       error = null;
+      if (first) finishLoad(treeLoad);
     } catch (e) {
       error = (e as Error).message;
+      if (first) finishLoad(treeLoad, (e as Error).message);
     }
   }
 
@@ -207,6 +251,7 @@
       expanded = { "": true };
       ignored = new Set();
       currentDir = "";
+      resetLoad(treeLoad);
       listing = null;
       listingError = null;
       load("");
@@ -327,17 +372,88 @@
     }
   }
 
+  /**
+   * A phone download streams with progress into the card (S11): the bytes go to the Android app's save path, or to a
+   * blob link in a phone browser. The desktop keeps its plain anchor and today's fetch; nothing changes there.
+   */
   async function download(e: MouseEvent, path: string) {
-    try {
-      const said = await downloadClick(e, token, space.id, path);
-      if (!said) return;
-      saved = { text: said, failed: false };
-    } catch (err) {
-      saved = { text: (err as Error).message, failed: true };
+    const bridge = filesBridge();
+    const phoneUi = matchMedia("(max-width: 760px)").matches;
+    if (!bridge && !phoneUi) {
+      try {
+        const said = await downloadClick(e, token, space.id, path);
+        if (!said) return;
+        saved = { text: said, failed: false };
+      } catch (err) {
+        saved = { text: (err as Error).message, failed: true };
+      }
+      clearTimeout(savedTimer);
+      savedTimer = setTimeout(() => (saved = null), 5000);
+      return;
     }
-    clearTimeout(savedTimer);
-    savedTimer = setTimeout(() => (saved = null), 5000);
+    e.preventDefault();
+    cancelTransfer();
+    const ctrl = new AbortController();
+    transferCtrl = ctrl;
+    const name = baseName(path);
+    const card: TransferCard = { name, done: 0, total: null, bps: null, phase: "running", folder: null, error: null, canopen: !!bridge };
+    transfer = card;
+    const onProgress = (p: { done: number; total: number | null; bps: number | null }) => {
+      if (transfer !== card) return;
+      card.done = p.done;
+      card.total = p.total;
+      card.bps = p.bps;
+    };
+    const opts = { headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal };
+    try {
+      let done: { name: string; folder: string };
+      if (bridge) {
+        done = await downloadToDevice(downloadUrl(token, space.id, path), name, { ...opts, scope: globalThis }, onProgress);
+      } else {
+        const got = await downloadStream(downloadUrl(token, space.id, path), opts, onProgress);
+        await saveBlob(got.blob, name, got.mime);
+        done = { name, folder: "Downloads" };
+      }
+      if (transfer !== card) return;
+      card.name = done.name;
+      card.folder = done.folder;
+      card.done = card.total ?? card.done;
+      card.phase = "done";
+    } catch (err) {
+      if (ctrl.signal.aborted) {
+        if (transfer === card) transfer = null;
+        return;
+      }
+      if (transfer !== card) return;
+      card.phase = "failed";
+      card.error = (err as Error).message;
+    } finally {
+      if (transferCtrl === ctrl) transferCtrl = null;
+    }
   }
+
+  /** The ✕ of the running card: the request stops and the card goes. */
+  function cancelTransfer() {
+    transferCtrl?.abort();
+    transferCtrl = null;
+    transfer = null;
+  }
+
+  function closeTransfer() {
+    transfer = null;
+  }
+
+  /** "Abrir": the Android app opens the saved file with whatever handles its type. */
+  function openTransfer() {
+    if (transfer?.phase === "done") openSaved(transfer.name);
+  }
+
+  /** "Ver en Descargas": the system downloads app, where the saved file is listed. */
+  function downloadsTransfer() {
+    showDownloads();
+  }
+
+  $effect(() => () => transferCtrl?.abort());
 
   const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
@@ -645,6 +761,7 @@
       <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Mostrar los archivos ignorados" aria-label="Mostrar los archivos ignorados" onclick={toggleIgnored}><Icon name="i-tune" size={16} /></button>
       <input type="file" multiple hidden bind:this={picker} onchange={onPick} />
     </div>
+    {#if treeView.bar}<LoadBar label="Cargando archivos" />{/if}
     <label class="filter">
       <Icon name="i-search" size={16} />
       <input type="search" placeholder="Filtrar archivos…" bind:this={filterEl} bind:value={filter} aria-label="Filtrar archivos" />
@@ -684,6 +801,19 @@
           <div class="note label-s">{found.folders + found.files} {found.folders + found.files === 1 ? "coincidencia" : "coincidencias"}{found.more ? `, se muestran las primeras ${found.rows.length}` : ""}</div>
           {#if listing.truncated}<div class="note label-s">{footer(listing.files.length, true)}</div>{/if}
         {/if}
+      </div>
+    {:else if treeView.reason}
+      <div class="loaderror" role="alert">
+        <Icon name="i-close" size={20} />
+        <div class="what">No se pudieron cargar los archivos</div>
+        <p class="why">{treeView.reason}</p>
+        <button class="btn tonal sm" onclick={() => load("")}>↻ Reintentar</button>
+      </div>
+    {:else if treeView.skeleton}
+      <div class="tree sktree" aria-busy="true">
+        {#each SKELETON_TREE as row, i (i)}
+          <div class="skrow" style:padding-left="{8 + row.depth * 12}px"><Skeleton width={12} height={10} /><Skeleton width={15} height={13} /><Skeleton width={row.w} height={10} /></div>
+        {/each}
       </div>
     {:else}
     <div class="tree" role="tree" aria-label="Archivos" bind:this={tree}>
@@ -780,6 +910,7 @@
   </section>
   {/if}
 </div>
+{#if transfer}<DownloadCard name={transfer.name} done={transfer.done} total={transfer.total} bps={transfer.bps} phase={transfer.phase} folder={transfer.folder} error={transfer.error} canopen={transfer.canopen} oncancel={cancelTransfer} onclose={closeTransfer} onopen={openTransfer} ondownloads={downloadsTransfer} />{/if}
 {#if sheet}
   <Sheet title="Archivos abiertos · {tabs.length}" onclose={() => apply({ type: "sheet", open: false })}>
     {#each openFileRows(tabs, active, git) as f (f.path)}
@@ -844,7 +975,7 @@
     <button class="menu" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={20} />Nuevo archivo<span class="at">/{folderOf(entry)}</span></button>
     <button class="menu" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={20} />Nueva carpeta<span class="at">/{folderOf(entry)}</span></button>
     {#if showsReveal(phone)}
-      <button class="menu" onclick={() => openInExplorer(entry)}><Icon name="i-files" size={20} />{revealItem(entry.dir, machineName).label}</button>
+      <button class="menu" onclick={() => openInExplorer(entry)}><Icon name="i-folder-open" size={20} />{revealItem(entry.dir, machineName).label}</button>
     {/if}
     <button class="menu" onclick={() => startRename(entry)}><Icon name="i-edit" size={20} />Renombrar</button>
     <button class="menu danger" onclick={() => remove(entry)}><Icon name="i-trash" size={20} />Eliminar…</button>
@@ -868,7 +999,7 @@
     <button role="menuitem" tabindex="-1" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={16} />Nueva carpeta</button>
     {#if showsReveal(phone)}
       <div role="separator"></div>
-      <button role="menuitem" tabindex="-1" onclick={() => openInExplorer(entry)}><Icon name="i-files" size={16} />{revealItem(entry.dir, machineName).label}<kbd>{revealItem(entry.dir, machineName).hint}</kbd></button>
+      <button role="menuitem" tabindex="-1" onclick={() => openInExplorer(entry)}><Icon name="i-folder-open" size={16} />{revealItem(entry.dir, machineName).label}<kbd>{revealItem(entry.dir, machineName).hint}</kbd></button>
     {/if}
     <div role="separator"></div>
     <button role="menuitem" tabindex="-1" onclick={() => startRename(entry)}><Icon name="i-edit" size={16} />Renombrar<kbd>F2</kbd></button>
@@ -886,7 +1017,7 @@
   .solo { grid-template-columns: minmax(0, 1fr); }
   .solo .explorer { border-right: 0; }
   /* Explorer head (artboard 07): label-caps title, the project in mono, then the tools; the filter under it. */
-  .tools { display: flex; align-items: center; gap: 1px; height: 28px; padding: 0 4px 0 12px; color: var(--on-surface-variant); flex: none; min-width: 0; }
+  .tools { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 14px; color: var(--on-surface-variant); flex: none; min-width: 0; }
   .tools .lb { letter-spacing: 0.08em; flex: none; }
   .tools .pn { flex: 1; min-width: 0; margin-left: 6px; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tools .on { background: var(--secondary-container); color: var(--on-secondary-container); }
@@ -895,12 +1026,13 @@
   .crumbrow { align-items: center; gap: 4px; height: 30px; padding: 0 16px; font: var(--t-meta); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; flex: none; }
   .crumbrow .sep { color: var(--outline); }
   .crumbrow span { overflow: hidden; text-overflow: ellipsis; }
-  .filter { display: flex; align-items: center; gap: 6px; height: 24px; margin: 0 8px 4px; padding: 0 8px; border: 1px solid var(--outline); border-radius: var(--r-xs); background: var(--surface-lowest); color: var(--on-surface-variant); flex: none; }
+  /* The drawer's own search field (S8): 32 px, inset 10 px, so both panels read equal. */
+  .filter { display: flex; align-items: center; gap: 6px; height: 32px; margin: 0 10px 8px; padding: 0 10px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); flex: none; }
   .filter:focus-within { border-color: var(--primary); }
   .filter :global(svg) { width: 14px; height: 14px; flex: none; }
   .filter input { border: 0; background: transparent; padding: 0; height: 100%; font: var(--t-body); min-width: 0; }
   .tree { overflow: auto; flex: 1; padding: 2px 0 8px; }
-  .rowline { display: flex; align-items: center; min-width: 0; padding-right: 4px; }
+  .rowline { display: flex; align-items: center; min-width: 0; margin: 0 6px; padding-right: 4px; border-radius: var(--r-xs); }
   .rowline .row { flex: 1; min-width: 0; }
   /* The whole line is the row: hover and selection cover its action button too (no sticky hover after a tap). */
   @media (hover: hover) { .rowline:hover { background: var(--hover); } }
@@ -937,10 +1069,11 @@
   .cmenu .r { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
   .cmenu [role="menuitem"]:hover :is(kbd, .r), .cmenu [role="menuitem"]:focus-visible :is(kbd, .r) { color: var(--on-surface-variant); }
   .cmenu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--outline-variant); }
-  /* Tree rows at --row (32 px): 12 px per level, 1 px guides, a 2 px accent when selected. */
-  .row { display: flex; align-items: center; gap: 5px; width: 100%; height: var(--row); padding: 0 4px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font: var(--t-body); white-space: nowrap; color: var(--on-surface); }
+  /* Tree rows at --tree-row (26 px) and 13 px, the drawer's list padding (S8): 12 px per level, 1 px guides, a 2 px
+     accent when selected. */
+  .row { display: flex; align-items: center; gap: 7px; width: 100%; height: var(--tree-row); padding: 0 4px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font: 13px/20px var(--font); white-space: nowrap; color: var(--on-surface); }
   .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
-  .row :global(svg) { width: 14px; height: 14px; flex: none; }
+  .row :global(svg) { width: 15px; height: 15px; flex: none; }
   .row .chev { width: 12px; color: var(--on-surface-variant); font-size: 10px; text-align: center; flex: none; }
   .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* A search row's folder, at the right: where the file or folder is in the project. */
@@ -948,22 +1081,30 @@
   /* The line under a search: how many matched, and whether the daemon cut the list. */
   .note { margin: 4px 8px 0; color: var(--on-surface-variant); }
   .row .guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--outline-variant); }
-  /* Changed names in a softer amber than the M letter (artboard 07's #f2c97d, mixed from the tokens). */
-  .row.mod .name { color: color-mix(in srgb, var(--waiting) 65%, var(--on-surface)); }
+  /* Git's modified files keep the amber (S5, artboard 01), never the waiting violet. */
+  .row.mod .name { color: var(--git-mod); }
   .row.new .name { color: var(--add-fg); }
   .row.del .name, .row.conflict .name { color: var(--del-fg); }
   .row.ign .name { color: var(--outline); }
   .ign-tag { font: 10px/14px var(--mono); color: var(--outline); flex: none; }
   .rowline:hover .ign-tag, .rowline:has(.row.active) .ign-tag, .rowline:hover .row.ign .name, .rowline:has(.row.active) .row.ign .name { color: var(--on-surface-variant); }
   .g { font: 600 11px/1 var(--mono); min-width: 12px; text-align: center; flex: none; }
-  .g.mod { color: var(--waiting); }
+  .g.mod { color: var(--git-mod); }
   .g.new { color: var(--done); }
   .g.del, .g.conflict { color: var(--del-fg); }
-  .dotg { width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; flex: none; background: var(--waiting); }
+  .dotg { width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; flex: none; background: var(--git-mod); }
   .dotg.new { background: var(--done); }
   .dotg.del, .dotg.conflict { background: var(--del-fg); }
   .size { font: var(--t-meta); color: var(--on-surface-variant); flex: none; }
   .empty { padding: 8px 12px; font: var(--t-body); color: var(--on-surface-variant); }
+  /* First load of the tree (S9, artboard 15): rows shaped like folders and files, then the reason and Reintentar. */
+  .sktree { padding-top: 6px; }
+  .skrow { display: flex; align-items: center; gap: 10px; height: var(--tree-row); padding: 0 14px; }
+  .loaderror { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 20px; text-align: center; }
+  .loaderror :global(svg) { color: var(--error); }
+  .loaderror .what { font: var(--t-body); }
+  .loaderror .why { margin: 0; color: var(--on-surface-variant); font: var(--t-meta); overflow-wrap: anywhere; }
+  .loaderror .btn { margin-top: 2px; }
   .pfoot { display: flex; align-items: center; gap: 6px; height: var(--status); padding: 0 10px; border-top: var(--hair); color: var(--outline); font: var(--t-meta); white-space: nowrap; overflow: hidden; flex: none; }
   .pfoot span { overflow: hidden; text-overflow: ellipsis; }
   .pfoot .grow { flex: 1; }

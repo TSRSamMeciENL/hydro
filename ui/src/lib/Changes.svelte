@@ -246,8 +246,8 @@
   /* The right panel (S11): its list alone; the diff is the centre's job. */
   .changes.only-list { grid-template-columns: minmax(0, 1fr); }
   .list { display: flex; flex-direction: column; border-right: var(--hair); min-width: 0; min-height: 0; }
-  /* Compact tools row (artboard 07): the sources as a segmented control, refresh at the right. */
-  .toolbar { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 6px 4px 10px; flex: none; }
+  /* Compact tools row at the drawer's header height (S8): the sources as a segmented control, refresh at the right. */
+  .toolbar { display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 6px 4px 14px; flex: none; }
   .toolbar .segmented { min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .segmented button { white-space: nowrap; }
   .grow { flex: 1; }
@@ -262,13 +262,15 @@
   .sec { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px 0 10px; text-transform: uppercase; color: var(--on-surface-variant); flex: none; }
   .sec .n { font-weight: 500; letter-spacing: 0; color: var(--outline); }
   .files { overflow: auto; flex: 0 1 auto; padding: 0 0 8px; min-height: 0; }
-  /* A changed file: icon, name then its folder, the status letter and right-aligned +/−. */
-  .row { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; height: var(--row); background: transparent; border-radius: 0; padding: 0 8px 0 14px; font: var(--t-body); text-align: left; white-space: nowrap; }
-  .row :global(svg) { width: 14px; height: 14px; flex: none; }
+  /* A changed file at --tree-row (26 px) and 13 px, with the drawer's list padding (S8): icon, name then its folder,
+     the status letter and right-aligned +/−. */
+  .row { position: relative; display: flex; align-items: center; gap: 7px; width: 100%; height: var(--tree-row); background: transparent; border-radius: var(--r-xs); margin: 0 6px; padding: 0 8px; font: 13px/20px var(--font); text-align: left; white-space: nowrap; }
+  .row :global(svg) { width: 15px; height: 15px; flex: none; }
   .row.active { background: var(--row-on); }
   .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
   .row .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nm.mod { color: color-mix(in srgb, var(--waiting) 65%, var(--on-surface)); }
+  /* Git's modified files keep the amber (S5), never the waiting violet. */
+  .nm.mod { color: var(--git-mod); }
   .nm.new { color: var(--add-fg); }
   .nm.del { color: var(--del-fg); text-decoration: line-through; }
   .nm.conflict { color: var(--del-fg); }
@@ -277,7 +279,7 @@
   .row .plus, .row .minus { min-width: 30px; text-align: right; flex: none; }
   .empty { color: var(--on-surface-variant); padding: 10px 12px; font: var(--t-body); }
   /* First load: rows shaped like the list, then diff lines with their numbers (artboard 14). */
-  .skrow { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 14px; }
+  .skrow { display: flex; align-items: center; gap: 10px; height: var(--tree-row); padding: 0 14px; }
   .skrow .grow { flex: 1; }
   .diffskeleton { padding: 10px 0; overflow: hidden; }
   .skline { display: flex; align-items: center; gap: 14px; height: 20px; padding: 0 14px; }
