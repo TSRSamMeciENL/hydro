@@ -27,8 +27,8 @@ shells (same name, kind and order) in its folder. Branch `feat/restore-consoles`
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1, S3 (daemon side) | worker: proto + store + api + tests/consoles | done | 9a643ca, eb68d5f |
-| T2 | S2, S3 (UI side) | worker: ui App/phone open-project flow + ui tests + docs | done-pending-commit | |
-| T3 | all | inline: full checks, docs/skills (api-contract, modules), close | pending | |
+| T2 | S2, S3 (UI side) | worker: ui App/phone open-project flow + ui tests + docs | done | 8fa6d40 |
+| T3 | all | inline: full checks, docs/skills (api-contract, modules), close | done | (this commit) |
 
 ## Log
 
@@ -70,3 +70,8 @@ shells (same name, kind and order) in its folder. Branch `feat/restore-consoles`
   are never doubled. Documented in `hydro-desktop/references/layout.md` (Restoring a project's consoles); first-load JS
   121.298 KiB of 145.20. Open: a daemon that restarts while a project is on screen is restored on the next open of that
   project, not by the poll — the poll never calls the route, so closing the last console can never bring it back.
+- L6 (close): ui 622/622, svelte-check 0/0, first-load 121.30 of 145.20 KiB; cargo restore_consoles 12, consoles 24,
+  console_tabs 12, spaces 12. Workspace failures only the env-only ones (git partial_clones_never_fetch_lazily, 7
+  wsl_hooks real_*) and the load-sensitive processes test, which also fails on the base. Native review of T1 blocked:
+  no model configured for `review-risk` (lineage review-030c4a56e2c37256); independent verifier found B1/B2, fixed in
+  eb68d5f. The UI wiring in App.svelte has no live daemon/browser check yet.
