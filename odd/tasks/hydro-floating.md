@@ -52,8 +52,8 @@ S15. User: "Cuando termines de hacer los cambios sube a github y envia release".
 | T7 | S11 phone download progress + open | writer, after T4 | cdc950c |
 | T8 | S7 desktop machine switcher + PC linking (Risk: item 2) | writer, after T1 | 282c426, b13ccb1 |
 | T9 | verify all, budget, browser checks | verify | 409a339 (fixes) |
-| T11 | S1, S5, S8, S13 icon and style fidelity to the artboards (L6) | verify audit + writer | |
-| T10 | S15 merge, push, release | parent | |
+| T11 | S1, S5, S8, S13 icon and style fidelity to the artboards (L6) | verify audit + writer | 81b5a2e, 7a7cbf7 |
+| T10 | S15 merge, push, release (v0.1.11) | parent | merge |
 
 ## Log
 
@@ -72,3 +72,7 @@ L6. User: "Revisa la maqueta vs lo que esta ahora, poruqe me parece que los icon
 L7. T9 verify on 282c426: S8 and S9 unmet (B1 `//` lines rendered as text in LoadBar/Skeleton, B2 History empty state before the skeleton, B3 left rows 40 px vs right 26 px and filter only from 9 projects, B4 Changes overflow at 296 px) plus narrow/phone advisories. Fixed in 409a339; npm test 714/714; first-load 120.985 KiB. Needs device/Tauri: S11, S12, S14.
 
 L8. T11 audit (on b13ccb1): S1 unmet — every chrome icon kept its old shape, trees use coloured file badges and text chevrons, tabs/buttons/chips/segmented/inputs keep the old compact look; S8 headers 40 vs 44 px; S5 banner shape differs. Full list in odd/tasks/hydro-fidelity → `odd/tasks/hydro-floating-fidelity.md`. Fix in two parallel writers: A (icons + shell + shared components), B (right-panel views + phone project).
+
+L9. Side-by-side shots on b594679 shown to the user (S11 verified in a phone-sized browser: card 4 % → 100 % → "Guardado en Descargas"). Remaining known differences accepted for now: phone project keeps 5 tabs and its extra rows, a tap on a phone file opens it (sheet via ⋮/long press), two mono labels, 100 % pause while saving, branch row above the centre diff. Not verified: Tauri window (S14), real phone (S11 Abrir/Ver, S12), real Explorer.
+
+L10. User: "Asi esta bien de momento lanza la release". Merge feat/hydro-floating into master, push, run release.yml with version 0.1.11.
