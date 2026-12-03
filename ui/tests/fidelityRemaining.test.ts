@@ -98,10 +98,9 @@ test("S1 the phone project tile is one uppercase letter, as artboard 08 draws it
   assert.match(src("lib/PhoneProjects.svelte"), /projectAvatar\(s\.name\)\.slice\(0, 1\)\.toUpperCase\(\)/);
 });
 
-test("S1 phone project tabs keep the glyph beside the label from 390 px, stacking only below", () => {
+test("S1 phone project tabs stack the glyph over the label below 420 px (item 9)", () => {
   const s = style("lib/PhoneProject.svelte");
-  assert.doesNotMatch(s, /@media \(max-width: 4\d\dpx\)/, "no 420 px breakpoint any more");
-  assert.match(s, /@media \(max-width: 389px\)/, "390 px and up keep the row layout");
+  assert.match(s, /@media \(max-width: 419px\)/, "the side-by-side row truncates at 390 px, so it stacks below 420");
   const base = s.slice(0, s.indexOf("@media"));
   assert.doesNotMatch(rule(base, ".ptabs button"), /flex-direction: column/, "side by side on the wider phones");
 });

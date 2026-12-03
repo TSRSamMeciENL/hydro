@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { api, getPreferences, isRemote, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
-  import { Conflict, downloadClick, downloadStream, downloadToDevice, downloadUrl, openSaved, showDownloads, upload } from "./transfer";
+  import { Conflict, downloadClick, downloadStream, downloadToDevice, downloadUrl, failTransfer, finishTransfer, newTransfer, openSaved, showDownloads, upload, withProgress, type Transfer, type TransferCard } from "./transfer";
   import { filesBridge, saveBlob } from "./saveFile";
   import { beginLoad, finishLoad, loadView, newLoad, resetLoad } from "./loading";
   import { ask } from "./dialog";
@@ -67,19 +67,10 @@
   let saved = $state<{ text: string; failed: boolean } | null>(null);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   /** The phone's download card (S11): the streamed transfer and, when done, what the Android app saved. */
-  type TransferCard = {
-    name: string;
-    done: number;
-    total: number | null;
-    bps: number | null;
-    phase: "running" | "done" | "failed";
-    folder: string | null;
-    error: string | null;
-    /** The app's bridge is there: only then can "Abrir" and "Ver en Descargas" do anything. */
-    canopen: boolean;
-  };
   let transfer = $state<TransferCard | null>(null);
   let transferCtrl: AbortController | null = null;
+  /** Numbers this panel's downloads, so one transfer's late reading never lands on another's card. */
+  let transferSeq = 0;
   /** The files tree's first load (S9): the bar at once, a skeleton after 150 ms, then reason + Reintentar on failure. */
   let treeLoad = $state(newLoad());
   let treeView = $derived(loadView(treeLoad));
@@ -380,6 +371,10 @@
    * blob link in a phone browser. The desktop keeps its plain anchor and today's fetch; nothing changes there.
    */
   async function download(e: MouseEvent, path: string) {
+    // The card floats over the panel: an open sheet would sit under it, so the sheet goes as the download starts.
+    sheet = false;
+    actions = null;
+    menu = null;
     const bridge = filesBridge();
     const phoneUi = matchMedia("(max-width: 760px)").matches;
     if (!bridge && !phoneUi) {
@@ -399,13 +394,10 @@
     const ctrl = new AbortController();
     transferCtrl = ctrl;
     const name = baseName(path);
-    const card: TransferCard = { name, done: 0, total: null, bps: null, phase: "running", folder: null, error: null, canopen: !!bridge };
-    transfer = card;
-    const onProgress = (p: { done: number; total: number | null; bps: number | null }) => {
-      if (transfer !== card) return;
-      card.done = p.done;
-      card.total = p.total;
-      card.bps = p.bps;
+    const id = ++transferSeq;
+    transfer = newTransfer(id, name, !!bridge);
+    const onProgress = (p: Transfer) => {
+      transfer = withProgress(transfer, id, p);
     };
     const opts = { headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal };
     try {
@@ -417,19 +409,13 @@
         await saveBlob(got.blob, name, got.mime);
         done = { name, folder: "Downloads" };
       }
-      if (transfer !== card) return;
-      card.name = done.name;
-      card.folder = done.folder;
-      card.done = card.total ?? card.done;
-      card.phase = "done";
+      transfer = finishTransfer(transfer, id, done);
     } catch (err) {
       if (ctrl.signal.aborted) {
-        if (transfer === card) transfer = null;
+        if (transfer?.id === id) transfer = null;
         return;
       }
-      if (transfer !== card) return;
-      card.phase = "failed";
-      card.error = (err as Error).message;
+      transfer = failTransfer(transfer, id, (err as Error).message);
     } finally {
       if (transferCtrl === ctrl) transferCtrl = null;
     }
@@ -1010,6 +996,9 @@
 {#if actions}
   {@const entry = actions}
   <Sheet title={entry.name} onclose={() => closeActions()}>
+    {#if !entry.dir}
+      <a class="menu" href={downloadUrl(token, space.id, entry.path)} onclick={(e) => download(e, entry.path)} download><Icon name="i-download" size={20} />Descargar</a>
+    {/if}
     <button class="menu" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={20} />Nuevo archivo<span class="at">/{folderOf(entry)}</span></button>
     <button class="menu" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={20} />Nueva carpeta<span class="at">/{folderOf(entry)}</span></button>
     {#if showsReveal(phone)}
@@ -1085,7 +1074,7 @@
   .rowline:hover .racts, .rowline:focus-within .racts { display: flex; }
   .racts .icon-btn.sm { width: 20px; height: 20px; }
   /* Phone sheet items (design/hydro-sidebar 03): 52 px rows with the value at the right. */
-  .menu { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--p-row); padding: 0 20px; border-radius: 0; background: transparent; text-align: left; font: var(--t-body); color: var(--on-surface); }
+  .menu { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--p-row); padding: 0 20px; border-radius: 0; background: transparent; text-align: left; font: var(--t-body); color: var(--on-surface); text-decoration: none; }
   .menu.danger { color: var(--error); }
   .menu .at { margin-left: auto; max-width: 55%; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A file git reports deleted: struck through with its D, not openable, no actions. */

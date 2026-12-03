@@ -23,12 +23,11 @@ test("closing another console tab keeps the active one", () => {
   assert.equal(nextActive(["a", "b", "c"], "a", "c"), "c");
 });
 
-test("the banner shows the active console when its agent waits for you", () => {
-  const b = waitingBanner(space(con("a", "waiting"), con("b", "waiting")), "b", new Set());
-  assert.deepEqual(b && { id: b.console.id, active: b.active }, { id: "b", active: true });
+test("no banner while the waiting console is the one on screen: the question bar is already there (artboards 01/06)", () => {
+  assert.equal(waitingBanner(space(con("a"), con("b", "waiting")), "b", new Set()), null);
 });
 
-test("otherwise the banner shows the first waiting agent of the space, marked as not active", () => {
+test("elsewhere the banner shows the first waiting agent of the space, marked as not active", () => {
   const b = waitingBanner(space(con("a"), con("b", "working"), con("c", "waiting")), "a", new Set());
   assert.deepEqual(b && { id: b.console.id, active: b.active }, { id: "c", active: false });
 });

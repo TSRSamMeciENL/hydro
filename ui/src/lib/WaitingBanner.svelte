@@ -8,22 +8,16 @@
   let {
     b,
     project,
-    wide,
     now,
     tip,
-    ondiff,
-    onreply,
     onpick,
     ondismiss,
   }: {
     b: Banner;
     /** The space the banner's console belongs to, named after the headline. */
     project: string;
-    wide: boolean;
     now: number;
     tip: (a: AgentInfo, now: number, id: string) => string;
-    ondiff: () => void;
-    onreply: () => void;
     onpick: (id: string) => void;
     ondismiss: (id: string) => void;
   } = $props();
@@ -37,16 +31,11 @@
 <div class="banner" role="status">
   <AgentIcon kind={b.agent.kind} label={b.agent.label} size={20} />
   <span class="msg" title={tip(b.agent, now, b.console.id)}>
-    <span class="q"><b>{b.agent.label} necesita una decisión</b><span class="rest"> · {project} · {consoleName}</span></span>
+    <span class="q"><b>{b.agent.label} necesita una decisión</b><span class="rest">{' · '}{project} · {consoleName}</span></span>
     <span class="sub">{detail}</span>
   </span>
   <button class="btn ghost sm" onclick={dismiss}>Descartar</button>
-  {#if b.active}
-    {#if wide}<button class="btn ghost sm" onclick={ondiff}>Ver el diff</button>{/if}
-    <button class="btn warn sm reply" onclick={onreply}>Responder</button>
-  {:else}
-    <button class="btn warn sm reply" onclick={() => onpick(b.console.id)}>Abrir</button>
-  {/if}
+  <button class="btn warn sm reply" onclick={() => onpick(b.console.id)}>Responder</button>
 </div>
 
 <style>

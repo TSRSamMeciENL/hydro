@@ -205,12 +205,13 @@ export interface Banner {
   active: boolean;
 }
 
-/** The "needs a decision" banner: the active console's waiting agent, else the space's first waiting one. */
+/** The "needs a decision" banner: a waiting agent of the space that is not the console on screen. The console on
+ * screen already carries its own question bar, so its banner would repeat it (artboards 01/06). */
 export function waitingBanner(space: Space | null, activeId: string | null, dismissed: ReadonlySet<string>): Banner | null {
   if (!space) return null;
-  const waiting = space.consoles.filter((c) => c.agent?.state === "waiting" && !dismissed.has(c.id));
-  const c = waiting.find((c) => c.id === activeId) ?? waiting[0];
-  return c ? { console: c, agent: c.agent!, active: c.id === activeId } : null;
+  const waiting = space.consoles.filter((c) => c.agent?.state === "waiting" && !dismissed.has(c.id) && c.id !== activeId);
+  const c = waiting[0];
+  return c ? { console: c, agent: c.agent!, active: false } : null;
 }
 
 /** Dismissed banners stay hidden only while their agent keeps waiting. */

@@ -73,6 +73,44 @@ export interface Transfer {
   bps: number | null;
 }
 
+/** What the phone's card shows for one download; `id` tells the readings of one download from another's. */
+export interface TransferCard {
+  id: number;
+  name: string;
+  done: number;
+  total: number | null;
+  bps: number | null;
+  phase: "running" | "done" | "failed";
+  folder: string | null;
+  error: string | null;
+  /** The app's bridge is there: only then can "Abrir" and "Ver en Descargas" do anything. */
+  canopen: boolean;
+}
+
+/** A download that just started, before its first chunk. */
+export function newTransfer(id: number, name: string, canopen: boolean): TransferCard {
+  return { id, name, done: 0, total: null, bps: null, phase: "running", folder: null, error: null, canopen };
+}
+
+/**
+ * The card with one progress reading applied, as a new object so Svelte re-renders it; a reading that belongs to
+ * another download (or a closed card) leaves the card untouched.
+ */
+export function withProgress(card: TransferCard | null, id: number, p: Transfer): TransferCard | null {
+  return card?.id === id ? { ...card, done: p.done, total: p.total, bps: p.bps } : card;
+}
+
+/** The same download, saved: it reads the whole file even when its last chunk carried no total. */
+export function finishTransfer(card: TransferCard | null, id: number, saved: { name: string; folder: string }): TransferCard | null {
+  if (card?.id !== id) return card;
+  return { ...card, name: saved.name, folder: saved.folder, done: card.total ?? card.done, phase: "done" };
+}
+
+/** The same download, failed with the reason the machine answered. */
+export function failTransfer(card: TransferCard | null, id: number, error: string): TransferCard | null {
+  return card?.id === id ? { ...card, phase: "failed", error } : card;
+}
+
 /** What a streamed download needs; every dependency is injectable so the flow can be tested without a network. */
 export interface DownloadOptions {
   headers?: HeadersInit;

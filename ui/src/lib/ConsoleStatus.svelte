@@ -87,7 +87,8 @@
   const MODE_ICONS: Record<ModeKey, string> = { terminal: "i-terminal", files: "i-files", changes: "i-diff", history: "i-history", prs: "i-pr" };
   // App keeps what the bar knows for the centre's review tab labels; it hears it once per change, not per render.
   $effect(() => {
-    const c = { changed: changedCount, pr: bar.pr?.number ?? null };
+    // The Revisión counts (S11, item 10): changed files and how many pull requests are open, never a PR number.
+    const c = { changed: changedCount, pr: prs?.length ?? null };
     if (!space) return;
     untrack(() => oncontext?.(c));
   });
@@ -106,7 +107,7 @@
 {:else}
   <!-- The floating design's context bar (hydro-floating S3): the branch, nothing else. The narrow desktop adds the
        Vista central selector on the same one line; the activity and the agent live in the tab and the banner. -->
-  <div class="cs" class:tight role="group" aria-label="Contexto de la consola" title={space ? `${machine ? `${machine} › ` : ""}${space.name}` : undefined}>
+  <div class="cs" class:tight class:narrow role="group" aria-label="Contexto de la consola" title={space ? `${machine ? `${machine} › ` : ""}${space.name}` : undefined}>
     {#if br.text}
       <span class="brseg" title={br.title}><Icon name="i-branch" size={16} /><span class="t br">{br.text}</span></span>
     {/if}
@@ -132,6 +133,9 @@
   /* The narrow desktop's Vista central selector (cases 5-6): the app's segmented pill, its segments never shrinking (a
      761 px window cut "Historial" to "His…" and left PRs unreachable), so the strip scrolls instead. */
   .modes { max-width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; flex: 0 1 auto; }
+  /* The narrow desktop's Vista central selector (cases 5-6) sits on the LEFT, the branch on the RIGHT (item 7). */
+  .cs.narrow .modes { order: -1; }
+  .cs.narrow .brseg { order: 1; margin-left: auto; }
   .modes button { flex: none; font-size: 12px; white-space: nowrap; }
   .modes button :global(svg) { width: 13px; height: 13px; flex: none; }
   .modes .c { margin-left: 4px; font-family: var(--mono); font-weight: 600; color: var(--waiting); }

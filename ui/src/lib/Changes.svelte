@@ -16,6 +16,8 @@
     compact = false,
     file = null,
     onselect,
+    onlyDiff = false,
+    onopen,
   }: {
     token: string;
     space: Space;
@@ -24,6 +26,10 @@
     file?: string | null;
     /** On a wide desktop the right panel is a list: a row hands its file to the centre instead of opening a diff. */
     onselect?: (path: string) => void;
+    /** The right panel is open on Cambios: the centre keeps only the diff, its header and the file actions. */
+    onlyDiff?: boolean;
+    /** "Abrir en el editor": opens the file in a centre tab. */
+    onopen?: (path: string) => void;
   } = $props();
 
   type Source = "worktree" | "staged" | "refs";
@@ -145,6 +151,14 @@
     else picked = path;
   }
 
+  /** The header's previous/next file (artboard 02), wrapping around the changed files. */
+  function step(delta: number) {
+    const files = diff?.files ?? [];
+    if (!files.length) return;
+    const i = Math.max(0, files.findIndex((f) => f.path === selected));
+    choose(files[(i + delta + files.length) % files.length].path);
+  }
+
   const sources: [Source, string][] = [
     ["worktree", "Árbol de trabajo"],
     ["staged", "Preparados"],
@@ -157,12 +171,13 @@
   {@const p = splitPath(f.path)}
   <button class="row" class:active={f.path === selected} onclick={() => choose(f.path)} title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}>
     <Icon name={fileIcon(f.path)} size={15} />
-    <span class="path"><span class="nm {mark.tone}">{p.name}</span>{#if p.dir}<span class="dir">{p.dir.slice(0, -1)}</span>{/if}</span>
+    <span class="path"><span class="nm {mark.tone}">{p.name}</span><span class="dir">{p.dir ? p.dir.slice(0, -1) : "./"}</span></span>
     <span class="meta"><span class="plus">+{f.additions}</span><span class="minus">−{f.deletions}</span><span class="st {mark.tone}">{mark.letter}</span></span>
   </button>
 {/snippet}
 
-<div class="changes" class:viewing={!onselect && selected !== null} class:only-list={!!onselect}>
+<div class="changes" class:viewing={!onselect && selected !== null} class:only-list={!!onselect} class:only-diff={onlyDiff}>
+  {#if !onlyDiff}
   <div class="list">
     {#if onselect}
       <!-- The right panel's own head (S8, artboard 02): 44 px, the diff glyph, how many files changed, refresh, ⋯. -->
@@ -240,6 +255,7 @@
       </footer>
     {/if}
   </div>
+  {/if}
   {#if !onselect}
     <div class="view">
       {#if view.bar}<LoadBar label="Cargando diff" />{/if}
@@ -248,6 +264,13 @@
           {#each SKELETON_DIFF as w, i (i)}
             <div class="skline"><span class="skn">{i + 1}</span>{#if w}<Skeleton width={w} height={9} />{/if}</div>
           {/each}
+        </div>
+      {:else if view.reason}
+        <div class="loaderror" role="alert">
+          <Icon name="i-close" size={20} />
+          <div class="what">No se pudieron cargar los cambios</div>
+          <p class="why">{view.reason}</p>
+          <button class="btn tonal sm" onclick={load}><Icon name="i-refresh" size={15} /> Reintentar</button>
         </div>
       {:else if current}
         <header class="diffhead">
@@ -260,6 +283,11 @@
               <button class:on={!split} aria-pressed={!split} onclick={() => split && toggleSplit()}>Unificado</button>
               <button class:on={split} aria-pressed={split} onclick={() => !split && toggleSplit()} title="Lado a lado" aria-label="Lado a lado"><Icon name="i-split" size={16} /></button>
             </div>
+          {/if}
+          {#if onlyDiff}
+            <button class="icon-btn sm" aria-label="Archivo anterior" title="Archivo anterior" onclick={() => step(-1)}><Icon name="i-up" size={15} /></button>
+            <button class="icon-btn sm next" aria-label="Archivo siguiente" title="Archivo siguiente" onclick={() => step(1)}><Icon name="i-up" size={15} /></button>
+            {#if onopen}<button class="icon-btn sm" aria-label="Abrir en el editor" title="Abrir en el editor" onclick={() => onopen(current.path)}><Icon name="i-external" size={15} /></button>{/if}
           {/if}
         </header>
         <div class="body">
@@ -276,6 +304,8 @@
   .changes { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); height: 100%; min-height: 0; }
   /* The right panel (S11): its list alone; the diff is the centre's job. */
   .changes.only-list { grid-template-columns: minmax(0, 1fr); }
+  /* The right panel is open on Cambios: no second list, the diff takes the whole centre. */
+  .changes.only-diff { grid-template-columns: minmax(0, 1fr); }
   .list { display: flex; flex-direction: column; border-right: var(--hair); min-width: 0; min-height: 0; position: relative; }
   /* The panel's own head (S8, artboard 02 `.rhead`): the drawer's brand-row height, the glyph, the title, its count. */
   .rhead { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 14px; border-bottom: var(--hair); color: var(--on-surface-variant); flex: none; min-width: 0; }
@@ -334,6 +364,7 @@
   .diffhead { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 6px 3px 10px; min-width: 0; flex: none; }
   .diffhead .path { flex: 1; min-width: 0; font: 500 12px/20px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .back { display: none; margin-left: -4px; }
+  .next :global(svg) { rotate: 180deg; }
   /* The diff runs edge to edge under its header (artboard 02), not inside a second bordered card. */
   .body { flex: 1; min-height: 0; background: var(--surface-lowest); overflow: hidden; }
   @media (max-width: 760px), (pointer: coarse) {

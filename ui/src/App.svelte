@@ -113,7 +113,7 @@
   let quick = $state(false);
   /** Desktop: the review tab open in each space's centre (the changed files or a pull request), if any. */
   let reviews = $state<Record<string, CenterReview>>({});
-  /** What the context bar knows per space (changed files, the branch's pull request): the review tabs' labels. */
+  /** What the context bar knows per space (changed files, open pull requests): the review tabs' labels and counts. */
   let contexts = $state<Record<string, { changed: number | null; pr: number | null }>>({});
   /** The desktop shortcuts: their own chunk, so the first load only holds the call below (`keydown`). */
   let shortcuts: typeof import("./lib/shortcuts") | null = null;
@@ -515,7 +515,7 @@
   let centerReview = $derived(activeSpaceId ? (reviews[activeSpaceId] ?? null) : null);
   let reviewContext = $derived(activeSpaceId ? contexts[activeSpaceId] : undefined);
   /** The two numbers the Revisión rail badges (artboard 01): its changed files, and the open pull requests when known. */
-  let reviewCounts = $derived({ changes: reviewContext?.changed ?? null, prs: null as number | null });
+  let reviewCounts = $derived({ changes: reviewContext?.changed ?? null, prs: reviewContext?.pr ?? null });
 
   /** Opens Changes or a PR in the centre (the context bar's two buttons), replacing the review tab on screen. */
   function openReviewTab(next: CenterReview) {
@@ -1034,6 +1034,7 @@
           {now}
           {error}
           {banner}
+          counts={reviewCounts}
           {activeConsoleId}
           {review}
           {menu}
@@ -1230,14 +1231,9 @@
         {/if}
         {#if fileOn && activeSpace}
           <div class="layer fileon">
-            <div class="crumbs">
-              {#await loadCrumbs() then view}
-                <view.default machine={machineName} space={activeSpace} path={fileOn} onconsole={() => pickConsole(activeConsoleId)} onreveal={() => openView("files")} />
-              {:catch e}{@render chunkFail(e)}{/await}
-            </div>
             <div class="fbody">
               {#await loadFileTab() then view}
-                <view.default token={session!} spaceId={activeSpace.id} path={fileOn} onopen={openFile} onback={() => pickConsole(activeConsoleId)} ondirty={setDirty} />
+                <view.default token={session!} spaceId={activeSpace.id} path={fileOn} header={fileCrumbs} onopen={openFile} onback={() => pickConsole(activeConsoleId)} ondirty={setDirty} />
               {/await}
             </div>
           </div>
@@ -1245,7 +1241,7 @@
         {#if activeSpace && centerReview}
           <div class="layer reviewon">
             {#await loadCenterReview(centerReview) then view}
-              <view.default token={session!} space={activeSpace} review={centerReview} onclose={() => closeReview()} />
+              <view.default token={session!} space={activeSpace} review={centerReview} onlyDiff={wide && !collapsed && panel === "changes"} onopen={openFile} onclose={() => closeReview()} />
             {:catch e}{@render chunkFail(e)}{/await}
           </div>
         {/if}
@@ -1316,6 +1312,14 @@
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
+{#snippet fileCrumbs()}
+  {#if activeSpace && fileOn}
+    {#await loadCrumbs() then view}
+      <view.default machine={machineName} space={activeSpace} path={fileOn} onconsole={() => pickConsole(activeConsoleId)} onreveal={() => openView("files")} />
+    {:catch e}{@render chunkFail(e)}{/await}
+  {/if}
+{/snippet}
+
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
@@ -1325,7 +1329,7 @@
 
 {#snippet bannerBar(b: Banner)}
   {#await loadBanner() then view}
-    <view.default {b} project={activeSpace?.name ?? ""} {wide} {now} tip={agentTip} ondiff={() => openView("changes")} onreply={() => terminal?.focus()} onpick={pickConsole} ondismiss={dismissBanner} />
+    <view.default {b} project={activeSpace?.name ?? ""} {now} tip={agentTip} onpick={pickConsole} ondismiss={dismissBanner} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
@@ -1437,7 +1441,6 @@
   .viewport { position: relative; flex: 1; min-height: 0; container-type: inline-size; }
   .layer { position: absolute; inset: 0; }
   .fileon { display: flex; flex-direction: column; }
-  .crumbs { height: var(--status); flex: none; }
   .fbody { position: relative; flex: 1; min-height: 0; }
   .cstatus { position: absolute; inset: 0 0 auto; height: var(--row); }
   /* The 32 px context bar sits inside the console frame on a wide window only; under it is the terminal, then a file

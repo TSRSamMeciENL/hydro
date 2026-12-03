@@ -69,7 +69,7 @@
   .card { width: 100%; display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: var(--r-md); border: 1px solid var(--panel-line); background: var(--panel-bg); text-align: left; }
   .card .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
   .l1 { display: flex; align-items: center; gap: 4px; max-width: 100%; font-size: 14px; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .l1 .sub { font: 400 11.5px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; }
+  .l1 .sub { font: 400 11.5px var(--font); color: var(--outline); overflow: hidden; text-overflow: ellipsis; }
   .l2 { margin-top: 2px; font-size: 12px; line-height: 17px; color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
   .wsl { flex: none; padding: 0 4px; border-radius: var(--r-xs); background: var(--secondary-container); color: var(--on-secondary-container); font: 600 10px/14px var(--mono); letter-spacing: 0.04em; }
   .card .chip { margin-top: 8px; }

@@ -157,10 +157,10 @@ test("the phone screens write no raw colour, only tokens (S1)", () => {
 // T9 advisories on the phone layout: five 34 px project tabs must fit at 360-390 px (the fifth was cut to "Ag…"),
 // and the history header's "Solo esta rama frente a" must wrap at 360 px instead of being cut. T11 item 7 keeps the glyph
 // beside its label from 390 px and stacks them only below that.
-test("the five project tabs fit the narrowest phones, stacking their glyph over the label below 390 px (S13)", () => {
+test("the five project tabs fit the narrowest phones, stacking their glyph over the label below 420 px (S13)", () => {
   const s = style("PhoneProject");
   assert.doesNotMatch(s, /\.ptabs button :global\(svg\) \{ display: none \}/, "no tab drops its glyph");
-  assert.match(s, /@media \(max-width: 389px\) \{[\s\S]*?\.ptabs button \{[^}]*flex-direction: column/, "below 390 px the glyph sits over the label");
+  assert.match(s, /@media \(max-width: 419px\) \{[\s\S]*?\.ptabs button \{[^}]*flex-direction: column/, "below 420 px the glyph sits over the label");
 });
 
 test("the phone's history header lets its 'frente a' label wrap (S9, T9 advisory)", () => {

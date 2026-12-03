@@ -465,7 +465,7 @@
         >
           {#if renameId === c.id && !phone}
             <div class="edit">
-              {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{:else}<Icon name="i-terminal" size={18} />{/if}
+              {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} flat />{:else}<Icon name="i-terminal" size={18} />{/if}
               <input
                 class="rt"
                 bind:this={renameEl}
@@ -500,9 +500,9 @@
             >
               {#if phone}
                 {@const chip = consoleChip(c, (st) => agentLook(st).label)}
-                {#if chip.kind}<AgentIcon kind={chip.kind} label={c.agent?.label ?? ""} size={16} />{:else}<Icon name="i-terminal" size={16} />{/if}<span class="t">{chip.label}</span>{#if chip.dot}<span class="dot {chip.dot}"></span>{/if}
+                {#if chip.kind}<AgentIcon kind={chip.kind} label={c.agent?.label ?? ""} size={16} flat />{:else}<Icon name="i-terminal" size={16} />{/if}<span class="t">{chip.label}</span>{#if chip.dot}<span class="dot {chip.dot}"></span>{/if}
               {:else}
-                {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{:else}<Icon name="i-terminal" size={15} />{/if}
+                {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} flat />{:else}<Icon name="i-terminal" size={15} />{/if}
                 <!-- The console's own label, not the agent's, and nothing after it: the mockup's tab is one line. -->
                 <span class="t">{consoleLabel(c)}</span>
               {/if}
@@ -634,7 +634,7 @@
       {@const c = "console" in row.tab ? space.consoles.find((k) => "console" in row.tab && k.id === row.tab.console) : null}
       {#if i > 0 && !c && rows[i - 1] && "console" in rows[i - 1].tab}<div role="separator"></div>{/if}
       <button role="menuitem" tabindex="-1" class:on={row.active} aria-current={row.active ? "true" : undefined} onclick={() => { const t = row.tab; closeMenu(false); pick(t); }}>
-        {#if c?.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} size={16} />
+        {#if c?.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} size={16} flat />
         {:else if c}<Icon name="i-terminal" size={16} />
         {:else if "file" in row.tab}<Icon name={fileIcon(row.tab.file)} size={16} />{/if}
         <span class="t">{row.label}</span>
@@ -659,7 +659,7 @@
   .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; height: 30px; border-radius: var(--r-sm); }
   .tab > button[role="tab"] { display: flex; align-items: center; gap: 7px; height: 30px; max-width: 220px; padding: 0 4px 0 10px; background: transparent; color: var(--outline); font-size: 13px; font-weight: 400; border-radius: var(--r-sm); white-space: nowrap; }
   .tab > button[role="tab"] > :global(svg) { width: 15px; height: 15px; flex: none; }
-  .tab :global(.agent-ring svg) { width: 16px; height: 16px; }
+  .tab :global(.agent-ring svg), .tab :global(.agent-flat svg) { width: 16px; height: 16px; }
   .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .file .t { max-width: 200px; }
   .tab.preview .t { font-style: italic; }
@@ -677,7 +677,7 @@
   /* Rename in place: the agent's icon stays beside the field, which is the tab's own label. */
   .edit { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px 0 10px; }
   .edit > :global(svg) { width: 14px; height: 14px; flex: none; }
-  .edit :global(.agent-ring svg) { width: 18px; height: 18px; }
+  .edit :global(.agent-ring svg), .edit :global(.agent-flat svg) { width: 18px; height: 18px; }
   .rt { width: 120px; height: 20px; padding: 0 4px; font-size: 14px; }
   .tab .x { width: 18px; height: 18px; padding: 0; margin-right: 4px; display: grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--outline); opacity: 0; }
   .tab .x :global(svg) { width: 13px; height: 13px; }
@@ -743,7 +743,7 @@
   .phone .tab.active { background: var(--surface-highest); border-color: var(--outline); }
   .phone .tab.active::after { display: none; }
   .phone .tab > button[role="tab"] { position: relative; gap: 6px; padding: 0 10px; font-size: 12.5px; }
-  .phone .tab > button[role="tab"] > :global(svg), .phone .tab :global(.agent-ring svg) { width: 16px; height: 16px; }
+  .phone .tab > button[role="tab"] > :global(svg), .phone .tab :global(.agent-ring svg), .phone .tab :global(.agent-flat svg) { width: 16px; height: 16px; }
   .phone .t { max-width: 160px; }
   .phone .tab > button[role="tab"]::before { content: ""; position: absolute; inset: -7px 0; }
   .phone > .icon-btn { width: 40px; height: 40px; align-self: center; border-radius: var(--r-full); }

@@ -28,6 +28,7 @@
     now,
     error,
     banner,
+    counts,
     activeConsoleId,
     review,
     menu,
@@ -63,6 +64,8 @@
     now: number;
     error: string | null;
     banner: Banner | null;
+    /** The Revisión counts the console bar knows: changed files and open pull requests (item 10). */
+    counts: { changes: number | null; prs: number | null };
     activeConsoleId: string | null;
     review: "changes" | "prs";
     menu: "machine" | "project" | null;
@@ -152,7 +155,9 @@
   /** The console on screen; its label is the header's second line while the Consolas tab is open. */
   let activeConsole = $derived(here.consoles.find((c) => c.id === activeConsoleId) ?? null);
   let tabLabel = $derived(projectTabs.find(([t]) => t === tab)?.[1] ?? "");
-  let subtitle = $derived(tab === "consoles" && activeConsole ? consoleLabel(activeConsole) : tabLabel);
+  /** The Revisión header's second line: "Revisión · 12 cambios" (artboard 08 screen 4). */
+  let reviewCount = $derived(counts.changes === null ? null : plural(counts.changes, "cambio"));
+  let subtitle = $derived(tab === "consoles" && activeConsole ? consoleLabel(activeConsole) : tab === "review" && reviewCount ? `Revisión · ${reviewCount}` : tabLabel);
 </script>
 
 <header class="ptop">
@@ -211,8 +216,8 @@
   {:else}
     {#if tab === "review"}
       <div class="seg">
-        <button class:on={review === "changes"} onclick={() => onreview("changes")}>Cambios</button>
-        <button class:on={review === "prs"} onclick={() => onreview("prs")}>PRs</button>
+        <button class:on={review === "changes"} onclick={() => onreview("changes")}>Cambios{#if counts.changes !== null}<span class="mono">{counts.changes}</span>{/if}</button>
+        <button class:on={review === "prs"} onclick={() => onreview("prs")}>PRs{#if counts.prs !== null}<span class="mono">{counts.prs}</span>{/if}</button>
       </div>
     {/if}
     {#key `${tab}:${review}`}
@@ -264,9 +269,9 @@
   .ptabs button.on { background: var(--surface-high); color: var(--on-surface); }
   .ptabs .lb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptabs .app-badge { position: static; flex: none; }
-  /* Five tabs on the narrowest phones (T9 advisory): below 390 px the glyph sits over its label, so "Agentes" is not
-     cut to "Ag…" at 360 px and no tab loses its icon; from 390 px they fit side by side, as artboard 08 draws them. */
-  @media (max-width: 389px) {
+  /* Five tabs on the narrowest phones (item 9): below 420 px the glyph sits over its label, as 409a339 did, because the
+     side-by-side row truncates "Historial" at 390 px; from 420 px they fit side by side, as artboard 08 draws them. */
+  @media (max-width: 419px) {
     .ptabs { gap: 2px; padding: 0 6px 8px; }
     .ptabs button { position: relative; flex-direction: column; gap: 0; padding: 0; }
     .ptabs button :global(svg) { width: 15px; height: 15px; }
@@ -276,6 +281,7 @@
   .seg { display: inline-flex; gap: 2px; margin: 8px 12px; padding: 2px; align-self: flex-start; border-radius: var(--r-sm); border: 1px solid var(--panel-line); background: color-mix(in srgb, var(--surface-lowest) 35%, transparent); flex: none; }
   .seg button { height: 28px; padding: 0 12px; border-radius: var(--r-xs); background: transparent; font-size: 12px; color: var(--outline); }
   .seg button.on { background: var(--surface-high); color: var(--on-surface); }
+  .seg .mono { margin-left: 4px; font: 600 11px var(--mono); }
   .viewport { position: relative; flex: 1; min-height: 0; container-type: inline-size; }
   .pbody { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
   .pbody > .viewport { flex: 1; }

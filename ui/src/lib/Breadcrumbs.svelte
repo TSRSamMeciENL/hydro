@@ -44,7 +44,7 @@
 </nav>
 
 <style>
-  .crumbs { display: flex; align-items: center; height: var(--status); padding: 0 8px; min-width: 0; border-bottom: var(--hair); background: var(--surface-lowest); overflow: hidden; }
+  .crumbs { display: flex; align-items: center; height: var(--status); padding: 0 8px 0 0; min-width: 0; overflow: hidden; }
   ol { display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; white-space: nowrap; }
   li { display: flex; align-items: center; min-width: 0; flex: none; }
   /* The file name gives way last: the folders keep their names, a long file name ellipsizes. */

@@ -69,7 +69,7 @@ test("a console tab is the mockup's one-line 13 px pill with a 16 px agent icon 
   const css = style("lib/TabStrip.svelte");
   const tab = rule(css, ".tab > button[role=\"tab\"]");
   assert.match(tab, /font-size: 13px/, "the mockup's tab size (T11 fidelity)");
-  assert.match(css, /\.tab :global\(\.agent-ring svg\) \{ width: 16px; height: 16px; \}/, "the agent tile is 16 px");
+  assert.match(css, /\.tab :global\(\.agent-ring svg\), \.tab :global\(\.agent-flat svg\) \{ width: 16px; height: 16px; \}/, "the agent tile is 16 px");
   assert.equal(rule(css, ".tab .sub"), "", "no project sub-label: the mockup's tab is the console's own name");
   assert.doesNotMatch(markup("lib/TabStrip.svelte"), /class="sub/, "and nothing draws one");
   assert.match(markup("lib/TabStrip.svelte"), /<span class="t">\{consoleLabel\(c\)\}<\/span>/, "the label is the console's, never the agent's (artboard: 'console 1', not 'Claude')");
@@ -125,7 +125,7 @@ test("an agent row's second line is never empty: its last activity, else its sta
 test("the agent row's first line is the project alone, without the console suffix (S2)", () => {
   const drawer = style("lib/Drawer.svelte");
   const markupDrawer = markup("lib/Drawer.svelte");
-  assert.match(markupDrawer, /<b><span class="proj"><span class="pname">\{row\.project\}<\/span>(?=\{#if hooks)/, "the project keeps its own box");
+  assert.match(markupDrawer, /<b><span class="proj"><span class="pname">\{row\.project\}<\/span><\/span><\/b>/, "the project keeps its own box");
   assert.doesNotMatch(markupDrawer, /<small>\{row\.console\}<\/small>/, "no console label after the project");
   assert.doesNotMatch(drawer, /\.alist b small/, "and no style for it");
   assert.match(rule(drawer, ".alist b .pname"), /text-overflow: ellipsis/, "a long project name keeps its own ellipsis");

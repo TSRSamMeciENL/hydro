@@ -18,7 +18,7 @@ register(
     }`),
   import.meta.url,
 );
-const { amount, downloadPercent, downloadStream, downloadToDevice, folderLabel, openSaved, progressLabel, rate, showDownloads } =
+const { amount, downloadPercent, downloadStream, downloadToDevice, failTransfer, finishTransfer, folderLabel, newTransfer, openSaved, progressLabel, rate, showDownloads, withProgress } =
   await import("../src/lib/transfer.ts");
 
 const MiB = 1024 * 1024;
@@ -171,4 +171,36 @@ test("Abrir and Ver en Descargas post to the app's own bridge, and do nothing wi
   assert.equal(sent[0].name, "hydro-demo (1).mp4");
   assert.equal(openSaved("x.mp4", {}), false, "no bridge: the browser has no Downloads app to open");
   assert.equal(showDownloads({}), false);
+});
+
+// The card's state updates (S11 blocker): Files stored Svelte's $state proxy and compared it with the plain object it
+// made per download, so every progress update and the done state returned early and the phone stayed at "0%, 0,0 MB".
+// The flow now keeps its state in immutable readings, matched by the download's own id; this drives them as Files does.
+test("a download's progress and its done state reach the card, matched by the download's id", () => {
+  const started = newTransfer(7, "hydro-demo.mp4", true);
+  assert.deepEqual({ phase: started.phase, done: started.done, total: started.total }, { phase: "running", done: 0, total: null });
+
+  const mid = withProgress(started, 7, { done: 31.1 * MiB, total: 48.6 * MiB, bps: 4.2 * MiB });
+  assert.notEqual(mid, started, "progress yields a new card, so the UI re-renders");
+  assert.deepEqual({ done: mid!.done, total: mid!.total, bps: mid!.bps, phase: mid!.phase }, { done: 31.1 * MiB, total: 48.6 * MiB, bps: 4.2 * MiB, phase: "running" });
+  assert.equal(downloadPercent(mid!.done, mid!.total), 64, "the card reads 64 %");
+
+  const done = finishTransfer(mid, 7, { name: "hydro-demo.mp4", folder: "Downloads" });
+  assert.deepEqual({ phase: done!.phase, folder: done!.folder, name: done!.name }, { phase: "done", folder: "Downloads", name: "hydro-demo.mp4" });
+  assert.equal(done!.total, 48.6 * MiB);
+  assert.equal(folderLabel(done!.folder!), "Descargas", "the card says Guardado en Descargas");
+  assert.equal(done!.done, 48.6 * MiB, "done reads the whole file, even when no chunk reported the last bytes");
+
+  const failed = failTransfer(started, 7, "la máquina no responde");
+  assert.deepEqual({ phase: failed!.phase, error: failed!.error }, { phase: "failed", error: "la máquina no responde" });
+});
+
+test("a late reading from an older download leaves the card on screen alone", () => {
+  const older = newTransfer(1, "a.mp4", true);
+  const current = withProgress(newTransfer(2, "b.mp4", true), 2, { done: 10, total: 20, bps: null });
+  assert.equal(withProgress(current, 1, { done: 99, total: 100, bps: null }), current, "same card, no update");
+  assert.equal(finishTransfer(current, 1, { name: "a.mp4", folder: "Downloads" }), current, "an old download never marks this one done");
+  assert.equal(failTransfer(older, 2, "x"), older, "nor fails it");
+  assert.equal(withProgress(null, 1, { done: 1, total: 2, bps: null }), null, "a closed card stays closed");
+  assert.equal(finishTransfer(null, 1, { name: "a", folder: "Downloads" }), null);
 });

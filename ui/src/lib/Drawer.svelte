@@ -64,17 +64,18 @@
 </script>
 
 <div class="body">
-  <section class="sec" aria-label="Proyectos">
-    <div class="sechead">
-      <span class="lbl">Proyectos</span>
-      <span class="n">{shown.length}</span>
-      <button class="icon-btn sm mini" title="Abrir proyecto" aria-label="Abrir proyecto" onclick={oncreate}><Icon name="i-folder-plus" size={15} /></button>
-    </div>
+  <section class="sec projects" aria-label="Proyectos">
+    <!-- The search field comes first, then the section header (artboard 01). -->
     <label class="filter">
       <Icon name="i-search" size={14} />
       <input type="search" placeholder="Filtrar proyectos" aria-label="Filtrar proyectos" bind:value={query} />
       <kbd>Ctrl K</kbd>
     </label>
+    <div class="sechead">
+      <span class="lbl">Proyectos</span>
+      <span class="n">{shown.length}</span>
+      <button class="icon-btn sm mini" title="Abrir proyecto" aria-label="Abrir proyecto" onclick={oncreate}><Icon name="i-folder-plus" size={15} /></button>
+    </div>
     <ul class="list spaces">
       {#each shown as space (space.id)}
         {@const on = space.id === activeSpaceId && page === "console"}
@@ -126,8 +127,8 @@
 {row.project} / {row.console}
 {row.title}"
           >
-            <span class="ag"><AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={20} /></span>
-            <b><span class="proj"><span class="pname">{row.project}</span>{#if hooks?.silent(a.agent, row.key, now)}<span class="nh" aria-hidden="true"></span>{/if}</span></b>
+            <span class="ag"><AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={20} flat /></span>
+            <b><span class="proj"><span class="pname">{row.project}</span></span></b>
             <span class="chip status {row.state}"><span class="dot {row.state}"></span>{agentLook(row.state).label}</span>
             <span class="act">{row.activity}</span>
           </button>
@@ -149,11 +150,12 @@
 </div>
 
 <style>
-  /* Two sections, each never past half the panel and scrolling inside it (S1: "no pasa del medio generando scroll
-     interno"); the agents' block is anchored at the bottom and at least 40 % tall even with two agents. */
+  /* The projects take the remaining space; the agents' block is anchored at the bottom and sized to its content, up to
+     half the panel, so no empty area is left under the agents (S4). */
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .sec { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; max-height: 50%; }
-  .sec.agents { margin-top: auto; min-height: 40%; max-height: 50%; flex-shrink: 0; border-top: var(--hair); }
+  .sec.projects { flex: 1 1 auto; max-height: none; }
+  .sec.agents { margin-top: auto; max-height: 50%; flex-shrink: 0; border-top: var(--hair); }
   .sec .list { flex: 1 1 auto; }
   /* Section labels: label caps in the data's own stack, the count beside it, a small button at the right. */
   /* The mockup's section header (artboard 01 `.sec`): 28 px, 10.5 px UI-font caps, the mono count beside it and, on the
@@ -228,9 +230,6 @@
   .alist .act { grid-column: 2 / 4; font: 12px/18px var(--font); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .nav-item:hover .act, .nav-item.active .act { color: var(--on-surface-variant); }
   .alist .nav-item.waiting .act { color: var(--on-waiting-container); }
-  /* Not reporting through hooks: a muted dot after the project name; the row's tooltip says why. It sits outside the
-     name's own ellipsis box, so the dot never cuts the last letter of the project (S10). */
-  .alist b .nh { flex: none; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--outline); }
   .hint { margin: 0; padding: 2px 8px 6px; font-size: 12px; line-height: 17px; color: var(--on-surface-variant); }
 
   /* The mockup's foot (artboard 01 `.lfoot .bb`): two bordered buttons side by side, 32 px tall, no counts. */

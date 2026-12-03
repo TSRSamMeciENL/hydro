@@ -6,7 +6,7 @@
   import type { AgentRef } from "./machines";
   import { machineStatus } from "./machines";
   import { agentLook } from "./agentState";
-  import { branchLabel, projectAvatar, spaceBadge } from "./sidebar";
+  import { branchLabel, spaceBadge } from "./sidebar";
   import { consoleLabel } from "./consoleTabs";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
@@ -23,6 +23,7 @@
     onopen,
     onprocesses,
     onsettings,
+    oncreate,
   }: {
     spaces: Space[];
     branches: Record<string, string | null>;
@@ -35,7 +36,15 @@
     onopen: (spaceId: string, consoleId: string) => void;
     onprocesses: () => void;
     onsettings: () => void;
+    oncreate: () => void;
   } = $props();
+
+  /** The drawer's tone for a project tile, one of the mockup's five (artboard 01 `.t-a`…`.t-e`). */
+  function tone(name: string): string {
+    let h = 0;
+    for (const ch of name.toLowerCase()) h = (h * 31 + (ch.codePointAt(0) ?? 0)) % 5;
+    return `t-${"abcde"[h]}`;
+  }
 
   /** A project's tooltip: its name and its branch (S2: no change counts). */
   function projectTitle(space: Space): string {
@@ -48,10 +57,11 @@
     {@const on = space.id === activeSpaceId && page === "console"}
     {@const badge = spaceBadge(space, machineStatus)}
     <button class="railbtn" class:on aria-label={space.name} title={projectTitle(space)} onclick={() => onselect(space.id)}>
-      <span class="av" aria-hidden="true">{projectAvatar(space.name)}</span>
+      <span class="av {tone(space.name)}" aria-hidden="true">{space.name.slice(0, 1).toUpperCase()}</span>
       {#if badge?.tone === "waiting"}<span class="nb" aria-hidden="true">{badge.count}</span>{/if}
     </button>
   {/each}
+  <button class="railbtn tiny" title="Abrir proyecto" aria-label="Abrir proyecto" onclick={oncreate}><Icon name="i-plus" size={16} /></button>
 </div>
 
 <div class="railsec foot" aria-label="Agentes">
@@ -85,8 +95,13 @@
   .railbtn:hover { color: var(--on-surface); }
   .railbtn.tiny { height: 32px; }
   .railbtn.on::before { content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--primary); }
-  .railbtn.on .av { background: var(--primary-container); color: var(--on-primary-container); }
-  .av { width: 24px; height: 22px; display: grid; place-items: center; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 11px/1 var(--mono); text-transform: lowercase; }
+  /* A project tile is one coloured capital letter, the drawer's five tones (artboard 05). */
+  .av { width: 22px; height: 22px; display: grid; place-items: center; border-radius: var(--r-xs); font: 700 11px/1 var(--font); }
+  .av.t-a { background: var(--primary-container); color: var(--on-primary-container); }
+  .av.t-b { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .av.t-c { background: var(--done-container); color: var(--done); }
+  .av.t-d { background: var(--surface-highest); color: var(--git-mod); }
+  .av.t-e { background: var(--closed-bg); color: var(--error); }
   /* "2 need you" over the avatar: colour, number and shape, with the count in the button's own label. */
   .nb { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 3px; border-radius: var(--r-full); background: var(--waiting); color: var(--on-waiting); font: 700 10.5px/16px var(--mono); text-align: center; }
 </style>

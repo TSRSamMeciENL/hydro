@@ -107,11 +107,11 @@
 
 {#if rail}
   <div class="brand rail" data-tauri-drag-region>
-    <button class="icon-btn rail-toggle" aria-label="Expandir el panel lateral (Ctrl+Shift+B)" title="Expandir el panel lateral · Ctrl+Shift+B" onclick={ontoggle}>
-      {@render fold(false)}
+    <button class="logo rail-toggle" aria-label="Expandir el panel lateral (Ctrl+Shift+B)" title="Expandir el panel lateral · Ctrl+Shift+B" onclick={ontoggle}>
+      <Icon name="i-hydro" size={18} />
     </button>
   </div>
-  <SidebarRail {spaces} {branches} {agents} {activeSpaceId} {activeConsoleId} {page} {settingsOpen} {onselect} {onopen} {onprocesses} {onsettings} />
+  <SidebarRail {spaces} {branches} {agents} {activeSpaceId} {activeConsoleId} {page} {settingsOpen} {onselect} {onopen} {onprocesses} {onsettings} {oncreate} />
 {:else}
   <!-- The desktop app's title bar starts at this row's right edge, so its empty parts drag the window like the bar's
        (sidebar-redesign S10); the collapse button keeps its own hit area outside the drag regions. -->
@@ -152,13 +152,15 @@
   .brand.rail { padding: 0; justify-content: center; }
   .logo { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
   .logo :global(svg) { width: 12px; height: 12px; }
+  .brand.rail .logo { border: 0; padding: 0; }
   .name { font: 600 14px/20px var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
-  /* The machine as a button (artboard 12's `.hostbtn`): a dot, its name and a small chevron. */
-  .host { display: inline-flex; align-items: center; gap: 6px; height: 26px; min-width: 0; padding: 0 6px 0 8px; border-radius: var(--r-sm); border: 1px solid var(--panel-line); background: var(--surface-low); color: var(--on-surface-variant); font: 11.5px/16px var(--mono); }
-  .host:hover { color: var(--on-surface); }
-  .host.on { border-color: color-mix(in srgb, var(--primary) 55%, transparent); background: var(--row-on); color: var(--on-surface); }
+  /* The machine as a plain button (item 3): the state dot and an 11.5 px mono name, no pill; its chevron waits for a
+     hover or a keyboard focus. */
+  .host { display: inline-flex; align-items: center; gap: 6px; height: 22px; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--on-surface-variant); font: 11.5px/16px var(--mono); }
+  .host:hover, .host.on { color: var(--on-surface); }
   .host > .dot { flex: none; }
-  .host .i { width: 13px; height: 13px; flex: none; }
+  .host .i { width: 13px; height: 13px; flex: none; opacity: 0; }
+  .host:hover .i, .host:focus-visible .i, .host.on .i { opacity: 1; }
   /* A lazy chunk that cannot load says so instead of leaving an empty corner. */
   .chunk { position: absolute; left: 8px; top: calc(100% - 4px); z-index: 13; width: calc(100% - 16px); padding: 8px 10px; border: 1px solid var(--panel-line); border-radius: var(--r-sm); background: var(--surface-container); box-shadow: var(--shadow-dialog); font: var(--t-meta); color: var(--on-surface-variant); }
   .rail-toggle { margin-left: auto; color: var(--on-surface-variant); }
