@@ -132,6 +132,30 @@ are refused.
 | `POST /api/consoles/{id}/attachments` | one multipart part `file`, png/jpg/jpeg/gif/webp (≤ 20 MiB) → 201 `{path, name, size, wsl_path?}` (`wsl_path` = `/mnt/<drive lower>/…` when the console was started as WSL or `wsl.exe` is in its process tree, `attachments.rs:155-168`); stored in `<state>/attachments/<console>/`, never the project; files > 7 days pruned on each attach; console/space delete clears its folder | 400 `only images can be attached (png, jpg, gif, webp)`, `attach one image in a part named "file"`, `attach one image at a time`; 404 `console not found`; 413 `image too large (max 20 MiB)` | `attachments.rs` |
 | `POST /api/spaces/{id}/upload?path=&overwrite=1` | multipart files (≤ 1 GiB request, `api.rs:29`) → 201 `TreeEntry[]`; all-or-nothing | 400 `not a directory`, `invalid file name`, `duplicate file name: <n>`, multipart text; 409 `file exists: <n>` (without `overwrite=1`), `cannot replace: <n>` | `files.rs:572` (`upload`), `:40-69` (`FsErr`) |
 
+### Open in Explorer (owner or a paired desktop) — `crates/hydrod/src/reveal.rs`
+
+`POST /api/spaces/{id}/reveal` (phase 19 S10, artboard 16) opens a space path in the file manager of the PC running
+that hydrod, so a client never has to mirror a folder by hand. The UI shows it as a row action in Archivos ("Abrir en
+el Explorador" for a folder, "Mostrar en el Explorador" for a file, `Shift+Alt+R`); on another machine the label names
+it ("Abrir en <machine>") and on a phone the action is hidden.
+
+- Auth: the owner token, or a paired **desktop** device key. A device whose `platform` names a phone or tablet
+  (`android`, `ios`, `iphone`, `ipad`, `tablet`, the same test that draws a phone icon in `ui/src/lib/devices.ts`)
+  gets 403 `a phone cannot open this PC's Explorer` — never a launched process on the PC. The platform is
+  self-reported at pairing, so this guards the ordinary client and not a device that lies about it.
+- Request `{path}` — relative to the space with `/`, empty for the space's own folder. It is resolved with
+  `files::Sandbox`, so every read-route path rule applies: escapes, drives and `..` → 400 `path escapes the space`,
+  a path that is not there → 404 `path not found`, an unknown space → 404 `space not found`.
+- Answer `200 {path, dir}`: `path` is the absolute path handed to Explorer as that PC sees it, `dir` says whether a
+  folder was opened (`true`) or a file's folder with the file selected (`false`). A folder runs `explorer.exe <path>`,
+  a file `explorer.exe /select,<path>` as one argument. A WSL space is mapped to
+  `\\wsl.localhost\<distro>\<linux path>\<relative path>` (the legacy `\\wsl$\` alias is not used); any other space
+  answers its canonical path without the `\\?\` (or `\\?\UNC\`) prefix, which Explorer does not accept.
+- Explorer exits non-zero even when it opened the folder, so only a failure to start it is an error: 500 `cannot open
+  Explorer: <reason>`. Nothing is started when a path is refused.
+- Audited `explorer.opened` `{space_id, path, dir}` with the space-relative path, never the absolute one.
+- Additive and backward compatible: an older daemon answers 404 and the UI simply has no such menu item.
+
 ## Git (any) — `crates/hydrod/src/git.rs`
 
 Common errors (`git.rs:42-58`): 400 `not a git repository`; 400 `git refuses this repository (dubious ownership); add it

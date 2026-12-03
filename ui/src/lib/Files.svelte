@@ -1,16 +1,17 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { api, getPreferences, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
+  import { api, getPreferences, isRemote, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
   import { Conflict, downloadClick, downloadUrl, formatSize, upload } from "./transfer";
   import { ask } from "./dialog";
-  import { focusAfterDelete, ignoredPaths, indexStatus, movedPath, movePaths, nameRange, rowStatus, treeKey, treeRows, withDeleted } from "./explorer";
+  import { focusAfterDelete, ignoredPaths, indexStatus, movedPath, movePaths, nameRange, revealItem, revealKey, rowStatus, showsReveal, treeKey, treeRows, withDeleted } from "./explorer";
   import { deleteMessage, dropDrafts, joinPath, moveDrafts, parentPath, unsavedMessage, validName, type DraftStorage } from "./fileEdit";
-  import { countTree, fsOp } from "./fileOps";
+  import { countTree, fsOp, revealInExplorer } from "./fileOps";
   import { fileIcon } from "./fileIcons";
   import { openFileRows, openFiles, type OpenFiles, type OpenFilesAction } from "./tabs";
   import { absolutePath, announceMoved, onReveal, revealSteps, type Reveal } from "./tabStrip";
   import { footer, fresh, listings, loadListing, type Listing } from "./quickOpen";
   import { searchFiles, type Hit } from "./fileSearch";
+  import type { MachineInfo } from "./machines";
   import { onFilesCommand } from "./shortcuts";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
@@ -365,6 +366,41 @@
   /** Touch and phones get the bottom sheet for a row's actions; a mouse gets the menu at the pointer. */
   const touchLayout = () => matchMedia("(max-width: 760px), (pointer: coarse)").matches;
 
+  /** The phone layout: the file-manager action of that PC is hidden there (S10). */
+  let phone = $state(false);
+  $effect(() => {
+    const mq = matchMedia("(max-width: 760px)");
+    const sync = () => (phone = mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  });
+
+  /** The PC running that hydrod, when this client is not on it: the action then says where it opens (S10). */
+  let machineName = $state<string | null>(null);
+  $effect(() => {
+    const t = token;
+    if (!showsReveal(phone) || !isRemote(t)) return;
+    let live = true;
+    api<MachineInfo>(t, "GET", "/machine").then(
+      (m) => live && (machineName = m.name || null),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  });
+
+  /** Opens the row's folder on the PC running that hydrod: the folder itself, or the file's with the file selected. */
+  async function openInExplorer(entry: TreeEntry) {
+    closeActions();
+    try {
+      await revealInExplorer(call, space.id, entry.path);
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+
   function rowEl(path: string): HTMLElement | undefined {
     return [...(tree?.querySelectorAll<HTMLElement>("button[data-path]") ?? [])].find((el) => el.dataset.path === path);
   }
@@ -532,8 +568,13 @@
     }
   }
 
-  /** F2, Delete and Shift+F10 (or the menu key) on a row. */
+  /** F2, Delete, Shift+Alt+R and Shift+F10 (or the menu key) on a row. */
   function rowKey(ev: KeyboardEvent, entry: TreeEntry) {
+    if (revealKey(ev)) {
+      ev.preventDefault();
+      void openInExplorer(entry);
+      return;
+    }
     const act = treeKey(ev);
     if (!act) return;
     ev.preventDefault();
@@ -802,6 +843,9 @@
   <Sheet title={entry.name} onclose={() => closeActions()}>
     <button class="menu" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={20} />Nuevo archivo<span class="at">/{folderOf(entry)}</span></button>
     <button class="menu" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={20} />Nueva carpeta<span class="at">/{folderOf(entry)}</span></button>
+    {#if showsReveal(phone)}
+      <button class="menu" onclick={() => openInExplorer(entry)}><Icon name="i-files" size={20} />{revealItem(entry.dir, machineName).label}</button>
+    {/if}
     <button class="menu" onclick={() => startRename(entry)}><Icon name="i-edit" size={20} />Renombrar</button>
     <button class="menu danger" onclick={() => remove(entry)}><Icon name="i-trash" size={20} />Eliminar…</button>
     <button class="menu" onclick={() => copyText(absolutePath(space.cwd, entry.path))}><Icon name="i-link" size={20} />Copiar ruta</button>
@@ -818,10 +862,14 @@
     bind:this={menuEl}
     onkeydown={menuKeys}
     style:left="{Math.max(4, Math.min(menu.x, innerWidth - 244))}px"
-    style:top="{Math.max(4, Math.min(menu.y, innerHeight - 216))}px"
+    style:top="{Math.max(4, Math.min(menu.y, innerHeight - 260))}px"
   >
     <button role="menuitem" tabindex="-1" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={16} />Nuevo archivo<span class="r">/{folderOf(entry)}</span></button>
     <button role="menuitem" tabindex="-1" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={16} />Nueva carpeta</button>
+    {#if showsReveal(phone)}
+      <div role="separator"></div>
+      <button role="menuitem" tabindex="-1" onclick={() => openInExplorer(entry)}><Icon name="i-files" size={16} />{revealItem(entry.dir, machineName).label}<kbd>{revealItem(entry.dir, machineName).hint}</kbd></button>
+    {/if}
     <div role="separator"></div>
     <button role="menuitem" tabindex="-1" onclick={() => startRename(entry)}><Icon name="i-edit" size={16} />Renombrar<kbd>F2</kbd></button>
     <button role="menuitem" tabindex="-1" class="danger" onclick={() => remove(entry)}><Icon name="i-trash" size={16} />Eliminar<kbd>Del</kbd></button>

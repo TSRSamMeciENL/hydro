@@ -13,7 +13,10 @@ import {
   movedPath,
   movePaths,
   nameRange,
+  revealItem,
+  revealKey,
   rowStatus,
+  showsReveal,
   treeKey,
   treeRows,
   withDeleted,
@@ -219,4 +222,28 @@ test("tree keys: F2 renames, Delete deletes, Shift+F10 or the menu key opens the
   assert.equal(k("F10"), null);
   assert.equal(k("Enter"), null);
   assert.equal(treeKey({ key: "Delete", shiftKey: false, ctrlKey: true, altKey: false, metaKey: false }), null, "a modified Delete is left alone");
+});
+
+test("Shift+Alt+R asks to open the row in the PC's file manager, and nothing else does", () => {
+  const k = (over: Partial<Record<"key" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey", string | boolean>> = {}) =>
+    revealKey({ key: "r", shiftKey: true, ctrlKey: false, altKey: true, metaKey: false, ...over } as Parameters<typeof revealKey>[0]);
+  assert.equal(k(), true);
+  assert.equal(k({ key: "R" }), true, "the shifted letter");
+  assert.equal(k({ shiftKey: false }), false, "Alt+R is someone else's");
+  assert.equal(k({ altKey: false }), false, "Shift+R is someone else's");
+  assert.equal(k({ ctrlKey: true }), false);
+  assert.equal(k({ metaKey: true }), false);
+  assert.equal(k({ key: "f" }), false);
+});
+
+test("the file manager action says what it does, and on which machine when this client is not on it", () => {
+  assert.deepEqual(revealItem(true, null), { label: "Abrir en el Explorador", hint: "Shift Alt R" });
+  assert.deepEqual(revealItem(false, null), { label: "Mostrar en el Explorador", hint: "Shift Alt R" });
+  assert.deepEqual(revealItem(true, "laptop-perseo"), { label: "Abrir en laptop-perseo", hint: "Shift Alt R" });
+  assert.deepEqual(revealItem(false, "laptop-perseo"), { label: "Mostrar en laptop-perseo", hint: "Shift Alt R" });
+});
+
+test("the file manager action never shows on a phone", () => {
+  assert.equal(showsReveal(false), true);
+  assert.equal(showsReveal(true), false);
 });

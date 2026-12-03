@@ -320,6 +320,22 @@ pub struct FileWritten {
     pub modified: u64,
 }
 
+/// A space path to open in the file manager of the PC running that hydrod (`POST /api/spaces/{id}/reveal`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevealRequest {
+    /// Relative to the space, `/` separators; empty is the space's own folder.
+    pub path: String,
+}
+
+/// Where the daemon opened it, as that PC sees it: a folder opens itself, a file opens its folder with it selected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Revealed {
+    /// The absolute path handed to the file manager (a WSL space answers its `\\wsl.localhost\<distro>\…` path).
+    pub path: String,
+    /// True for a folder, false for a file that was selected inside its folder.
+    pub dir: bool,
+}
+
 /// One file-system change from the tree (`POST /api/spaces/{id}/fs`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsRequest {

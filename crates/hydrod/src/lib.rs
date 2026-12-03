@@ -23,6 +23,7 @@ mod modes;
 mod pairing;
 mod procs;
 pub mod push;
+pub mod reveal;
 pub mod shells;
 mod store;
 pub mod tailscale;
@@ -207,6 +208,8 @@ struct Inner {
     push: push::Push,
     /// GitHub sign-in, access and update state for this machine.
     updates: updates::Updates,
+    /// Starts the file manager that opens a space path (`POST /api/spaces/{id}/reveal`).
+    reveal: Mutex<Arc<dyn reveal::Opener>>,
 }
 
 /// A distro's process list for a console: what its probe last answered, and when.
@@ -311,6 +314,7 @@ impl Daemon {
                 repaint_grace: Mutex::new(api::REPAINT_GRACE),
                 push,
                 updates,
+                reveal: Mutex::new(Arc::new(reveal::Explorer)),
             }),
         };
         // Logs whether pushing is set up.
@@ -1123,6 +1127,18 @@ impl Daemon {
             Some(first) => *first = addr,
             None => listen.push(addr),
         }
+    }
+
+    /// Replaces the program that opens a space path in this PC's file manager; for tests, which record instead of
+    /// launching Explorer.
+    #[doc(hidden)]
+    pub fn set_reveal_opener(&self, opener: Arc<dyn reveal::Opener>) {
+        *self.inner.reveal.lock().unwrap() = opener;
+    }
+
+    /// The file manager's opener (`reveal::Explorer` in production).
+    pub(crate) fn reveal_opener(&self) -> Arc<dyn reveal::Opener> {
+        Arc::clone(&*self.inner.reveal.lock().unwrap())
     }
 
     /// The port the daemon listens on (also on Tailscale).
