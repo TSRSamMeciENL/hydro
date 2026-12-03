@@ -182,6 +182,9 @@ struct Inner {
     tailnet_host: Mutex<Option<String>>,
     /// Serializes enabling Tailscale, so two requests never add two listeners.
     tailscale_op: tokio::sync::Mutex<()>,
+    /// Serializes a space's restore: the emptiness check and the whole creation loop run under it, so two clients
+    /// opening the same project at once never double its consoles.
+    restore_lock: tokio::sync::Mutex<()>,
     /// Cancelled to stop the listeners added at runtime.
     listeners: tokio_util::sync::CancellationToken,
     /// What each console's agent last reported through its hooks.
@@ -299,6 +302,7 @@ impl Daemon {
                 listen: Mutex::new(Vec::new()),
                 tailnet_host: Mutex::new(None),
                 tailscale_op: tokio::sync::Mutex::new(()),
+                restore_lock: tokio::sync::Mutex::new(()),
                 listeners: tokio_util::sync::CancellationToken::new(),
                 reported: Mutex::new(HashMap::new()),
                 hooked: Mutex::new(HashMap::new()),

@@ -113,15 +113,20 @@ you rely on one.
   WSL work. A WSL space always gets `wsl::console_command` with its Linux path; a Windows space only with
   `wsl: true`, in `wsl::default_distro` with the Windows cwd (none → 400 `WSL is not installed on this machine`).
   `space_view` derives `Space.wsl` from the cwd on every read (`:123`). `start_console` does the resolving and
-  spawning for both `create_console` and `restore_consoles`; `opened` adds the result to the space, saves the
-  space's list and audits it.
-- Saved consoles (`remember_consoles`, `restore_consoles`, `store::SavedConsole`): every create, rename, reorder,
-  close and restore rewrites the space's `consoles` list in `state.json` from the live consoles, in their order, as
+  spawning for both `create_console` and `restore_consoles`; `opened` adds the result to the space (`register_console`:
+  push, audit `console.created`, WSL hooks), saves the space's list and publishes `spaces`.
+- Saved consoles (`remember_consoles`, `restore_consoles`, `store::SavedConsole`): every create, rename, reorder and
+  close rewrites the space's `consoles` list in `state.json` from the live consoles, in their order, as
   `{name?, command?, wsl?}` — the `CreateConsole` body each console was created with (`Console.kind`, `console.rs`),
-  never output, environment or secret. A write error is logged and never fails the action. `POST
+  never output, environment or secret. `remember_consoles` reads the live list under the same store lock as the write,
+  so two events can never persist the older list last. A write error is logged and never fails the action. `POST
   /api/spaces/{id}/consoles/restore` (404 `space not found`) creates nothing and answers the live consoles when the
   space has any; otherwise it starts the saved list in order, in the space's cwd, with the saved names (`[]` when
-  nothing was saved). Deleting a space drops its list with the record; a shutdown writes nothing.
+  nothing was saved). It holds `Inner::restore_lock` across the emptiness check and the whole loop, so two clients
+  opening a project at once never double it, and it never writes `state.json`: a saved console whose kind no longer
+  starts is skipped (the entry stays saved for the next open) and the answer is the consoles that did start, 200; the
+  start error is answered only when nothing started. A space deleted mid-restore closes what it started and answers
+  404. Deleting a space drops its list with the record; a shutdown writes nothing.
 - `get_preferences`/`set_preferences` (`:396-415`): the daemon-wide preferences, any authenticated principal (the
   owner token or a paired device key: a phone changes them from its own Settings). The PUT takes the object
   `{"show_ignored": bool}` only (a bare value or a sequence is a 400 `body must be {"show_ignored": true|false}`),

@@ -40,3 +40,21 @@ shells (same name, kind and order) in its folder. Branch `feat/restore-consoles`
 - L3 (finding): today `state.json` holds only spaces (`store.rs` `SpaceRecord {id,name,cwd}`); consoles live in memory
   and are lost when hydrod stops. Routes involved: `POST /spaces/{id}/consoles`, `PUT /spaces/{id}/consoles/order`,
   `PATCH|DELETE /consoles/{id}`.
+- L4 (verifier, T1 correction): the first T1 daemon work failed review on two blocking defects and left two follow-ups.
+  **B1 (S1)**: the restore loop went through `opened`, which rewrites `state.json` from the live consoles after each
+  start, so a partly failing restore truncated the saved list — saved `[a,b,c]`, `b` cannot start → `state.json` `[a]`,
+  `c` never started and lost. **B2 (S3)**: two simultaneous `POST …/consoles/restore` on an empty space both passed the
+  emptiness check and doubled the consoles, and the doubled list was saved. **A1**: `remember_consoles` read the live
+  list before taking the store lock, so two events on one space could persist the older list last. **A2**: a space
+  deleted mid-restore left the consoles it had started attached to it. Fixes: a restore now holds `Inner::restore_lock`
+  across the emptiness check and the whole creation loop, and **never writes `state.json`** (it restores from that list,
+  so no start failure and no crash mid-restore can shrink or reorder it); `remember_consoles` reads the live list under
+  the same store lock as its write; a saved console that cannot start is skipped while the rest come back, its entry
+  stays saved for the next open, and the route answers **200 with the consoles that did start** — the start error is
+  answered only when nothing started, and 404 when the space is deleted mid-restore, closing what it already started.
+  Pinned by `tests/restore_consoles.rs` `concurrent_restores_never_double_the_consoles`,
+  `a_restore_that_cannot_start_one_console_keeps_the_saved_list`,
+  `an_old_state_file_keeps_show_ignored_and_every_space_after_a_console_event`,
+  `concurrent_console_events_on_different_spaces_keep_every_spaces_list`. A2 is fixed by the same rule (the failed entry's
+  404 closes what it started) but has no deterministic test: the public API offers no way to open the mid-restore window
+  on purpose, so it stays covered by review only.

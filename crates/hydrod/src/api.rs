@@ -322,26 +322,33 @@ async fn start_console(d: &Daemon, space_id: Uuid, req: &CreateConsole) -> ApiRe
         .map_err(|e| ApiErr::bad_request(format!("no se pudo iniciar la consola: {e}")))
 }
 
-/// Adds a console the daemon just started to its space, saves what the space has open and audits it: what every
-/// console create does, so a later [`restore_consoles`] brings it back. Answers the wire view of the console.
-async fn opened(d: &Daemon, console: &Arc<Console>, who: &auth::Who) -> hydro_proto::Console {
+/// Adds a console the daemon just started to its space and audits it: the part of opening one that every route doing
+/// it shares, restore included. A WSL console installs Hydro's Linux hooks in the background here, every time it
+/// starts, so an agent installed later is picked up.
+fn register_console(d: &Daemon, console: &Arc<Console>, who: &auth::Who) {
     d.inner.consoles.lock().unwrap().push(Arc::clone(console));
-    remember_consoles(d, console.space_id).await;
     d.audit("console.created", who.actor.clone(), who.ip, console_detail(console));
-    d.publish_spaces();
-    // A WSL console installs Hydro's Linux hooks in the background, every time it starts: an agent installed later
-    // is picked up.
     if let Some(distro) = &console.wsl {
         d.install_wsl_hooks(distro.clone());
     }
+}
+
+/// Adds a console the daemon just started to its space, saves what the space has open and audits it: what every
+/// console create does, so a later [`restore_consoles`] brings it back. Answers the wire view of the console.
+async fn opened(d: &Daemon, console: &Arc<Console>, who: &auth::Who) -> hydro_proto::Console {
+    register_console(d, console, who);
+    remember_consoles(d, console.space_id).await;
+    d.publish_spaces();
     d.console_info(console)
 }
 
 /// Saves the consoles the space has open right now, in their order, in `state.json`: the name the user gave each one
 /// and the kind it was created as, which is all [`restore_consoles`] needs. A console whose process exited on its own
-/// is still open until the user closes it, so it stays listed. A failed write is logged, never returned: it costs the
+/// is still open until the user closes it, so it stays listed. The live list is read under the same lock as the write,
+/// so two console events can never persist the older list last. A failed write is logged, never returned: it costs the
 /// next restore, not the action that caused it.
 async fn remember_consoles(d: &Daemon, space_id: Uuid) {
+    let mut store = d.inner.store.lock().await;
     let saved: Vec<crate::store::SavedConsole> = d
         .consoles_of(space_id)
         .iter()
@@ -351,7 +358,6 @@ async fn remember_consoles(d: &Daemon, space_id: Uuid) {
             wsl: c.kind.wsl,
         })
         .collect();
-    let mut store = d.inner.store.lock().await;
     if let Err(e) = store.set_space_consoles(space_id, saved) {
         tracing::error!("no se pudieron guardar las consolas del espacio: {e:#}");
     }
@@ -362,11 +368,20 @@ async fn remember_consoles(d: &Daemon, space_id: Uuid) {
 /// command beyond that kind's own program is replayed and no scrollback comes back (the old processes are gone). A
 /// space that already has consoles is answered as it is and nothing is created, so two clients opening the same project
 /// at once never double it; a space that saved nothing answers `[]`.
+///
+/// One restore runs at a time, and the emptiness check and the whole creation loop are inside it: two clients opening
+/// the same project at once can never both find it empty. A saved console whose kind can no longer start (its program
+/// is gone, WSL is uninstalled) is skipped rather than fatal: the rest still come back, that entry stays in the saved
+/// list for the next open, and the answer is `200` with the consoles that did start; the failure itself is answered
+/// only when nothing started. A restore never writes `state.json` — it restores from the saved list, so a start failure
+/// or a crash in the middle can never shrink or reorder that list. A space deleted mid-restore closes what it already
+/// started and answers `404`.
 async fn restore_consoles(
     who: auth::Who,
     State(d): State<Daemon>,
     Path(space_id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<hydro_proto::Console>>> {
+    let _one_restore_at_a_time = d.inner.restore_lock.lock().await;
     let saved = {
         let store = d.inner.store.lock().await;
         if !store.spaces.iter().any(|s| s.id == space_id) {
@@ -375,14 +390,59 @@ async fn restore_consoles(
         store.space_consoles(space_id).to_vec()
     };
     if d.consoles_of(space_id).is_empty() {
+        let mut failure: Option<ApiErr> = None;
+        let mut started: Vec<Arc<Console>> = Vec::new();
         for entry in saved {
             let req = CreateConsole { title: None, command: entry.command, wsl: entry.wsl, cols: None, rows: None };
-            let console = start_console(&d, space_id, &req).await?;
+            let console = match start_console(&d, space_id, &req).await {
+                Ok(console) => console,
+                Err(e) => {
+                    // The space went away while its consoles were coming back: what already started would be attached
+                    // to a space that no longer exists, so it is closed again.
+                    if !space_exists(&d, space_id).await {
+                        close_restored(&d, &who, &started).await;
+                        return Err(e);
+                    }
+                    failure.get_or_insert(e);
+                    continue;
+                }
+            };
             console.set_name(entry.name);
-            opened(&d, &console, &who).await;
+            register_console(&d, &console, &who);
+            started.push(console);
+        }
+        if !started.is_empty() {
+            d.publish_spaces();
+        } else if let Some(e) = failure {
+            return Err(e);
         }
     }
     Ok(Json(d.consoles_of(space_id).iter().map(|c| d.console_info(c)).collect()))
+}
+
+/// Whether the space is still stored: a restore checks this when a console fails to start, to tell a kind that cannot
+/// start from a space deleted while its consoles were coming back.
+async fn space_exists(d: &Daemon, space_id: Uuid) -> bool {
+    d.inner.store.lock().await.spaces.iter().any(|s| s.id == space_id)
+}
+
+/// Closes consoles a restore started, because their space was deleted while it ran: the steps of
+/// `DELETE /api/consoles/{id}`, audited the same way.
+async fn close_restored(d: &Daemon, who: &auth::Who, started: &[Arc<Console>]) {
+    for console in started {
+        let id = console.id;
+        if d.remove_console(id).is_none() {
+            continue;
+        }
+        let detail = console_detail(console);
+        let console = Arc::clone(console);
+        let d2 = d.clone();
+        if let Err(e) = tokio::task::spawn_blocking(move || d2.kill_console_tree(&console)).await {
+            tracing::error!("no se pudo cerrar una consola restaurada: {e:#}");
+        }
+        attachments::forget(d, id).await;
+        d.audit("console.closed", who.actor.clone(), who.ip, detail);
+    }
 }
 
 /// The consoles clients are viewing now, each once: what the UI reports over `/api/events`, so an outside app can

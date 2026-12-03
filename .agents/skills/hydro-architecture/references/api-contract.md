@@ -52,7 +52,7 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 | `DELETE /api/spaces/{id}` | → 204; kills every console tree | 404 `space not found` | `api.rs:197-220` |
 | `POST /api/spaces/{id}/consoles` | `{title?, command?: string[], cols?, rows?, wsl?: bool}` (default shell, 80×24) → 201 `Console` `{id, space_id, title, name?, exited, pid, agent, wsl?}` | 404 `space not found`; 400 `command must not be empty`; 400 `WSL is not installed on this machine`; 400 `failed to start console: <e>` | `api.rs:222-270` |
 | `PUT /api/spaces/{id}/consoles/order` | `{order: [console id, …]}` — exactly the space's consoles, each once → 200 `Space` with them in the new order | 400 `the order must list each console of the space once` (nothing changes); 404 `space not found` | `api.rs` `reorder_consoles` |
-| `POST /api/spaces/{id}/consoles/restore` | no body → 200 `Console[]`: the consoles the space saved, recreated in their order as fresh processes of the same kind in the space's folder with the same names — only when the space has no live console; a space that already has consoles answers them unchanged and creates nothing; `[]` when nothing was saved | 404 `space not found`; `POST /api/spaces/{id}/consoles`' own 400s when a saved kind can no longer start (`WSL is not installed on this machine`, `failed to start console: <e>`) | `api.rs` `restore_consoles` |
+| `POST /api/spaces/{id}/consoles/restore` | no body → 200 `Console[]`: the consoles the space saved, recreated in their order as fresh processes of the same kind in the space's folder with the same names — only when the space has no live console; a space that already has consoles answers them unchanged and creates nothing; `[]` when nothing was saved. One restore at a time per daemon: two clients opening the same project at once never double it. A saved console whose kind can no longer start is skipped — the rest still come back, that entry stays in the saved list for the next open, and the answer is `200` with the consoles that did start | 404 `space not found` (also when the space is deleted mid-restore, closing what it already started); `POST /api/spaces/{id}/consoles`' own 400s only when **nothing** started (`WSL is not installed on this machine`, `failed to start console: <e>`) | `api.rs` `restore_consoles` |
 | `PATCH /api/consoles/{id}` | `{name: "<text>" \| null}` → 200 `Console`; trimmed, empty after trimming or `null` clears it back to `title`; at most 64 characters; an exited console can be renamed | 400 `a console name has at most 64 characters`, 400 `a console name cannot contain control characters` (nothing changes); 404 `console not found` | `api.rs` `rename_console` |
 | `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:272-280` |
 | `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:527-547` |
@@ -92,15 +92,23 @@ output, no environment, no secret.
 ```
 
 - Written on console create (`POST …/consoles`), rename (`PATCH /api/consoles/{id}`), reorder
-  (`PUT …/consoles/order`), close (`DELETE /api/consoles/{id}`) and restore; deleting a space drops its list with it.
+  (`PUT …/consoles/order`) and close (`DELETE /api/consoles/{id}`); deleting a space drops its list with it. A restore
+  never writes it: it restores from that list, so a start failure — or a crash in the middle of a restore — can never
+  shrink or reorder what the space saved.
 - A console whose process exited on its own stays listed until the user closes it; a daemon shutdown never writes the
   file, so it never clears the list. A state file from before the field loads with `[]` (`#[serde(default)]`).
 - `POST /api/spaces/{id}/consoles/restore` is what a client calls when it opens a project: it starts one fresh process
   per saved entry, in order, in the space's `cwd`, with that kind's own program (`command`, the default shell, or the
   WSL path) and the saved `name`; no startup command is replayed, no agent is started and no scrollback comes back. It
   audits each created console as `console.created` and streams `spaces`, like `POST …/consoles`. A space that still has
-  consoles is answered as it is and nothing is created, so two clients opening the same project at once never double
-  it; a space that saved nothing answers `[]` and the client falls back to its own default console.
+  consoles is answered as it is and nothing is created; the emptiness check and the whole loop run under one per-daemon
+  lock, so two clients opening the same project at once never double it. A space that saved nothing answers `[]` and the
+  client falls back to its own default console.
+- A saved console that cannot start (its program was uninstalled, `wsl: true` with WSL gone) is skipped, not fatal: the
+  rest are still restored, the failed entry stays in the saved list so the next open tries it again, and the answer is
+  `200` with the consoles that started. The start error is answered only when nothing started, so a client sees the
+  reason instead of an empty list. A space deleted while its consoles were coming back closes the ones it had already
+  started and answers `404`.
 - The answer is `Console[]` (same objects as `Space.consoles`), restored or already there, in the order the daemon
   lists them; a restored console gets a new `id`, the automatic `title` (`consola N`) and the saved `name`.
 
