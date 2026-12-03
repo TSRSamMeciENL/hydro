@@ -754,6 +754,25 @@
 </script>
 
 <div class="files" class:solo={!!onopen} class:viewing={viewing && active !== null}>
+  <!-- The open files, always at the top: the tree and the viewer swap below it, so going back to the root to open
+       another file keeps every chip in reach (the user: "necesito ver siempre las pestañas cuando navego entre
+       archivos"). Hidden while no file is open; the sheet lists them with their folders and git state. -->
+  {#if !onopen && tabs.length}
+    <div class="otabs-row">
+      <div class="otabs" role="tablist" aria-label="Archivos abiertos">
+        {#each tabs as path (path)}
+          {@const mark = git.files.get(path)}
+          <div class="otab" class:active={path === active}>
+            <button role="tab" aria-selected={path === active} title={path} onclick={() => { active = path; viewing = true; }} onauxclick={(ev) => ev.button === 1 && close(path)}>
+              <Icon name={fileIcon(path)} size={16} />{baseName(path)}{#if mark}<span class="g {mark.tone}">{mark.letter}</span>{/if}
+            </button>
+            <button class="x" title="Cerrar" aria-label="Cerrar {baseName(path)}" onclick={() => close(path)}><Icon name="i-close" size={16} /></button>
+          </div>
+        {/each}
+      </div>
+      <button class="icon-btn sm list" title="Archivos abiertos" aria-label="Lista de archivos abiertos" onclick={() => apply({ type: "sheet", open: true })}><Icon name="i-files" size={18} /></button>
+    </div>
+  {/if}
   <section class="explorer" aria-label="Archivos del proyecto">
     <div class="rhead">
       <Icon name="i-folder" size={15} />
@@ -909,22 +928,6 @@
   </section>
   {#if !onopen}
   <section class="editor" aria-label="Archivos abiertos">
-    {#if tabs.length}
-      <div class="otabs-row">
-      <div class="otabs" role="tablist" aria-label="Archivos abiertos">
-        {#each tabs as path (path)}
-          {@const mark = git.files.get(path)}
-          <div class="otab" class:active={path === active}>
-            <button role="tab" aria-selected={path === active} title={path} onclick={() => { active = path; viewing = true; }} onauxclick={(ev) => ev.button === 1 && close(path)}>
-              <Icon name={fileIcon(path)} size={16} />{baseName(path)}{#if mark}<span class="g {mark.tone}">{mark.letter}</span>{/if}
-            </button>
-            <button class="x" title="Cerrar" aria-label="Cerrar {baseName(path)}" onclick={() => close(path)}><Icon name="i-close" size={16} /></button>
-          </div>
-        {/each}
-      </div>
-      <button class="icon-btn sm list" title="Archivos abiertos" aria-label="Lista de archivos abiertos" onclick={() => apply({ type: "sheet", open: true })}><Icon name="i-files" size={18} /></button>
-      </div>
-    {/if}
     <div class="view">
       {#if active}
         <Viewer bind:this={viewer} {token} spaceId={space.id} path={active} change={kinds.get(active) ?? null} onback={() => (viewing = false)} onopen={(path) => apply({ type: "open", path })} oneditdirty={(dirty) => (editDirty = dirty)} />
@@ -1039,8 +1042,9 @@
 
 <style>
   /* minmax(0, …): a long name never widens its column past the panel (it ends in an ellipsis instead). */
-  .files { display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr); height: 100%; min-height: 0; }
-  .explorer { display: flex; flex-direction: column; min-height: 0; border-right: var(--hair); }
+  .files { display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; }
+  /* The open files strip owns the first row of the editor column; the tree spans both rows on the left. */
+  .explorer { display: flex; flex-direction: column; min-height: 0; border-right: var(--hair); grid-column: 1; grid-row: 1 / -1; }
   .solo { grid-template-columns: minmax(0, 1fr); }
   .solo .explorer { border-right: 0; }
   /* The right panel's header (S8, artboard 01), the drawer's brand row: 44 px, the folder glyph, the project, the
@@ -1134,8 +1138,8 @@
   .pfoot span { overflow: hidden; text-overflow: ellipsis; }
   .pfoot .grow { flex: 1; }
   .pfoot .branch { flex: none; max-width: 50%; }
-  .editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .otabs-row { display: flex; align-items: flex-end; background: var(--surface-container); flex: none; min-width: 0; }
+  .editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; grid-column: 2; grid-row: 2; }
+  .otabs-row { display: flex; align-items: flex-end; background: var(--surface-container); flex: none; min-width: 0; grid-column: 2; grid-row: 1; }
   .otabs-row .list { display: none; }
   .otabs { display: flex; align-items: flex-end; gap: 2px; height: 40px; padding: 0 6px; overflow-x: auto; flex: 1; min-width: 0; }
   .otab { display: flex; align-items: center; height: 34px; padding-right: 4px; border-radius: var(--r-sm) var(--r-sm) 0 0; color: var(--on-surface-variant); flex-shrink: 0; }
@@ -1178,12 +1182,14 @@
   }
   @container (max-width: 760px) {
     .files { grid-template-columns: minmax(0, 1fr); }
-    .explorer { border-right: 0; }
-    .editor { display: none; }
+    .explorer { border-right: 0; grid-column: 1; grid-row: 2; }
+    /* The strip keeps its own first row: it stays while the tree shows and while the viewer shows (the user asked to
+       see the tabs while navigating between files). */
+    .otabs-row { grid-column: 1; grid-row: 1; align-items: center; background: transparent; padding: 6px 4px 6px 0; }
+    .editor { display: none; grid-column: 1; grid-row: 2; }
     .viewing .explorer { display: none; }
     .viewing .editor { display: flex; }
     /* Open files as chips, with the sheet listing them all (artboard 07). */
-    .otabs-row { align-items: center; background: transparent; padding: 6px 4px 6px 0; }
     .otabs-row .list { display: inline-grid; }
     .otabs { height: auto; align-items: center; gap: 8px; padding: 0 12px; scrollbar-width: none; }
     .otab { height: 32px; padding-right: 2px; border-radius: var(--r-sm); border: 1px solid var(--outline-variant); }

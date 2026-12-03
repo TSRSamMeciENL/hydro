@@ -124,10 +124,11 @@ test("the narrow context bar puts Vista central on the left and the branch on th
 
 // ── artboards 08 and 17: the phone ───────────────────────────────────────────────────────────────────────────────
 
-test("phone project tabs stack their glyph over the label below 420 px (item 9)", () => {
+test("phone project sections moved to the app's bottom navigation (request)", () => {
   const css = style("lib/PhoneProject.svelte");
-  assert.match(css, /@media \(max-width: 419px\)/, "not from 390 px, where the side-by-side row truncates");
-  assert.match(css, /\.ptabs button \{[^}]*flex-direction: column/, "the glyph sits over the label");
+  assert.match(css, /\.pnav \{[^}]*min-height: calc\(var\(--p-nav-h\) \+ env\(safe-area-inset-bottom\)\)/, "the app's 64 px bar and safe area");
+  assert.match(css, /\.pnav button \{[^}]*flex-direction: column/, "the glyph sits over the label");
+  assert.doesNotMatch(css, /\.ptabs/, "the old top row is gone");
 });
 
 test("phone Revisión names its counts and the header says how many files changed (item 10)", () => {

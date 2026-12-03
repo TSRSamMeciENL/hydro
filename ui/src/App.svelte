@@ -1251,7 +1251,7 @@
           {:catch e}{@render chunkFail(e)}{/await}
         {/if}
       </div>
-      {#if activeConsoleId && consoleShown && !fileOn}{@render keyBar()}{/if}
+      {#if activeConsoleId && consoleShown && !fileOn}{@render keyBar(false)}{/if}
     </section>
 
     {#if wide}
@@ -1339,8 +1339,8 @@
   {/key}
 {/snippet}
 
-{#snippet keyBar()}
-  <div class="keys">
+{#snippet keyBar(aboveNav: boolean)}
+  <div class="keys" class:above-nav={aboveNav}>
     <!-- pointerdown default would move focus off the keyboard field and close the keyboard. -->
     {#if touch}<button class="kbd" class:on={typing} aria-pressed={typing} onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Teclado" aria-label="Teclado"><Icon name="i-keyboard" size={18} /></button>{/if}
     {#each keys as [label, seq]}
@@ -1450,6 +1450,8 @@
   .shell.wide .layer.reviewon { top: var(--row); }
   /* Key bar (artboard 03): 40×36 keys, 4 px gaps, essential keys first. */
   .keys { display: none; align-items: center; gap: 4px; min-height: var(--p-keys); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-container); border-top: var(--hair); overflow-x: auto; scrollbar-width: none; flex: none; }
+  /* Over the project's bottom navigation the nav owns the safe area, so the key bar does not pad it a second time. */
+  .keys.above-nav { padding-bottom: 4px; }
   .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--mono); }
   .keys .kbd { background: var(--primary-container); color: var(--on-primary-container); }
   .keys .kbd.on { background: var(--primary); color: var(--on-primary); }
