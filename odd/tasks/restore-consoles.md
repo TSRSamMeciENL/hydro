@@ -26,8 +26,8 @@ shells (same name, kind and order) in its folder. Branch `feat/restore-consoles`
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1, S3 (daemon side) | worker: proto + store + api + tests/consoles | pending | |
-| T2 | S2, S3 (UI side) | worker: ui App/phone open-project flow + ui tests + docs | pending | |
+| T1 | S1, S3 (daemon side) | worker: proto + store + api + tests/consoles | done | 9a643ca, eb68d5f |
+| T2 | S2, S3 (UI side) | worker: ui App/phone open-project flow + ui tests + docs | done-pending-commit | |
 | T3 | all | inline: full checks, docs/skills (api-contract, modules), close | pending | |
 
 ## Log
@@ -58,3 +58,15 @@ shells (same name, kind and order) in its folder. Branch `feat/restore-consoles`
   `concurrent_console_events_on_different_spaces_keep_every_spaces_list`. A2 is fixed by the same rule (the failed entry's
   404 closes what it started) but has no deterministic test: the public API offers no way to open the mid-restore window
   on purpose, so it stays covered by review only.
+- L5 (worker, T2): the UI asks for a project's saved consoles when the user opens it with none — a desktop click on its
+  sidebar or rail row, entering it on the phone, or landing on it at start-up (a reload, the app coming back, a phone
+  that reopens its project screen) — through `POST /api/spaces/{id}/consoles/restore`. The rules are a pure module,
+  `ui/src/lib/restoreConsoles.ts` (tested first in `ui/tests/restoreConsoles.test.ts`), loaded as its own lazy chunk so
+  the first load only holds App's call: the should-restore predicate (no consoles and not asked yet), the session memo
+  (`restoring` while the call is out, `asked` after `[]`, a restore, an older daemon's 404/405 or a failed call) and
+  "the first restored console is the one on screen". A non-empty answer patches that space's consoles at once and lets
+  the daemon's `spaces` event confirm it (`onEvent` → `refresh`); every other answer leaves today's empty project (its
+  "Abrir una consola" button) and shows no error. A project opened with a live console is never asked, so live consoles
+  are never doubled. Documented in `hydro-desktop/references/layout.md` (Restoring a project's consoles); first-load JS
+  121.298 KiB of 145.20. Open: a daemon that restarts while a project is on screen is restored on the next open of that
+  project, not by the poll — the poll never calls the route, so closing the last console can never bring it back.

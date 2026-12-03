@@ -163,6 +163,17 @@ Artboard 06 and 08 states 15-17. App's `consoleTabs` snippet renders it in a slo
 - Order and names go to the daemon (`PUT /api/spaces/{id}/consoles/order`, `PATCH /api/consoles/{id}`), applied at
   once and rolled back with the daemon's error. Other clients see them on their next spaces refresh (no event).
 
+### Restoring a project's consoles (odd/tasks/restore-consoles.md)
+
+Opening a project that has no console — selecting it in the sidebar or the rail, entering it on the phone, or landing
+on it at start-up — asks hydrod once for the consoles it saved for it (`POST /api/spaces/{id}/consoles/restore`, the
+rules in `restoreConsoles.ts`, its own lazy chunk). The answer is the space's console list, restored or already there,
+so App shows it at once (the daemon's `spaces` event confirms it through `refresh`) and the FIRST restored console
+becomes the one on screen. With nothing saved, an older paired daemon's 404/405 or a failed call, no error shows and
+the project keeps today's empty look (its "Abrir una consola" placeholder). A project opened with a live console is
+never asked, so live consoles are never doubled, and the session memo asks each project at most once: reopening it or
+any later poll never repeats the call.
+
 ## Breadcrumbs (`ui/src/lib/Breadcrumbs.svelte`, lazy)
 
 A 24 px (`--status`) row at the top of the file layer, only for a file tab: `machine › project › folders › file`

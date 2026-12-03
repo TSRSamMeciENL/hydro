@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Shell, type Space } from "./lib/api";
   import type { UpdateStatus } from "./lib/updates";
+  import type { RestoreTries } from "./lib/restoreConsoles";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, refreshesSpaces, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, desktopClass, dragWidth, keyResize, LEFT_RAIL, loadCollapsed, loadLeftCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveLeftCollapsed, saveWidth, tabClick, titleBarLeft, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
@@ -98,6 +99,11 @@
   let activeConsoleId = $state<string | null>(null);
   /** The console each space was left on this session, so switching back to it restores that one, not the last. */
   let consoleMemory = $state<ConsoleMemory>({});
+  /** What this session already asked each space to restore (restoreConsoles.ts): a project is asked for its saved
+   * consoles once, never while the call is out and never again after it answered (restore-consoles S3). */
+  let restoreTries = $state<RestoreTries>({});
+  /** The restore rules, their own chunk: fetched by the first project opened with no consoles (`restoreConsoles.ts`). */
+  let restoreRules: typeof import("./lib/restoreConsoles") | null = null;
   let error = $state<string | null>(null);
   let creating = $state(false);
   let terminal = $state<ReturnType<typeof Terminal> | null>(null);
@@ -791,6 +797,40 @@
     activeSpaceId = id;
     activeConsoleId = recallConsole(consoleMemory, id, spaces.find((s) => s.id === id)?.consoles.map((c) => c.id) ?? []);
     focusConsole();
+    // Opening a project with no consoles asks hydrod for the ones it saved for it (restore-consoles S3).
+    restoreOnOpen(id);
+  }
+
+  /**
+   * Brings back a project's saved consoles when the user opens it with none (odd/tasks/restore-consoles.md S2, S3): the
+   * route answers the space's consoles in the daemon's order, they show at once and the first restored one becomes the
+   * console on screen. With nothing saved — an older paired daemon answering 404/405 for a route it does not have, a
+   * failed call or an `[]` — the project keeps today's empty look (its "Abrir una consola" button) and no error shows.
+   */
+  async function restoreOnOpen(id: string | null) {
+    const space = spaces.find((s) => s.id === id);
+    const t = session;
+    if (!space || !t) return;
+    // Only a project the user is looking at: a phone shows one at a time, a desktop keeps the selected one.
+    if (phone && !(nav.screen === "project" && nav.space === space.id)) return;
+    const rules = restoreRules ?? (await import("./lib/restoreConsoles").then((m) => (restoreRules = m), () => null));
+    if (!rules || session !== t || !rules.shouldRestore(space, restoreTries)) return;
+    restoreTries = rules.markRestoring(restoreTries, space.id);
+    let answer: Console[] = [];
+    try {
+      answer = rules.restoredConsoles(await api<Console[]>(t, "POST", `/spaces/${space.id}/consoles/restore`));
+    } catch {
+      // Nothing restored: an older daemon has no such route, and a failure is no answer either.
+    }
+    restoreTries = rules.markAsked(restoreTries, space.id);
+    if (session !== t || !answer.length) return;
+    // The answer is the space's console list, restored or already there (it is idempotent): show it at once; the
+    // `spaces` event hydrod streams confirms it through `refresh` (onEvent → refreshesSpaces).
+    patchSpace(space.id, (s) => ({ ...s, consoles: answer }));
+    if (activeSpaceId === space.id && !answer.some((c) => c.id === activeConsoleId)) {
+      activeConsoleId = rules.firstRestored(answer);
+      focusConsole();
+    }
   }
 
   function openPage(p: "processes") {
@@ -979,7 +1019,9 @@
   }
 
   onMount(() => {
-    refresh();
+    // The project landed on at start-up counts as opened: a reload (or the app coming back) brings back what hydrod
+    // saved for it, and a phone that reopens its project screen lands here too (restore-consoles S3).
+    refresh().then(() => restoreOnOpen(activeSpaceId), () => {});
     loadMachine();
     loadOwner();
     openFromHash();
