@@ -40,27 +40,30 @@ for (const screen of ["PhoneProject", "LinkMachine"]) {
   });
 }
 
-test("the project screen keeps one 44 px header line and no duplicate bottom navigation (S13, S1)", () => {
+test("the project screen keeps one 44 px header line and its sections at the bottom (S13, S1)", () => {
   const markup = src("PhoneProject");
   assert.match(markup, /<header class="ptop">/, "the project screen draws its own compact header");
   assert.match(markup, /<span class="ps">/, "the title has a second line for the state and the console");
   has(decls("PhoneProject", ".ptop .ps"), /font-size:\s*11\.5px/, "that second line is 11.5 px");
-  assert.doesNotMatch(markup, /<nav class="pnav"/, "the project tabs are not the bottom navigation any more");
+  assert.match(markup, /<nav class="pnav"/, "the project's sections are its bottom navigation");
   assert.doesNotMatch(markup, /class="chip status waiting"/, "the state reads in the header's second line, not a chip");
 });
 
-// S1 (artboard 08 screens 3-4): the project tabs are a row of 34 px segmented tabs under the header, the active one on
-// --surface-high, and the Revisión Cambios/PRs switch sits in the body above the list.
-test("the project tabs are 34 px tabs under the header with the active one on --surface-high (S1)", () => {
+// The user's phone request (verbatim in ui/tests/phoneNav.test.ts): the project's sections moved back to the bottom as
+// the app's `.pnav`, and only the console chips stay above. The Revisión Cambios/PRs switch still sits in the body.
+test("the project's sections are the 64 px bottom navigation, not a row of tabs under the header", () => {
   const markup = src("PhoneProject");
-  const tabs = markup.indexOf('class="ptabs"');
-  assert.ok(tabs > markup.indexOf('<header class="ptop">'), "the tab row follows the header");
-  assert.ok(tabs < markup.indexOf('<div class="pbody">'), "and sits above the body");
-  const tab = decls("PhoneProject", ".ptabs button");
-  has(tab, /height:\s*34px/, "each tab is 34 px");
-  has(tab, /border-radius:\s*var\(--r-sm\)/, "on the small radius");
-  has(decls("PhoneProject", ".ptabs button.on"), /background:\s*var\(--surface-high\)/, "the open tab is filled");
-  has(decls("PhoneProject", ".ptabs button.on"), /color:\s*var\(--on-surface\)/, "its text is the body colour");
+  const nav = markup.indexOf('<nav class="pnav"');
+  assert.ok(nav > markup.indexOf('<div class="pbody">'), "the navigation follows the body");
+  assert.doesNotMatch(markup, /class="ptabs"/, "the old top row is gone");
+  const bar = decls("PhoneProject", ".pnav");
+  has(bar, /min-height: calc\(var\(--p-nav-h\) \+ env\(safe-area-inset-bottom\)\)/, "64 px plus the safe area");
+  has(bar, /background: var\(--p-nav-bg\)/, "the app's translucent phone bar");
+  has(decls("PhoneProject", ".pnav button"), /font-size:\s*11\.5px/, "an 11.5 px label");
+  has(decls("PhoneProject", ".pnav .pill"), /width:\s*52px; height:\s*28px/, "a 52x28 pill");
+  has(decls("PhoneProject", ".pnav .on .pill"), /background:\s*var\(--row-on\)/, "the open one on --row-on");
+  has(decls("PhoneProject", ".pnav .on .pill"), /color:\s*var\(--primary\)/, "with a --primary icon");
+  assert.match(markup, /class="pill"><Icon name=\{icon\} size=\{20\}/, "20 px icons");
   const seg = markup.indexOf('class="seg"');
   assert.ok(seg > markup.indexOf('<div class="pbody">'), "Cambios/PRs moved into the body");
 });
@@ -157,10 +160,10 @@ test("the phone screens write no raw colour, only tokens (S1)", () => {
 // T9 advisories on the phone layout: five 34 px project tabs must fit at 360-390 px (the fifth was cut to "Ag…"),
 // and the history header's "Solo esta rama frente a" must wrap at 360 px instead of being cut. T11 item 7 keeps the glyph
 // beside its label from 390 px and stacks them only below that.
-test("the five project tabs fit the narrowest phones, stacking their glyph over the label below 420 px (S13)", () => {
+test("the project's bottom navigation keeps five equal cells and drops the old stacked tab row (request)", () => {
   const s = style("PhoneProject");
-  assert.doesNotMatch(s, /\.ptabs button :global\(svg\) \{ display: none \}/, "no tab drops its glyph");
-  assert.match(s, /@media \(max-width: 419px\) \{[\s\S]*?\.ptabs button \{[^}]*flex-direction: column/, "below 420 px the glyph sits over the label");
+  assert.doesNotMatch(s, /\.ptabs/, "the old row under the header is gone");
+  assert.match(s, /\.pnav \{[^}]*display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;/, "five equal cells");
 });
 
 test("the phone's history header lets its 'frente a' label wrap (S9, T9 advisory)", () => {

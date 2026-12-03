@@ -1,10 +1,11 @@
 <script lang="ts">
   // A project on the phone (hydro-floating S1 + S13, artboard design/hydro-floating/08 screens 3-4): a compact 44 px
-  // top bar (project, the agent's state, the console), then the Consolas/Agentes/Revisión/Archivos/Historial tabs, the
-  // question bar while the agent waits, the status line over the key bar, and the project menu (closing a console lives
-  // there, or a long press on its chip: the chips have no ✕ in the thumb zone). Loaded when the phone shell mounts; the
-  // console chips, the banner, the terminal and the key bar are App.svelte's snippets, so the terminal and its state
-  // stay in the shell.
+  // top bar (project, the agent's state, the console), then the console chips, the question bar while the agent waits,
+  // and the status line over the key bar, with the project's sections (Consolas…Historial) back as the bottom
+  // navigation, as the user asked: "deja las pestañas nomas arriba". The project menu (closing a console lives there,
+  // or a long press on its chip: the chips have no ✕ in the thumb zone) sits over it. Loaded when the phone shell
+  // mounts; the console chips, the banner, the terminal and the key bar are App.svelte's snippets, so the terminal and
+  // its state stay in the shell.
   import type { Component, Snippet } from "svelte";
   import { errorMessage, type AgentInfo, type Console, type Space } from "./api";
   import type { Banner } from "./tabs";
@@ -79,7 +80,7 @@
     consoleTabs: Snippet<[Space]>;
     bannerBar: Snippet<[Banner]>;
     terminalView: Snippet;
-    keyBar: Snippet;
+    keyBar: Snippet<[boolean]>;
     onback: () => void;
     onfocus: () => void;
     onreview: (r: "changes" | "prs") => void;
@@ -174,14 +175,6 @@
   </span>
   <button class="icon-btn" aria-label="Menú del proyecto" title="Menú del proyecto" onclick={() => openMenu(null)}><Icon name="i-more-v" size={20} /></button>
 </header>
-<div class="ptabs">
-  {#each projectTabs as [t, label, icon]}
-    {@const waits = t === "agents" ? waitingAll : 0}
-    <button class:on={tab === t} aria-current={tab === t ? "page" : undefined} onclick={() => ontab(t)}>
-      <Icon name={icon} size={16} /><span class="lb">{label}</span>{#if waits}<span class="app-badge waiting">{waits}</span>{/if}
-    </button>
-  {/each}
-</div>
 {#if error}<div class="error">{error}</div>{/if}
 <div class="pbody">
   {#if tab === "consoles"}
@@ -205,7 +198,8 @@
           {#await loadStatus() then view}<view.default token={session} space={here} consoleId={activeConsoleId} machine={machineName} {now} hooks={null} phone />{:catch e}<div class="sfail" role="alert">{errorMessage(e)}</div>{/await}
         </div>
       {/if}
-      {@render keyBar()}
+      <!-- Over the bottom navigation the nav owns the safe area, so the key bar only pads it when it is the last bar. -->
+      {@render keyBar(!typing)}
     {/if}
   {:else if tab === "agents"}
     <div class="viewport">
@@ -231,6 +225,16 @@
     {/key}
   {/if}
 </div>
+{#if !typing}
+  <nav class="pnav" aria-label="Secciones del proyecto">
+    {#each projectTabs as [t, label, icon]}
+      {@const waits = t === "agents" ? waitingAll : 0}
+      <button class:on={tab === t} aria-current={tab === t ? "page" : undefined} onclick={() => ontab(t)}>
+        <span class="pill"><Icon name={icon} size={20} />{#if waits}<span class="app-badge waiting">{waits}</span>{/if}</span>{label}
+      </button>
+    {/each}
+  </nav>
+{/if}
 {#if menu === "project"}
   <Sheet title={here.name} onclose={() => onmenu(null)}>
     <p class="sheet-sub">{here.cwd}</p>
@@ -263,20 +267,16 @@
   .ptop .ps .state.waiting { color: var(--waiting); }
   .ptop .ps .state.working { color: var(--working); }
   .ptop .t > span .sep { flex: none; }
-  /* The project's tabs (artboard 08 `.ptabs`): 34 px, 12 px text with a 6 px gap, the open one filled. */
-  .ptabs { display: flex; gap: 4px; padding: 0 10px 8px; border-bottom: var(--hair); flex: none; min-width: 0; }
-  .ptabs button { flex: 1 1 0; min-width: 0; height: 34px; padding: 0 2px; border-radius: var(--r-sm); border: 0; background: transparent; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: var(--outline); }
-  .ptabs button.on { background: var(--surface-high); color: var(--on-surface); }
-  .ptabs .lb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ptabs .app-badge { position: static; flex: none; }
-  /* Five tabs on the narrowest phones (item 9): below 420 px the glyph sits over its label, as 409a339 did, because the
-     side-by-side row truncates "Historial" at 390 px; from 420 px they fit side by side, as artboard 08 draws them. */
-  @media (max-width: 419px) {
-    .ptabs { gap: 2px; padding: 0 6px 8px; }
-    .ptabs button { position: relative; flex-direction: column; gap: 0; padding: 0; }
-    .ptabs button :global(svg) { width: 15px; height: 15px; }
-    .ptabs .app-badge { position: absolute; top: 2px; right: 8px; }
-  }
+  /* The project's sections, back at the bottom as the app's phone bar (`.pnav` in App.svelte): 64 px of a translucent
+     tone plus the safe area, 20 px glyphs over an 11.5 px label and a 52x28 pill on --row-on for the open section. It
+     steps aside with the status line while the terminal's keyboard is up, so the key bar keeps the thumb zone. */
+  .pnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: calc(var(--p-nav-h) + env(safe-area-inset-bottom)); padding: 0 0 env(safe-area-inset-bottom); background: var(--p-nav-bg); border-top: var(--hair); flex: none; }
+  .pnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0; background: transparent; border-radius: 0; font-size: 11.5px; line-height: 15px; font-weight: 400; color: var(--outline); }
+  .pnav button:hover, .pnav button:active { box-shadow: none; }
+  .pnav .pill { position: relative; width: 52px; height: 28px; border-radius: var(--r-full); display: grid; place-items: center; }
+  .pnav .app-badge { top: -4px; right: 2px; }
+  .pnav .on { color: var(--on-surface); }
+  .pnav .on .pill { background: var(--row-on); color: var(--primary); }
   /* The Revisión switch (artboard 08 `.seg`), above the list inside the body. */
   .seg { display: inline-flex; gap: 2px; margin: 8px 12px; padding: 2px; align-self: flex-start; border-radius: var(--r-sm); border: 1px solid var(--panel-line); background: color-mix(in srgb, var(--surface-lowest) 35%, transparent); flex: none; }
   .seg button { height: 28px; padding: 0 12px; border-radius: var(--r-xs); background: transparent; font-size: 12px; color: var(--outline); }

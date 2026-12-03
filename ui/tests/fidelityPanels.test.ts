@@ -166,14 +166,11 @@ test("a PR row is its state glyph, the title, and the state in Spanish words (ar
 
 // ── the phone's project screen and lists (artboard 08 screens 3-4) ──────────────────────────────────────────────────
 
-test("the project tabs read at 12 px with a 6 px gap, and stay legible when the glyph sits over the label (S13, artboard 08)", () => {
-  const tab = rule(style("PhoneProject"), ".ptabs button");
-  assert.match(tab, /font-size: 12px/, "12 px text");
-  assert.match(tab, /gap: 6px/, "a 6 px gap before the label");
-  assert.match(tab, /height: 34px/, "still the 34 px tab");
-  const narrow = style("PhoneProject").slice(style("PhoneProject").indexOf("@media (max-width: 419px)"));
-  assert.match(narrow, /flex-direction: column/, "below 420 px the glyph stacks over the label");
-  assert.doesNotMatch(narrow, /font-size: 10\.5px/, "and the label keeps its 12 px");
+test("the project's bottom navigation uses the app's 11.5 px label over 20 px glyphs (request)", () => {
+  const bar = rule(style("PhoneProject"), ".pnav button");
+  assert.match(bar, /font-size: 11.5px/, "11.5 px label");
+  assert.match(bar, /flex-direction: column/, "the glyph sits over its label");
+  assert.doesNotMatch(style("PhoneProject"), /\.ptabs/, "the old top row is gone");
 });
 
 test("the phone's Revisión lists are 12 px cards on the panel surface (artboard 08 screen 4)", () => {

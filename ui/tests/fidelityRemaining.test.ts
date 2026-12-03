@@ -98,11 +98,11 @@ test("S1 the phone project tile is one uppercase letter, as artboard 08 draws it
   assert.match(src("lib/PhoneProjects.svelte"), /projectAvatar\(s\.name\)\.slice\(0, 1\)\.toUpperCase\(\)/);
 });
 
-test("S1 phone project tabs stack the glyph over the label below 420 px (item 9)", () => {
+test("S1 phone project sections are the app's bottom navigation (request)", () => {
   const s = style("lib/PhoneProject.svelte");
-  assert.match(s, /@media \(max-width: 419px\)/, "the side-by-side row truncates at 390 px, so it stacks below 420");
-  const base = s.slice(0, s.indexOf("@media"));
-  assert.doesNotMatch(rule(base, ".ptabs button"), /flex-direction: column/, "side by side on the wider phones");
+  assert.match(s, /\.pnav \{[^}]*background: var\(--p-nav-bg\)/, "the app's translucent bar");
+  assert.match(s, /\.pnav \.on \.pill \{[^}]*background: var\(--row-on\)/, "the open one on --row-on");
+  assert.doesNotMatch(s, /\.ptabs/, "the old top row is gone");
 });
 
 test("S1 the centre's diff runs edge to edge, without the inner bordered card", () => {
