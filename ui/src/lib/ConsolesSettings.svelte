@@ -6,15 +6,16 @@
   import { mount } from "svelte";
   import Icon from "./Icon.svelte";
   import CustomCommand from "./CustomCommand.svelte";
-  import { api, errorMessage } from "./api";
+  import { api, errorMessage, remote } from "./api";
   import { ask } from "./dialog";
   import type { CustomDraft, Entry, PlusMode } from "./consoleCommands";
 
   /** `token` reaches the machine serving the UI: its console kinds and its WSL distros are what a console may start. */
   let { token }: { token: string } = $props();
 
-  /** One device, one machine: the same key the old "Consola predeterminada" used on this page. */
-  const machine = location.origin;
+  /** One device, one machine: the key of the machine this token reaches — a linked machine's own address, else this
+   *  page's origin (the same key the "+" of the tab strip uses). */
+  let machine = $derived(remote(token) || location.origin);
 
   /** The settings module, in its own chunk (shared with the tab strip's "+"). */
   let m = $state<typeof import("./consoleCommands") | null>(null);

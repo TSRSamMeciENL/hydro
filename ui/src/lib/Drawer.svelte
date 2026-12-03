@@ -1,6 +1,6 @@
 <script lang="ts">
   // The desktop left panel, open (odd/tasks/sidebar-redesign.md S1-S2, artboard design/hydro-sidebar/01 cases 1 and 2):
-  // 40 px project rows with their 28 px avatar, the amber "needs you" badge, the ±N changed files and the branch;
+  // 40 px project rows with their 28 px avatar, the amber "needs you" badge and the branch;
   // the agents block anchored at the bottom at 40-50 % of the panel, always 56 px two-line rows read top to bottom; a
   // filter from 9 projects; Processes and Settings at the foot. Sidebar.svelte draws the brand row and the collapse
   // button; this file is the panel's body, loaded in the same lazy chunk.
@@ -14,7 +14,6 @@
   let {
     spaces,
     branches,
-    changed,
     agents,
     activeSpaceId,
     activeConsoleId,
@@ -33,8 +32,6 @@
     spaces: Space[];
     /** Each space's branch from `git/status` (null: none), absent until fetched. */
     branches: Record<string, string | null>;
-    /** How many files each space has changed, absent until fetched. */
-    changed: Record<string, number>;
     agents: AgentRef[];
     activeSpaceId: string | null;
     activeConsoleId: string | null;

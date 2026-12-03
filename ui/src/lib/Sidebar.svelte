@@ -15,7 +15,6 @@
     ontoggle,
     spaces,
     branches,
-    changed,
     agents,
     activeSpaceId,
     activeConsoleId,
@@ -35,6 +34,7 @@
     probes,
     activeId,
     reachable,
+    homeSpaces,
     onpick,
     onlinked,
     onlink,
@@ -46,8 +46,6 @@
     spaces: Space[];
     /** Each space's branch from `git/status` (null: none), absent until fetched. */
     branches: Record<string, string | null>;
-    /** How many files each space has changed, absent until fetched. */
-    changed: Record<string, number>;
     agents: AgentRef[];
     activeSpaceId: string | null;
     activeConsoleId: string | null;
@@ -70,6 +68,8 @@
     /** The machine the page works in. */
     activeId: string;
     reachable: boolean;
+    /** This PC's own spaces: the machine on screen may be another one, whose waiters are not this row's. */
+    homeSpaces: Space[];
     onpick: (id: string) => void;
     /** A machine was linked: App keeps it and probes it. */
     onlinked: (entry: PairedEntry) => void;
@@ -82,7 +82,7 @@
   const loadConnect = () => import("./ConnectMachine.svelte");
   let menu = $state(false);
   let connecting = $state(false);
-  let rows = $derived(switchRows(machines, probes, activeId, reachable, spaces));
+  let rows = $derived(switchRows(machines, probes, activeId, reachable, homeSpaces));
   let here = $derived(rows.find((r) => r.active) ?? rows[0]);
 
   function pick(id: string) {
@@ -111,7 +111,7 @@
       {@render fold(false)}
     </button>
   </div>
-  <SidebarRail {spaces} {branches} {changed} {agents} {activeSpaceId} {activeConsoleId} {page} {settingsOpen} {onselect} {onopen} {onprocesses} {onsettings} />
+  <SidebarRail {spaces} {branches} {agents} {activeSpaceId} {activeConsoleId} {page} {settingsOpen} {onselect} {onopen} {onprocesses} {onsettings} />
 {:else}
   <!-- The desktop app's title bar starts at this row's right edge, so its empty parts drag the window like the bar's
        (sidebar-redesign S10); the collapse button keeps its own hit area outside the drag regions. -->
@@ -133,7 +133,7 @@
       {/await}
     {/if}
   </div>
-  <Drawer {spaces} {branches} {changed} {agents} {activeSpaceId} {activeConsoleId} {page} {settingsOpen} {now} {hooks} {tip} {oncreate} {onselect} {ondelete} {onopen} {onprocesses} {onsettings} />
+  <Drawer {spaces} {branches} {agents} {activeSpaceId} {activeConsoleId} {page} {settingsOpen} {now} {hooks} {tip} {oncreate} {onselect} {ondelete} {onopen} {onprocesses} {onsettings} />
 {/if}
 
 {#if connecting}

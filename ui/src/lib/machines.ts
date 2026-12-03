@@ -121,3 +121,10 @@ export function keyForMachine(paired: readonly PairedEntry[], id: string): strin
   const { key } = hit;
   return key;
 }
+
+/** The space holding a notification's console, once the machine on screen is that console's machine and lists it; else
+ *  null (a toast's "Abrir", `#console=<id>`). */
+export function landedSpace(pending: { machine: string; id: string } | null, active: string, spaces: readonly Space[]): Space | null {
+  if (!pending || pending.machine !== active) return null;
+  return spaces.find((s) => s.consoles.some((c) => c.id === pending.id)) ?? null;
+}

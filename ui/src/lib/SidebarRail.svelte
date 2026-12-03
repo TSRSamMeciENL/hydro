@@ -14,7 +14,6 @@
   let {
     spaces,
     branches,
-    changed,
     agents,
     activeSpaceId,
     activeConsoleId,
@@ -27,7 +26,6 @@
   }: {
     spaces: Space[];
     branches: Record<string, string | null>;
-    changed: Record<string, number>;
     agents: AgentRef[];
     activeSpaceId: string | null;
     activeConsoleId: string | null;
@@ -39,11 +37,9 @@
     onsettings: () => void;
   } = $props();
 
-  /** A project's tooltip: its name, its branch and how many files it changed, as the artboard's rail does. */
+  /** A project's tooltip: its name and its branch (S2: no change counts). */
   function projectTitle(space: Space): string {
-    const br = branchLabel(branches[space.id]);
-    const n = changed[space.id];
-    return [space.name, br.text, n ? `±${n}` : ""].filter(Boolean).join(" · ");
+    return [space.name, branchLabel(branches[space.id]).text].filter(Boolean).join(" · ");
   }
 </script>
 

@@ -496,6 +496,8 @@
   let machineName = $state<string | null>(null);
   $effect(() => {
     const t = token;
+    // Back on this PC, or a phone: the action opens here and never names another machine.
+    machineName = null;
     if (!showsReveal(phone) || !isRemote(t)) return;
     let live = true;
     api<MachineInfo>(t, "GET", "/machine").then(

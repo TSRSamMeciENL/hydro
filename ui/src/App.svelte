@@ -14,6 +14,7 @@
     currentMachine,
     homeSubtitle,
     keyForMachine,
+    landedSpace,
     loadPaired,
     machineAgents,
     machineList,
@@ -195,18 +196,23 @@
   /** Whether the token is the owner's: only the owner sees the Devices page. */
   let owner = $state(false);
   let machines = $derived(machineList(app ? null : currentMachine(machineInfo, location), paired.map((e) => pairedMachine(e, probes[e.device_id]?.info ?? null))));
-  /** The machine this page works in (hydro-floating S7): the phone's screen, or the desktop's pick, this one by default. */
-  let picked = $state(CURRENT);
-  let activeId = $derived(phone ? (nav.screen === "home" ? CURRENT : nav.machine) : machines.some((m) => m.id === picked) ? picked : CURRENT);
-  /** The name of the machine the page works in, for the status line and the file breadcrumbs. */
-  let machineName = $derived(machines.find((m) => m.id === activeId)?.name ?? location.hostname);
+  /** The machine the phone's screen is in, when it is one of the listed ones. */
   let navMachine = $derived.by(() => {
     const n = nav;
     return n.screen === "home" ? null : (machines.find((m) => m.id === n.machine) ?? null);
   });
+  /** The machine this page works in (hydro-floating S7): the phone's screen, or the desktop's pick, this one by default. */
+  let picked = $state(CURRENT);
+  let activeId = $derived(phone ? (navMachine?.id ?? CURRENT) : machines.some((m) => m.id === picked) ? picked : CURRENT);
+  /** The name of the machine the page works in, for the status line and the file breadcrumbs. */
+  let machineName = $derived(machines.find((m) => m.id === activeId)?.name ?? location.hostname);
   /** A linked machine is reached with its own pairing key; the serving machine with the token. */
   let remoteKey = $derived(keyForMachine(paired, activeId));
+  /** What that machine reports about itself: this PC's `/api/machine`, or a linked machine's last probe. */
+  let activeInfo = $derived(remoteKey ? (probes[activeId]?.info ?? null) : machineInfo);
   let session = $derived(remoteKey ?? token);
+  /** This page's own machine is the one its token reaches: its spaces stay at hand while a linked machine is shown. */
+  let homeSpaces = $state<Space[]>([]);
   /** The key of the last machine the phone was in: its Settings screen sits at the home level, where `session` is the
    * serving daemon's token (absent in the Android app, which no machine serves). */
   let lastKey = $state<string | null>(null);
@@ -258,8 +264,6 @@
     await api(token, "POST", "/updates/install");
   }
   let branches = $state<Record<string, string | null>>({});
-  /** How many files each space has changed, for the project rows' ±N (S1); absent until `git/status` answers. */
-  let changed = $state<Record<string, number>>({});
   let menu = $state<"machine" | "project" | null>(null);
   let review = $state<"changes" | "prs">("changes");
   /** The phone keyboard is up while the console's keyboard field has focus; the bottom navigation steps aside. */
@@ -311,11 +315,8 @@
   async function loadBranches(ids: string[]) {
     if (!session) return;
     const t = session;
-    const found = await Promise.all(
-      ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => ({ branch: s.branch, changed: s.files.length }), () => null)),
-    );
-    branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]?.branch ?? null])) };
-    changed = { ...changed, ...Object.fromEntries(ids.flatMap((id, i) => (found[i] ? [[id, found[i]!.changed]] : []))) };
+    const found = await Promise.all(ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => s.branch, () => null)));
+    branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]])) };
   }
 
   /** Name, OS and address of this machine from `GET /api/machine`; until it answers the card shows the page's host. */
@@ -334,10 +335,11 @@
     const s = session;
     untrack(() => {
       if (s === shownSession) return;
+      // Leaving this machine's own list for a linked one keeps it: the switcher and the title still count its agents.
+      if (shownSession === token) homeSpaces = spaces;
       shownSession = s;
       spaces = [];
       branches = {};
-      changed = {};
       activeSpaceId = null;
       activeConsoleId = null;
       consoleMemory = {};
@@ -603,13 +605,13 @@
     [`${a.label}: ${agentLook(a.state).words}${a.source === "hook" ? " (reported by the agent)" : ""}`, activityLine(a.activity, now), hooks?.tip(a, id, now)].filter(Boolean).join("\n");
   /** Every agent in every space, the ones waiting for you first. */
   let allAgents = $derived(machineAgents(spaces));
-  let waitingCount = $derived(spaces.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0));
+  /** How many agents wait for you in a list of spaces. */
+  const waitingIn = (list: Space[]) => list.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0);
+  let waitingCount = $derived(waitingIn(spaces));
   /** Agents waiting on the linked machines, as their last answer said: the one on screen is counted by `waitingCount`. */
-  let pairedWaiting = $derived(
-    paired.reduce((n, e) => (e.device_id === activeId ? n : n + (probes[e.device_id]?.spaces ? machineAgents(probes[e.device_id].spaces!).filter((a) => a.agent.state === "waiting").length : 0)), 0),
-  );
-  /** Waiting on every machine: a linked PC that needs you says so even while this page shows another one (S7). */
-  let everyWaiting = $derived(waitingCount + pairedWaiting);
+  let pairedWaiting = $derived(paired.reduce((n, e) => (e.device_id === activeId ? n : n + waitingIn(probes[e.device_id]?.spaces ?? [])), 0));
+  /** Waiting on every machine: this PC's own agents and a linked PC's say so even while another one is on screen (S7). */
+  let everyWaiting = $derived((activeId === CURRENT ? 0 : waitingIn(homeSpaces)) + waitingCount + pairedWaiting);
 
   // Agents waiting for you, on any machine, show up in the browser tab title.
   $effect(() => {
@@ -627,10 +629,12 @@
         clearToken();
         token = null;
       } else if (e instanceof Unauthorized) {
-        const m = machines.find((x) => x.id === (phone ? navMachine?.id : activeId));
+        const m = machines.find((x) => x.id === activeId);
         if (m) probes = { ...probes, [m.id]: { state: "revoked", info: probes[m.id]?.info ?? null, spaces: null } };
         error = (await import("./lib/probe")).revokedText(m?.name);
       } else {
+        // Reachability is per machine: a linked one that stops answering says so in its own row, never this one.
+        if (t !== token && probes[activeId]) probes = { ...probes, [activeId]: { ...probes[activeId], state: "offline" } };
         error = errorMessage(e);
       }
     }
@@ -642,7 +646,7 @@
     let list = await call<Space[]>("GET", "/spaces");
     if (s !== session) return;
     if (!list) {
-      if (token) reachable = false;
+      if (s === token) reachable = false;
       return;
     }
     for (const e of during) list = applyAgent(list, e);
@@ -723,6 +727,8 @@
     if (refreshesSpaces(e)) {
       if (k === session) refresh();
       else probeAll(paired.filter((p) => p.key === k));
+      // This machine's own list, while another machine is on screen: the switcher and the title count its agents.
+      if (k === token) api<Space[]>(token, "GET", "/spaces").then((list) => (homeSpaces = list), () => {});
       return;
     }
     if (e.type === "notify") {
@@ -732,6 +738,7 @@
     }
     const probe = probes[machine];
     if (probe?.spaces) probes = { ...probes, [machine]: { ...probe, spaces: applyAgent(probe.spaces, e) } };
+    if (k === token) homeSpaces = applyAgent(homeSpaces, e);
     if (k !== session) return;
     during.push(e);
     const next = applyAgent(spaces, e);
@@ -750,14 +757,15 @@
   function reveal(machine: string, id: string) {
     pending = { machine, id };
     if (phone && (nav.screen === "home" || nav.machine !== machine)) go(machineProjects(machine));
+    else if (!phone) picked = machine;
     land();
   }
 
   /** Opens the pending console once the spaces on screen belong to its machine and list it. */
   function land() {
+    const s = landedSpace(pending, activeId, spaces);
+    if (!pending || !s) return;
     const p = pending;
-    const s = p && spaces.find((s) => s.consoles.some((c) => c.id === p.id));
-    if (!p || !s || p.machine !== (remoteKey ? navMachine?.id : CURRENT)) return;
     pending = null;
     if (phone) go(project(p.machine, s.id));
     openConsole(s.id, p.id);
@@ -1128,7 +1136,6 @@
           ontoggle={() => setLeftRail(!leftRail)}
           {spaces}
           {branches}
-          {changed}
           agents={allAgents}
           {activeSpaceId}
           {activeConsoleId}
@@ -1148,9 +1155,10 @@
           {probes}
           {activeId}
           {reachable}
+          homeSpaces={session === token ? spaces : homeSpaces}
           onpick={(id: string) => (picked = id)}
           onlinked={linked}
-          onlink={() => openSettings("devices")}
+          onlink={() => { picked = CURRENT; openSettings("devices"); }}
         />
       {:catch e}{@render chunkFail(e)}{/await}
     </nav>
@@ -1265,7 +1273,7 @@
         {:catch e}{@render chunkFail(e)}{/await}
       </aside>
     {/if}
-    {#if creating}{@render openProject(location.hostname)}{/if}
+    {#if creating}{@render openProject(machineName)}{/if}
     {#if settingsOpen}
       {#await loadSheet() then view}
         <view.default title="Ajustes" dialog large onclose={closeSettings}>{@render settings()}</view.default>
@@ -1338,7 +1346,7 @@
 
 {#snippet settings()}
   {#await loadSettings() then view}
-    <view.default token={settingsToken!} owner={owner && !remoteKey} {phone} {app} {push} {spaces} machine={machineInfo} linked={paired} linkStates={probes} initialTab={settingsTab} onforget={forget} panels="Proyectos {leftWidth} px · revisión {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
+    <view.default token={settingsToken!} owner={owner && !remoteKey} {phone} {app} {push} {spaces} machine={activeInfo} linked={paired} linkStates={probes} initialTab={settingsTab} onforget={forget} panels="Proyectos {leftWidth} px · revisión {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
   {/await}
 {/snippet}
 

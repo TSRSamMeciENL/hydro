@@ -6,6 +6,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+import { switchRows } from "../src/lib/devices.ts";
+import { CURRENT } from "../src/lib/machines.ts";
+
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const lib = (name: string) => read(`../src/lib/${name}`);
 const markup = (file: string) => {
@@ -80,4 +83,32 @@ test("the desktop shell works in the picked machine: every view, console and rev
   assert.doesNotMatch(app, /token=\{token!\}/, "no desktop view is pinned to this machine's owner token");
   assert.match(app, /onpick=/, "the left panel asks the shell to switch machine");
   assert.match(app, /onlinked=/, "and to keep a newly linked one");
+});
+
+// ── this PC's row keeps this PC's agents (verifier's regression, hydro-floating S7) ─────────────────────────────
+
+test("this PC's row never takes the remote's spaces as its own", () => {
+  const remote = [{ id: "s", consoles: [{ id: "c", agent: { state: "waiting" } }] }];
+  const m = [
+    { id: CURRENT, name: "here", url: "http://127.0.0.1:7420", current: true },
+    { id: "d1", name: "pc2", url: "http://pc2:7420", current: false },
+  ];
+  const rows = switchRows(m as any, { d1: { state: "online", spaces: remote as any } }, "d1", true, []);
+  assert.deepEqual(rows.map((r) => r.waiting), [0, 1]);
+});
+
+test("the shell keeps this PC's own spaces apart from the machine on screen and feeds them to the switcher", () => {
+  assert.match(app, /if \(shownSession === token\) homeSpaces = spaces/, "the local list survives a switch");
+  assert.match(app, /homeSpaces=\{session === token \? spaces : homeSpaces\}/, "the left panel gets this PC's spaces, not the remote's");
+  assert.match(markup("Sidebar.svelte"), /switchRows\(machines, probes, activeId, reachable, homeSpaces\)/);
+  assert.match(app, /waitingIn\(homeSpaces\)/, "the title counts this PC's waiters while a linked machine is shown");
+  assert.match(app, /if \(s === token\) reachable = false/, "a failed linked machine never marks this PC offline");
+});
+
+test("opening a notification for another machine switches this desktop to it", () => {
+  assert.match(app, /landedSpace\(pending, activeId, spaces\)/, "the shell opens it on the machine on screen");
+  assert.match(app, /else if \(!phone\) picked = machine/, "a desktop follows the notification's machine");
+  assert.match(app, /\{@render openProject\(machineName\)\}/, "Abrir proyecto names the machine on screen");
+  assert.match(app, /machine=\{activeInfo\}/, "Ajustes describes the machine on screen, never this PC's info under a remote key");
+  assert.match(app, /picked = CURRENT; openSettings\("devices"\)/, "Vincular opens THIS PC's pairing");
 });

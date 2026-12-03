@@ -72,6 +72,14 @@
 
   let rows = $derived(deviceRows(devices, now));
   let opened = $derived(linkedRows(machines, states));
+  /** The machine the list belongs to: a linked machine's key is not the owner of this PC, and switching machines asks again. */
+  let loadedFor = "";
+  $effect(() => {
+    const key = `${token}\n${manage}`;
+    if (key === loadedFor) return;
+    loadedFor = key;
+    load();
+  });
   let line = $derived(networkLine(network));
   /** The code is made and shown only once the phone can reach this computer (or the daemon cannot say). */
   let codeStep = $derived(net.kind === "ready" || net.kind === "unknown");
@@ -99,7 +107,7 @@
   }
 
   onMount(() => {
-    load();
+    // The list itself comes with the machine in scope (`loadedFor` above), so a switch loads that machine's devices.
     readNetwork();
     let ticks = 0;
     timer = setInterval(() => {
@@ -243,15 +251,18 @@
 
 <div class="devices">
   <div class="sec first"><h2>Equipos y dispositivos</h2></div>
-  <div class="thispc">
-    <Icon name="i-terminal" size={24} />
-    <span class="tx">
-      <b>{machine?.name ?? location.hostname} (este ordenador)</b>
-      <span>{[machine?.version && `Hydro ${machine.version}`, machine?.os, `escuchando en ${location.host}`].filter(Boolean).join(" · ")}</span>
-      {#if line && network}<span class="tsline"><span class="dot {network.tailscale.listening ? 'done' : 'off'}"></span>{line}</span>{/if}
-    </span>
-    <span class="dstate active"><span class="dot done"></span>En línea</span>
-  </div>
+  {#if manage}
+    <!-- This PC's own card: only the machine this page holds the owner token of is this one. -->
+    <div class="thispc">
+      <Icon name="i-terminal" size={24} />
+      <span class="tx">
+        <b>{machine?.name ?? location.hostname} (este ordenador)</b>
+        <span>{[machine?.version && `Hydro ${machine.version}`, machine?.os, `escuchando en ${machine?.url ?? location.origin}`].filter(Boolean).join(" · ")}</span>
+        {#if line && network}<span class="tsline"><span class="dot {network.tailscale.listening ? 'done' : 'off'}"></span>{line}</span>{/if}
+      </span>
+      <span class="dstate active"><span class="dot done"></span>En línea</span>
+    </div>
+  {/if}
   <div class="sec">
     <h2>Equipos que abro desde aquí</h2>
   </div>

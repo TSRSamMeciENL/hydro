@@ -8,6 +8,7 @@ import {
   loadPaired,
   machineAgents,
   machineList,
+  landedSpace,
   machineState,
   machineStatus,
   pairedMachine,
@@ -17,6 +18,7 @@ import {
 } from "../src/lib/machines.ts";
 import { addPaired, probeMachine, removePaired } from "../src/lib/probe.ts";
 import { machineDetail, machineIcon, switchRows } from "../src/lib/devices.ts";
+import { api, credentials, eventsSocketUrl, remote, useOrigin } from "../src/lib/api.ts";
 import type { AgentState, Console, Space } from "../src/lib/api.ts";
 
 const loc = { hostname: "100.125.66.87", origin: "http://100.125.66.87:7420" };
@@ -189,4 +191,46 @@ test("the switcher lists this machine and the linked ones with their state and w
   assert.equal(offline[0].state, "offline", "this machine says so when its last request did not arrive");
   const linked = switchRows(list, { laptop: { state: "online", spaces: [space("b", con("3", "waiting")), space("c", con("4", "waiting"))] } }, "laptop", true, []);
   assert.deepEqual([linked[1].state, linked[1].waiting, linked[1].active], ["online", 2, true]);
+});
+
+// ── a notification opens on its own machine (hydro-floating S7) ────────────────────────────────────────────────
+
+test("a notification's console opens only on the machine on screen, once that machine lists it", () => {
+  const list = [space("s", con("c1")), space("t", con("c2"))];
+  assert.equal(landedSpace({ machine: CURRENT, id: "c2" }, CURRENT, list)?.id, "t", "the console's own space comes back");
+  assert.equal(landedSpace({ machine: "d1", id: "c1" }, CURRENT, list), null, "another machine's console never opens here");
+  assert.equal(landedSpace({ machine: "d1", id: "c1" }, "d1", [space("t", con("c2"))]), null, "and not before that machine lists it");
+  assert.equal(landedSpace({ machine: CURRENT, id: "gone" }, CURRENT, list), null);
+  assert.equal(landedSpace(null, CURRENT, list), null);
+});
+
+test("a device key reaches its own machine and this machine's token keeps its origin", async () => {
+  // api.ts reads the page's location and keeps one origin per key; node has no page, so the test lends it one.
+  (globalThis as unknown as { location: URL }).location = new URL("http://127.0.0.1:7420/");
+  useOrigin("K", "http://pc2:7420");
+  assert.equal(remote("K"), "http://pc2:7420");
+  assert.equal(remote("owner-token"), "", "the serving machine's token has no origin of its own");
+  assert.equal(credentials("K"), "omit");
+  assert.equal(credentials("owner-token"), "same-origin");
+  assert.equal(eventsSocketUrl("K"), "ws://pc2:7420/api/events?token=K");
+  assert.equal(eventsSocketUrl("owner-token"), "ws://127.0.0.1:7420/api/events?token=owner-token");
+  assert.equal(keyForMachine([{ url: "http://pc2:7420", device_id: "d1", key: "K", name: "pc2" }], CURRENT), null);
+
+  // What the requests themselves do: one origin per key, Bearer header and no cookies on the linked machine.
+  const urls: string[] = [];
+  const modes: RequestCredentials[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init: RequestInit) => {
+    urls.push(String(input));
+    modes.push(init.credentials as RequestCredentials);
+    return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    await api("owner-token", "GET", "/spaces");
+    await api("K", "GET", "/spaces");
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(urls, ["/api/spaces", "http://pc2:7420/api/spaces"], "this machine same-origin, the linked one by its own URL");
+  assert.deepEqual(modes, ["same-origin", "omit"]);
 });
