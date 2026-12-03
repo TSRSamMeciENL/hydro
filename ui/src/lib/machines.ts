@@ -64,20 +64,6 @@ export function machineList(current: Machine | null, paired: readonly Machine[] 
   return current ? [current, ...paired.filter((m) => m.url !== current.url && m.id !== current.id)] : [...paired];
 }
 
-/** "Windows 11 · 100.125.66.87": the OS when known and the address. */
-export function machineDetail(m: Machine): string {
-  let host = m.url;
-  try {
-    host = new URL(m.url).hostname;
-  } catch {}
-  return [m.os, host].filter(Boolean).join(" · ");
-}
-
-/** Linux boxes look like servers in artboard 03; everything else gets the terminal. */
-export function machineIcon(m: Machine): string {
-  return /linux|ubuntu|debian|fedora|arch|alpine/i.test(m.os ?? "") ? "i-cpu" : "i-terminal";
-}
-
 /** Every agent on the machine, the ones waiting for you first. */
 export function machineAgents(spaces: readonly Space[]): AgentRef[] {
   const all = spaces.flatMap((space) => space.consoles.flatMap((c) => (c.agent ? [{ space, console: c, agent: c.agent }] : [])));
@@ -125,4 +111,20 @@ export function machineState(state: MachineState): { text: string; dot: "done" |
   if (state === "online") return { text: "En línea", dot: "done" };
   if (state === "revoked") return { text: "Clave revocada", dot: "error" };
   return { text: state === "checking" ? "Comprobando…" : "Sin conexión", dot: "off" };
+}
+
+/** The key of a linked machine; `CURRENT` has none here (its owner token is kept separately) and an unknown one null. */
+export function keyForMachine(paired: readonly PairedEntry[], id: string): string | null {
+  if (id === CURRENT) return null;
+  const hit = paired.find((e) => e.device_id === id);
+  if (!hit) return null;
+  const { key } = hit;
+  return key;
+}
+
+/** The space holding a notification's console, once the machine on screen is that console's machine and lists it; else
+ *  null (a toast's "Abrir", `#console=<id>`). */
+export function landedSpace(pending: { machine: string; id: string } | null, active: string, spaces: readonly Space[]): Space | null {
+  if (!pending || pending.machine !== active) return null;
+  return spaces.find((s) => s.consoles.some((c) => c.id === pending.id)) ?? null;
 }

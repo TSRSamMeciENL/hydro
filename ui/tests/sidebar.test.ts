@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { agentRows, branchLabel, changedLabel, consoleChip, elapsedShort, groupSpaces, matchesProject, needYou, projectAvatar, projectRow, questionBar, showsProjectFilter, spaceBadge, statusText } from "../src/lib/sidebar.ts";
+import { agentRows, branchLabel, changedLabel, consoleChip, elapsedShort, groupSpaces, matchesProject, needYou, projectAvatar, projectRow, questionBar, spaceBadge, statusText } from "../src/lib/sidebar.ts";
 import { wslDistro } from "../src/lib/wsl.ts";
 import { machineStatus } from "../src/lib/machines.ts";
 import type { AgentState, Console, Space } from "../src/lib/api.ts";
@@ -130,10 +130,9 @@ test("an agent without activity falls back to its state in words, so the second 
 
 const LOOK = { working: "Trabajando", waiting: "Te necesita", starting: "Iniciando", idle: "Inactivo" } as const;
 
-test("the filter appears from 9 projects and matches a project's name or its path, ignoring case", () => {
-  assert.equal(showsProjectFilter(0), false);
-  assert.equal(showsProjectFilter(8), false, "case 1 of the artboard draws no filter with 3 projects");
-  assert.equal(showsProjectFilter(9), true, "case 2 (18 projects) filters");
+// hydro-floating S8 changed the older "from 9 projects" rule: the drawer always draws the filter (T9 defect B3), so
+// sidebar.ts no longer has a visibility rule; matchesProject is what that field searches with.
+test("the filter matches a project's name or its path, ignoring case", () => {
   const p = space("proyect-hydro", "C:\\dev\\Proyect-Hydro");
   assert.equal(matchesProject(p, ""), true);
   assert.equal(matchesProject(p, "hydro"), true);
@@ -148,24 +147,23 @@ test("the Agents header's 'N te necesita' counts waiting agents only, in words t
   assert.equal(needYou(2), "2 te necesitan");
 });
 
-// T5's corrections against design/hydro-sidebar 01 (its last CSS overrides): an agent row is always 56 px, its two
-// lines 22 and 18 px with 8 px padding and no gap between them, and the agent's icon is 26 px.
+// hydro-floating T11 (artboard 01 `.arow`): an agent row is 6 + 20 + 1 + 18 + 6 = 51 px with a 20 px tile.
 const drawer = readFileSync(new URL("../src/lib/Drawer.svelte", import.meta.url), "utf8");
 const drawerCss = ((drawer.match(/<style>([\s\S]*?)<\/style>/) ?? ["", ""])[1]).replace(/\/\*[\s\S]*?\*\//g, "");
 const drawerMarkup = drawer.slice(0, drawer.indexOf("<style>"));
 const rule = (selector: string) => drawerCss.match(new RegExp(`\\${selector} \\{[^}]*\\}`))?.[0] ?? "";
 
-test("an agent row is 56 px: two lines of 22 and 18 px, 8 px padding, no row gap, a 26 px icon", () => {
+test("an agent row follows artboard 01: lines of 20 and 18 px, 6/10/6/12 padding, a 20 px tile", () => {
   const row = rule(".alist .nav-item");
   assert.ok(row, "the agent row has its own rule");
-  assert.match(row, /grid-template-rows: 22px 18px/, "two lines, 22 and 18 px, as the artboard's last override draws them");
-  assert.match(row, /row-gap: 0/, "inheriting .nav-item's 8 px gap made the row 64 px instead of 56");
-  assert.match(row, /min-height: 56px/);
-  assert.match(row, /padding: 8px 10px/, "8 + 22 + 18 + 8 with no row gap is the artboard's 56 px");
+  assert.match(row, /grid-template-rows: 20px 18px/);
+  assert.match(row, /row-gap: 1px/);
+  assert.match(row, /min-height: 52px/);
+  assert.match(row, /padding: 6px 10px 6px 12px/);
   const icon = rule(".alist .ag");
-  assert.match(icon, /width: 26px/, "the agent icon is 26 px");
-  assert.match(icon, /height: 26px/);
-  assert.match(drawerMarkup, /size=\{26\}/, "AgentIcon is drawn at 26 px, not 24");
+  assert.match(icon, /width: 20px/, "the agent tile is 20 px");
+  assert.match(icon, /height: 20px/);
+  assert.match(drawerMarkup, /size=\{20\}/, "AgentIcon is drawn at 20 px");
 });
 
 test("the Agents header reads its 'N te necesita' inline after the count, not pushed to the right edge", () => {

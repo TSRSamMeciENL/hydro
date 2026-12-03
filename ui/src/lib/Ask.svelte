@@ -53,7 +53,7 @@
   .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: var(--scrim); }
   .scrim:hover, .scrim:active { box-shadow: none; }
   /* The dialog recipe: --surface-container, --r-md, --shadow-dialog, a 48 px header with the title and the ×. */
-  .ask { position: fixed; left: 50%; top: 50%; translate: -50% -50%; z-index: 41; display: flex; flex-direction: column; width: min(440px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); border: var(--hair); border-radius: var(--r-md); background: var(--surface-container); box-shadow: var(--shadow-dialog); outline: none; }
+  .ask { position: fixed; left: 50%; top: 50%; translate: -50% -50%; z-index: 41; display: flex; flex-direction: column; width: min(440px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); border: 1px solid var(--panel-line); border-radius: var(--r-md); background: var(--surface-container); box-shadow: var(--shadow-dialog); outline: none; }
   .head { flex: none; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 8px 0 20px; border-bottom: var(--hair); }
   h2 { flex: 1; min-width: 0; margin: 0; font: var(--t-title); overflow-wrap: anywhere; }
   p { margin: 0; padding: 16px 20px 0; font: var(--t-body); color: var(--on-surface-variant); overflow-wrap: anywhere; }

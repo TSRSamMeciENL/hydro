@@ -7,11 +7,9 @@
   // and its state are in the top bar.
   import { untrack } from "svelte";
   import { api, type GitStatus, type PullList, type PullRequest, type Space } from "./api";
-  import { agentLook } from "./agentState";
-  import { branchLabel, changedLabel, elapsedShort, statusText } from "./sidebar";
+  import { branchLabel, changedLabel, statusText } from "./sidebar";
   import { contextModel, modeEntries, type ModeKey } from "./contextBar";
   import Icon from "./Icon.svelte";
-  import AgentIcon from "./AgentIcon.svelte";
 
   let {
     token,
@@ -24,10 +22,7 @@
     narrow = false,
     tight = false,
     mode = "terminal",
-    review = null,
     onmode,
-    onchanges,
-    onpr,
     oncontext,
   }: {
     token: string;
@@ -42,13 +37,8 @@
     /** Too little room for the agent and the activity (the panel is open at half screen): the switch gets the width. */
     tight?: boolean;
     mode?: "terminal" | "files" | "changes" | "history" | "prs";
-    /** The review tab on screen, so its button draws as pressed. */
-    /** The review tab on screen, so its button draws as pressed (a commit's tab is neither button). */
-    review?: "changes" | "pr" | "commit" | null;
     onmode?: (m: ModeKey) => void;
-    onchanges?: () => void;
-    onpr?: (number: number) => void;
-    /** What the bar knows: App keeps it for the centre's review tabs ("Changes 7", "#42"). */
+    /** What the bar knows: App keeps it for the centre's review tabs ("Cambios 7", "#42"). */
     oncontext?: (c: { changed: number | null; pr: number | null }) => void;
   } = $props();
 
@@ -93,18 +83,12 @@
   let changedCount = $derived(shown === undefined ? null : (shown?.files.length ?? 0));
   let bar = $derived(contextModel({ changed: changedCount, prs: prs ?? null, branch: shown === undefined ? null : (shown?.branch ?? null), narrow }));
   let modes = $derived(modeEntries(changedCount, prs?.length ?? null));
-  let health = $derived(agent && con && hooks ? hooks.hookHealth(agent, con.id, now) : null);
-  let ago = $derived(agent?.activity ? elapsedShort(agent.activity.since, now) : "");
-  /** The agent segment's tooltip: who it is, its state and whether its hooks report. */
-  let whoTip = $derived(
-    agent
-      ? [`${agent.label}: ${agentLook(agent.state).words}`, con && hooks && health !== null ? hooks.hookTip(health) : ""].filter(Boolean).join("\n")
-      : "",
-  );
-
+  /** Each Vista central pill's glyph, 13 px as artboard 06 draws it. */
+  const MODE_ICONS: Record<ModeKey, string> = { terminal: "i-terminal", files: "i-files", changes: "i-diff", history: "i-history", prs: "i-pr" };
   // App keeps what the bar knows for the centre's review tab labels; it hears it once per change, not per render.
   $effect(() => {
-    const c = { changed: changedCount, pr: bar.pr?.number ?? null };
+    // The Revisión counts (S11, item 10): changed files and how many pull requests are open, never a PR number.
+    const c = { changed: changedCount, pr: prs?.length ?? null };
     if (!space) return;
     untrack(() => oncontext?.(c));
   });
@@ -121,43 +105,17 @@
     <span class="pact" title={st.title}>{st.text}</span>
   </div>
 {:else}
-  <div class="cs" class:tight role="group" aria-label="Contexto de la consola" title={space ? `${machine ? `${machine} › ` : ""}${space.name}` : undefined}>
+  <!-- The floating design's context bar (hydro-floating S3): the branch, nothing else. The narrow desktop adds the
+       Vista central selector on the same one line; the activity and the agent live in the tab and the banner. -->
+  <div class="cs" class:tight class:narrow role="group" aria-label="Contexto de la consola" title={space ? `${machine ? `${machine} › ` : ""}${space.name}` : undefined}>
     {#if br.text}
       <span class="brseg" title={br.title}><Icon name="i-branch" size={16} /><span class="t br">{br.text}</span></span>
     {/if}
-    {#if space && con && bar.buttons}
-      <span class="sep"></span>
-      {#if bar.changes}
-        <button class="pill chg" class:on={review === "changes"} aria-pressed={review === "changes"} title={bar.changes.label} aria-label={bar.changes.label} onclick={() => onchanges?.()}>
-          <Icon name="i-diff" size={16} /><b>{bar.changes.count}</b> {bar.changes.count === 1 ? "cambio" : "cambios"}
-        </button>
-      {/if}
-      {#if bar.pr}
-        <button class="pill pr" class:on={review === "pr"} aria-pressed={review === "pr"} title={bar.pr.label} aria-label={bar.pr.label} onclick={() => onpr?.(bar.pr!.number)}>
-          <Icon name="i-pr" size={16} /><b>#{bar.pr.number}</b> {bar.pr.state === "draft" ? "borrador" : "abierto"}
-        </button>
-      {/if}
-    {/if}
-    {#if space && con}
-      <span class="sep" class:hide={tight}></span>
-      <span class="who" class:hide={tight} title={whoTip}>
-        {#if agent}
-          <AgentIcon kind={agent.kind} label={agent.label} size={18} /><span class="dot {agent.state}"></span><span class="state {agent.state}">{agentLook(agent.state).label}</span>
-        {:else}
-          <Icon name="i-terminal" size={16} /><span class="t">{con.name?.trim() || con.title}</span>{#if con.exited}<span class="state">finalizada</span>{/if}
-        {/if}
-        {#if con.wsl}<span class="wsl" title="Corre en WSL {con.wsl}">WSL</span>{/if}
-      </span>
-      {#if agent?.activity}
-        <span class="sep" class:hide={tight}></span>
-        <span class="act" class:hide={tight} title={agent.activity.text}>{agent.activity.text}{ago ? ` · ${ago}` : ""}</span>
-      {/if}
-    {/if}
     <span class="grow"></span>
     {#if onmode}
-      <div class="modes" role="tablist" aria-label="Vista central">
+      <div class="modes segmented" role="tablist" aria-label="Vista central">
         {#each modes as m (m.key)}
-          <button role="tab" aria-selected={mode === m.key} class:on={mode === m.key} onclick={() => onmode?.(m.key)}>{m.label}{#if m.count}<span class="c">{m.count}</span>{/if}</button>
+          <button role="tab" aria-selected={mode === m.key} class:on={mode === m.key} onclick={() => onmode?.(m.key)}><Icon name={MODE_ICONS[m.key]} size={13} />{m.label}{#if m.count}<span class="c">{m.count}</span>{/if}</button>
         {/each}
       </div>
     {/if}
@@ -165,40 +123,22 @@
 {/if}
 
 <style>
-  .cs { display: flex; align-items: center; gap: 6px; height: var(--row); padding: 0 8px 0 10px; border-bottom: var(--hair); background: var(--surface); font: var(--t-meta); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; }
-  /* Segments split by hairlines: only the activity gives way; long names are capped with an ellipsis. */
-  .sep { width: 1px; height: 16px; background: var(--outline-variant); flex: none; margin: 0 4px; }
+  .cs { display: flex; align-items: center; gap: 6px; height: var(--row); padding: 0 10px; border-bottom: var(--hair); background: transparent; font: var(--t-meta); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; }
   .brseg { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: none; color: var(--on-surface); }
   .brseg > :global(svg) { width: 14px; height: 14px; flex: none; color: var(--outline); }
   .grow { flex: 1; }
   .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .br { max-width: 24ch; color: var(--on-surface); font: 12px/16px var(--mono); }
-  .chg { color: var(--waiting); flex: none; }
   .brseg .t.br { max-width: 24ch; }
-  /* The two buttons (artboard 01 case 1): a 24 px pill on a hairline; the number in its own colour. */
-  .pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); background: transparent; color: var(--on-surface-variant); font: var(--t-meta); flex: none; }
-  .pill:hover { border-color: var(--outline); color: var(--on-surface); }
-  .pill.on { border-color: var(--primary); background: var(--row-on); color: var(--on-surface); }
-  .pill > :global(svg) { width: 14px; height: 14px; flex: none; }
-  .pill b { font-weight: 600; }
-  .pill.chg b { color: var(--waiting); }
-  .pill.pr b { color: var(--done); }
-  .who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: none; }
-  .who > :global(svg) { width: 14px; height: 14px; flex: none; color: var(--outline); }
-  .who .t { max-width: 24ch; }
-  .act { flex: 0 1000 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
-  .state { flex: none; }
-  .state.working { color: var(--working); }
-  .state.waiting { color: var(--waiting); }
-  .dot { width: 6px; height: 6px; }
-  .wsl { flex: none; padding: 0 4px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/14px var(--font); letter-spacing: 0.04em; }
-  .hide { display: none; }
-  /* The narrow desktop's switch (cases 5-6): 24 px tabs on one hairline, blocked when selected. */
-  .modes { display: inline-flex; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); overflow: hidden; flex: none; }
-  .modes button { height: 22px; padding: 0 8px; border-radius: 0; background: transparent; color: var(--on-surface-variant); font: var(--t-meta); white-space: nowrap; }
-  .modes button + button { border-left: 1px solid var(--outline-variant); }
-  .modes button.on { background: var(--secondary-container); color: var(--on-secondary-container); }
-  .modes .c { margin-left: 4px; font-weight: 600; color: var(--waiting); }
+  /* The narrow desktop's Vista central selector (cases 5-6): the app's segmented pill, its segments never shrinking (a
+     761 px window cut "Historial" to "His…" and left PRs unreachable), so the strip scrolls instead. */
+  .modes { max-width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; flex: 0 1 auto; }
+  /* The narrow desktop's Vista central selector (cases 5-6) sits on the LEFT, the branch on the RIGHT (item 7). */
+  .cs.narrow .modes { order: -1; }
+  .cs.narrow .brseg { order: 1; margin-left: auto; }
+  .modes button { flex: none; font-size: 12px; white-space: nowrap; }
+  .modes button :global(svg) { width: 13px; height: 13px; flex: none; }
+  .modes .c { margin-left: 4px; font-family: var(--mono); font-weight: 600; color: var(--waiting); }
   /* Phone: 26 px over the key bar, on the terminal's surface; the branch and the activity share the line. */
   .cs.phone { height: 26px; gap: 8px; border-bottom: 0; border-top: var(--hair); background: var(--surface-lowest); font-size: 11px; }
   .pbr { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 55%; overflow: hidden; color: var(--on-surface); }
@@ -208,5 +148,6 @@
   /* The console frame is a size container (App.svelte .viewport): narrow frames cap the branch. */
   @container (max-width: 860px) {
     .br, .brseg .t.br { max-width: 16ch; }
+    .modes button { padding: 0 6px; }
   }
 </style>

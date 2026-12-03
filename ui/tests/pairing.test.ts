@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { countdown, deviceLabel, isLoopback, normalizeCode, normalizeUrl, pairError, pairPayload, pairWith, parsePairing, withAddress } from "../src/lib/pairing.ts";
+import { countdown, deviceLabel, isLoopback, normalizeCode, normalizeUrl, pairError, pairPayload, pairWith, parsePairing, pcLabel, withAddress } from "../src/lib/pairing.ts";
 
 test("the pairing QR content gives the machine's address and the code", () => {
   assert.deepEqual(parsePairing("hydro://pair?url=http://100.88.12.4:7420&code=HYD-7K2P-91QX"), { url: "http://100.88.12.4:7420", code: "HYD-7K2P-91QX" });
@@ -64,7 +64,7 @@ test("linking calls the machine's POST /api/pair cross-origin, without credentia
     throw new TypeError("Failed to fetch");
   };
   await assert.rejects(pairWith(down as typeof fetch, "http://a:1", "HYD-7K2P-91QX", "n", "p"), {
-    message: "No se puede llegar a http://a:1. Revisa la dirección y que este teléfono esté en la misma red o tailnet.",
+    message: "No se puede llegar a http://a:1. Revisa la dirección y que este equipo esté en la misma red o tailnet.",
   });
 });
 
@@ -105,4 +105,44 @@ test("the code's expiry counts down in m:ss and ends at null", () => {
   assert.equal(countdown(exp, Date.parse("2026-11-21T10:04:59.5Z")), "0:01");
   assert.equal(countdown(exp, Date.parse("2026-11-21T10:05:00Z")), null);
   assert.equal(countdown("garbage", 0), null);
+});
+
+// ── linking another PC (hydro-floating S7, artboard 13 screen 2) ────────────────────────────────────────────────
+
+const WINDOWS_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+const MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
+
+test("a PC that links itself names the platform as a desktop, never as a phone", () => {
+  assert.deepEqual(pcLabel(WINDOWS_UA), { name: "Hydro PC", platform: "Windows · Hydro PC" });
+  assert.deepEqual(pcLabel(MAC_UA), { name: "Hydro PC", platform: "macOS · Hydro PC" });
+  assert.deepEqual(pcLabel("Mozilla/5.0 (X11; Linux x86_64)"), { name: "Hydro PC", platform: "Linux · Hydro PC" });
+  assert.deepEqual(pcLabel("x".repeat(300)), { name: "Hydro PC", platform: "PC · Hydro PC" }, "something unknown is still a PC");
+  assert.ok(!/android|ios|iphone|ipad|tablet/i.test(pcLabel(WINDOWS_UA).platform), "the daemon reads a phone by its platform");
+});
+
+test("an address with no Hydro behind it says so instead of showing an English 'Not Found'", () => {
+  const none = "En esa dirección no hay ningún Hydro. Comprueba la dirección del otro equipo y que tenga Hydro abierto.";
+  assert.equal(pairError("Not Found"), none);
+  assert.equal(pairError("404"), none);
+  assert.equal(pairError("no encontrado"), none);
+  assert.equal(pairError("Bad Gateway"), none);
+});
+
+test("pairing with a machine that is not Hydro is refused instead of keeping an empty key", async () => {
+  const page = async () => new Response("<!doctype html><title>Router</title>", { status: 200 });
+  await assert.rejects(pairWith(page as unknown as typeof fetch, "http://100.1.1.1:7420", "HYD-7K2P-91QX", "Hydro PC", "Windows · Hydro PC"), {
+    message: /no hay ningún Hydro/,
+  });
+  const missing = async () => new Response(JSON.stringify({ error: "Not Found" }), { status: 404 });
+  await assert.rejects(pairWith(missing as unknown as typeof fetch, "http://100.1.1.1:7420", "HYD-7K2P-91QX", "Hydro PC", "Windows · Hydro PC"), {
+    message: /no hay ningún Hydro/,
+  });
+  const pair = async () =>
+    new Response(JSON.stringify({ device_id: "d2", key: "k2", machine: { name: "estudio-pc", os: "windows", version: "0.9.0", url: "http://100.101.4.2:7420" } }), { status: 201 });
+  assert.deepEqual(await pairWith(pair as unknown as typeof fetch, "http://100.101.4.2:7420", "HYD-7K2P-91QX", "Hydro PC", "Windows · Hydro PC"), {
+    url: "http://100.101.4.2:7420",
+    device_id: "d2",
+    key: "k2",
+    name: "estudio-pc",
+  });
 });

@@ -1,17 +1,22 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import type { DiffLine, FileDiff, Side } from "./api";
+  import Skeleton from "./Skeleton.svelte";
   import { escapeHtml, HIGHLIGHT_LIMIT } from "./text";
 
   let {
     file,
     split,
+    loading = false,
     onpick,
     hasExtra,
     extra,
   }: {
-    file: FileDiff;
+    /** The changed file, or null while its diff loads. */
+    file: FileDiff | null;
     split: boolean;
+    /** First load of the diff: draw its skeleton (S9) instead of an empty panel. */
+    loading?: boolean;
     /** Called when a line number is clicked (to comment on that line). */
     onpick?: (line: DiffLine, side: Side) => void;
     /** Whether a line has content (comment threads, a form) to show below it. */
@@ -29,8 +34,12 @@
 
   const side = (f: FileDiff, kinds: string[]) => f.hunks.flatMap((h) => h.lines.filter((l) => kinds.includes(l.kind)));
 
+  /** Skeleton code widths of a first-loading diff (artboard 14): some lines are blank. */
+  const SKELETON_LINES = [60, 97, 134, 0, 208, 245, 282, 319, 356, 93, 0, 167, 204, 241, 278, 315, 352];
+
   $effect(() => {
     const target = file;
+    if (!target) return;
     const oldLines = side(target, ["context", "del"]).map((l) => l.text);
     const newLines = side(target, ["context", "add"]).map((l) => l.text);
     oldHtml = oldLines.map(escapeHtml);
@@ -60,9 +69,11 @@
 
   /** Lines of each hunk with their highlighted HTML, in order. */
   let hunks = $derived.by(() => {
+    const f = file;
+    if (!f) return [];
     let o = 0;
     let n = 0;
-    return file.hunks.map((h) => ({
+    return f.hunks.map((h) => ({
       header: h.header,
       rows: h.lines.map((line): Row => {
         if (line.kind === "del") return { line, html: oldHtml[o++] ?? "" };
@@ -108,7 +119,15 @@
   {:else}{value ?? ""}{/if}
 {/snippet}
 
-{#if file.binary}
+{#if loading}
+  <div class="skdiff" aria-busy="true">
+    {#each SKELETON_LINES as w, i (i)}
+      <div class="skline"><span class="skn">{i + 1}</span>{#if w}<Skeleton width={w} height={9} />{/if}</div>
+    {/each}
+  </div>
+{:else if !file}
+  <div class="notice">Selecciona un archivo.</div>
+{:else if file.binary}
   <div class="notice">El archivo binario cambió.</div>
 {:else if file.hunks.length === 0}
   <div class="notice">Sin cambios de contenido{file.old_path ? ` (renombrado desde ${file.old_path})` : ""}.</div>
@@ -162,6 +181,10 @@
 
 <style>
   .notice { padding: 20px; color: var(--on-surface-variant); }
+  /* First-load skeleton: the line number column and the code line, as the diff draws them. */
+  .skdiff { padding: 10px 0; overflow: hidden; }
+  .skline { display: flex; align-items: center; gap: 14px; height: 20px; padding: 0 14px; }
+  .skn { width: 32px; flex: none; text-align: right; color: var(--outline-variant); font: 12px var(--mono); }
   .diff { overflow: auto; height: 100%; font: 13px/20px var(--mono); tab-size: 4; -moz-tab-size: 4; }
   table { border-collapse: collapse; min-width: 100%; }
   table.split { table-layout: fixed; width: 100%; }

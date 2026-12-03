@@ -242,14 +242,21 @@
         </div>
       {/if}
     {/if}
-    {#if appUpdate && appDownload}
-      <!-- The phone app itself is older than the release the PC sees: the same link the notice offers (S7, T4). -->
-      <div class="urow">
-        <span class="utext">
-          <b>Hay una nueva app para el teléfono (v{appUpdate})</b>
-          <span>La descarga se abre en tu navegador y te pide iniciar sesión en GitHub (el repositorio es privado).</span>
-        </span>
-        <a class="btn filled sm" href={appDownload.url} target="_blank" rel="noopener noreferrer">{appDownload.label}</a>
+    {#if appUpdate}
+      <!-- The phone app itself is older than the release the PC sees (hydro-floating S12): the release page on GitHub,
+           which Android hands to the GitHub app when it is installed and to the default browser otherwise. -->
+      <div class="appcard">
+        <div class="utext">
+          <b>Hydro {appUpdate} disponible</b>
+          <span>tienes {ownVersion ?? "—"}</span>
+        </div>
+        {#if latest?.notes_url}
+          <a class="notes" href={latest.notes_url} target="_blank" rel="noopener noreferrer">Notas de la versión<Icon name="i-chev" size={16} /></a>
+        {/if}
+        {#if appDownload}
+          <a class="btn filled sm wide" href={appDownload.url} target="_blank" rel="noopener noreferrer">{appDownload.label}</a>
+          <span class="hint">Se abre en la app de GitHub; si no está, en el navegador.</span>
+        {/if}
       </div>
     {/if}
     {#if view.error}
@@ -274,6 +281,14 @@
   .up.phone .failure { padding: 10px 16px; }
   .check-error { padding: 10px 4px; font: var(--t-meta); color: var(--on-surface-variant); overflow-wrap: anywhere; }
   .up.phone .check-error { padding: 10px 16px; }
+  /* The phone's update card (hydro-floating S12, mockup 17 screens 4-5): the release, the version it runs, its notes
+     and one way in — the release page, never a download inside Hydro. */
+  .appcard { display: flex; flex-direction: column; gap: 10px; margin: 12px 16px; padding: 14px; background: var(--surface-high); border: 1px solid var(--outline-variant); border-radius: var(--r-lg); }
+  .appcard .utext b { font-size: 15px; line-height: 20px; }
+  .notes { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; color: var(--on-surface-variant); text-decoration: none; border-bottom: var(--hair); }
+  .notes:hover { color: var(--on-surface); }
+  .up.phone .btn.wide { justify-content: center; height: 40px; }
+  .hint { font: var(--t-meta); color: var(--outline); text-align: center; }
   /* Phone: the section title, as Settings' other sections (label-caps in the monospace stack). */
   .lbl { display: flex; align-items: center; height: 32px; padding: 0 16px; font: var(--t-label); letter-spacing: 0.08em; color: var(--outline); text-transform: uppercase; overflow: hidden; white-space: nowrap; }
 </style>

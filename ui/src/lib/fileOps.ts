@@ -3,7 +3,7 @@
 //
 // It takes the daemon call as an argument (`api` bound to the token of the machine this panel talks to) instead of
 // importing the client, so the wire shape is testable in `ui/tests` without a browser or a network.
-import type { TreeEntry } from "./api";
+import type { Revealed, TreeEntry } from "./api";
 
 /** `api<T>` bound to one machine's token: `(method, path, body)` under `/api`. */
 export type Call = <T>(method: string, path: string, body?: unknown) => Promise<T>;
@@ -66,4 +66,13 @@ export function countTree(call: Call, spaceId: string, path: string, limit = 500
     path,
     limit,
   );
+}
+
+/**
+ * Opens a space path in the file manager of the PC running that hydrod (S10, artboard 16): `POST
+ * /spaces/{id}/reveal`. A folder opens itself, a file opens its folder with the file selected. Never called on a phone
+ * (there is no Explorer of another PC there) and never on a daemon older than this route, which answers 404.
+ */
+export function revealInExplorer(call: Call, spaceId: string, path: string): Promise<Revealed> {
+  return call<Revealed>("POST", `/spaces/${spaceId}/reveal`, { path });
 }

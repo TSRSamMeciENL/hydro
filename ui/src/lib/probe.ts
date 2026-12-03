@@ -26,7 +26,7 @@ export function probeAll(list: readonly PairedEntry[], spacesOf: (key: string) =
 }
 
 /** What the phone says when a paired machine stops accepting its key. */
-export const revokedText = (name = "Ese equipo") => `${name} ya no acepta la clave de este teléfono (revocada). Vuelve a vincularlo o olvídalo.`;
+export const revokedText = (name = "Ese equipo") => `${name} ya no acepta la clave de este dispositivo (revocada). Vuelve a vincularlo o olvídalo.`;
 
 /** Adds a linked machine; linking the same address again replaces its old entry (and key) in place. */
 export function addPaired(list: readonly PairedEntry[], entry: PairedEntry): PairedEntry[] {

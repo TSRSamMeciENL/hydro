@@ -248,14 +248,13 @@ export function phoneUpdate(status: UpdateStatus | null, appVersion: string | nu
 }
 
 /**
- * What the phone opens to get the new app (S7, T4): the release's APK asset in the system browser, so nothing is
- * proxied through the PC; a release without that asset (or with an empty URL) falls back to its notes page.
+ * What the phone opens to get the new app (hydro-floating S12): the release page on GitHub, so Android hands the link to
+ * the GitHub app when the phone has it installed and to the default browser otherwise — never an APK downloaded inside
+ * Hydro. The daemon's `apk_url` is accepted but never opened; a release without a page has nothing to offer.
  */
 export function phoneDownload(latest: Pick<UpdateLatest, "apk_url" | "notes_url"> | null | undefined): UpdatesLink | null {
-  if (!latest) return null;
-  if (latest.apk_url) return { label: "Descargar APK", url: latest.apk_url };
-  if (latest.notes_url) return { label: "Notas de la versión", url: latest.notes_url };
-  return null;
+  const url = latest?.notes_url;
+  return url ? { label: "Descargar desde GitHub", url } : null;
 }
 
 /** The localStorage key holding the version "Not now" dismissed. */

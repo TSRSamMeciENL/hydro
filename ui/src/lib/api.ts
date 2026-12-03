@@ -82,6 +82,15 @@ export interface TreeEntry {
 
 export type FileContent = { kind: "text"; text: string } | { kind: "binary" } | { kind: "too_large" };
 
+/** `POST /spaces/{id}/reveal`: where the PC running that hydrod opened it. A folder opens itself; a file opens its
+ * folder with the file selected (`dir: false`). */
+export interface Revealed {
+  /** The absolute path the file manager was given, as that PC sees it (a WSL space answers its `\\wsl.localhost\…`
+   * UNC path). */
+  path: string;
+  dir: boolean;
+}
+
 export interface FileView {
   path: string;
   size: number;

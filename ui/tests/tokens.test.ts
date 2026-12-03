@@ -18,7 +18,7 @@ test("the compact design's tokens are defined once in :root with the approved va
     "--p-row-dense": "36px",
     "--p-keys": "44px",
     "--hair": "1px solid var(--outline-variant)",
-    "--waiting-tint": "rgba(255, 185, 81, 0.08)",
+    "--waiting-tint": "rgba(201, 182, 255, 0.07)",
     "--row-on": "rgba(158, 202, 255, 0.14)",
     "--merged": "#c792ea",
     "--merged-bg": "rgba(199, 146, 234, 0.16)",
@@ -59,9 +59,9 @@ test("the palette and the names untouched views still use stay defined", () => {
     "--on-surface-variant": "#c3c7cf",
     "--outline": "#8d9199",
     "--outline-variant": "#43474e",
-    "--waiting": "#ffb951",
-    "--waiting-container": "#4a3400",
-    "--on-waiting-container": "#ffddb3",
+    "--waiting": "#c9b6ff",
+    "--waiting-container": "#352a5a",
+    "--on-waiting-container": "#e9ddff",
     "--error": "#ffb4ab",
   };
   for (const [name, value] of Object.entries(palette)) assert.equal(tokens.get(name), value, name);

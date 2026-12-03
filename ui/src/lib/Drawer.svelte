@@ -1,20 +1,19 @@
 <script lang="ts">
   // The desktop left panel, open (odd/tasks/sidebar-redesign.md S1-S2, artboard design/hydro-sidebar/01 cases 1 and 2):
-  // 40 px project rows with their 28 px avatar, the amber "needs you" badge, the ±N changed files and the branch;
+  // 40 px project rows with their 28 px avatar, the amber "needs you" badge and the branch;
   // the agents block anchored at the bottom at 40-50 % of the panel, always 56 px two-line rows read top to bottom; a
   // filter from 9 projects; Processes and Settings at the foot. Sidebar.svelte draws the brand row and the collapse
   // button; this file is the panel's body, loaded in the same lazy chunk.
   import type { AgentInfo, Space } from "./api";
   import { machineStatus, type AgentRef } from "./machines";
   import { agentLook } from "./agentState";
-  import { agentRows, branchLabel, changedLabel, matchesProject, needYou, projectAvatar, showsProjectFilter, spaceBadge } from "./sidebar";
+  import { agentRows, branchLabel, matchesProject, needYou, projectAvatar, spaceBadge } from "./sidebar";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
   let {
     spaces,
     branches,
-    changed,
     agents,
     activeSpaceId,
     activeConsoleId,
@@ -33,8 +32,6 @@
     spaces: Space[];
     /** Each space's branch from `git/status` (null: none), absent until fetched. */
     branches: Record<string, string | null>;
-    /** How many files each space has changed, absent until fetched. */
-    changed: Record<string, number>;
     agents: AgentRef[];
     activeSpaceId: string | null;
     activeConsoleId: string | null;
@@ -52,30 +49,38 @@
   } = $props();
 
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  /** The filter box: only drawn from 9 projects (S1), and it searches names and paths. */
+  /** The filter box, always drawn (S8): it searches project names and paths. */
   let query = $state("");
   let shown = $derived(query.trim() ? spaces.filter((s) => matchesProject(s, query)) : spaces);
   let waiting = $derived(agents.filter((a) => a.agent.state === "waiting").length);
   let rows = $derived(agentRows(agents, now, (s) => agentLook(s).label));
-  let consoles = $derived(spaces.reduce((n, s) => n + s.consoles.length, 0));
+
+  /** A project tile's tone, one of the mockup's five (artboard 01 `.t-a`…`.t-e`), chosen by its name. */
+  function tone(name: string): string {
+    let h = 0;
+    for (const ch of name.toLowerCase()) h = (h * 31 + (ch.codePointAt(0) ?? 0)) % 5;
+    return `t-${"abcde"[h]}`;
+  }
 </script>
 
 <div class="body">
-  <section class="sec" aria-label="Proyectos">
+  <section class="sec projects" aria-label="Proyectos">
+    <!-- The search field comes first, then the section header (artboard 01). -->
+    <label class="filter">
+      <Icon name="i-search" size={14} />
+      <input type="search" placeholder="Filtrar proyectos" aria-label="Filtrar proyectos" bind:value={query} />
+      <kbd>Ctrl K</kbd>
+    </label>
     <div class="sechead">
       <span class="lbl">Proyectos</span>
       <span class="n">{shown.length}</span>
-      <button class="icon-btn sm mini" title="Abrir proyecto" aria-label="Abrir proyecto" onclick={oncreate}><Icon name="i-add" size={16} /></button>
+      <button class="icon-btn sm mini" title="Abrir proyecto" aria-label="Abrir proyecto" onclick={oncreate}><Icon name="i-folder-plus" size={15} /></button>
     </div>
-    {#if showsProjectFilter(spaces.length)}
-      <input class="filter" type="search" placeholder="Filtrar proyectos" aria-label="Filtrar proyectos" bind:value={query} />
-    {/if}
     <ul class="list spaces">
       {#each shown as space (space.id)}
         {@const on = space.id === activeSpaceId && page === "console"}
         {@const badge = spaceBadge(space, machineStatus)}
         {@const br = branchLabel(branches[space.id])}
-        {@const ch = changedLabel(changed[space.id])}
         <li>
           <button
             class="nav-item"
@@ -85,13 +90,12 @@
             title="{space.cwd}
 {plural(space.consoles.length, 'consola')}"
           >
-            <span class="av" aria-hidden="true">{projectAvatar(space.name)}</span>
+            <span class="av {tone(space.name)}" aria-hidden="true">{projectAvatar(space.name).slice(0, 1)}</span>
             <span class="text"><b>{space.name}</b></span>
             <span class="pright">
               {#if badge?.tone === "waiting"}
                 <span class="wbadge" title={badge.text}>{badge.count}</span>
               {:else if badge}<span class="dot {badge.tone}" title={badge.text}></span>{/if}
-              {#if ch}<span class="chg" title={ch.title}>{ch.text}</span>{/if}
               {#if br.text}<span class="br" title={br.title}>{br.text}</span>{/if}
             </span>
           </button>
@@ -107,7 +111,7 @@
     <div class="sechead">
       <span class="lbl">Agentes</span>
       <span class="n">{agents.length}</span>
-      {#if waiting}<span class="need"><span class="dot waiting"></span>{needYou(waiting)}</span>{/if}
+      {#if waiting}<span class="need">{needYou(waiting)}</span>{/if}
     </div>
     <ul class="list alist">
       {#each rows as row (row.key)}
@@ -123,9 +127,9 @@
 {row.project} / {row.console}
 {row.title}"
           >
-            <span class="ag"><AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={26} /></span>
-            <b><span class="proj"><span class="pname">{row.project}</span>{#if hooks?.silent(a.agent, row.key, now)}<span class="nh" aria-hidden="true"></span>{/if}</span><small>{row.console}</small></b>
-            <span class="state {row.state}"><span class="dot {row.state}"></span>{agentLook(row.state).label}</span>
+            <span class="ag"><AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={20} flat /></span>
+            <b><span class="proj"><span class="pname">{row.project}</span></span></b>
+            <span class="chip status {row.state}"><span class="dot {row.state}"></span>{agentLook(row.state).label}</span>
             <span class="act">{row.activity}</span>
           </button>
         </li>
@@ -137,50 +141,60 @@
 </div>
 
 <div class="bottom">
-  <button class="nav-item compact" class:active={page === "processes"} onclick={onprocesses}>
-    <Icon name="i-cpu" />
-    <span class="text"><b>Procesos</b><span>{plural(consoles, "consola")}</span></span>
+  <button class="btn" class:on={page === "processes"} aria-current={page === "processes" ? "page" : undefined} onclick={onprocesses}>
+    <Icon name="i-cpu" size={15} />Procesos
   </button>
-  <button class="nav-item compact" class:active={settingsOpen} onclick={onsettings}>
-    <Icon name="i-tune" />
-    <span class="text"><b>Ajustes</b></span>
+  <button class="btn" class:on={settingsOpen} aria-current={settingsOpen ? "page" : undefined} onclick={onsettings}>
+    <Icon name="i-tune" size={15} />Ajustes
   </button>
 </div>
 
 <style>
-  /* Two sections, each never past half the panel and scrolling inside it (S1: "no pasa del medio generando scroll
-     interno"); the agents' block is anchored at the bottom and at least 40 % tall even with two agents. */
+  /* The projects take the remaining space; the agents' block is anchored at the bottom and sized to its content, up to
+     half the panel, so no empty area is left under the agents (S4). */
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .sec { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; max-height: 50%; }
-  .sec.agents { margin-top: auto; min-height: 40%; max-height: 50%; flex-shrink: 0; border-top: var(--hair); }
+  .sec.projects { flex: 1 1 auto; max-height: none; }
+  .sec.agents { margin-top: auto; max-height: 50%; flex-shrink: 0; border-top: var(--hair); }
   .sec .list { flex: 1 1 auto; }
   /* Section labels: label caps in the data's own stack, the count beside it, a small button at the right. */
-  .sechead { height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 6px 0 14px; }
-  .lbl { font: var(--t-label); letter-spacing: 0.08em; text-transform: uppercase; color: var(--outline); flex: none; }
-  .n { font: 500 11.5px/16px var(--mono); color: var(--on-surface-variant); }
-  .need { display: inline-flex; align-items: center; gap: 5px; font: 600 12px/16px var(--font); color: var(--waiting); }
-  .sechead .mini { margin-left: auto; }
-  .mini { width: 26px; height: 26px; color: var(--outline); }
+  /* The mockup's section header (artboard 01 `.sec`): 28 px, 10.5 px UI-font caps, the mono count beside it and, on the
+     agents' section, "N te necesita" ending the row. */
+  .sechead { height: 28px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 14px; }
+  .lbl { font: 600 10.5px/16px var(--font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--outline); flex: none; }
+  .n { font-family: var(--mono); letter-spacing: 0; font-size: 11.5px; line-height: 16px; color: var(--outline); margin-right: auto; }
+  .need { display: inline-flex; align-items: center; gap: 5px; font: 600 11.5px/16px var(--font); letter-spacing: 0; text-transform: none; color: var(--waiting); }
+  .mini { width: 24px; height: 24px; color: var(--outline); }
   .mini:hover { color: var(--on-surface); }
-  .mini :global(svg) { width: 14px; height: 14px; }
-  .filter { flex: none; margin: 0 10px 8px; width: calc(100% - 20px); height: 32px; padding: 0 8px; font: var(--t-meta); color: var(--on-surface); background: var(--surface); border: 1px solid var(--outline-variant); border-radius: var(--r-xs); }
-  .filter::placeholder { color: var(--outline); }
+  .mini :global(svg) { width: 15px; height: 15px; }
+  /* The drawer's search field is the right panel's (hydro-floating S8): 30 px, --r-sm, the mockup's own field tone. */
+  .filter { display: flex; align-items: center; gap: 8px; height: 30px; margin: 8px 10px; padding: 0 10px; border: 1px solid var(--panel-line); border-radius: var(--r-sm); background: var(--search-bg); color: var(--outline); flex: none; }
+  .filter:focus-within { border-color: var(--primary); }
+  .filter :global(svg) { width: 14px; height: 14px; flex: none; }
+  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font-size: 13px; color: var(--on-surface); min-width: 0; width: 100%; }
+  .filter input::placeholder { color: var(--outline); }
+  .filter kbd { flex: none; padding: 0 4px; border: 1px solid var(--panel-line); border-radius: var(--r-xs); font: 11px/16px var(--mono); color: var(--outline); }
   .list { list-style: none; margin: 0; min-height: 0; overflow: auto; padding: 2px 0 8px; }
 
-  /* A project row: 40 px, a 28 px avatar, the name at 14/500 and, at the right, the waiting badge, ±N and the branch. */
+  /* A project row: the right tree's 26 px row and 13 px text (S8), an 18 px tile, and at the right the waiting badge,
+     the state dot and the branch. */
   .spaces { padding: 2px 6px 8px; }
   .spaces li { position: relative; margin-bottom: 2px; }
-  .spaces .nav-item { height: 40px; min-height: 40px; gap: 12px; padding: 0 10px; border-radius: var(--r-sm); }
-  .spaces .nav-item.active::before { left: -6px; top: 8px; bottom: 8px; width: 3px; }
+  .spaces .nav-item { height: var(--tree-row); min-height: var(--tree-row); gap: 7px; padding: 0 8px; border-radius: var(--r-xs); font: 13px/20px var(--font); }
+  .spaces .nav-item.active::before { left: -6px; top: 6px; bottom: 6px; width: 2px; }
   .spaces .text b { font-weight: 500; }
-  .av { width: 28px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 6px; background: var(--surface-highest); color: var(--on-surface-variant); font: 600 12px/1 var(--mono); text-transform: lowercase; }
-  .nav-item.active .av { background: var(--primary-container); color: var(--on-primary-container); }
+  /* The project tile (artboard 01 `.ptile`): an 18 px square with one uppercase letter, one of five tones. */
+  .av { width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: var(--r-xs); font: 700 11px/1 var(--font); text-transform: uppercase; }
+  .av.t-a { background: var(--primary-container); color: var(--on-primary-container); }
+  .av.t-b { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .av.t-c { background: var(--done-container); color: var(--done); }
+  .av.t-d { background: var(--surface-highest); color: var(--git-mod); }
+  .av.t-e { background: var(--closed-bg); color: var(--error); }
   .pright { margin-left: auto; flex: none; display: flex; align-items: center; gap: 8px; max-width: 112px; font: var(--t-meta); color: var(--outline); }
-  .br { flex: 0 1 auto; max-width: 84px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .br { flex: 0 1 auto; max-width: 84px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/16px var(--mono); }
   .nav-item:hover .pright, .nav-item.active .pright { color: var(--on-surface-variant); }
   /* "Needs you" in the project row: the amber number only (artboard comment 93crqfdb tightens it to 16 px). */
   .wbadge { flex: none; display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: var(--r-full); background: var(--waiting); color: var(--on-waiting); font: 700 10.5px/16px var(--mono); }
-  .chg { flex: none; font-weight: 600; color: var(--waiting); }
   .spaces .del { position: absolute; right: 4px; top: 50%; translate: 0 -50%; width: 20px; height: 20px; opacity: 0; }
   .spaces .del :global(svg) { width: 14px; height: 14px; }
   .spaces li:hover .del, .spaces .del:focus-visible { opacity: 1; }
@@ -189,43 +203,38 @@
   .spaces li:hover .nav-item, .spaces li:has(.del:focus-visible) .nav-item { padding-right: 26px; }
   .spaces li:hover .br, .spaces li:has(.del:focus-visible) .br { max-width: 52px; }
 
-  /* An agent row: always two lines, 56 px, whatever the number of agents (S1); the first one sits under the header.
-     Space comes from `padding: 8px 10px` alone: `.nav-item`'s 8 px gap would add a third line's worth and make it 64 px. */
+  /* An agent row (artboard 01 `.arow`): always two lines, 52 px, whatever the number of agents (S1); the first one sits
+     under the header. Space comes from `padding: 6px 10px 6px 12px` alone: `.nav-item`'s own gap would add a third
+     line's worth. */
   .alist { padding: 4px 6px 6px; }
   .alist li + li { margin-top: 4px; }
-  /* 8 px between the columns and 4 px before the console's label: enough for "proyect-hydro consola 1" at the panel's
-     296 px, which the artboard draws whole (S10). */
-  .alist .nav-item { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-rows: 22px 18px; row-gap: 0; column-gap: 8px; align-items: center; width: 100%; min-height: 56px; padding: 8px 10px; border-radius: var(--r-sm); }
+  /* The mockup's 9 px between the columns and 4 px before the console's label: enough for "proyect-hydro consola 1" at
+     the panel's 296 px, which the artboard draws whole (S10). */
+  .alist .nav-item { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; grid-template-rows: 20px 18px; row-gap: 1px; column-gap: 9px; align-items: center; width: 100%; min-height: 52px; padding: 6px 10px 6px 12px; border-radius: var(--r-xs); }
   .alist .nav-item.active { background: var(--row-on); }
   .agents .nav-item.active::before { display: none; }
   .alist .nav-item.waiting { background: var(--waiting-tint); }
   .alist .nav-item.waiting.active { background: var(--row-on); }
-  .alist .ag { grid-row: 1 / 3; width: 26px; height: 26px; display: grid; place-items: center; }
-  .alist b { display: flex; align-items: baseline; font-weight: 500; overflow: hidden; min-width: 0; }
+  .alist .ag { grid-row: 1 / 3; width: 20px; height: 20px; display: grid; place-items: center; }
+  .alist b { display: flex; align-items: baseline; font-weight: 400; overflow: hidden; min-width: 0; }
   /* The project's name is read whole before the console's label gives way (artboard: "proyect-hydro console 1", S10):
      the console shrinks first, and a very long project name keeps its own ellipsis. */
   /* The project keeps its box (flex-shrink 0), so sub-pixel rounding never draws an ellipsis over it; only a name wider
      than the whole row (max-width 100 %) truncates, and the console label gives way first. */
-  .alist b .proj { display: flex; align-items: center; flex: 0 0 auto; max-width: 100%; min-width: 0; }
+  .alist b .proj { display: flex; align-items: center; flex: 1 1 auto; max-width: 100%; min-width: 0; }
   .alist b .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .alist b small { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 4px; font: var(--t-meta); color: var(--outline); font-weight: 400; }
   .alist .state { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/16px var(--font); white-space: nowrap; }
   .alist .state.working { color: var(--working); }
   .alist .state.waiting { color: var(--waiting); }
   .alist .state.idle, .alist .state.starting { color: var(--on-surface-variant); }
-  .alist .act { grid-column: 2 / 4; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .alist .act { grid-column: 2 / 4; font: 12px/18px var(--font); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .nav-item:hover .act, .nav-item.active .act { color: var(--on-surface-variant); }
-  .alist .nav-item.waiting .act, .alist .nav-item.waiting b small { color: var(--on-waiting-container); }
-  /* Not reporting through hooks: a muted dot after the project name; the row's tooltip says why. It sits outside the
-     name's own ellipsis box, so the dot never cuts the last letter of the project (S10). */
-  .alist b .nh { flex: none; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--outline); }
+  .alist .nav-item.waiting .act { color: var(--on-waiting-container); }
   .hint { margin: 0; padding: 2px 8px 6px; font-size: 12px; line-height: 17px; color: var(--on-surface-variant); }
 
-  .bottom { flex: none; display: flex; gap: 4px; padding: 4px; border-top: var(--hair); }
-  .bottom .nav-item { min-height: 32px; }
-  .bottom .nav-item > :global(svg) { width: 16px; height: 16px; color: var(--on-surface-variant); }
-  /* One line each: the name, then its count in the data's own stack. */
-  .bottom .text { flex-direction: row; align-items: baseline; gap: 8px; }
-  .bottom .text b { flex: none; }
-  .bottom .text span { flex: 1; min-width: 0; text-align: right; font-family: var(--mono); }
+  /* The mockup's foot (artboard 01 `.lfoot .bb`): two bordered buttons side by side, 32 px tall, no counts. */
+  .bottom { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; border-top: var(--hair); }
+  .bottom .btn { height: 32px; justify-content: center; color: var(--on-surface-variant); }
+  .bottom .btn.on { background: var(--row-on); color: var(--on-surface); }
+  .bottom .btn :global(svg) { width: 15px; height: 15px; flex: none; }
 </style>

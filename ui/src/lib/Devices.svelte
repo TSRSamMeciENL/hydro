@@ -2,16 +2,37 @@
   import { onDestroy, onMount } from "svelte";
   import { api } from "./api";
   import { ask } from "./dialog";
-  import { activeCount, deviceRows, type Device } from "./devices";
-  import type { MachineInfo } from "./machines";
+  import { activeCount, deviceRows, linkedRows, type Device } from "./devices";
+  import { machineState, type MachineInfo, type MachineState, type PairedEntry } from "./machines";
   import { countdown, isLoopback, pairError, pairPayload, withAddress } from "./pairing";
   import { afterStart, fromError, fromNetwork, fromStart, networkLine, TAILSCALE_DOWNLOAD, type NetState, type Network } from "./pairingNetwork";
   import { encodeQr, qrPath } from "./qr";
   import Icon from "./Icon.svelte";
   import { isTopLayer } from "./Sheet.svelte";
 
-  /** Desktop, owner only: linked devices, rename, revoke, and the "Link a phone" QR (artboard 05). */
-  let { token, machine }: { token: string; machine: MachineInfo | null } = $props();
+  /** Ajustes › Equipos y dispositivos (hydro-floating S7, artboard 13): the machines this PC opens from here, the
+   *  devices that may enter this one (rename and revoke as always), and the pairing dialog with its phone/PC choice. */
+  let {
+    token,
+    machine,
+    machines = [],
+    states = {},
+    manage = true,
+    onforget,
+  }: {
+    token: string;
+    machine: MachineInfo | null;
+    /** The machines this PC linked, as this browser keeps them. */
+    machines?: PairedEntry[];
+    /** What each of them answered last. */
+    states?: Record<string, { state: MachineState }>;
+    /** Whether this page holds the owner token of the machine in scope: a device key never lists its devices. */
+    manage?: boolean;
+    onforget?: (id: string) => void;
+  } = $props();
+
+  /** The two ways to pair: a phone scans the code, another PC types it (artboard 13 screen 1). */
+  let kind = $state<"phone" | "pc">("phone");
 
   interface Pairing {
     code: string;
@@ -50,6 +71,15 @@
   let network = $state<Network | null>(null);
 
   let rows = $derived(deviceRows(devices, now));
+  let opened = $derived(linkedRows(machines, states));
+  /** The machine the list belongs to: a linked machine's key is not the owner of this PC, and switching machines asks again. */
+  let loadedFor = "";
+  $effect(() => {
+    const key = `${token}\n${manage}`;
+    if (key === loadedFor) return;
+    loadedFor = key;
+    load();
+  });
   let line = $derived(networkLine(network));
   /** The code is made and shown only once the phone can reach this computer (or the daemon cannot say). */
   let codeStep = $derived(net.kind === "ready" || net.kind === "unknown");
@@ -66,6 +96,8 @@
   let fraction = $derived(pairing ? Math.max(0, Math.min(1, (Date.parse(pairing.expires_at) - now) / TTL_MS)) : 0);
 
   async function load() {
+    // A device key would only get 403: the list belongs to the owner of the machine in scope.
+    if (!manage) return;
     try {
       devices = await api<Device[]>(token, "GET", "/devices");
       error = null;
@@ -75,7 +107,7 @@
   }
 
   onMount(() => {
-    load();
+    // The list itself comes with the machine in scope (`loadedFor` above), so a switch loads that machine's devices.
     readNetwork();
     let ticks = 0;
     timer = setInterval(() => {
@@ -203,12 +235,14 @@
   }
 </script>
 
-{#snippet deviceIcon(kind: "phone" | "tablet" | "browser")}
+{#snippet deviceIcon(kind: "phone" | "tablet" | "browser" | "pc")}
   <svg class="dicon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
     {#if kind === "phone"}
       <rect x="6.5" y="2.5" width="11" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M10.5 18.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
     {:else if kind === "tablet"}
       <rect x="3.5" y="3.5" width="17" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="M10.5 17.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+    {:else if kind === "pc"}
+      <rect x="2.5" y="4.5" width="19" height="12.5" rx="2" fill="none" stroke="currentColor" stroke-width="2" /><path d="M8 20.5h8M12 17v3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
     {:else}
       <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" /><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18" fill="none" stroke="currentColor" stroke-width="1.6" />
     {/if}
@@ -216,21 +250,46 @@
 {/snippet}
 
 <div class="devices">
-  <div class="thispc">
-    <Icon name="i-terminal" size={24} />
-    <span class="tx">
-      <b>{machine?.name ?? location.hostname} (este ordenador)</b>
-      <span>{[machine?.version && `Hydro ${machine.version}`, machine?.os, `escuchando en ${location.host}`].filter(Boolean).join(" · ")}</span>
-      {#if line && network}<span class="tsline"><span class="dot {network.tailscale.listening ? 'done' : 'off'}"></span>{line}</span>{/if}
-    </span>
-    <span class="dstate active"><span class="dot done"></span>En línea</span>
-  </div>
+  <div class="sec first"><h2>Equipos y dispositivos</h2></div>
+  {#if manage}
+    <!-- This PC's own card: only the machine this page holds the owner token of is this one. -->
+    <div class="thispc">
+      <Icon name="i-terminal" size={24} />
+      <span class="tx">
+        <b>{machine?.name ?? location.hostname} (este ordenador)</b>
+        <span>{[machine?.version && `Hydro ${machine.version}`, machine?.os, `escuchando en ${machine?.url ?? location.origin}`].filter(Boolean).join(" · ")}</span>
+        {#if line && network}<span class="tsline"><span class="dot {network.tailscale.listening ? 'done' : 'off'}"></span>{line}</span>{/if}
+      </span>
+      <span class="dstate active"><span class="dot done"></span>En línea</span>
+    </div>
+  {/if}
   <div class="sec">
-    <h2>Dispositivos vinculados · {activeCount(devices)} activo{activeCount(devices) === 1 ? "" : "s"}</h2>
-    <button class="btn filled" onclick={openDialog}><Icon name="i-add" size={18} />Vincular un teléfono</button>
+    <h2>Equipos que abro desde aquí</h2>
+  </div>
+  {#if opened.length}
+    <ul class="linked">
+      {#each opened as row (row.id)}
+        {@const look = machineState(row.state)}
+        <li>
+          <Icon name="i-terminal" size={16} />
+          <span class="tx"><b>{row.name}</b><span>{row.detail}</span></span>
+          <span class="dstate"><span class="dot {look.dot}"></span>{look.text}</span>
+          <button class="btn text sm danger" title="Quitar" aria-label="Quitar {row.name}" onclick={() => onforget?.(row.id)}>Quitar</button>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="empty">Aún no abres ningún otro equipo. Usa el nombre del equipo arriba a la izquierda → <b>Conectar a otro equipo</b>.</p>
+  {/if}
+  <div class="sec">
+    <h2>Pueden entrar a este equipo{manage ? ` · ${activeCount(devices)} activo${activeCount(devices) === 1 ? "" : "s"}` : ""}</h2>
+    {#if manage}<button class="btn filled" onclick={openDialog}><Icon name="i-add" size={18} />Vincular un teléfono o PC</button>{/if}
   </div>
   {#if error}<div class="err" role="alert">{error}</div>{/if}
-  <div class="tablewrap">
+  {#if !manage}
+    <p class="empty">Solo el propietario de este equipo puede ver y revocar sus dispositivos. Aquí sí puedes quitar los equipos que abres desde este navegador.</p>
+  {/if}
+  <div class="tablewrap" class:off={!manage}>
     <table>
       <thead><tr><th>Dispositivo</th><th>Vinculado</th><th>Primer inicio</th><th>Última vez</th><th>Dirección</th><th>Estado</th><th></th></tr></thead>
       <tbody>
@@ -263,7 +322,7 @@
             </td>
           </tr>
         {:else}
-          <tr><td colspan="7" class="empty">Aún no hay teléfonos vinculados. Usa “Vincular un teléfono” y escanea el código con el teléfono.</td></tr>
+          <tr><td colspan="7" class="empty">Aún no hay teléfonos vinculados. Usa “Vincular un teléfono o PC” y escanea el código con el teléfono.</td></tr>
         {/each}
       </tbody>
     </table>
@@ -279,10 +338,11 @@
   <button class="scrim" aria-label="Cerrar" onclick={closeDialog}></button>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pair-title" data-layer bind:this={box}>
     <div class="dhead">
-      <h3 id="pair-title">Vincular un teléfono</h3>
+      <Icon name="i-phone" size={18} />
+      <h3 id="pair-title">Vincular un teléfono o PC</h3>
       <button class="icon-btn sm" aria-label="Cerrar" title="Cerrar · Esc" onclick={closeDialog}><Icon name="i-close" size={18} /></button>
     </div>
-    <div class="dbody">
+    <div class="dbody" class:pc={kind === "pc"}>
     {#if linked}
       <div class="linkedbox">
         <Icon name="i-check" size={24} />
@@ -290,13 +350,19 @@
       </div>
       <div class="dactions"><button class="btn filled" onclick={closeDialog}>Hecho</button></div>
     {:else}
-      <div class="qrbox" class:blank={!qr}>
+      <div class="seg" role="group" aria-label="Qué quieres vincular">
+        <button class:on={kind === "phone"} aria-pressed={kind === "phone"} onclick={() => (kind = "phone")}><Icon name="i-keyboard" size={16} />Teléfono</button>
+        <button class:on={kind === "pc"} aria-pressed={kind === "pc"} onclick={() => (kind = "pc")}><Icon name="i-terminal" size={16} />PC</button>
+      </div>
+      <div class="qrbox" class:blank={!qr || kind === "pc"}>
         {#if !codeStep}
           {#if net.kind === "checking"}<span>Comprobando Tailscale…</span>
           {:else if net.kind === "starting"}<span class="busy"><span class="spinner" aria-hidden="true"></span>Activando Tailscale…</span>
           {:else if net.kind === "not-installed"}<span>Instala Tailscale primero</span>
           {:else if net.kind === "needs-login"}<span>Inicia sesión en Tailscale primero</span>
           {:else}<span>Sin código</span>{/if}
+        {:else if kind === "pc" && pairing && left}
+          <span class="pcwait"><Icon name="i-terminal" size={26} />Escribe este código en el otro PC</span>
         {:else if qr && left}
           <svg viewBox="0 0 {qr.size + 8} {qr.size + 8}" role="img" aria-label="Código QR de vinculación" shape-rendering="crispEdges">
             <rect width={qr.size + 8} height={qr.size + 8} fill="#fff" />
@@ -332,6 +398,8 @@
           <div><button class="btn tonal" onclick={check}>Comprobar de nuevo</button></div>
         {:else if net.kind === "checking" || net.kind === "starting"}
           <p class="lead">{net.kind === "starting" ? "Tailscale está instalado; Hydro lo está activando para que el teléfono llegue a este ordenador." : "Comprobando que el teléfono puede llegar a este ordenador…"}</p>
+        {:else if kind === "pc"}
+          <p class="lead">En el otro PC abre Hydro, pulsa el nombre del equipo arriba a la izquierda → <b>Conectar a otro equipo</b> y escribe la dirección y el código.</p>
         {:else}
           <ol class="steps">
             <li>Abre Hydro en el teléfono ({net.kind === "ready" ? "con sesión iniciada en Tailscale con la misma cuenta" : "tiene que llegar a este ordenador, por ejemplo en tu tailnet"}).</li>
@@ -340,7 +408,10 @@
           </ol>
         {/if}
         {#if pairing && codeStep}
-          <div>
+          <div class="given">
+            {#if kind === "pc"}
+              <div class="field">Equipo<span class="addrline"><code>{machine?.name ?? location.hostname}</code></span></div>
+            {/if}
             <div class="code">{pairing.code}</div>
             {#if left}
               <span class="expires"><span class="ring" style:--f="{fraction * 100}%" aria-hidden="true"></span>Caduca en {left} · un solo uso</span>
@@ -389,6 +460,23 @@
   .tx b { font-weight: 500; }
   .tx span { font: var(--t-meta); color: var(--on-surface-variant); }
   .sec { display: flex; align-items: center; gap: 12px; }
+  .sec.first { margin-top: -4px; }
+  /* "Equipos que abro desde aquí": one 44 px row per linked machine, as artboard 13 draws it. */
+  .linked { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+  .linked li { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 2px; border-bottom: 1px solid var(--outline-variant); }
+  .linked li > :global(svg) { flex: none; color: var(--on-surface-variant); }
+  .linked .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .linked .tx b { font-weight: 500; }
+  .linked .tx span { font: var(--t-meta); color: var(--outline); }
+  .empty { margin: 0; padding: 4px 2px 10px; font: var(--t-body); color: var(--on-surface-variant); }
+  .tablewrap.off { display: none; }
+  /* The phone/PC choice over the pairing dialog (artboard 13 screen 1). */
+  .seg { grid-column: 1 / -1; display: inline-flex; align-self: flex-start; padding: 2px; border: 1px solid var(--panel-line); border-radius: var(--r-sm); background: var(--surface-low); }
+  .seg button { height: 24px; padding: 0 10px; border-radius: 6px; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--outline); background: transparent; }
+  .seg button.on { background: var(--surface-high); color: var(--on-surface); }
+  .dbody.pc { grid-template-columns: 1fr; }
+  .pcwait { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px; text-align: center; font: var(--t-meta); color: var(--on-surface-variant); }
+  .given { display: flex; flex-direction: column; gap: 8px; }
   .sec h2 { margin: 0; font: var(--t-title); flex: 1; }
   .tablewrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font: var(--t-body); }
@@ -415,7 +503,7 @@
   /* The dialog recipe (design/hydro-sidebar 03): --surface-container, --r-md, --shadow-dialog, 48 px header with ×. */
   .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: var(--scrim); }
   .scrim:hover, .scrim:active { box-shadow: none; }
-  .dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 41; width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: var(--hair); border-radius: var(--r-md); background: var(--surface-container); box-shadow: var(--shadow-dialog); display: flex; flex-direction: column; }
+  .dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 41; width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: 1px solid var(--panel-line); border-radius: var(--r-md); background: var(--surface-container); box-shadow: var(--shadow-dialog); display: flex; flex-direction: column; }
   .dhead { position: sticky; top: 0; z-index: 1; flex: none; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 8px 0 20px; border-bottom: var(--hair); background: var(--surface-container); }
   .dhead h3 { flex: 1; min-width: 0; margin: 0; font: var(--t-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dbody { display: grid; grid-template-columns: 220px 1fr; gap: 16px 24px; padding: 20px 24px 24px; }

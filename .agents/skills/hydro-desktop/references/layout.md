@@ -23,8 +23,8 @@ Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` (sidebar-redesign S
   agents with their state ring at the bottom, then Processes and Settings; every button has `aria-label` + `title`.
 - Open panel: two sections, each `max-height: 50%` with its own scroll; the agents block is anchored at the bottom at
   40-50 % of the panel even with two agents (S1: nothing passes half, everything scrolls inside).
-- `PROJECTS` + count + a 26 px `+` (Open project); a "Filter projects" field from 9 projects
-  (`showsProjectFilter`, name or path, `matchesProject`).
+- `PROJECTS` + count + a 26 px `+` (Open project); an always-drawn "Filtrar proyectos" field (hydro-floating S8)
+  (name or path, `matchesProject`).
 - Project row (40 px): `projectAvatar` chip 28x26 (2 letters, lowercase; the open project's chip on
   `--primary-container`), name 14 px/500, then the amber waiting badge (`spaceBadge`), `±n` changed files
   (`changedLabel`) and the mono branch (`branchLabel`: "—" for no repository or a detached HEAD, max 84 px). Title = cwd

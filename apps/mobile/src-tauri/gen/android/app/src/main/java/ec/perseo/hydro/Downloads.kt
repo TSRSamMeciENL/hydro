@@ -1,7 +1,9 @@
 package ec.perseo.hydro
 
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -10,6 +12,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
@@ -23,14 +26,19 @@ import java.util.concurrent.Executors
 // saveFile.ts) fetches the file itself, with the machine's key in its own request, and streams the bytes here as
 // JSON messages: {op:"begin", id, name, mime}, {op:"chunk", id, data:<base64>}, {op:"end", id}, {op:"abort", id}.
 // Every message but abort is answered {id, ok:true} — end with the saved {name, folder} — or {id, ok:false, error}.
-// The listener is only injected into pages from the app's own origin, never into a paired hydrod's pages.
+// Once saved (odd/tasks/hydro-floating.md S11), the card's "Abrir" posts {op:"open", name} and "Ver en Descargas"
+// {op:"downloads"}: the first opens the saved content URI with whatever app Android has for its type, the second the
+// system downloads app. The listener is only injected into pages from the app's own origin, never into a paired hydrod's.
 class Downloads(private val context: Context) : WebViewCompat.WebMessageListener {
-  private class Pending(val out: OutputStream, val uri: Uri?, val file: File?)
+  private class Pending(val out: OutputStream, val uri: Uri?, val file: File?, val mime: String)
+  private class Saved(val uri: Uri, val mime: String)
 
-  // Files are written on one background thread, in message order; `open` is only touched there.
+  // Files are written on one background thread, in message order; `open` and `recent` are only touched there.
   private val io = Executors.newSingleThreadExecutor()
   private val main = Handler(Looper.getMainLooper())
   private val open = HashMap<String, Pending>()
+  // What the last downloads saved, by the name the UI was answered with, so "Abrir" finds its content URI.
+  private val recent = LinkedHashMap<String, Saved>()
 
   override fun onPostMessage(view: android.webkit.WebView, message: WebMessageCompat, sourceOrigin: Uri, isMainFrame: Boolean, replyProxy: JavaScriptReplyProxy) {
     if (!isMainFrame) return
@@ -59,7 +67,8 @@ class Downloads(private val context: Context) : WebViewCompat.WebMessageListener
         if (open.containsKey(id)) error("already started")
         if (open.size >= MAX_OPEN) error("too many downloads at once")
         val name = safeName(msg.optString("name"))
-        open[id] = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) beginShared(name, mimeOf(name, msg.optString("mime"))) else beginPrivate(name)
+        val mime = mimeOf(name, msg.optString("mime"))
+        open[id] = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) beginShared(name, mime) else beginPrivate(name, mime)
       }
       "chunk" -> {
         val pending = open[id] ?: error("not started")
@@ -76,6 +85,8 @@ class Downloads(private val context: Context) : WebViewCompat.WebMessageListener
         discard(id)
         return null
       }
+      "open" -> openSaved(msg.optString("name"))
+      "downloads" -> openDownloads()
       else -> error("unknown op")
     }
     return ok
@@ -97,19 +108,19 @@ class Downloads(private val context: Context) : WebViewCompat.WebMessageListener
       resolver.delete(uri, null, null)
       throw e
     }
-    return Pending(out, uri, null)
+    return Pending(out, uri, null, mime)
   }
 
   // Android 7-9: writing the shared folder needs a storage permission the app does not ask for, so the file goes to
   // the app's own Download folder (Android/data/ec.perseo.hydro/files/Download), under a free name.
-  private fun beginPrivate(name: String): Pending {
+  private fun beginPrivate(name: String, mime: String): Pending {
     val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: error("storage is not available")
     dir.mkdirs()
     val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
     var file = File(dir, name)
     var n = 1
     while (file.exists()) file = File(dir, "${name.substring(0, dot)} (${n++})${name.substring(dot)}")
-    return Pending(FileOutputStream(file), null, file)
+    return Pending(FileOutputStream(file), null, file, mime)
   }
 
   private fun finish(pending: Pending, ok: JSONObject): JSONObject {
@@ -117,13 +128,50 @@ class Downloads(private val context: Context) : WebViewCompat.WebMessageListener
     if (uri != null) {
       val resolver = context.contentResolver
       resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-      val name = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
+      val name = (resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
-      }
-      return ok.put("name", name ?: "").put("folder", "Downloads")
+      }) ?: ""
+      if (name.isNotEmpty()) remember(name, Saved(uri, pending.mime))
+      return ok.put("name", name).put("folder", "Downloads")
     }
     val file = pending.file!!
+    // Android 7-9 saves into the app's own Download folder; FileProvider (AndroidManifest.xml, file_paths.xml) gives
+    // the content URI another app can read with the grant of the ACTION_VIEW below.
+    try {
+      remember(file.name, Saved(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file), pending.mime))
+    } catch (_: Exception) {
+      // No provider for this path: the file is saved, only "Abrir" is unavailable.
+    }
     return ok.put("name", file.name).put("folder", "Android/data/${context.packageName}/files/${Environment.DIRECTORY_DOWNLOADS}")
+  }
+
+  /** Keeps the last saved files' content URIs, bounded: "Abrir" only ever follows the card's own download. */
+  private fun remember(name: String, saved: Saved) {
+    recent[name] = saved
+    while (recent.size > MAX_RECENT) recent.remove(recent.keys.first())
+  }
+
+  /** Opens a saved file with the app Android has for its type (ACTION_VIEW on its content URI). */
+  private fun openSaved(name: String) {
+    val saved = recent[name] ?: error("the saved file is no longer available")
+    val intent = Intent(Intent.ACTION_VIEW)
+      .setDataAndType(saved.uri, saved.mime)
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+      context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+      error("no app can open this file")
+    }
+  }
+
+  /** Opens the system downloads app (DownloadManager's own UI), where the saved file is listed. */
+  private fun openDownloads() {
+    val intent = Intent(android.provider.Downloads.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+      context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+      // A device without the downloads UI: there is nowhere to go, and the file is still saved.
+    }
   }
 
   private fun discard(id: String) {
@@ -141,6 +189,8 @@ class Downloads(private val context: Context) : WebViewCompat.WebMessageListener
 
   private companion object {
     const val MAX_OPEN = 4
+    // Enough for the card's own download and a few more; only names this app saved are openable.
+    const val MAX_RECENT = 8
     // A 512 KiB chunk is ~700 K base64 characters; anything far larger is not from the UI.
     const val MAX_CHUNK_CHARS = 2 * 1024 * 1024
 
