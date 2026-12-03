@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Shell, type Space } from "./lib/api";
+  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Space } from "./lib/api";
   import type { UpdateStatus } from "./lib/updates";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, refreshesSpaces, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, desktopClass, dragWidth, keyResize, LEFT_RAIL, loadCollapsed, loadLeftCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveLeftCollapsed, saveWidth, tabClick, titleBarLeft, type Side, type View } from "./lib/panels";
@@ -813,16 +813,6 @@
   /** This device's key for a machine's settings: the paired machine this token reaches, or the one serving the UI. */
   const machineKey = () => remote(session!) || location.origin;
 
-  /** The console kinds this machine can start (`GET /api/shells`); a daemon without that route offers today's two. */
-  async function consoleKinds(): Promise<Shell[]> {
-    const m = await import("./lib/consoleMenu");
-    const kinds = await m.machineShells(session!, api);
-    if (kinds) return kinds;
-    const w = await import("./lib/wslConsole");
-    const list = await w.distros(session!, api);
-    return m.todayKinds(list.length ? (list.find((d) => d.default) ?? list[0]).name : null);
-  }
-
   /** Starts a console with `body` and shows it; null is a choice the user cancelled. */
   async function startConsole(space: Space, body: CreateConsole | null) {
     if (!body) return;
@@ -832,24 +822,20 @@
   }
 
   /**
-   * The strip's "+" (phone too). A plain click opens this device's default console kind, and with none chosen the
-   * machine's Windows default console at once (no Windows/WSL question, S6). `anchor` is a right click (Shift+F10, the
-   * menu key): it asks which kind to start instead, from the machine's own list.
+   * The strip's "+" (phone too). On a desktop Ajustes → "Al hacer clic en +" decides (S6): the two-item menu — Consola
+   * or Agente — or that kind's default at once; a right click always asks. A phone keeps its Windows/WSL question, and
+   * a space inside WSL always gets a WSL console. The question and the command it starts live in the dialog's lazy
+   * chunk, so nothing of it is in the first load.
    */
-  async function newConsole(anchor?: HTMLElement) {
+  async function newConsole(anchor?: HTMLElement, rightClick = false) {
     const s = activeSpace;
     if (!s) return;
-    // A space inside WSL always gets a WSL console, whatever the kind says: nothing to choose, as before.
     if (s.wsl) return startConsole(s, {});
     if (phone) return startConsole(s, await (await loadDialog()).consoleKind(session!, s));
-    const m = await import("./lib/consoleMenu");
-    if (anchor) {
-      const k = await import("./lib/consoleKind");
-      const pick = await k.pickConsoleKind(await consoleKinds(), machineKey(), anchor);
-      return pick ? startConsole(s, m.consoleBody(pick.shell)) : undefined;
-    }
-    const shells = await m.machineShells(session!, api);
-    return startConsole(s, m.consoleBody(m.clickShell(shells, m.savedDefault(localStorage, machineKey()))));
+    const at = anchor ?? (document.activeElement instanceof HTMLElement ? document.activeElement : document.body);
+    const started = await (await import("./lib/consoleKind")).newConsoleBody(at, rightClick, session!, api, machineKey(), localStorage);
+    if (started && "error" in started) error = started.error;
+    return startConsole(s, started && "body" in started ? started.body : null);
   }
 
   async function closeConsole(id: string) {
@@ -1312,7 +1298,7 @@
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
-    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} review={centerReview} reviewCount={reviewContext?.changed ?? null} onclosereview={() => closeReview()} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={() => newConsole()} onnewmenu={(a: HTMLElement) => newConsole(a)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} review={centerReview} reviewCount={reviewContext?.changed ?? null} onclosereview={() => closeReview()} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={(a?: HTMLElement) => newConsole(a)} onnewmenu={(a: HTMLElement) => newConsole(a, true)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 

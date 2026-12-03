@@ -70,8 +70,8 @@
     onremoved: (paths: string[]) => void;
     /** Ends a console. */
     onkill: (id: string) => void;
-    onnew: () => void;
-    /** Right click, Shift+F10 or the menu key on "+": the console kinds this machine can start (`GET /api/shells`). */
+    onnew: (anchor?: HTMLElement) => void;
+    /** Right click, Shift+F10 or the menu key on "+": the two answers, Consola or Agente (`NewMenu.svelte`). */
     onnewmenu?: (anchor: HTMLElement) => void;
     ondirty: (path: string, dirty: boolean) => void;
     /** Shows the Files view; the tree then gets the reveal request itself. */
@@ -564,20 +564,20 @@
   {/if}
   <button
     class="icon-btn add"
-    title={phone || !onnewmenu ? "Nueva consola" : "Nueva consola (clic derecho para elegir el tipo)"}
-    aria-label="Nueva consola"
-    aria-haspopup={phone || !onnewmenu ? undefined : "menu"}
-    onclick={() => onnew()}
+    title={phone ? "Nueva consola" : "Nueva consola o agente"}
+    aria-label={phone ? "Nueva consola" : "Nueva consola o agente"}
+    aria-haspopup={phone ? undefined : "menu"}
+    onclick={(e) => onnew(e.currentTarget)}
     oncontextmenu={(e) => {
-      if (phone || !onnewmenu) return;
+      if (phone) return;
       e.preventDefault();
-      onnewmenu(e.currentTarget);
+      onnewmenu?.(e.currentTarget);
     }}
     onkeydown={(e) => {
-      if (phone || !onnewmenu) return;
+      if (phone) return;
       if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
       e.preventDefault();
-      onnewmenu(e.currentTarget);
+      onnewmenu?.(e.currentTarget);
     }}><Icon name="i-add" /></button>
   {#if !phone && ongoto}
     <button class="goto" aria-haspopup="dialog" aria-expanded={goto} aria-keyshortcuts={mac ? "Meta+P" : "Control+P"} aria-label="Ir a un archivo en {space.name}" title="Ir a un archivo en {space.name} ({mac ? '⌘P' : 'Ctrl+P'}; Ctrl+Shift+P en una consola) · {space.cwd}" onclick={ongoto}>
