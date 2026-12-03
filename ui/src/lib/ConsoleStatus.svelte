@@ -125,6 +125,10 @@
   </div>
 {:else}
   <div class="cs" class:tight role="group" aria-label="Contexto de la consola" title={space ? `${machine ? `${machine} › ` : ""}${space.name}` : undefined}>
+    {#if space}
+      <!-- Where first, as "machine › project" with the project in the primary colour, then its branch. -->
+      <span class="where" title={space.cwd}>{#if machine}<span class="mach">{machine} ›</span>{/if}<b class="proj">{space.name}</b></span>
+    {/if}
     {#if br.text}
       <span class="brseg" title={br.title}><Icon name="i-branch" size={16} /><span class="t br">{br.text}</span></span>
     {/if}
@@ -174,6 +178,9 @@
   .cs { display: flex; align-items: center; gap: 6px; height: var(--row); padding: 0 8px 0 10px; border-bottom: var(--hair); background: var(--surface); font: var(--t-meta); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; }
   /* Segments split by hairlines: only the activity gives way; long names are capped with an ellipsis. */
   .sep { width: 1px; height: 16px; background: var(--outline-variant); flex: none; margin: 0 4px; }
+  .where { flex: none; display: inline-flex; align-items: baseline; gap: 0.5ch; min-width: 0; white-space: nowrap; }
+  .mach { display: inline-block; flex: none; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; color: var(--on-surface-variant); }
+  .proj { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; color: var(--primary); font-weight: 600; }
   .brseg { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: none; color: var(--on-surface); }
   .brseg > :global(svg) { width: 14px; height: 14px; flex: none; color: var(--outline); }
   .grow { flex: 1; }
@@ -217,6 +224,6 @@
   .pact { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--outline); }
   /* The console frame is a size container (App.svelte .viewport): narrow frames cap the branch. */
   @container (max-width: 860px) {
-    .br, .brseg .t.br { max-width: 16ch; }
+    .br, .brseg .t.br, .proj { max-width: 16ch; }
   }
 </style>

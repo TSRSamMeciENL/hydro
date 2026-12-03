@@ -67,7 +67,7 @@ Artboard `design/hydro-sidebar/01-rail-and-context-bar.html` cases 1 and 5-6 (si
 - 32 px (`--row`): on a wide window it is the console's status line inside the frame (App's `.cstatus`, the console
   layer's `top` is `--row`); on a narrow desktop window it is its own `.ctxbar` row above the centre, so the mode switch
   stays reachable while a review view replaces the console. The phone's 26 px line over the key bar is unchanged.
-- Case 1: branch (`branchLabel`, mono) | a "3 changes" button only while the tree has changed files (count in
+- Case 1: `machine › project` (machine muted, project `--primary` 600; title = cwd) then the branch (`branchLabel`, mono) | a "3 changes" button only while the tree has changed files (count in
   `--waiting`) | a "#42 open" button ("#42 draft" for a draft) only while the branch's own PR is open | the agent icon,
   dot and state (tooltip: agent, state, hook health) | the activity `· elapsed`, the only segment that gives way. The
   artboard has no hooks or `machine › project` segments, so the bar's `title` names the machine and project instead.
