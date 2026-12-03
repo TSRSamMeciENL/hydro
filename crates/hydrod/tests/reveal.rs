@@ -227,3 +227,35 @@ async fn a_failure_to_start_the_explorer_says_why() {
         )
     );
 }
+
+#[tokio::test]
+async fn revoked_or_keyless_callers_never_reach_the_explorer() {
+    let (_d, srv, space, _root, fake) = project().await;
+    let c = srv.client();
+    let url = srv.url(&format!("/api/spaces/{}/reveal", space.id));
+    let res = c.post(&url).json(&json!({ "path": "src" })).send().await.unwrap();
+    assert_eq!(error(res).await, (reqwest::StatusCode::UNAUTHORIZED, "no autorizado".to_string()));
+    let (dev, key) = srv.daemon.register_device("PC", "Windows · navegador").await.unwrap();
+    assert_eq!(srv.delete(&format!("/api/devices/{}", dev.id)).send().await.unwrap().status(), 204);
+    let res = c.post(&url).bearer_auth(&key).json(&json!({ "path": "src" })).send().await.unwrap();
+    assert_eq!(error(res).await, (reqwest::StatusCode::UNAUTHORIZED, "no autorizado".to_string()));
+    assert!(fake.nothing_opened());
+}
+
+#[tokio::test]
+async fn a_phone_is_refused_before_the_space_is_looked_up() {
+    let (_d, srv, _space, _root, fake) = project().await;
+    for platform in ["iPadOS · navegador", "iOS 18.1 · navegador", "Android 14 · navegador"] {
+        let (_, k) = srv.daemon.register_device("p", platform).await.unwrap();
+        let res = srv
+            .client()
+            .post(srv.url(&format!("/api/spaces/{}/reveal", uuid::Uuid::new_v4())))
+            .bearer_auth(&k)
+            .json(&json!({ "path": "" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(error(res).await.0, reqwest::StatusCode::FORBIDDEN, "{platform}");
+    }
+    assert!(fake.nothing_opened());
+}

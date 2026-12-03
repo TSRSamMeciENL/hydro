@@ -44,9 +44,19 @@ impl Opener for Explorer {
             anyhow::bail!("este equipo no tiene Explorador de archivos");
         }
         // Spawned and left running: Explorer hands the request to the window already open and may exit at once.
-        std::process::Command::new(program)
-            .args(args)
-            .stdin(std::process::Stdio::null())
+        let mut cmd = std::process::Command::new(program);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // Explorer splits its own command line on commas and does not accept a fully quoted `/select,…`, so
+            // the line is written by hand: the path in quotes (Windows names cannot hold `"`), `/select,` outside.
+            for arg in args {
+                cmd.raw_arg(explorer_arg(arg));
+            }
+        }
+        #[cfg(not(windows))]
+        cmd.args(args);
+        cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -98,7 +108,15 @@ async fn allowed(d: &Daemon, who: &auth::Who) -> ApiResult<()> {
     match &who.actor {
         AuditActor::Owner => Ok(()),
         AuditActor::Device { id, .. } => {
-            let platform = d.inner.devices.lock().await.get(*id).map(|device| device.platform.clone());
+            // A device revoked after the auth layer let this request through is refused here too.
+            let platform = d
+                .inner
+                .devices
+                .lock()
+                .await
+                .get(*id)
+                .filter(|device| device.revoked_at.is_none())
+                .map(|device| device.platform.clone());
             match platform {
                 Some(platform) if handheld(&platform) => Err(ApiErr(StatusCode::FORBIDDEN, ON_A_PHONE.into())),
                 Some(_) => Ok(()),
@@ -106,6 +124,14 @@ async fn allowed(d: &Daemon, who: &auth::Who) -> ApiResult<()> {
             }
         }
         AuditActor::Unknown => Err(ApiErr::unauthorized()),
+    }
+}
+
+/// One Explorer argument as written on its command line: `/select,"<path>"` or `"<path>"`.
+fn explorer_arg(arg: &str) -> String {
+    match arg.strip_prefix("/select,") {
+        Some(path) => format!("/select,\"{path}\""),
+        None => format!("\"{arg}\""),
     }
 }
 
@@ -151,6 +177,12 @@ fn plain(path: &std::path::Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn explorer_args_quote_the_path_and_keep_select_outside() {
+        assert_eq!(super::explorer_arg(r"C:proyectos gitpa,b"), r#""C:proyectos gitpa,b""#);
+        assert_eq!(super::explorer_arg(r"/select,C:p,g.txt"), r#"/select,"C:p,g.txt""#);
+    }
+
     use super::*;
 
     #[test]
