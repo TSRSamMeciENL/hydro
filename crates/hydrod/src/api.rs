@@ -85,6 +85,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/spaces/{id}", delete(delete_space).patch(rename_space))
         .route("/spaces/{id}/consoles", post(create_console))
         .route("/spaces/{id}/consoles/order", put(reorder_consoles))
+        .route("/spaces/{id}/consoles/restore", post(restore_consoles))
         .route("/spaces/{id}/tree", get(files::tree))
         .route("/spaces/{id}/files", get(files::list))
         .route("/spaces/{id}/file", get(files::download).put(files::write).layer(DefaultBodyLimit::max(files::WRITE_BODY_LIMIT)))
@@ -185,7 +186,7 @@ async fn create_space(
     if !FsPath::new(&req.cwd).is_dir() {
         return Err(ApiErr::bad_request("cwd no es una carpeta"));
     }
-    let rec = SpaceRecord { id: Uuid::new_v4(), name, cwd: req.cwd };
+    let rec = SpaceRecord { id: Uuid::new_v4(), name, cwd: req.cwd, consoles: Vec::new() };
     let mut store = d.inner.store.lock().await;
     store.spaces.push(rec.clone());
     if let Err(e) = store.save() {
@@ -269,6 +270,14 @@ async fn create_console(
     Path(space_id): Path<Uuid>,
     Json(req): Json<CreateConsole>,
 ) -> ApiResult<(StatusCode, Json<hydro_proto::Console>)> {
+    let console = start_console(&d, space_id, &req).await?;
+    let view = opened(&d, &console, &who).await;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+/// Starts one console of the kind `req` asks for, in the space's folder, still unknown to the daemon: the caller adds
+/// it with [`opened`]. `404` for an unknown space and `400` for a request that starts nothing, both before any process.
+async fn start_console(d: &Daemon, space_id: Uuid, req: &CreateConsole) -> ApiResult<Arc<Console>> {
     let cwd = {
         let store = d.inner.store.lock().await;
         store.spaces.iter().find(|s| s.id == space_id).ok_or_else(|| ApiErr::not_found("espacio no encontrado"))?.cwd.clone()
@@ -279,13 +288,13 @@ async fn create_console(
     // A space inside WSL always gets WSL consoles; a Windows space when asked, in the default distro.
     let wsl = &d.inner.wsl_command;
     let (command, distro) = match wsl::locate(&cwd) {
-        Some((distro, path)) => (wsl::console_command(wsl, &distro, &path, req.command), Some(distro)),
+        Some((distro, path)) => (wsl::console_command(wsl, &distro, &path, req.command.clone()), Some(distro)),
         None if req.wsl == Some(true) => {
             let distro =
                 wsl::default_distro(wsl).await.ok_or_else(|| ApiErr::bad_request("WSL no está instalado en este equipo"))?;
-            (wsl::console_command(wsl, &distro, &cwd, req.command), Some(distro))
+            (wsl::console_command(wsl, &distro, &cwd, req.command.clone()), Some(distro))
         }
-        None => (req.command.unwrap_or_else(|| d.inner.default_shell.clone()), None),
+        None => (req.command.clone().unwrap_or_else(|| d.inner.default_shell.clone()), None),
     };
     if command.first().is_none_or(|p| p.trim().is_empty()) {
         return Err(ApiErr::bad_request("el comando no puede estar vacío"));
@@ -294,6 +303,7 @@ async fn create_console(
         Some(t) if !t.is_empty() => t.to_string(),
         _ => format!("consola {}", d.consoles_of(space_id).len() + 1),
     };
+    let kind = crate::console::ConsoleKind { command: req.command.clone(), wsl: req.wsl };
     let spawn = Spawn {
         space_id,
         title,
@@ -304,20 +314,75 @@ async fn create_console(
         clock: Arc::clone(&d.inner.clock),
         hook_url: d.hook_url(),
         wsl: distro,
+        kind,
     };
-    let console = tokio::task::spawn_blocking(move || Console::spawn(spawn))
+    tokio::task::spawn_blocking(move || Console::spawn(spawn))
         .await
         .map_err(ApiErr::internal)?
-        .map_err(|e| ApiErr::bad_request(format!("no se pudo iniciar la consola: {e}")))?;
-    d.inner.consoles.lock().unwrap().push(Arc::clone(&console));
-    d.audit("console.created", who.actor, who.ip, console_detail(&console));
+        .map_err(|e| ApiErr::bad_request(format!("no se pudo iniciar la consola: {e}")))
+}
+
+/// Adds a console the daemon just started to its space, saves what the space has open and audits it: what every
+/// console create does, so a later [`restore_consoles`] brings it back. Answers the wire view of the console.
+async fn opened(d: &Daemon, console: &Arc<Console>, who: &auth::Who) -> hydro_proto::Console {
+    d.inner.consoles.lock().unwrap().push(Arc::clone(console));
+    remember_consoles(d, console.space_id).await;
+    d.audit("console.created", who.actor.clone(), who.ip, console_detail(console));
     d.publish_spaces();
     // A WSL console installs Hydro's Linux hooks in the background, every time it starts: an agent installed later
     // is picked up.
     if let Some(distro) = &console.wsl {
         d.install_wsl_hooks(distro.clone());
     }
-    Ok((StatusCode::CREATED, Json(d.console_info(&console))))
+    d.console_info(console)
+}
+
+/// Saves the consoles the space has open right now, in their order, in `state.json`: the name the user gave each one
+/// and the kind it was created as, which is all [`restore_consoles`] needs. A console whose process exited on its own
+/// is still open until the user closes it, so it stays listed. A failed write is logged, never returned: it costs the
+/// next restore, not the action that caused it.
+async fn remember_consoles(d: &Daemon, space_id: Uuid) {
+    let saved: Vec<crate::store::SavedConsole> = d
+        .consoles_of(space_id)
+        .iter()
+        .map(|c| crate::store::SavedConsole {
+            name: c.name(),
+            command: c.kind.command.clone(),
+            wsl: c.kind.wsl,
+        })
+        .collect();
+    let mut store = d.inner.store.lock().await;
+    if let Err(e) = store.set_space_consoles(space_id, saved) {
+        tracing::error!("no se pudieron guardar las consolas del espacio: {e:#}");
+    }
+}
+
+/// Recreates the consoles the space remembers, in their order, when it has none: opening a project after a daemon
+/// restart gets its shells back as fresh processes of the same kind in the space's folder, with the same names. No
+/// command beyond that kind's own program is replayed and no scrollback comes back (the old processes are gone). A
+/// space that already has consoles is answered as it is and nothing is created, so two clients opening the same project
+/// at once never double it; a space that saved nothing answers `[]`.
+async fn restore_consoles(
+    who: auth::Who,
+    State(d): State<Daemon>,
+    Path(space_id): Path<Uuid>,
+) -> ApiResult<Json<Vec<hydro_proto::Console>>> {
+    let saved = {
+        let store = d.inner.store.lock().await;
+        if !store.spaces.iter().any(|s| s.id == space_id) {
+            return Err(ApiErr::not_found("espacio no encontrado"));
+        }
+        store.space_consoles(space_id).to_vec()
+    };
+    if d.consoles_of(space_id).is_empty() {
+        for entry in saved {
+            let req = CreateConsole { title: None, command: entry.command, wsl: entry.wsl, cols: None, rows: None };
+            let console = start_console(&d, space_id, &req).await?;
+            console.set_name(entry.name);
+            opened(&d, &console, &who).await;
+        }
+    }
+    Ok(Json(d.consoles_of(space_id).iter().map(|c| d.console_info(c)).collect()))
 }
 
 /// The consoles clients are viewing now, each once: what the UI reports over `/api/events`, so an outside app can
@@ -338,9 +403,11 @@ async fn focus_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<U
 async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let console = d.remove_console(id).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
     let detail = console_detail(&console);
+    let space_id = console.space_id;
     let d2 = d.clone();
     tokio::task::spawn_blocking(move || d2.kill_console_tree(&console)).await.map_err(ApiErr::internal)?;
     attachments::forget(&d, id).await;
+    remember_consoles(&d, space_id).await;
     d.audit("console.closed", who.actor, who.ip, detail);
     d.publish_spaces();
     Ok(StatusCode::NO_CONTENT)
@@ -356,6 +423,7 @@ async fn rename_console(
     let name = console_name(req.name)?;
     let console = d.console(id).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
     let from = console.set_name(name.clone());
+    remember_consoles(&d, console.space_id).await;
     d.audit(
         "console.renamed",
         who.actor,
@@ -380,6 +448,7 @@ async fn reorder_consoles(
     if !d.reorder_consoles(space_id, &req.order) {
         return Err(ApiErr::bad_request("el orden debe listar cada consola del espacio una vez"));
     }
+    remember_consoles(&d, space_id).await;
     d.audit("console.reordered", who.actor, who.ip, json!({ "space_id": space_id }));
     d.publish_spaces();
     Ok(Json(space_view(&d, &rec)))

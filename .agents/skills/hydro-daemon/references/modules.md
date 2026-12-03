@@ -112,8 +112,16 @@ you rely on one.
 - `create_console` audits `console.created`. Default size 80×24 (`max(1)`). An empty `command` is refused before any
   WSL work. A WSL space always gets `wsl::console_command` with its Linux path; a Windows space only with
   `wsl: true`, in `wsl::default_distro` with the Windows cwd (none → 400 `WSL is not installed on this machine`).
-  `space_view` derives `Space.wsl` from the cwd on every read (`:123`); nothing new is stored in `state.json` except
-  the preferences below.
+  `space_view` derives `Space.wsl` from the cwd on every read (`:123`). `start_console` does the resolving and
+  spawning for both `create_console` and `restore_consoles`; `opened` adds the result to the space, saves the
+  space's list and audits it.
+- Saved consoles (`remember_consoles`, `restore_consoles`, `store::SavedConsole`): every create, rename, reorder,
+  close and restore rewrites the space's `consoles` list in `state.json` from the live consoles, in their order, as
+  `{name?, command?, wsl?}` — the `CreateConsole` body each console was created with (`Console.kind`, `console.rs`),
+  never output, environment or secret. A write error is logged and never fails the action. `POST
+  /api/spaces/{id}/consoles/restore` (404 `space not found`) creates nothing and answers the live consoles when the
+  space has any; otherwise it starts the saved list in order, in the space's cwd, with the saved names (`[]` when
+  nothing was saved). Deleting a space drops its list with the record; a shutdown writes nothing.
 - `get_preferences`/`set_preferences` (`:396-415`): the daemon-wide preferences, any authenticated principal (the
   owner token or a paired device key: a phone changes them from its own Settings). The PUT takes the object
   `{"show_ignored": bool}` only (a bare value or a sequence is a 400 `body must be {"show_ignored": true|false}`),
@@ -124,7 +132,9 @@ you rely on one.
 
 - `Console::spawn` (`:185`) sets `TERM=xterm-256color`. With a hook URL it also sets `HYDRO_URL`,
   `HYDRO_CONSOLE_ID` and `HYDRO_HOOK_SECRET` (64 hex, not an API key); without one it removes them. It does not
-  remove `GENTLE_PI_AGENTS_*`. `Console.wsl` (`:156`) is the distro of a console started as WSL. Every console also
+  remove `GENTLE_PI_AGENTS_*`. `Console.wsl` (`:156`) is the distro of a console started as WSL; `Console.kind`
+  (`ConsoleKind`) keeps the `CreateConsole` body it was created with (`command`, `wsl`), which is what the space
+  saves for a restore. Every console also
   appends the three to `WSLENV` (`:207-210`, `wslenv` `:412`, the user's own entries kept, ours once), so a console
   where the user types `wsl` gives the agent inside the distro its hooks too.
 - Constants: `SCROLLBACK_BYTES` 512 KiB, `READ_CHUNK` 16 KiB, `STARTUP_QUERIES` (`:22`, the first `ESC[6n` gets
@@ -524,10 +534,11 @@ you rely on one.
   `authorization, content-type`, max-age 600. Never credentials.
 - `clock.rs`: `Clock` with an offset; `now`, `wall` and `advance` serve pairing expiry, lockouts, agent states,
   push token expiry and audit times.
-- `store.rs`: `state.json` (spaces, `show_ignored`) and `token`. `show_ignored` is `#[serde(default)]`, so a state
-  file from before phase 17 loads with it false. `Store::save` writes atomically; `set_show_ignored` puts the old
-  value back when the write fails. The token file must hold at least 32 characters from `[A-Za-z0-9_-]`, else
-  startup fails.
+- `store.rs`: `state.json` (spaces with their saved consoles, `show_ignored`) and `token`. `show_ignored` is
+  `#[serde(default)]`, so a state file from before phase 17 loads with it false; `SpaceRecord.consoles` is too, so one
+  from before the saved consoles loads with `[]`. `Store::save` writes atomically; `set_show_ignored` puts the old
+  value back when the write fails, and `set_space_consoles` puts the old list back (`false` and no write when the space
+  is gone). The token file must hold at least 32 characters from `[A-Za-z0-9_-]`, else startup fails.
 
 ## main.rs — CLI
 

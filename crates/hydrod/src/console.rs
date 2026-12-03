@@ -163,6 +163,8 @@ pub struct Console {
     pub title: String,
     /// The user's name for it, shown instead of `title`; `None` until the user names it.
     name: Mutex<Option<String>>,
+    /// The kind it was created as, kept so the space can save it and restore it after a restart.
+    pub kind: ConsoleKind,
     /// Process id of the shell or command; None if the platform did not report one.
     pub pid: Option<u32>,
     /// What the console's agents authenticate their hooks with (`HYDRO_HOOK_SECRET`); random, never an API key.
@@ -196,6 +198,16 @@ pub struct Spawn {
     pub hook_url: Option<String>,
     /// The WSL distro `command` starts, for a WSL console.
     pub wsl: Option<String>,
+    /// What the console was asked for, kept as the space's saved kind.
+    pub kind: ConsoleKind,
+}
+
+/// The request a console was created with, as the space remembers it: the program it asked for (`None` is the daemon's
+/// default shell) and whether it asked for the WSL kind. It is what a restore starts again, and nothing else.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConsoleKind {
+    pub command: Option<Vec<String>>,
+    pub wsl: Option<bool>,
 }
 
 impl Console {
@@ -244,6 +256,7 @@ impl Console {
             space_id: req.space_id,
             title: req.title,
             name: Mutex::new(None),
+            kind: req.kind,
             pid,
             hook_secret,
             wsl: req.wsl,

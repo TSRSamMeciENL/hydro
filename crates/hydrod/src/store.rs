@@ -14,6 +14,26 @@ pub struct SpaceRecord {
     pub id: Uuid,
     pub name: String,
     pub cwd: String,
+    /// The consoles the user had open here, in their order: what `POST /api/spaces/{id}/consoles/restore` recreates in
+    /// the space's folder. A state file from before this field loads with an empty list.
+    #[serde(default)]
+    pub consoles: Vec<SavedConsole>,
+}
+
+/// One console a space remembers. It holds the user's name when they gave one and the kind the console was created
+/// with, which is all a restore needs: a fresh process of that kind in the space's folder, with the same name. Never a
+/// command's environment, output or secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedConsole {
+    /// `Console.name`, the user's own name; absent when it had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The `CreateConsole.command` it was created with; absent for the daemon's default shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    /// The `CreateConsole.wsl` it was created with: `true` for the WSL kind in a Windows space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl: Option<bool>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -65,6 +85,25 @@ impl Store {
             return Err(e);
         }
         Ok(())
+    }
+
+    /// Replaces the consoles the space remembers with `consoles`, in that order; a failed write leaves the stored list
+    /// as it was. `false` (and no write) when no such space is stored, as after the space was deleted.
+    pub fn set_space_consoles(&mut self, space_id: Uuid, consoles: Vec<SavedConsole>) -> anyhow::Result<bool> {
+        let Some(rec) = self.spaces.iter_mut().find(|s| s.id == space_id) else { return Ok(false) };
+        let old = std::mem::replace(&mut rec.consoles, consoles);
+        if let Err(e) = self.save() {
+            if let Some(rec) = self.spaces.iter_mut().find(|s| s.id == space_id) {
+                rec.consoles = old;
+            }
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    /// The consoles the space remembers, in their order; empty for a space that has none or is not stored.
+    pub fn space_consoles(&self, space_id: Uuid) -> &[SavedConsole] {
+        self.spaces.iter().find(|s| s.id == space_id).map_or(&[], |s| s.consoles.as_slice())
     }
 }
 

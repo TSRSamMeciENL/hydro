@@ -52,6 +52,7 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 | `DELETE /api/spaces/{id}` | → 204; kills every console tree | 404 `space not found` | `api.rs:197-220` |
 | `POST /api/spaces/{id}/consoles` | `{title?, command?: string[], cols?, rows?, wsl?: bool}` (default shell, 80×24) → 201 `Console` `{id, space_id, title, name?, exited, pid, agent, wsl?}` | 404 `space not found`; 400 `command must not be empty`; 400 `WSL is not installed on this machine`; 400 `failed to start console: <e>` | `api.rs:222-270` |
 | `PUT /api/spaces/{id}/consoles/order` | `{order: [console id, …]}` — exactly the space's consoles, each once → 200 `Space` with them in the new order | 400 `the order must list each console of the space once` (nothing changes); 404 `space not found` | `api.rs` `reorder_consoles` |
+| `POST /api/spaces/{id}/consoles/restore` | no body → 200 `Console[]`: the consoles the space saved, recreated in their order as fresh processes of the same kind in the space's folder with the same names — only when the space has no live console; a space that already has consoles answers them unchanged and creates nothing; `[]` when nothing was saved | 404 `space not found`; `POST /api/spaces/{id}/consoles`' own 400s when a saved kind can no longer start (`WSL is not installed on this machine`, `failed to start console: <e>`) | `api.rs` `restore_consoles` |
 | `PATCH /api/consoles/{id}` | `{name: "<text>" \| null}` → 200 `Console`; trimmed, empty after trimming or `null` clears it back to `title`; at most 64 characters; an exited console can be renamed | 400 `a console name has at most 64 characters`, 400 `a console name cannot contain control characters` (nothing changes); 404 `console not found` | `api.rs` `rename_console` |
 | `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:272-280` |
 | `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:527-547` |
@@ -65,8 +66,8 @@ opencode, gemini, aider` (`hydro-proto/src/lib.rs:54-115`).
 Console tabs (name and order, phase 19 S3-S4):
 
 - `Console.name` is the user's own name, optional and omitted when absent (also from older daemons); `title` stays the
-  automatic one (`consola N`, or what `POST …/consoles` was asked for). Clients show `name ?? title`. Names live with
-  the consoles in memory: like the consoles, they do not survive a daemon restart.
+  automatic one (`consola N`, or what `POST …/consoles` was asked for). Clients show `name ?? title`. Names are saved
+  per space (see below), so they come back with a restore; the consoles themselves do not survive a restart.
 - The order is the space's `consoles` array, which is what the daemon lists everywhere: a new console goes to the end,
   deleting one keeps the others' order. Both routes take the owner token and a device key alike.
 - Every change of that list is streamed on `/api/events` as `{"type":"spaces"}` (below): other clients read
@@ -74,6 +75,34 @@ Console tabs (name and order, phase 19 S3-S4):
   events socket is up, and 2.5 s while it is down).
 - Audited `console.renamed` `{console_id, space_id, from, to}` (`from`/`to` `null` for none) and `console.reordered`
   `{space_id}`.
+
+### Remembering and restoring a project's consoles (`api.rs` `remember_consoles`, `restore_consoles`; `store.rs`)
+
+Each space saves the consoles the user has open, in `state.json`, under the space's `consoles` list: in the space's
+console order, one entry per console with the user's `name` (when there is one) and the kind it was created with — the
+`CreateConsole` body, `command` and `wsl`, both omitted when they were absent. Nothing else is stored: no process, no
+output, no environment, no secret.
+
+```json
+{"spaces": [{"id": "…", "name": "proj", "cwd": "D:\\proj", "consoles": [
+  {"name": "pi"},
+  {"command": ["cmd.exe", "/Q"]},
+  {"name": "vite", "wsl": true}
+]}], "show_ignored": false}
+```
+
+- Written on console create (`POST …/consoles`), rename (`PATCH /api/consoles/{id}`), reorder
+  (`PUT …/consoles/order`), close (`DELETE /api/consoles/{id}`) and restore; deleting a space drops its list with it.
+- A console whose process exited on its own stays listed until the user closes it; a daemon shutdown never writes the
+  file, so it never clears the list. A state file from before the field loads with `[]` (`#[serde(default)]`).
+- `POST /api/spaces/{id}/consoles/restore` is what a client calls when it opens a project: it starts one fresh process
+  per saved entry, in order, in the space's `cwd`, with that kind's own program (`command`, the default shell, or the
+  WSL path) and the saved `name`; no startup command is replayed, no agent is started and no scrollback comes back. It
+  audits each created console as `console.created` and streams `spaces`, like `POST …/consoles`. A space that still has
+  consoles is answered as it is and nothing is created, so two clients opening the same project at once never double
+  it; a space that saved nothing answers `[]` and the client falls back to its own default console.
+- The answer is `Console[]` (same objects as `Space.consoles`), restored or already there, in the order the daemon
+  lists them; a restored console gets a new `id`, the automatic `title` (`consola N`) and the saved `name`.
 
 ### WSL (phase 16 slices A-C) — `crates/hydrod/src/wsl.rs`, `hooks/wsl.rs`
 
