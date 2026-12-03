@@ -16,8 +16,8 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - WebGL painted blank on DPR ≥ 2 phones (phase1 L5).
 - xterm 6 misreads synthetic wheels (Chromium fills `wheelDeltaY` with the wrong sign and scale): touch swipes never
   scrolled shell history; use `term.scrollLines` (phase14).
-- First-load JS budget 121.00 KiB: keep phone views lazy (phase13 L35, raised in phase 16 L26); 118.68 used after
-  phase 18 T4e, about 2.3 KiB left.
+- First-load JS budget 145.20 KiB: keep phone views lazy (phase13 L35, raised in phase 16 L26); 121.07 used after
+  the SamDev merge, about 24 KiB left.
 - A linked machine's project showed that machine's agents under *this* machine's name in the Agents tab (phase 18 T6):
   agents are grouped by the machine whose session opened them (`agentSections` + `machineAgents`).
 - The phone overflowed sideways when the Files tree or the editor sat in a column without `min-width: 0`/
@@ -30,3 +30,7 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   offline machine's Projects screen says "No projects yet" under the error instead of only the error.
 - Not verified on a real phone: a long press (tests dispatch `contextmenu`), the IME/`visualViewport`/safe areas,
   Android WebView and its Chromium version (phase 18 L15, L17, L18).
+- Android's WebView has no multiple windows and no new-window handler: a `target="_blank"` link navigated Hydro's own
+  view to the other site, so "Download APK" showed GitHub's login page or 404 instead of the browser. Every off-site
+  https click now goes through `hydroOpen` (`ExternalLinks.kt`, `ui/src/lib/externalLinks.ts`), still unobserved on a
+  real phone (odd/tasks/updates.md S7, L13, L15, T8).

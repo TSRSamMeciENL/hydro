@@ -38,18 +38,18 @@ export function consoleStatus(c: ConsoleProcess): ConsoleStatus {
 /** The text of a console's chip on the Processes page. */
 export function consoleLabel(c: ConsoleProcess): string {
   const status = consoleStatus(c);
-  if (status === "waiting") return "Needs you";
-  if (status === "starting") return "Starting";
-  if (status === "idle" && c.agent) return "Idle";
+  if (status === "waiting") return "Te necesita";
+  if (status === "starting") return "Iniciando";
+  if (status === "idle" && c.agent) return "Inactivo";
   return idleLabel(c);
 }
 
 export function idleLabel(c: ConsoleProcess): string {
-  if (c.exited) return "exited";
-  if (c.idle_secs === null) return "no output yet";
+  if (c.exited) return "finalizada";
+  if (c.idle_secs === null) return "aún sin salida";
   const s = c.idle_secs;
-  if (s < 5) return "active now";
-  if (s < 60) return `quiet ${s}s`;
-  if (s < 3600) return `quiet ${Math.floor(s / 60)}m`;
-  return `quiet ${Math.floor(s / 3600)}h`;
+  if (s < 5) return "activa ahora";
+  if (s < 60) return `en silencio ${s} s`;
+  if (s < 3600) return `en silencio ${Math.floor(s / 60)} min`;
+  return `en silencio ${Math.floor(s / 3600)} h`;
 }

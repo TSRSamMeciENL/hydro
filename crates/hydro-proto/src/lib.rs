@@ -33,12 +33,34 @@ pub struct WslDistro {
     pub default: bool,
 }
 
+/// One console kind this machine can start (`GET /api/shells`), for the new-console menu a client shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shell {
+    /// Stable within a machine: `powershell`, `cmd`, `git-bash`, `wsl`, or `shell` on a machine that is not Windows.
+    pub id: String,
+    /// What the client shows (`PowerShell`, `Command Prompt`, `Git Bash`, `Ubuntu-24.04 (WSL)`).
+    pub label: String,
+    /// Program and arguments to send as `CreateConsole.command`: PowerShell, Command Prompt, Git Bash (`bash.exe
+    /// --login -i`) or the platform shell. Absent for a kind the daemon starts itself, a WSL console.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    /// `true` for the WSL kind: the client sends `{"wsl": true}`, the body WSL consoles always had (the default
+    /// distro, in the space's folder). Absent for every other kind and from older daemons, which have no route at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wsl: Option<bool>,
+}
+
 /// A live terminal process inside a space.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Console {
     pub id: Uuid,
     pub space_id: Uuid,
+    /// The automatic title the daemon gave it (`consola 1`, or what the client asked for).
     pub title: String,
+    /// The user's own name for it, set with `PATCH /api/consoles/{id}`; absent until they name it, and from older
+    /// daemons. Clients show `name ?? title`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub exited: bool,
     /// Process id of the console's shell (or command).
     #[serde(default)]
@@ -133,6 +155,29 @@ pub enum DaemonEvent {
     },
     /// A main agent started waiting for the user or finished a turn.
     Notify { console_id: Uuid, space_id: Uuid, kind: String, title: String, body: String },
+    /// A client asked to open a console (`POST /api/consoles/{id}/focus`): the desktop app raises its window on it.
+    Focus { console_id: Uuid, space_id: Uuid },
+    /// The consoles clients report viewing changed: the distinct ids any client views now, sorted.
+    Viewed { console_ids: Vec<Uuid> },
+    /// The spaces or their consoles changed (a space created, renamed or deleted; a console created, renamed,
+    /// reordered, deleted or exited): a client reads `GET /api/spaces` again. It carries no payload, and a client that
+    /// does not know it ignores it, keeping its own poll.
+    Spaces,
+}
+
+/// Text frames a client sends over `GET /api/events`. Anything else is ignored, and never ends the socket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum EventsMsg {
+    /// The console the page shows while its document is visible and focused; `None` when it is hidden, blurred or
+    /// shows no console. A socket that stops reporting is dropped when it closes.
+    Viewed { console_id: Option<Uuid> },
+}
+
+/// Answer to `GET /api/consoles/viewed`: the consoles clients are viewing, each id once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewedConsoles {
+    pub console_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -144,6 +189,22 @@ pub struct CreateSpace {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenameSpace {
     pub name: String,
+}
+
+/// `PATCH /api/consoles/{id}`: the user's name for a console.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RenameConsole {
+    /// The new name, trimmed by the daemon; `null` (or empty after trimming) clears it back to the automatic title,
+    /// and an older client that omits it clears it too.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// `PUT /api/spaces/{id}/consoles/order`: the order the user gave the space's consoles.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReorderConsoles {
+    /// Every console of the space, each once.
+    pub order: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -641,6 +702,116 @@ pub struct Paired {
     pub machine: Machine,
 }
 
+/// This machine's update state (`GET /api/updates` and every `POST /api/updates/*` answer). Fields that are unknown
+/// or absent are omitted, so older clients keep parsing and a new field is additive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateStatus {
+    /// hydrod's own version.
+    pub current: String,
+    /// The GitHub account signed in to this machine; absent while signed out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<UpdateAccount>,
+    /// Whether this account may receive updates. `unknown` while signed out.
+    #[serde(default)]
+    pub access: UpdateAccess,
+    /// Whether this machine holds a GitHub token, even when the last check could not read the account (S8, B1): the
+    /// client keeps its signed-in view and its Sign out instead of offering a sign-in the daemon refuses with 409.
+    /// Omitted when false, so a signed-out status is what it always was and older clients keep parsing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed_in: bool,
+    /// The open access request's issue; present while `access` is `requested`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_url: Option<String>,
+    /// Where the invitation is accepted; present while `access` is `invited`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation_url: Option<String>,
+    /// The running device flow. Only the owner's clients ever see it: a device key never gets the code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<UpdateSignIn>,
+    /// The newest release, once an account with access is signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<UpdateLatest>,
+    /// A newer release than `current` exists.
+    pub available: bool,
+    /// The last install attempt, while it runs or after it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<UpdateInstall>,
+    /// RFC 3339 UTC: when the update state was last read from GitHub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<String>,
+    /// Why the last check could not tell: a network or GitHub failure. Never a token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The GitHub account signed in on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAccount {
+    pub login: String,
+}
+
+/// Whether this GitHub account can receive Hydro updates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateAccess {
+    /// Signed out, or not known yet.
+    #[default]
+    Unknown,
+    /// No access and no request.
+    None,
+    /// A request issue is open.
+    Requested,
+    /// The request was approved: an invitation is waiting.
+    Invited,
+    /// The account is a member of the repository.
+    Granted,
+}
+
+/// A GitHub App device-flow sign-in in progress: the code the user types on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateSignIn {
+    /// e.g. `ABCD-1234`.
+    pub user_code: String,
+    /// Where the user types it, e.g. `https://github.com/login/device`.
+    pub verification_uri: String,
+    /// RFC 3339 UTC: after this the code is useless and a new sign-in is needed.
+    pub expires_at: String,
+}
+
+/// The newest Hydro release, as GitHub lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateLatest {
+    /// `x.y.z`, without the tag's leading `v`.
+    pub version: String,
+    pub published_at: String,
+    /// The release page.
+    pub notes_url: String,
+    /// The Android app of this release: the `browser_download_url` of the `hydro-<version>.apk` asset, which the
+    /// phone opens in its browser (the repository is private, so nothing is proxied through the PC). Absent when the
+    /// release has no such asset, and from daemons older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apk_url: Option<String>,
+}
+
+/// The last install attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateInstall {
+    pub state: UpdateInstallState,
+    /// Why it failed; absent while it runs and after it succeeded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// What an install is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateInstallState {
+    Downloading,
+    Verifying,
+    Launching,
+    Failed,
+}
+
 /// One security-relevant action: a line of `<state>/audit.jsonl`, and an item of `GET /api/audit` (owner only).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuditEvent {
@@ -707,6 +878,64 @@ mod tests {
         assert_eq!((json["source"].as_str(), json["activity"].is_null()), (Some("terminal"), true));
     }
 
+    /// The desktop app and older clients keep reading these bytes, so `agent` and `notify` are pinned here: adding
+    /// the `focus` and `viewed` events must not change one byte of them.
+    #[test]
+    fn agent_and_notify_events_keep_their_wire_bytes() {
+        let console = Uuid::parse_str("0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21").unwrap();
+        let space = Uuid::parse_str("1c7d3b1f-6e50-4d4c-8b9f-8a7e6d5c4b32").unwrap();
+        let agent = DaemonEvent::Agent {
+            console_id: console,
+            space_id: space,
+            kind: Some("pi".into()),
+            label: Some("Pi".into()),
+            state: Some(AgentState::Working),
+            activity: Some(AgentActivity { text: "Bash: npm test".into(), since: "2026-11-21T10:00:00Z".into() }),
+            source: Some(AgentSource::Hook),
+            hooks: Some(HookHealth::Reporting),
+        };
+        let expected = format!(
+            r#"{{"type":"agent","console_id":"{console}","space_id":"{space}","kind":"pi","label":"Pi","state":"working","activity":{{"text":"Bash: npm test","since":"2026-11-21T10:00:00Z"}},"source":"hook","hooks":"reporting"}}"#
+        );
+        assert_eq!(serde_json::to_string(&agent).unwrap(), expected);
+        let quiet = DaemonEvent::Agent {
+            console_id: console,
+            space_id: space,
+            kind: None,
+            label: None,
+            state: None,
+            activity: None,
+            source: None,
+            hooks: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&quiet).unwrap(),
+            format!(
+                r#"{{"type":"agent","console_id":"{console}","space_id":"{space}","kind":null,"label":null,"state":null,"activity":null,"source":null}}"#
+            )
+        );
+        let notify = DaemonEvent::Notify {
+            console_id: console,
+            space_id: space,
+            kind: "pi".into(),
+            title: "Pi te espera en hydro".into(),
+            body: "Esperando tu respuesta".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&notify).unwrap(),
+            format!(
+                r#"{{"type":"notify","console_id":"{console}","space_id":"{space}","kind":"pi","title":"Pi te espera en hydro","body":"Esperando tu respuesta"}}"#
+            )
+        );
+    }
+
+    /// The bytes of the `spaces` event, which older clients ignore; the events before it keep theirs.
+    #[test]
+    fn the_spaces_event_is_a_type_and_nothing_else() {
+        assert_eq!(serde_json::to_string(&DaemonEvent::Spaces).unwrap(), r#"{"type":"spaces"}"#);
+        assert_eq!(serde_json::from_str::<DaemonEvent>(r#"{"type":"spaces"}"#).unwrap(), DaemonEvent::Spaces);
+    }
+
     #[test]
     fn wire_types_from_before_wsl_parse_and_omit_the_wsl_fields() {
         let id = "00000000-0000-0000-0000-000000000001";
@@ -734,6 +963,83 @@ mod tests {
         let status: GitStatus = serde_json::from_str(old).unwrap();
         assert_eq!(status.repo, None);
         assert_eq!(serde_json::to_value(&status).unwrap(), serde_json::json!({ "branch": "main", "head": null, "files": [] }));
+    }
+
+    #[test]
+    fn a_console_kind_carries_its_command_or_the_wsl_body() {
+        // PowerShell and friends: the command goes into `CreateConsole.command` exactly as it is.
+        let shell = Shell {
+            id: "git-bash".into(),
+            label: "Git Bash".into(),
+            command: Some(vec!["C:\\Program Files\\Git\\bin\\bash.exe".into(), "--login".into(), "-i".into()]),
+            wsl: None,
+        };
+        let json = serde_json::to_value(&shell).unwrap();
+        assert_eq!(json["id"], "git-bash");
+        assert_eq!(json["command"][2], "-i");
+        assert!(json.get("wsl").is_none());
+        // The WSL kind has no command: clients send the `{"wsl": true}` body consoles always took.
+        let wsl: Shell = serde_json::from_str(r#"{"id":"wsl","label":"Ubuntu (WSL)","wsl":true}"#).unwrap();
+        assert_eq!((wsl.command, wsl.wsl), (None, Some(true)));
+    }
+
+    #[test]
+    fn a_console_name_is_optional_and_omitted_when_absent() {
+        let id = "00000000-0000-0000-0000-000000000001";
+        // A console from before names existed: no `name`, so it shows its title.
+        let old: Console =
+            serde_json::from_str(&format!(r#"{{"id":"{id}","space_id":"{id}","title":"console 1","exited":false}}"#)).unwrap();
+        assert_eq!(old.name, None);
+        assert!(serde_json::to_value(&old).unwrap().get("name").is_none());
+        let named = Console { name: Some("build".into()), ..old };
+        let json = serde_json::to_value(&named).unwrap();
+        assert_eq!((json["name"].as_str(), json["title"].as_str()), (Some("build"), Some("console 1")));
+        // Both bodies of the rename route parse: a name, and `null` to clear it.
+        assert_eq!(serde_json::from_str::<RenameConsole>(r#"{"name":"build"}"#).unwrap().name.as_deref(), Some("build"));
+        assert_eq!(serde_json::from_str::<RenameConsole>(r#"{"name":null}"#).unwrap().name, None);
+    }
+
+    #[test]
+    fn an_update_status_omits_what_it_does_not_know_and_keeps_apk_url_optional() {
+        let bare: UpdateStatus =
+            serde_json::from_str(r#"{"current":"0.1.2","access":"unknown","available":false}"#).unwrap();
+        assert_eq!(bare, UpdateStatus {
+            current: "0.1.2".into(),
+            account: None,
+            access: UpdateAccess::Unknown,
+            signed_in: false,
+            request_url: None,
+            invitation_url: None,
+            sign_in: None,
+            latest: None,
+            available: false,
+            install: None,
+            checked_at: None,
+            error: None,
+        });
+        assert_eq!(serde_json::to_value(&bare).unwrap(), serde_json::json!({ "current": "0.1.2", "access": "unknown", "available": false }));
+
+        // B1 (S8): a signed-in machine says so even when the check could not read the account, and a signed-out one
+        // omits it, so the wire stays what older clients know.
+        let signed_in = UpdateStatus { signed_in: true, ..bare.clone() };
+        assert_eq!(
+            serde_json::to_value(&signed_in).unwrap(),
+            serde_json::json!({ "current": "0.1.2", "access": "unknown", "available": false, "signed_in": true })
+        );
+
+        // A daemon from before `apk_url` parses, and a release without an Android app omits it.
+        let old = r#"{"version":"0.1.3","published_at":"2026-01-02T03:04:05Z","notes_url":"https://github.com/Hydro-APP/hydro/releases/tag/v0.1.3"}"#;
+        let latest: UpdateLatest = serde_json::from_str(old).unwrap();
+        assert_eq!(latest.apk_url, None);
+        assert!(serde_json::to_value(&latest).unwrap().get("apk_url").is_none());
+        let with_apk = UpdateLatest { apk_url: Some("https://example.invalid/hydro-0.1.3.apk".into()), ..latest };
+        assert_eq!(
+            serde_json::to_value(&with_apk).unwrap()["apk_url"],
+            "https://example.invalid/hydro-0.1.3.apk"
+        );
+        let install: UpdateInstall = serde_json::from_str(r#"{"state":"launching"}"#).unwrap();
+        assert_eq!((install.state, install.error.clone()), (UpdateInstallState::Launching, None));
+        assert!(serde_json::to_value(&install).unwrap().get("error").is_none());
     }
 
     #[test]

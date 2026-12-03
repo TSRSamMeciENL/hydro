@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>Hydro · 02 · Ocultar + pestañas fijas</title>
+<style>
+/* Palette copied unchanged from ui/src/app.css. Proposed: one monospace family for the whole app and a single type
+   scale shared by the left drawer, the centre and the right panel (base 13 → 14 px). */
+:root {
+  --primary: #9ecaff; --on-primary: #003258; --primary-container: #00497d; --on-primary-container: #d1e4ff;
+  --secondary-container: #3b4858; --on-secondary-container: #d7e3f8;
+  --surface: #111418; --surface-lowest: #0b0e12; --surface-low: #191c20; --surface-container: #1d2024;
+  --surface-high: #272a2f; --surface-highest: #32353a; --on-surface: #e1e2e8; --on-surface-variant: #c3c7cf;
+  --outline: #8d9199; --outline-variant: #43474e;
+  --working: #9ecaff; --waiting: #ffb951; --on-waiting: #2a1800; --waiting-container: #4a3400; --on-waiting-container: #ffddb3;
+  --waiting-tint: rgba(255, 185, 81, 0.08);
+  --done: #7ddb9a; --done-container: #00391c; --error: #ffb4ab;
+  --merged: #c792ea; --merged-bg: rgba(199, 146, 234, 0.16); --closed-bg: #3a1d26;
+  --add-bg: rgba(46, 160, 67, 0.16); --add-fg: #7ddb9a; --del-bg: rgba(248, 81, 73, 0.16); --del-fg: #ffb4ab;
+  --hover: rgba(225, 226, 232, 0.08); --pressed: rgba(225, 226, 232, 0.12); --row-on: rgba(158, 202, 255, 0.14);
+  --r-xs: 4px; --r-sm: 8px; --r-md: 12px; --r-full: 999px;
+  --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, Menlo, monospace;
+  --font: var(--mono); /* proposed: the whole app in the monospace stack */
+  --hair: 1px solid var(--outline-variant);
+  /* proposed type scale (one for every panel) */
+  --t-body: 14px/20px var(--font);       /* rows, terminal-adjacent text, buttons */
+  --t-meta: 12px/16px var(--font);       /* branch, activity, paths, counters */
+  --t-label: 600 11.5px/16px var(--font);/* section labels, uppercase */
+  --t-title: 600 16px/22px var(--font);  /* sheet and view titles */
+  /* proposed density */
+  --row: 32px; --row-2: 44px; --strip: 36px; --rail: 52px; --side: 296px; --right: 360px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--outline-variant) transparent; }
+html, body { margin: 0; background: #07090c; color: var(--on-surface); }
+body { font: var(--t-body); padding: 32px 40px 60px; width: 1520px; }
+button { font: inherit; color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; border-radius: var(--r-xs); }
+button:hover { background: var(--hover); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+ul { list-style: none; margin: 0; padding: 0; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+svg.i.s { width: 14px; height: 14px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ── artboard chrome ─────────────────────────────────── */
+.intro { max-width: 1440px; margin: 0 0 28px; }
+.intro h1 { font: 600 22px/30px var(--font); margin: 0 0 6px; }
+.intro p { margin: 0; color: var(--on-surface-variant); max-width: 1100px; }
+.case { margin: 0 0 44px; }
+.case h2 { font: 600 15px/22px var(--font); margin: 0 0 4px; color: var(--primary); }
+.case > p { margin: 0 0 12px; color: var(--on-surface-variant); font: var(--t-meta); max-width: 1300px; }
+.notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; max-width: 1440px; margin-top: 12px; }
+.notes div { border: var(--hair); border-radius: var(--r-sm); padding: 10px 12px; font: var(--t-meta); color: var(--on-surface-variant); }
+.notes b { display: block; color: var(--on-surface); margin-bottom: 4px; font-size: 12.5px; }
+.pin { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--waiting); color: var(--on-waiting); font: 700 11px/1 var(--font); margin-right: 4px; }
+
+/* ── app frame ───────────────────────────────────────── */
+.app { position: relative; width: 1440px; height: 900px; display: grid; grid-template-rows: var(--strip) minmax(0, 1fr);
+  grid-template-columns: var(--side) minmax(0, 1fr) var(--right); background: var(--surface); border: var(--hair); overflow: hidden; }
+.app.rail { grid-template-columns: var(--rail) minmax(0, 1fr) var(--right); }
+.app.hidden { grid-template-columns: 0 minmax(0, 1fr) var(--right); }
+.app .anno { position: absolute; z-index: 5; pointer-events: none; }
+
+/* left drawer */
+.side { grid-row: 1 / 3; display: flex; flex-direction: column; min-height: 0; background: var(--surface-low); border-right: var(--hair); overflow: hidden; }
+.app.hidden .side { display: none; }
+.brand { height: var(--strip); flex: none; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 12px; border-bottom: var(--hair); }
+.logo { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--primary); flex: none; }
+.brand b { font-weight: 600; }
+.conn { display: inline-flex; align-items: center; gap: 6px; font: var(--t-meta); color: var(--outline); }
+.conn i { width: 7px; height: 7px; border-radius: 50%; background: var(--done); }
+.ib { width: 30px; height: 30px; display: grid; place-items: center; color: var(--on-surface-variant); flex: none; }
+.ib:hover { color: var(--on-surface); }
+.ib.push { margin-left: auto; }
+
+.sec { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; max-height: 50%; }
+.sec.agents { margin-top: auto; border-top: var(--hair); }
+.sechead { height: var(--row); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 14px; font: var(--t-label); letter-spacing: .08em; text-transform: uppercase; color: var(--outline); }
+.sechead .n { letter-spacing: 0; font-weight: 500; color: var(--on-surface-variant); }
+.sechead .need { letter-spacing: 0; font-weight: 600; text-transform: none; color: var(--waiting); display: inline-flex; gap: 5px; align-items: center; }
+.sechead .ib { width: 26px; height: 26px; }
+.sechead .ib:first-of-type { margin-left: auto; }
+.filter { flex: none; margin: 0 10px 6px; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); color: var(--outline); font: var(--t-meta); background: var(--surface); }
+.list { overflow: auto; min-height: 0; padding: 0 0 6px; }
+.agents .list { display: flex; flex-direction: column-reverse; padding: 6px 0 0; } /* bottom-up: first agent sits lowest */
+.fade { position: relative; }
+.more { flex: none; font: var(--t-meta); color: var(--outline); padding: 2px 14px 6px; }
+
+.proj { position: relative; display: flex; align-items: center; gap: 10px; width: calc(100% - 12px); margin: 0 6px; height: var(--row); padding: 0 8px; text-align: left; }
+.proj.two { height: var(--row-2); align-items: center; }
+.av { width: 24px; height: 22px; flex: none; display: grid; place-items: center; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 11px/1 var(--font); text-transform: lowercase; }
+.proj .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.proj .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj .meta { display: flex; align-items: center; gap: 8px; min-width: 0; font: var(--t-meta); color: var(--outline); }
+.proj .br { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj .br span { overflow: hidden; text-overflow: ellipsis; }
+.proj .pright { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; font: var(--t-meta); color: var(--outline); max-width: 112px; }
+.proj .pright .br { max-width: 84px; }
+.chg { color: var(--waiting); font-weight: 600; }
+.prn { display: inline-flex; align-items: center; gap: 3px; color: var(--done); }
+.prn.draft { color: var(--outline); }
+.wbadge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-full); background: var(--waiting); color: var(--on-waiting); font: 700 11px/1 var(--font); }
+.proj.on { background: var(--surface-high); }
+.proj.on::before { content: ""; position: absolute; left: -6px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--primary); }
+.proj.on .av { background: var(--primary-container); color: var(--on-primary-container); }
+.proj.on .meta, .proj.on .pright { color: var(--on-surface-variant); }
+
+.agent { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; grid-template-rows: 20px 16px; column-gap: 10px; align-items: center; width: calc(100% - 12px); margin: 0 6px; padding: 5px 8px; text-align: left; min-height: var(--row-2); border-radius: var(--r-xs); }
+.agent .ag { grid-row: 1 / 3; }
+.agent b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent b small { font: var(--t-meta); color: var(--outline); margin-left: 6px; }
+.agent .act { grid-column: 2 / 4; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent.waiting { background: var(--waiting-tint); }
+.agent.waiting .act { color: var(--on-waiting-container); }
+.agent.on { background: var(--row-on); }
+.st { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/16px var(--font); white-space: nowrap; }
+.st.working { color: var(--working); } .st.waiting { color: var(--waiting); } .st.idle { color: var(--on-surface-variant); } .st.starting { color: var(--on-surface-variant); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dot.working { background: var(--working); animation: pulse 1.4s ease-in-out infinite; }
+.dot.waiting { background: var(--waiting); }
+.dot.idle { border: 1.5px solid var(--outline); }
+.dot.starting { border: 1.5px dashed var(--outline); }
+.ag { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font: 700 12px/1 var(--font); position: relative; flex: none; }
+.ag.pi { background: #2d3f5c; color: #bcd6ff; }
+.ag.claude { background: #5a3624; color: #ffcfb0; }
+.ag.codex { background: #2e3a33; color: #b9e8c6; }
+.ag::after { content: ""; position: absolute; inset: -3px; border-radius: 8px; border: 1.5px solid transparent; }
+.ag.working::after { border-color: var(--working); animation: pulse 1.4s ease-in-out infinite; }
+.ag.waiting::after { border-color: var(--waiting); }
+
+.foot { flex: none; border-top: var(--hair); padding: 4px 0; display: flex; }
+.foot button { display: flex; align-items: center; gap: 8px; flex: 1; height: var(--row); margin: 0 4px; padding: 0 8px; color: var(--on-surface-variant); font: var(--t-meta); }
+
+/* rail */
+.app.rail .side { align-items: center; }
+.app.rail .brand { padding: 0; justify-content: center; width: 100%; }
+.railbtn { width: 40px; height: 36px; display: grid; place-items: center; color: var(--on-surface-variant); position: relative; }
+.railbtn .av, .railbtn .ag { pointer-events: none; }
+.railbtn.on::before { content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--primary); }
+.railbtn.on .av { background: var(--primary-container); color: var(--on-primary-container); }
+.railbtn .nb { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; border-radius: 8px; padding: 0 4px; background: var(--waiting); color: var(--on-waiting); font: 700 10px/16px var(--font); }
+.railsec { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; width: 100%; min-height: 0; overflow: auto; max-height: 50%; }
+.railsec.bottom { margin-top: auto; border-top: var(--hair); flex-direction: column-reverse; }
+.raillbl { font: var(--t-label); font-size: 10px; color: var(--outline); letter-spacing: .06em; }
+
+/* title / tab strip */
+.bar { grid-column: 2 / 4; display: flex; align-items: stretch; background: var(--surface-low); border-bottom: var(--hair); min-width: 0; }
+.tabs { display: flex; align-items: stretch; }
+.tab { display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; border-right: var(--hair); color: var(--on-surface-variant); white-space: nowrap; position: relative; }
+.tab.on { background: var(--surface); color: var(--on-surface); }
+.tab.on::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--primary); }
+.tab .x { width: 22px; height: 22px; display: grid; place-items: center; color: var(--outline); }
+.tab .k { font: var(--t-meta); color: var(--outline); }
+.tab.pin { background: transparent; }
+.addtab { width: 36px; display: grid; place-items: center; color: var(--on-surface-variant); border-radius: 0; }
+.drag { flex: 1; }
+.win { display: flex; }
+.win span { width: 46px; display: grid; place-items: center; color: var(--on-surface-variant); }
+
+/* centre */
+.center { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ctx { height: var(--row); flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; border-bottom: var(--hair); background: var(--surface); font: var(--t-meta); color: var(--on-surface-variant); min-width: 0; white-space: nowrap; }
+.ctx .sep { width: 1px; height: 16px; background: var(--outline-variant); margin: 0 4px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: var(--r-xs); border: 1px solid var(--outline-variant); color: var(--on-surface-variant); font: var(--t-meta); }
+.pill:hover { border-color: var(--outline); color: var(--on-surface); }
+.pill.chgp b { color: var(--waiting); }
+.pill.prp b { color: var(--done); }
+.pill.on { border-color: var(--primary); color: var(--on-surface); background: var(--row-on); }
+.ctx .title { overflow: hidden; text-overflow: ellipsis; color: var(--outline); min-width: 0; }
+.term { flex: 1; min-height: 0; overflow: hidden; padding: 10px 14px; background: var(--surface-lowest); font: 14px/20px var(--mono); color: #d4d6dc; white-space: pre; }
+.term .c1 { color: var(--primary); } .term .c2 { color: var(--outline); } .term .c3 { color: var(--done); } .term .c4 { color: var(--waiting); } .term .c5 { color: #c792ea; }
+.term .cur { display: inline-block; width: 8px; height: 17px; background: var(--on-surface); vertical-align: -3px; }
+
+/* centre: changes / PR view */
+.view { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); background: var(--surface-lowest); }
+.view .files { border-right: var(--hair); background: var(--surface); overflow: auto; padding: 6px 0; }
+.vhead { padding: 6px 14px 8px; font: var(--t-label); text-transform: uppercase; letter-spacing: .08em; color: var(--outline); display: flex; gap: 8px; align-items: center; }
+.frow { display: flex; align-items: center; gap: 8px; width: calc(100% - 12px); margin: 0 6px; height: var(--row); padding: 0 8px; text-align: left; }
+.frow.on { background: var(--surface-high); }
+.frow .fn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frow .fn i { font-style: normal; color: var(--outline); }
+.gl { font: 700 12px/1 var(--font); width: 14px; text-align: center; flex: none; }
+.gl.M { color: var(--waiting); } .gl.A { color: var(--done); } .gl.D { color: var(--del-fg); }
+.nums { font: var(--t-meta); } .nums .a { color: var(--add-fg); } .nums .d { color: var(--del-fg); }
+.diff { overflow: auto; font: 13px/20px var(--mono); }
+.dhead { position: sticky; top: 0; display: flex; align-items: center; gap: 10px; height: var(--row); padding: 0 14px; background: var(--surface-low); border-bottom: var(--hair); font: var(--t-meta); color: var(--on-surface-variant); }
+.dhead .grow { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); overflow: hidden; }
+.seg span { padding: 2px 10px; font: var(--t-meta); color: var(--on-surface-variant); }
+.seg span.on { background: var(--secondary-container); color: var(--on-secondary-container); }
+.hunk { color: var(--outline); background: rgba(158,202,255,.06); padding: 0 14px; }
+.ln { display: grid; grid-template-columns: 48px 48px 18px minmax(0,1fr); white-space: pre; }
+.ln span:nth-child(-n+2) { color: var(--outline); text-align: right; padding-right: 10px; }
+.ln.add { background: var(--add-bg); } .ln.add span:nth-child(3) { color: var(--add-fg); }
+.ln.del { background: var(--del-bg); } .ln.del span:nth-child(3) { color: var(--del-fg); }
+.prbody { overflow: auto; padding: 18px 22px; }
+.prbody h3 { font: var(--t-title); margin: 0 0 8px; }
+.prmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font: var(--t-meta); color: var(--on-surface-variant); margin-bottom: 14px; }
+.state { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: var(--r-full); font: 600 12px/1 var(--font); }
+.state.open { background: var(--done-container); color: var(--done); }
+.state.draft { background: var(--surface-highest); color: var(--on-surface-variant); }
+.code { display: inline-flex; padding: 1px 6px; border-radius: var(--r-xs); background: var(--surface-high); color: var(--on-surface); }
+.md { color: var(--on-surface-variant); max-width: 760px; }
+.md p { margin: 0 0 10px; } .md ul { list-style: disc; padding-left: 20px; margin: 0 0 12px; } .md li { margin: 2px 0; }
+.cmt { border: var(--hair); border-radius: var(--r-sm); padding: 10px 12px; margin: 10px 0; max-width: 760px; }
+.cmt header { font: var(--t-meta); color: var(--outline); margin-bottom: 4px; }
+.cmt header b { color: var(--on-surface); font-weight: 600; }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px; border-radius: var(--r-xs); font: 600 13px/1 var(--font); }
+.btn.filled { background: var(--primary); color: var(--on-primary); }
+.btn.tonal { background: var(--secondary-container); color: var(--on-secondary-container); }
+.btn.outlined { border: 1px solid var(--outline); color: var(--on-surface); }
+
+/* right panel */
+.right { background: var(--surface-low); border-left: var(--hair); display: flex; flex-direction: column; min-height: 0; }
+.ptabs { height: var(--row); flex: none; display: flex; border-bottom: var(--hair); }
+.ptab { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--on-surface-variant); font: var(--t-meta); position: relative; border-radius: 0; }
+.ptab.on { color: var(--on-surface); }
+.ptab.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; background: var(--primary); border-radius: 2px; }
+.ptab .c { color: var(--waiting); font-weight: 600; }
+.pbody { flex: 1; overflow: auto; padding: 6px 0; }
+.commit { width: calc(100% - 12px); margin: 0 6px 8px; padding: 0 8px; }
+.commit textarea { width: 100%; height: 64px; resize: none; background: var(--surface); color: var(--on-surface); border: 1px solid var(--outline); border-radius: var(--r-xs); font: var(--t-meta); padding: 6px 8px; }
+.commit .btn { width: 100%; justify-content: center; margin-top: 6px; }
+.empty { padding: 20px 16px; color: var(--outline); font: var(--t-meta); }
+/* Comment h8s8mezd: roomier project rows and a taller agents block even with only two agents. */
+.sec { flex: 0 1 auto; }
+.sec:not(.agents) { max-height: 50%; }
+.sec.agents { min-height: 40%; max-height: 50%; flex-shrink: 0; }
+.sec.agents .list { flex: 1; }
+.sechead { height: 40px; padding-top: 6px; }
+.list { padding: 2px 0 8px; }
+.proj { height: 40px; gap: 12px; padding: 0 10px; margin-bottom: 2px; border-radius: var(--r-sm); }
+.proj .av { width: 28px; height: 26px; font-size: 12px; border-radius: 6px; }
+.proj .nm { font-weight: 500; }
+.proj.on::before { top: 8px; bottom: 8px; }
+.agent { min-height: 56px; padding: 8px 10px; margin-bottom: 4px; grid-template-rows: 22px 18px; border-radius: var(--r-sm); }
+.agent .ag { width: 26px; height: 26px; font-size: 13px; }
+.agent { grid-template-columns: 26px minmax(0, 1fr) auto; }
+.filter { height: 32px; margin-bottom: 8px; }
+/* Comment 11gnxto2: agents read top to bottom (the block stays at the bottom of the panel). */
+.agents .list { flex-direction: column; padding: 4px 0 6px; }
+.railsec.bottom { flex-direction: column; }
+/* Comment 93crqfdb: tighter "needs you" badge in project rows. */
+.wbadge { min-width: 16px; height: 16px; padding: 0 3px; font-size: 10.5px; }
+/* Mirrors 01: two-line project rows keep their extra height. */
+.proj.two { height: 52px; }
+/* Half screen (a window snapped to half of a 1920 px monitor): narrow desktop, 761–999 px. The right panel becomes
+   the mode switch in the tab strip, as today; the left panel collapses like on a wide window. */
+.app.half { width: 960px; height: 1000px; grid-template-columns: var(--side) minmax(0, 1fr); }
+.app.half.rail { grid-template-columns: var(--rail) minmax(0, 1fr); }
+.app.half.hidden { grid-template-columns: 0 minmax(0, 1fr); }
+.app.half .bar { grid-column: 2 / 3; }
+.app.half .win span { width: 40px; }
+.app.hidden .center { grid-column: 2; }
+/* Half screen: the context bar keeps branch, changes, PR and the mode switch; the agent state is already on the tab. */
+.app.half:not(.rail):not(.hidden) .ctx .title, .app.half:not(.rail):not(.hidden) .ctx > .ag, .app.half:not(.rail):not(.hidden) .ctx > .st { display: none; }
+.app.half .modes button { padding: 0 7px; }
+/* In the mode switch, Changes and PRs already carry their counts: the context bar drops its two buttons. */
+.app.half .ctx .pill { display: none; }
+.ctx .title { flex: 1; }
+.ctx .modes { margin-left: 8px; }
+.app.half .tab .k { display: none; }
+.modes { align-self: center; display: inline-flex; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); overflow: hidden; flex: none; }
+.modes button { height: 24px; padding: 0 9px; border-radius: 0; font: var(--t-meta); color: var(--on-surface-variant); }
+.modes button + button { border-left: 1px solid var(--outline-variant); }
+.modes button.on { background: var(--secondary-container); color: var(--on-secondary-container); }
+.modes .c { color: var(--waiting); font-weight: 600; margin-left: 4px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-side" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11"/><path d="M4 6h0M4 8h0"/></symbol>
+    <symbol id="i-side-open" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11M9 6.5 10.5 8 9 9.5"/></symbol>
+    <symbol id="i-side-close" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M6 2.5v11M11 6.5 9.5 8l1.5 1.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 3-7 1.5-7 4"/></symbol>
+    <symbol id="i-pr" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="12.5" r="1.5"/><path d="M4 5v6M12 11V6.5A2 2 0 0 0 10 4.5H7.5M9 3 7.5 4.5 9 6"/></symbol>
+    <symbol id="i-diff" viewBox="0 0 16 16"><path d="M5 2.5v6M2 5.5h6M2 12h6M10.5 2.5h3v11h-3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 16 16"><rect x="4" y="1.5" width="8" height="13" rx="1.5"/><path d="M7 12.5h2"/></symbol>
+    <symbol id="i-files" viewBox="0 0 16 16"><path d="M3 1.5h6l4 4v9H3z"/><path d="M9 1.5v4h4"/></symbol>
+    <symbol id="i-hist" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></symbol>
+    <symbol id="i-min" viewBox="0 0 16 16"><path d="M3 8h10"/></symbol>
+    <symbol id="i-max" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10"/></symbol>
+    <symbol id="i-term" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="m4.5 6 2 2-2 2M8.5 10.5h3"/></symbol>
+    <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></symbol>
+  </defs>
+</svg>
+
+<main id="root"></main>
+<script>window.HEAD = ["02 · Ocultar del todo + Cambios y PR como pestañas fijas","La misma tipografía, filas y bloque de agentes que la 01 (anclado abajo, al menos el 40 % del alto, agentes de arriba hacia abajo), pero las filas de proyecto tienen dos líneas: el nombre arriba y la rama, los cambios y el PR abajo, así la rama nunca se corta tanto. El botón de colapsar oculta el panel por completo y deja un botón en la barra de pestañas para volver a abrirlo. Cambios y PR viven siempre como pestañas fijas al lado de las consolas."];</script>
+
+<script>
+const DIR = "B";
+const I = (n, c = "") => `<svg class="i ${c}" aria-hidden="true"><use href="#${n}"/></svg>`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const LOOK = { working: "Working", waiting: "Needs you", idle: "Idle", starting: "Starting" };
+const KIND = { pi: ["π", "Pi"], claude: ["✳", "Claude Code"], codex: [">_", "Codex"] };
+
+const FEW_P = [
+  { av: "ph", name: "proyect-hydro", br: "feat/left-sidebar", ch: 7, pr: { n: 42, draft: false }, on: true },
+  { av: "pw", name: "perseo-web", br: "feat/migracion-laravel-11", ch: 3, pr: { n: 118, draft: true }, wait: 1 },
+  { av: "ph", name: "perseo_hoteles", br: "francisco", ch: 0 },
+];
+const FEW_A = [
+  { kind: "pi", con: "console 1", proj: "proyect-hydro", state: "working", act: "Editing ui/src/App.svelte", on: true },
+  { kind: "claude", con: "console 2", proj: "perseo-web", state: "waiting", act: "Allow: php artisan migrate --force?" },
+];
+const MANY_P = [
+  ...FEW_P,
+  { av: "tu", name: "tutoriales", br: "main", ch: 0 },
+  { av: "pg", name: "perseo-general", br: "—", ch: 0 },
+  { av: "pa", name: "perseo-api", br: "develop", ch: 12, pr: { n: 87 } , wait: 1 },
+  { av: "pf", name: "perseo-facturacion", br: "fix/sri-retenciones-2026", ch: 2, pr: { n: 31 } },
+  { av: "lp", name: "landing-perseo", br: "main", ch: 0 },
+  { av: "pr", name: "pos-restaurante", br: "feat/comandas-cocina", ch: 5 },
+  { av: "ib", name: "inventario-bodega", br: "master", ch: 0 },
+  { av: "ar", name: "app-reservas-movil", br: "develop", ch: 1, pr: { n: 9, draft: true } },
+  { av: "sf", name: "sri-firma-electronica", br: "main", ch: 0 },
+  { av: "rb", name: "reportes-bi", br: "feat/dashboard-ventas", ch: 4 },
+  { av: "hd", name: "hydro-docs", br: "main", ch: 0 },
+  { av: "sb", name: "scripts-backup", br: "main", ch: 0 },
+  { av: "gs", name: "gentle-shell-config", br: "main", ch: 1 },
+  { av: "df", name: "dotfiles", br: "main", ch: 0 },
+  { av: "cr", name: "crm-clientes", br: "feat/import-csv", ch: 6, pr: { n: 54 } },
+];
+const MANY_A = [
+  ...FEW_A,
+  { kind: "codex", con: "api tests", proj: "perseo-api", state: "waiting", act: "Allow: edit database/migrations/2026_11_*.php?" },
+  { kind: "pi", con: "console 1", proj: "perseo-facturacion", state: "working", act: "Running vendor/bin/phpunit --filter Retencion" },
+  { kind: "claude", con: "console 1", proj: "pos-restaurante", state: "idle", act: "Done · 4 files changed" },
+  { kind: "pi", con: "review", proj: "proyect-hydro", state: "working", act: "Reading crates/hydrod/src/api.rs" },
+  { kind: "codex", con: "console 3", proj: "reportes-bi", state: "starting", act: "Starting Codex…" },
+  { kind: "claude", con: "console 2", proj: "crm-clientes", state: "idle", act: "Waiting for your next prompt" },
+  { kind: "pi", con: "docs", proj: "hydro-docs", state: "idle", act: "Done · README.md" },
+  { kind: "pi", con: "console 1", proj: "app-reservas-movil", state: "working", act: "flutter test test/booking_test.dart" },
+  { kind: "claude", con: "console 4", proj: "perseo-web", state: "idle", act: "Done · resources/views/checkout.blade.php" },
+  { kind: "codex", con: "console 1", proj: "inventario-bodega", state: "idle", act: "Waiting for your next prompt" },
+  { kind: "pi", con: "console 2", proj: "gentle-shell-config", state: "idle", act: "Done · settings.json" },
+  { kind: "claude", con: "console 1", proj: "sri-firma-electronica", state: "working", act: "Signing fixtures with test cert" },
+];
+
+const FILES = [
+  { g: "M", d: "ui/src/", f: "App.svelte", a: 64, r: 21, on: true },
+  { g: "M", d: "ui/src/", f: "app.css", a: 38, r: 30 },
+  { g: "A", d: "ui/src/lib/", f: "Sidebar.svelte", a: 182, r: 0 },
+  { g: "M", d: "ui/src/lib/", f: "panels.ts", a: 22, r: 4 },
+  { g: "M", d: "ui/src/lib/", f: "shortcuts.ts", a: 3, r: 3 },
+  { g: "A", d: "ui/tests/", f: "sidebar.test.ts", a: 74, r: 0 },
+  { g: "D", d: "ui/src/lib/", f: "Drawer.svelte", a: 0, r: 141 },
+];
+
+/* ── pieces ─────────────────────────────────────── */
+function projRow(p) {
+  const pr = p.pr ? `<span class="prn${p.pr.draft ? " draft" : ""}" title="Pull request #${p.pr.n}${p.pr.draft ? " (draft)" : ""}">${I("i-pr", "s")}${p.pr.n}</span>` : "";
+  const ch = p.ch ? `<span class="chg" title="${p.ch} changed files">±${p.ch}</span>` : "";
+  const w = p.wait ? `<span class="wbadge" title="${p.wait} agent needs you">${p.wait}</span>` : "";
+  if (DIR === "B") {
+    return `<li><button class="proj two${p.on ? " on" : ""}" ${p.on ? 'aria-current="true"' : ""}><span class="av">${p.av}</span>
+      <span class="txt"><span class="nm">${esc(p.name)}</span>
+      <span class="meta"><span class="br" title="${esc(p.br)}">${I("i-branch", "s")}<span>${esc(p.br)}</span></span>${ch}${pr}</span></span>${w}</button></li>`;
+  }
+  return `<li><button class="proj${p.on ? " on" : ""}" ${p.on ? 'aria-current="true"' : ""} title="${esc(p.name)} · ${esc(p.br)}"><span class="av">${p.av}</span>
+    <span class="txt"><span class="nm">${esc(p.name)}</span></span>
+    <span class="pright">${w}${ch}<span class="br"><span>${esc(p.br)}</span></span></span></button></li>`;
+}
+function agentRow(a) {
+  const [g, label] = KIND[a.kind];
+  return `<li><button class="agent ${a.state}${a.on ? " on" : ""}" title="${label} · ${esc(a.proj)} › ${esc(a.con)}">
+    <span class="ag ${a.kind} ${a.state}" aria-hidden="true">${g}</span>
+    <b>${esc(a.proj)}<small>${esc(a.con)}</small></b>
+    <span class="st ${a.state}"><span class="dot ${a.state}"></span>${LOOK[a.state]}</span>
+    <span class="act">${esc(a.act)}</span></button></li>`;
+}
+function side(P, A, collapse) {
+  const waiting = A.filter((a) => a.state === "waiting").length;
+  const filter = P.length > 8 ? `<label class="filter">${I("i-search", "s")}<span>Filter projects</span><span style="margin-left:auto">${P.length}</span></label>` : "";
+  return `<nav class="side" aria-label="Projects and agents">
+    <div class="brand"><span class="logo">${I("i-term", "s")}</span><b>Hydro</b><span class="conn"><i></i>this pc</span>
+      <button class="ib push" aria-label="Collapse sidebar (Ctrl+Shift+B)" title="Collapse sidebar · Ctrl+Shift+B">${I("i-side-close")}</button></div>
+    <section class="sec" aria-label="Projects">
+      <div class="sechead">Projects <span class="n">${P.length}</span><button class="ib" aria-label="Open project" title="Open project">${I("i-plus", "s")}</button></div>
+      ${filter}
+      <ul class="list">${P.map(projRow).join("")}</ul>
+    </section>
+    <section class="sec agents" aria-label="Agents">
+      <div class="sechead">Agents <span class="n">${A.length}</span>${waiting ? `<span class="need"><span class="dot waiting"></span>${waiting} need you</span>` : ""}</div>
+      <ul class="list">${A.map(agentRow).join("")}</ul>
+    </section>
+    <div class="foot"><button>${I("i-phone", "s")}Devices</button><button>${I("i-gear", "s")}Settings</button></div>
+  </nav>`;
+}
+function rail(P, A) {
+  const waiting = A.filter((a) => a.state === "waiting").length;
+  return `<nav class="side" aria-label="Projects and agents (collapsed)">
+    <div class="brand"><button class="ib" aria-label="Expand sidebar (Ctrl+Shift+B)" title="Expand sidebar · Ctrl+Shift+B">${I("i-side-open")}</button></div>
+    <div class="railsec" aria-label="Projects">
+      ${P.slice(0, 9).map((p) => `<button class="railbtn${p.on ? " on" : ""}" aria-label="${esc(p.name)}" title="${esc(p.name)} · ${esc(p.br)}${p.ch ? " · ±" + p.ch : ""}"><span class="av">${p.av}</span>${p.wait ? `<span class="nb">${p.wait}</span>` : ""}</button>`).join("")}
+    </div>
+    <div class="railsec bottom" aria-label="Agents">
+      ${A.map((a) => `<button class="railbtn" aria-label="${KIND[a.kind][1]} · ${esc(a.proj)} — ${LOOK[a.state]}" title="${esc(a.proj)} › ${esc(a.con)} — ${LOOK[a.state]}"><span class="ag ${a.kind} ${a.state}">${KIND[a.kind][0]}</span></button>`).join("")}
+      <span class="raillbl" title="Agents">AG</span>
+    </div>
+    <div class="foot" style="width:100%;justify-content:center"><button class="ib" aria-label="Settings" style="flex:none">${I("i-gear", "s")}</button></div>
+  </nav>`;
+}
+function bar(tabs, extraLeft = "", modes = "") {
+  return `<header class="bar">${extraLeft}<div class="tabs" role="tablist">${tabs.map((t) => `<div class="tab${t.on ? " on" : ""}" role="tab" aria-selected="${!!t.on}">${t.icon ? I(t.icon, "s") : `<span class="ag ${t.kind} ${t.state}" style="width:18px;height:18px;font-size:10px">${KIND[t.kind][0]}</span>`}<span>${esc(t.label)}</span>${t.k ? `<span class="k">${esc(t.k)}</span>` : ""}<button class="x" aria-label="Close ${esc(t.label)}">${I("i-x", "s")}</button></div>`).join("")}</div>
+    <button class="addtab" aria-label="New console (Ctrl+Shift+\`)">${I("i-plus")}</button><div class="drag"></div>${modes}
+    <div class="win"><span>${I("i-min", "s")}</span><span>${I("i-max", "s")}</span><span>${I("i-x", "s")}</span></div></header>`;
+}
+function ctx(active) {
+  return `<div class="ctx">
+    <span style="display:inline-flex;align-items:center;gap:6px;color:var(--on-surface)">${I("i-branch", "s")}feat/left-sidebar</span><span class="sep"></span>
+    <button class="pill chgp${active === "changes" ? " on" : ""}" aria-label="Changes: 7 files, open in the centre">${I("i-diff", "s")}<b>7</b> changes</button>
+    <button class="pill prp${active === "pr" ? " on" : ""}" aria-label="Pull request 42, open">${I("i-pr", "s")}<b>#42</b> open</button>
+    <span class="sep"></span><span class="ag pi working" style="width:18px;height:18px;font-size:10px">π</span>
+    <span class="st working"><span class="dot working"></span>Working</span><span class="sep"></span>
+    <span class="title">Editing ui/src/App.svelte — left sidebar redesign</span></div>`;
+}
+const TERM = `<span class="c2">~/proyect-hydro</span> <span class="c1">feat/left-sidebar</span> <span class="c4">±7</span>
+<span class="c5">π</span> gentle-shell 4.9 · el Gentleman · ODD
+
+<span class="c2">›</span> Rediseñá el panel izquierdo: botón de colapsar y agentes de abajo hacia arriba.
+
+<span class="c1">●</span> Reading ui/src/App.svelte <span class="c2">(lines 1040–1180)</span>
+<span class="c1">●</span> Reading ui/src/lib/panels.ts
+<span class="c3">✓</span> ui/tests/sidebar.test.ts — 9 failing as expected <span class="c2">(RED)</span>
+<span class="c1">●</span> Editing ui/src/lib/Sidebar.svelte
+    <span class="c3">+ &lt;section class="sec agents" aria-label="Agents"&gt;</span>
+    <span class="c3">+   &lt;ul class="list"&gt;{#each agents as a (a.id)}…&lt;/ul&gt;</span>
+<span class="c1">●</span> Running <span class="c2">npm test -- sidebar</span>
+    <span class="c3">✓ 9 passed</span> <span class="c2">· 0.41s</span>
+<span class="c1">●</span> Editing ui/src/app.css <span class="c2">(type scale: --t-body, --t-meta, --t-label)</span>
+
+<span class="c2">  Working · 2m 14s · esc to interrupt</span>
+<span class="cur"></span>`;
+function terminal() { return `<div class="term" role="log" aria-label="Console output">${TERM}</div>`; }
+
+function changesView() {
+  return `<div class="view">
+    <div class="files"><div class="vhead">Changes <span style="font-weight:500;letter-spacing:0">7</span></div>
+      ${FILES.map((f) => `<button class="frow${f.on ? " on" : ""}"><span class="gl ${f.g}">${f.g}</span><span class="fn"><i>${f.d}</i>${f.f}</span><span class="nums"><span class="a">+${f.a}</span> <span class="d">−${f.r}</span></span></button>`).join("")}
+      <div class="commit" style="margin-top:10px"><textarea aria-label="Commit message">feat(ui): collapsible left sidebar</textarea><button class="btn filled">Commit 7 files</button></div>
+    </div>
+    <div class="diff"><div class="dhead"><span class="gl M">M</span><span>ui/src/App.svelte</span><span class="grow"></span><span class="nums"><span class="a">+64</span> <span class="d">−21</span></span><span class="seg"><span class="on">Unified</span><span>Split</span></span></div>
+      <div class="hunk">@@ -1054,14 +1054,22 @@ {#if wide}</div>
+      ${[["1054","1054"," ",'  &lt;div class="shell" class:wide class:drawer-open={drawerOpen}'],["1055","",'-','      class:left-hidden={wide &amp;&amp; leftHidden}&gt;'],["","1055","+",'      class:rail={wide &amp;&amp; sidebar === "rail"}&gt;'],["1056","1056"," ",'  {#if wide}'],["1057","",'-','    {#if !leftHidden}&lt;Drawer {spaces} {agents} /&gt;{/if}'],["","1057","+",'    {#await loadSidebar() then m}'],["","1058","+",'      &lt;m.default {spaces} {agents} mode={sidebar}'],["","1059","+",'        ontoggle={() =&gt; setSidebar(sidebar === "open" ? "rail" : "open")} /&gt;'],["","1060","+",'    {:catch}&lt;p class="empty"&gt;Sidebar failed to load&lt;/p&gt;'],["","1061","+",'    {/await}'],["1058","1062"," ",'  {/if}']].map(([o,n,s,t]) => `<div class="ln ${s==="+"?"add":s==="-"?"del":""}"><span>${o}</span><span>${n}</span><span>${s}</span><span>${t}</span></div>`).join("")}
+      <div class="hunk">@@ -1268,9 +1272,14 @@ &lt;style&gt;</div>
+      ${[["1268","1272"," ",'  .shell { display: grid; }'],["1269","",'-','  .shell.left-hidden .drawer { display: none; }'],["","1273","+",'  .shell.rail { --side: var(--rail); }'],["","1274","+",'  .shell .side { width: var(--side); }']].map(([o,n,s,t]) => `<div class="ln ${s==="+"?"add":s==="-"?"del":""}"><span>${o}</span><span>${n}</span><span>${s}</span><span>${t}</span></div>`).join("")}
+    </div></div>`;
+}
+function prView() {
+  return `<div class="view" style="grid-template-columns: minmax(0,1fr) 300px">
+    <div class="prbody">
+      <h3>feat(ui): collapsible left sidebar</h3>
+      <div class="prmeta"><span class="state open">${I("i-pr", "s")}Open</span><span><b style="color:var(--on-surface)">tools-perseo</b> wants to merge</span>
+        <span class="code">feat/left-sidebar</span>→<span class="code">master</span><span>· updated 12 min ago</span>
+        <span style="margin-left:auto;display:flex;gap:8px"><button class="btn outlined">Open on GitHub</button><button class="btn tonal">View diff · 7 files</button></span></div>
+      <div class="md"><p>The left drawer gets a collapse button and a 52 px rail; the agents block is anchored at the bottom and lists agents top to bottom. Projects and agents each stop at half the height and scroll inside.</p>
+      <ul><li>Sidebar moves to a lazy chunk (<span class="code">Sidebar.svelte</span>)</li><li>Whole app on the monospace stack, base 14 px</li><li><span class="code">Ctrl+Shift+B</span> toggles the sidebar, also with a console focused</li></ul></div>
+      <div class="cmt"><header><b>tools-perseo</b> · ui/src/app.css · line 52</header>Check the 760/761 boundary: the rail must not appear on the phone.</div>
+      <div class="cmt"><header><b>tools-perseo</b> · 5 min ago</header>Looks good on 1440. Merging after the APK check.</div>
+    </div>
+    <aside style="border-left:var(--hair);background:var(--surface);padding:6px 0;overflow:auto">
+      <div class="vhead">Files <span style="font-weight:500;letter-spacing:0">7</span></div>
+      ${FILES.map((f) => `<button class="frow"><span class="gl ${f.g}">${f.g}</span><span class="fn">${f.f}</span><span class="nums"><span class="a">+${f.a}</span></span></button>`).join("")}
+    </aside></div>`;
+}
+function rightPanel(kind = "changes") {
+  const t = [["changes", "i-diff", "Changes", "7"], ["files", "i-files", "Files"], ["history", "i-hist", "History"], ["prs", "i-pr", "PRs", "2"]];
+  let body;
+  if (kind === "prs") {
+    body = `<div class="vhead">perseo/proyect-hydro</div>
+      ${[[42, "feat(ui): collapsible left sidebar", "open", "feat/left-sidebar"], [41, "fix(hooks): codex stop event on WSL", "draft", "fix/codex-wsl"]].map(([n, t, s, b]) => `<button class="frow" style="height:auto;padding:6px 8px;align-items:flex-start"><span class="prn${s==="draft"?" draft":""}" style="margin-top:2px">${I("i-pr","s")}</span><span class="fn" style="white-space:normal"><span>${t}</span><br><i>#${n} · ${b}</i></span></button>`).join("")}`;
+  } else {
+    body = `<div class="vhead">Changed <span style="font-weight:500;letter-spacing:0">7</span></div>
+      ${FILES.map((f) => `<button class="frow"><span class="gl ${f.g}">${f.g}</span><span class="fn">${f.f} <i>${f.d}</i></span></button>`).join("")}
+      <div class="commit" style="margin-top:8px"><textarea aria-label="Commit message">feat(ui): collapsible left sidebar</textarea><button class="btn filled">Commit</button></div>`;
+  }
+  return `<aside class="right" aria-label="Review"><div class="ptabs" role="tablist">${t.map(([k, ic, l, c]) => `<button class="ptab${k === kind ? " on" : ""}" role="tab">${I(ic, "s")}${l}${c ? ` <span class="c">${c}</span>` : ""}</button>`).join("")}</div><div class="pbody">${body}</div></aside>`;
+}
+
+const MODES = (half, center) => half ? `<div class="modes" role="tablist" aria-label="Centre view">${[["console", "Terminal"], ["files", "Files"], ["changes", "Changes", "7"], ["history", "History"], ["pr", "PRs", "2"]].map(([k, l, c]) => `<button role="tab" aria-selected="${k === center}" class="${k === center ? "on" : ""}">${l}${c ? `<span class="c">${c}</span>` : ""}</button>`).join("")}</div>` : "";
+function app({ P, A, mode = "open", center = "console", right = "changes", half = false }) {
+  const cons = { kind: "pi", state: "working", label: "console 1", k: "proyect-hydro", on: center === "console" };
+  const tabs = [cons, { kind: "pi", state: "working", label: "review", k: "" }];
+  if (DIR === "B" || center !== "console") {
+    if (center === "changes" || DIR === "B") tabs.push({ icon: "i-diff", label: "Changes", k: "7", on: center === "changes" });
+    if (center === "pr" || DIR === "B") tabs.push({ icon: "i-pr", label: "#42", k: "open", on: center === "pr" });
+  }
+  let left = mode === "rail" ? rail(P, A) : mode === "hidden" ? `<nav class="side"></nav>` : side(P, A);
+  const openBtn = mode === "hidden" ? `<button class="ib" style="width:40px;height:auto;border-right:var(--hair);border-radius:0" aria-label="Show sidebar (Ctrl+Shift+B)" title="Show sidebar · Ctrl+Shift+B">${I("i-side-open")}</button>` : "";
+  const body = center === "changes" ? changesView() : center === "pr" ? prView() : terminal();
+  return `<div class="app${half ? " half" : ""} ${mode === "rail" ? "rail" : mode === "hidden" ? "hidden" : ""}">${left}${bar(tabs, openBtn)}
+    <section class="center" aria-label="Centre">${(DIR === "A" ? ctx(center) : ctxB(center)).replace(/<\/div>\s*$/, MODES(half, center) + "</div>")}${body}</section>${half ? "" : rightPanel(right)}</div>`;
+}
+function ctxB(active) {
+  return `<div class="ctx"><span style="display:inline-flex;align-items:center;gap:6px;color:var(--on-surface)">${I("i-branch", "s")}feat/left-sidebar</span>
+    <span class="chg">±7</span><span class="prn">${I("i-pr", "s")}#42</span><span class="sep"></span>
+    <span class="ag pi working" style="width:18px;height:18px;font-size:10px">π</span><span class="st working"><span class="dot working"></span>Working</span><span class="sep"></span>
+    <span class="title">${active === "console" ? "Editing ui/src/App.svelte — left sidebar redesign" : active === "changes" ? "7 changed files on feat/left-sidebar · commit from here or from the right panel" : "Pull request #42 · feat/left-sidebar → master"}</span></div>`;
+}
+
+/* ── cases ─────────────────────────────────────── */
+const CASES = [{"t":"1 · Pocos proyectos, pocos agentes","d":"Filas de proyecto de 44 px en dos líneas. Las pestañas «Changes 7» y «#42» quedan fijas a la derecha de las consolas del proyecto activo.","o":{"P":FEW_P,"A":FEW_A},"n":[["Dos líneas por proyecto","La rama tiene casi todo el ancho del panel. Esto responde al pedido de no perder la rama (desktop-ux-batch L6)."],["Pestañas fijas","Changes y #PR aparecen solo si hay cambios o un PR abierto para la rama. No se cierran: se vacían cuando no hay nada."],["Barra de contexto","Se queda en una línea informativa (rama, ±, PR, estado del agente). Las acciones están en las pestañas."]]},{"t":"2 · Muchos proyectos, muchos agentes","d":"Con filas de 44 px caben menos proyectos en la mitad superior (unos 8 frente a 12), por eso el filtro pesa más.","o":{"P":MANY_P,"A":MANY_A}},{"t":"3 · Panel oculto + cambios en el centro","d":"Oculto del todo, la consola gana 296 px. El botón para volver a abrirlo queda al inicio de la barra de pestañas. Lo que se pierde: no se ve el estado de los agentes de otros proyectos (solo el banner y las notificaciones).","o":{"P":FEW_P,"A":FEW_A,"mode":"hidden","center":"changes","right":"prs"},"n":[["Volver a mostrar","Botón a la izquierda de las pestañas y Ctrl+Shift+B. El estado se guarda."],["Riesgo","Sin el panel, los agentes de otros proyectos solo avisan por el banner «Needs you» y las notificaciones nativas."],["Cuándo elegirla","Si se trabaja casi siempre en un proyecto a la vez y se quiere el máximo ancho para la consola."]]},{"t":"4 · PR como pestaña","d":"La pestaña «#42» muestra la misma vista de PR que la dirección 01.","o":{"P":FEW_P,"A":FEW_A,"center":"pr","right":"changes"}},{"t":"5 · Media pantalla (960 px), panel abierto","d":"Hydro ajustado a la mitad de un monitor de 1920 px, con el selector Terminal · Files · Changes · History · PRs en la barra (como hoy entre 761 y 999 px). La consola tiene 664 px.","o":{"P":FEW_P,"A":FEW_A,"half":true}},{"t":"6 · Media pantalla, panel oculto","d":"Oculto del todo, la consola usa los 960 px. El botón para volver a mostrarlo queda al inicio de la barra de pestañas. Se guarda un estado para ventana ancha y otro para media pantalla.","o":{"P":FEW_P,"A":FEW_A,"half":true,"mode":"hidden"}}];
+document.getElementById("root").innerHTML = `<header class="intro"><h1>${window.HEAD[0]}</h1><p>${window.HEAD[1]}</p></header>` +
+  CASES.map((c) => `<section class="case"><h2>${c.t}</h2><p>${c.d}</p>${app(c.o)}${c.n ? `<div class="notes">${c.n.map(([b, t]) => `<div><b>${b}</b>${t}</div>`).join("")}</div>` : ""}</section>`).join("");
+</script>
+</body>
+</html>

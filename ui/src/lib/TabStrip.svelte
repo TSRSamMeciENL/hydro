@@ -4,12 +4,14 @@
   // Lazy: App keeps a slot of the same height while it loads. Phones get the console chips only (artboard 03 screen 3):
   // icon, title and state dot, no ✕ in the thumb zone (the project menu and a long press close a console).
   import { tick } from "svelte";
-  import type { AgentInfo, Space } from "./api";
+  import type { AgentInfo, Console, Space } from "./api";
   import { ask } from "./dialog";
+  import { checkName, consoleLabel, dropConsole, dropIndex, moveBy, moveBounds, NAME_MAX } from "./consoleTabs";
   import { clearDraft, unsavedMessage } from "./fileEdit";
   import { fileIcon } from "./fileIcons";
   import { moveCenterFiles } from "./explorer";
   import { openCenterFile, pinCenterFile, type CenterFiles } from "./tabs";
+  import { reviewTab, type CenterReview } from "./centerTabs";
   import { agentLook } from "./agentState";
   import { consoleChip } from "./sidebar";
   import { absolutePath, askReveal, closeFiles, closeQuestion, fileTabTitle, filterRows, listRows, onMoved, pathsUnder, rovingIndex, stripOrder, type StripTab } from "./tabStrip";
@@ -23,6 +25,9 @@
     strip,
     dirty,
     activeConsoleId,
+    review = null,
+    reviewCount = null,
+    onclosereview,
     tip,
     onpick,
     onfile,
@@ -31,8 +36,12 @@
     onremoved,
     onkill,
     onnew,
+    onnewmenu,
     ondirty,
     onreveal,
+    onrename,
+    onorder,
+    onerror,
     goto = false,
     ongoto,
   }: {
@@ -44,6 +53,12 @@
     /** Unsaved files, keyed `<space id>\n<path>`. */
     dirty: Record<string, true>;
     activeConsoleId: string | null;
+    /** The review tab open in the centre (the changed files or a pull request), after the file tabs. */
+    review?: CenterReview | null;
+    /** How many files are changed, for the "Changes N" label; null while it is not known. */
+    reviewCount?: number | null;
+    /** Closes the review tab (its ×), returning to the console. */
+    onclosereview?: () => void;
     tip: (a: AgentInfo, now: number, id: string) => string;
     onpick: (id: string) => void;
     onfile: (c: CenterFiles) => void;
@@ -56,9 +71,17 @@
     /** Ends a console. */
     onkill: (id: string) => void;
     onnew: () => void;
+    /** Right click, Shift+F10 or the menu key on "+": the console kinds this machine can start (`GET /api/shells`). */
+    onnewmenu?: (anchor: HTMLElement) => void;
     ondirty: (path: string, dirty: boolean) => void;
     /** Shows the Files view; the tree then gets the reveal request itself. */
     onreveal: () => void;
+    /** Saves a console's name (`null` back to the automatic title); the shell sends it and rolls back. */
+    onrename: (id: string, name: string | null) => void;
+    /** The console ids in their new order (a drag, or Ctrl+Shift+Left/Right); the shell sends it and rolls back. */
+    onorder: (ids: string[]) => void;
+    /** A name the daemon would refuse is said where the shell says every error (below the strip). */
+    onerror: (text: string) => void;
     /** Whether quick open is showing (the Go to file box draws as pressed). */
     goto?: boolean;
     /** The Go to file box: opens or closes quick open. */
@@ -85,7 +108,7 @@
   let dirtySet = $derived(new Set(strip.files.filter((p) => dirty[`${space.id}\n${p}`])));
   let order = $derived(stripOrder(space.consoles.map((c) => c.id), strip));
   const keyOf = (t: StripTab) => ("file" in t ? `f:${t.file}` : `c:${t.console}`);
-  let activeKey = $derived(strip.file !== null ? `f:${strip.file}` : `c:${activeConsoleId}`);
+  let activeKey = $derived(review ? "r:review" : strip.file !== null ? `f:${strip.file}` : `c:${activeConsoleId}`);
   /** The tab that holds the strip's one tab stop (roving tabindex): the one on screen until arrows move it. */
   let focusKey = $state<string | null>(null);
   let stop = $derived(order.some((t) => keyOf(t) === focusKey) ? focusKey : activeKey);
@@ -136,8 +159,11 @@
     tick().then(() => requestAnimationFrame(showActive));
   });
 
-  /** The open menu: a file tab's actions, or the list of every tab. */
-  type Menu = { kind: "file"; path: string; x: number; y: number; from: HTMLElement | null } | { kind: "all"; x: number; y: number; from: HTMLElement | null };
+  /** The open menu: a file tab's actions, a console tab's actions, or the list of every tab. */
+  type Menu =
+    | { kind: "file"; path: string; x: number; y: number; from: HTMLElement | null }
+    | { kind: "console"; id: string; x: number; y: number; from: HTMLElement | null }
+    | { kind: "all"; x: number; y: number; from: HTMLElement | null };
   let menu = $state<Menu | null>(null);
   let query = $state("");
   let menuEl = $state<HTMLDivElement>();
@@ -164,6 +190,12 @@
   function fileMenu(path: string, el: HTMLElement, at?: MouseEvent) {
     const r = el.getBoundingClientRect();
     openMenu({ kind: "file", path, x: at ? at.clientX : r.left, y: at ? at.clientY : r.bottom, from: el });
+  }
+
+  /** A console tab's menu (right click, Shift+F10, the menu key): Rename, the two moves and Close console. */
+  function consoleMenu(id: string, el: HTMLElement, at?: MouseEvent) {
+    const r = el.getBoundingClientRect();
+    openMenu({ kind: "console", id, x: at ? at.clientX : r.left, y: at ? at.clientY : r.bottom, from: el });
   }
 
   function allMenu(el: HTMLElement) {
@@ -203,8 +235,119 @@
   }
 
   function pick(t: StripTab) {
+    // Picking a console or a file tab shows it: the centre's review tab gives way to it.
+    onclosereview?.();
     if ("file" in t) onfile(openCenterFile(strip, t.file, true));
     else onpick(t.console);
+  }
+
+  // --- Console order (S5): drag with pointer events, or Ctrl/Cmd+Shift+Left/Right on a focused console tab. The file
+  // tabs keep their own place after the consoles (stripOrder), so only the console ids travel to the daemon.
+
+  /** Where a drag would drop: the console held and the slot (0 = before the first, consoles.length = after the last). */
+  let drag = $state<{ id: string; slot: number } | null>(null);
+  /** A press that may become a drag; the tab only lifts after a few px, so a plain click still selects it. */
+  let press: { id: string; x: number; y: number; pointerId: number; el: HTMLElement } | null = null;
+  /** Whether the press that just ended was a drag: its click must not also pick the console. */
+  let moved = false;
+  const DRAG_MIN = 4;
+
+  function grab(e: PointerEvent, id: string) {
+    moved = false;
+    if (phone || renameId !== null || e.button !== 0) return;
+    // No pointer capture yet: capturing at the press makes the browser send the click (and the double-click) to this
+    // wrapper instead of the tab's button, so a plain click would no longer pick the console or start a rename.
+    press = { id, x: e.clientX, y: e.clientY, pointerId: e.pointerId, el: e.currentTarget as HTMLElement };
+  }
+
+  /** The middles of the console tabs, in strip order: where a drag crosses a tab. */
+  function consoleCenters(): number[] {
+    return [...(list?.querySelectorAll<HTMLElement>("[data-console]") ?? [])].map((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left + r.width / 2;
+    });
+  }
+
+  function dragging(e: PointerEvent) {
+    if (!press || e.pointerId !== press.pointerId) return;
+    // Released outside the tab before any drag (nothing captured the pointer then): hovering back is not a drag.
+    if (!drag && (e.buttons & 1) === 0) {
+      press = null;
+      return;
+    }
+    if (!drag && Math.abs(e.clientX - press.x) < DRAG_MIN && Math.abs(e.clientY - press.y) < DRAG_MIN) return;
+    e.preventDefault();
+    // Only a real drag holds the pointer, so it keeps following the tab outside the strip.
+    if (!drag) press.el.setPointerCapture?.(e.pointerId);
+    drag = { id: press.id, slot: dropIndex(consoleCenters(), e.clientX) };
+  }
+
+  /** Let go: a drag sends the new order at once (the shell applies it and rolls back if the daemon refuses). */
+  function release(e: PointerEvent) {
+    const p = press;
+    const d = drag;
+    press = null;
+    drag = null;
+    if (!p || e.pointerId !== p.pointerId) return;
+    if (p.el.hasPointerCapture?.(p.pointerId)) p.el.releasePointerCapture(p.pointerId);
+    if (!d) return;
+    moved = true;
+    const ids = space.consoles.map((c) => c.id);
+    const next = dropConsole(ids, d.id, d.slot);
+    if (next !== ids) onorder(next);
+  }
+
+  /** One place left or right (the strip's keys and the console menu). */
+  function move(id: string, delta: number) {
+    const ids = space.consoles.map((c) => c.id);
+    const next = moveBy(ids, id, delta);
+    if (next === ids) return;
+    onorder(next);
+    // The tab moved in the DOM and lost the focus: keep it on the moved tab so the keys can move it again.
+    focusTab(`c:${id}`);
+  }
+
+  // --- Console names (S5): the label becomes an input; Enter or leaving it saves, Escape cancels, empty clears.
+
+  let renameId = $state<string | null>(null);
+  let renameText = $state("");
+  let renameEl = $state<HTMLInputElement>();
+
+  function startRename(c: Console) {
+    renameText = c.name ?? "";
+    renameId = c.id;
+    tick().then(() => {
+      renameEl?.focus();
+      renameEl?.select();
+    });
+  }
+
+  function stopRename() {
+    renameId = null;
+    renameText = "";
+  }
+
+  /** Enter or a blur: the name the daemon would keep, or stay in the field with what it would refuse. */
+  function commitRename() {
+    const id = renameId;
+    if (!id) return;
+    const check = checkName(renameText);
+    if (!check.ok) return onerror(check.error);
+    const c = space.consoles.find((k) => k.id === id);
+    stopRename();
+    if (!c || (c.name?.trim() || null) === check.name) return;
+    onrename(id, check.name);
+  }
+
+  function renameKeys(e: KeyboardEvent) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commitRename();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      stopRename();
+    }
   }
 
   function focusTab(key: string) {
@@ -270,12 +413,19 @@
     if (!el) return;
     const key = el.dataset.key!;
     const i = order.findIndex((t) => keyOf(t) === key);
-    const to = rovingIndex(i, e.key, order.length);
     const file = key.startsWith("f:") ? key.slice(2) : null;
-    if (to !== null) focusTab(keyOf(order[to]));
-    else if (file && (e.key === "Delete" || (e.ctrlKey && e.key.toLowerCase() === "w"))) void closeOne(file, true);
-    else if (file && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) fileMenu(file, el);
-    else return;
+    const consoleId = key.startsWith("c:") ? key.slice(2) : null;
+    // Ctrl/Cmd+Shift+Left/Right moves the console under the focus (S5); it comes before the arrows, which rove.
+    const moving = consoleId !== null && (e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight");
+    if (moving) move(consoleId, e.key === "ArrowLeft" ? -1 : 1);
+    else {
+      const to = rovingIndex(i, e.key, order.length);
+      if (to !== null) focusTab(keyOf(order[to]));
+      else if (file && (e.key === "Delete" || (e.ctrlKey && e.key.toLowerCase() === "w"))) void closeOne(file, true);
+      else if (file && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) fileMenu(file, el);
+      else if (consoleId && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) consoleMenu(consoleId, el);
+      else return;
+    }
     e.preventDefault();
   }
 </script>
@@ -287,42 +437,82 @@
     <div
       class="tabs"
       role="tablist"
-      aria-label="Consoles and files"
+      aria-label="Consolas y archivos"
       tabindex="-1"
       bind:this={list}
       onkeydown={stripKeys}
       onfocusout={(e) => !list?.contains(e.relatedTarget as Node) && (focusKey = null)}
     >
-      {#each space.consoles as c (c.id)}
+      {#each space.consoles as c, i (c.id)}
         {@const t = { console: c.id }}
         {@const on = keyOf(t) === activeKey}
-        <div class="tab" class:active={on} class:exited={c.exited} class:wsl={c.wsl} role="presentation">
-          <button
-            role="tab"
-            id={tabId(t)}
-            data-key={keyOf(t)}
-            aria-selected={on}
-            aria-controls="center-panel"
-            tabindex={keyOf(t) === stop ? 0 : -1}
-            onclick={() => onpick(c.id)}
-            onfocus={() => (focusKey = keyOf(t))}
-            title={c.agent ? tip(c.agent, now, c.id) : c.title}
-            aria-label={phone ? consoleChip(c, (st) => agentLook(st).label).name : undefined}
-          >
-            {#if phone}
-              {@const chip = consoleChip(c, (st) => agentLook(st).label)}
-              {#if chip.kind}<AgentIcon kind={chip.kind} label={c.agent?.label ?? ""} size={16} />{:else}<Icon name="i-terminal" size={16} />{/if}<span class="t">{chip.label}</span>{#if chip.dot}<span class="dot {chip.dot}"></span>{/if}
-            {:else if c.agent}
-              <AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} /><span class="t">{c.agent.label}</span><span class="sub label-m">{c.title}</span>
-            {:else}
-              <Icon name="i-terminal" size={18} /><span class="t">{c.title}</span>
-            {/if}
-          </button>
-          {#if !phone}<button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Close console" aria-label="Close {c.title}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>{/if}
+        <!-- Dragging: the tab lifts after a few px (a plain click still picks it), a 2 px accent marks the slot it
+             would drop in, and letting go sends the order. Double-click or the menu renames it in place. -->
+        <div
+          class="tab"
+          class:active={on}
+          class:exited={c.exited}
+          class:wsl={c.wsl}
+          class:held={drag?.id === c.id}
+          class:drop={!!drag && drag.slot === i}
+          class:dropend={!!drag && drag.slot === space.consoles.length && i === space.consoles.length - 1}
+          role="presentation"
+          data-console={c.id}
+          onpointerdown={(e) => grab(e, c.id)}
+          onpointermove={dragging}
+          onpointerup={release}
+          onpointercancel={release}
+        >
+          {#if renameId === c.id && !phone}
+            <div class="edit">
+              {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{:else}<Icon name="i-terminal" size={18} />{/if}
+              <input
+                class="rt"
+                bind:this={renameEl}
+                bind:value={renameText}
+                maxlength={NAME_MAX}
+                aria-label="Nombre de la consola"
+                placeholder={c.title}
+                onkeydown={renameKeys}
+                onblur={commitRename}
+                onpointerdown={(e) => e.stopPropagation()}
+              />
+            </div>
+          {:else}
+            <button
+              role="tab"
+              id={tabId(t)}
+              data-key={keyOf(t)}
+              aria-selected={on}
+              aria-controls="center-panel"
+              aria-haspopup={phone ? undefined : "menu"}
+              tabindex={keyOf(t) === stop ? 0 : -1}
+              onclick={() => !moved && onpick(c.id)}
+              onfocus={() => (focusKey = keyOf(t))}
+              ondblclick={() => !phone && startRename(c)}
+              oncontextmenu={(e) => {
+                if (phone) return;
+                e.preventDefault();
+                consoleMenu(c.id, e.currentTarget as HTMLElement, e);
+              }}
+              title={c.agent ? tip(c.agent, now, c.id) : consoleLabel(c)}
+              aria-label={phone ? consoleChip(c, (st) => agentLook(st).label).name : undefined}
+            >
+              {#if phone}
+                {@const chip = consoleChip(c, (st) => agentLook(st).label)}
+                {#if chip.kind}<AgentIcon kind={chip.kind} label={c.agent?.label ?? ""} size={16} />{:else}<Icon name="i-terminal" size={16} />{/if}<span class="t">{chip.label}</span>{#if chip.dot}<span class="dot {chip.dot}"></span>{/if}
+              {:else}
+                {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{:else}<Icon name="i-terminal" size={18} />{/if}
+                <!-- The console's own label, not the agent's: the artboard's tab reads "console 1 proyect-hydro" (S10). -->
+                <span class="t">{consoleLabel(c)}</span>
+                <span class="sub label-m">{space.name}</span>
+              {/if}
+            </button>
+            {#if !phone}<button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Cerrar consola" aria-label="Cerrar {consoleLabel(c)}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>{/if}
+          {/if}
         </div>
       {/each}
-      {#each strip.files as path, i (path)}
-        {@const t = { file: path }}
+      {#each strip.files as path, i (path)}        {@const t = { file: path }}
         {@const on = keyOf(t) === activeKey}
         {@const preview = strip.preview === path}
         {@const unsaved = dirtySet.has(path)}
@@ -349,22 +539,49 @@
           >
             <Icon name={fileIcon(path)} size={16} /><span class="t">{name}</span>
           </button>
-          <button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title={unsaved ? "Unsaved changes · Close" : "Close"} aria-label="Close {name}{unsaved ? ' (unsaved changes)' : ''}" onclick={() => void closeOne(path)}>
+          <button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title={unsaved ? "Cambios sin guardar · Cerrar" : "Cerrar"} aria-label="Cerrar {name}{unsaved ? ' (cambios sin guardar)' : ''}" onclick={() => void closeOne(path)}>
             <span class="dd" aria-hidden="true"></span><Icon name="i-close" size={16} />
           </button>
         </div>
       {/each}
+      {#if review}
+        {@const rt = reviewTab(review, reviewCount)}
+        <!-- The changed files or the pull request, in the centre in place of the console (sidebar-redesign S3): one at a
+             time, after the file tabs; its × or Esc returns to the console. -->
+        <div class="tab review" class:active={activeKey === "r:review"} role="presentation">
+          <button role="tab" id="tab-review" data-key="r:review" aria-selected={activeKey === "r:review"} aria-controls="center-panel" tabindex={-1} title={rt.title}>
+            <Icon name={rt.icon} size={16} /><span class="t">{rt.label}</span>
+          </button>
+          <button class="x" tabindex={-1} title={rt.closeLabel} aria-label={rt.closeLabel} onclick={() => onclosereview?.()}><Icon name="i-close" size={16} /></button>
+        </div>
+      {/if}
     </div>
   </div>
   {#if cut && !phone}
-    <button class="icon-btn ovf" class:on={menu?.kind === "all"} aria-haspopup="menu" aria-expanded={menu?.kind === "all"} aria-label="All {order.length} tabs" title="All tabs ({order.length})" onclick={(e) => (menu?.kind === "all" ? closeMenu() : allMenu(e.currentTarget))}>
+    <button class="icon-btn ovf" class:on={menu?.kind === "all"} aria-haspopup="menu" aria-expanded={menu?.kind === "all"} aria-label="Todas las {order.length} pestañas" title="Todas las pestañas ({order.length})" onclick={(e) => (menu?.kind === "all" ? closeMenu() : allMenu(e.currentTarget))}>
       <Icon name="i-chev" size={16} /><span class="n" aria-hidden="true">{order.length}</span>
     </button>
   {/if}
-  <button class="icon-btn add" title="New console" aria-label="New console" onclick={onnew}><Icon name="i-add" /></button>
+  <button
+    class="icon-btn add"
+    title={phone || !onnewmenu ? "Nueva consola" : "Nueva consola (clic derecho para elegir el tipo)"}
+    aria-label="Nueva consola"
+    aria-haspopup={phone || !onnewmenu ? undefined : "menu"}
+    onclick={() => onnew()}
+    oncontextmenu={(e) => {
+      if (phone || !onnewmenu) return;
+      e.preventDefault();
+      onnewmenu(e.currentTarget);
+    }}
+    onkeydown={(e) => {
+      if (phone || !onnewmenu) return;
+      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+      e.preventDefault();
+      onnewmenu(e.currentTarget);
+    }}><Icon name="i-add" /></button>
   {#if !phone && ongoto}
-    <button class="goto" aria-haspopup="dialog" aria-expanded={goto} aria-keyshortcuts={mac ? "Meta+P" : "Control+P"} aria-label="Go to file in {space.name}" title="Go to a file in {space.name} ({mac ? '⌘P' : 'Ctrl+P'}; Ctrl+Shift+P in a console) · {space.cwd}" onclick={ongoto}>
-      <Icon name="i-search" size={16} /><span class="grow"><b>{space.name}</b> · Go to file…</span><kbd>{mac ? "⌘P" : "Ctrl P"}</kbd>
+    <button class="goto" aria-haspopup="dialog" aria-expanded={goto} aria-keyshortcuts={mac ? "Meta+P" : "Control+P"} aria-label="Ir a un archivo en {space.name}" title="Ir a un archivo en {space.name} ({mac ? '⌘P' : 'Ctrl+P'}; Ctrl+Shift+P en una consola) · {space.cwd}" onclick={ongoto}>
+      <Icon name="i-search" size={16} /><span class="grow"><b>{space.name}</b> · Ir a un archivo…</span><kbd>{mac ? "⌘P" : "Ctrl P"}</kbd>
     </button>
   {/if}
 </div>
@@ -375,28 +592,44 @@
   {@const others = closeFiles(strip, "others", path, dirtySet)}
   {@const preview = strip.preview === path}
   <div class="menu" role="menu" aria-label={baseName(path)} tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:left="{Math.max(4, Math.min(menu.x, innerWidth - 276))}px" style:top="{menu.y}px">
-    <button role="menuitem" tabindex="-1" onclick={() => act(true, (p) => void closeOne(p, true))}>Close<kbd>Del</kbd></button>
+    <button role="menuitem" tabindex="-1" onclick={() => act(true, (p) => void closeOne(p, true))}>Cerrar<kbd>Del</kbd></button>
     <button role="menuitem" tabindex="-1" aria-disabled={!others.closing.length} onclick={() => others.closing.length && act(true, (p) => closeSome("others", p))}>
-      Close others{#if others.dirty.length}<span class="r">asks for {others.dirty.length} unsaved</span>{/if}
+      Cerrar las demás{#if others.dirty.length}<span class="r">pregunta por {others.dirty.length} sin guardar</span>{/if}
     </button>
     <button role="menuitem" tabindex="-1" aria-disabled={!right.closing.length} onclick={() => right.closing.length && act(true, (p) => closeSome("right", p))}>
-      Close to the right<span class="r">{right.closing.length} {right.closing.length === 1 ? "tab" : "tabs"}</span>
+      Cerrar las de la derecha<span class="r">{right.closing.length} pestaña{right.closing.length === 1 ? "" : "s"}</span>
     </button>
     <div role="separator"></div>
-    <button role="menuitem" tabindex="-1" title={absolutePath(space.cwd, path)} onclick={() => act(true, (p) => copy(absolutePath(space.cwd, p)))}>Copy path<span class="r path">{space.cwd}</span></button>
-    <button role="menuitem" tabindex="-1" onclick={() => act(true, copy)}>Copy relative path</button>
-    <button role="menuitem" tabindex="-1" onclick={() => act(false, reveal)}><Icon name="i-files" size={16} />Reveal in Files</button>
+    <button role="menuitem" tabindex="-1" title={absolutePath(space.cwd, path)} onclick={() => act(true, (p) => copy(absolutePath(space.cwd, p)))}>Copiar ruta<span class="r path">{space.cwd}</span></button>
+    <button role="menuitem" tabindex="-1" onclick={() => act(true, copy)}>Copiar ruta relativa</button>
+    <button role="menuitem" tabindex="-1" onclick={() => act(false, reveal)}><Icon name="i-files" size={16} />Mostrar en Archivos</button>
     <div role="separator"></div>
     <button role="menuitem" tabindex="-1" aria-disabled={!preview} onclick={() => preview && act(true, (p) => onfile(pinCenterFile(strip, p)))}>
-      Keep open{#if !preview}<span class="r">already kept</span>{/if}
+      Mantener abierta{#if !preview}<span class="r">ya fijada</span>{/if}
     </button>
+  </div>
+{:else if menu?.kind === "console"}
+  {@const cid = menu.id}
+  {@const c = space.consoles.find((k) => k.id === cid)}
+  {@const bounds = moveBounds(space.consoles.map((k) => k.id), cid)}
+  <div class="menu" role="menu" aria-label="Acciones de la consola" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:left="{Math.max(4, Math.min(menu.x, innerWidth - 276))}px" style:top="{menu.y}px">
+    <button role="menuitem" tabindex="-1" onclick={() => { const k = c; closeMenu(false); if (k) startRename(k); }}>Renombrar<span class="r">doble clic</span></button>
+    <!-- `cid` and `bounds` read `menu`, which closeMenu clears: copy them before closing. -->
+    <button role="menuitem" tabindex="-1" aria-disabled={!bounds.left} onclick={() => { const id = cid, ok = bounds.left; if (!ok) return; closeMenu(false); move(id, -1); }}>
+      Mover a la izquierda<kbd>Ctrl+Shift+←</kbd>
+    </button>
+    <button role="menuitem" tabindex="-1" aria-disabled={!bounds.right} onclick={() => { const id = cid, ok = bounds.right; if (!ok) return; closeMenu(false); move(id, 1); }}>
+      Mover a la derecha<kbd>Ctrl+Shift+→</kbd>
+    </button>
+    <div role="separator"></div>
+    <button role="menuitem" tabindex="-1" onclick={() => { const id = cid; closeMenu(false); onkill(id); }}>Cerrar consola</button>
   </div>
 {:else if menu?.kind === "all"}
   {@const rows = filterRows(listRows(space.consoles, activeConsoleId, strip, dirtySet), query)}
-  <div class="menu all" role="menu" aria-label="All tabs" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:right="{Math.max(4, innerWidth - menu.x)}px" style:top="{menu.y}px">
+  <div class="menu all" role="menu" aria-label="Todas las pestañas" tabindex="-1" bind:this={menuEl} onkeydown={menuKeys} style:right="{Math.max(4, innerWidth - menu.x)}px" style:top="{menu.y}px">
     <label class="find">
-      <span class="sr">Filter tabs</span>
-      <input placeholder="Filter {order.length} tabs" bind:value={query} onkeydown={intoList} />
+      <span class="sr">Filtrar pestañas</span>
+      <input placeholder="Filtrar {order.length} pestañas" bind:value={query} onkeydown={intoList} />
     </label>
     {#each rows as row, i (keyOf(row.tab))}
       {@const c = "console" in row.tab ? space.consoles.find((k) => "console" in row.tab && k.id === row.tab.console) : null}
@@ -406,11 +639,11 @@
         {:else if c}<Icon name="i-terminal" size={16} />
         {:else if "file" in row.tab}<Icon name={fileIcon(row.tab.file)} size={16} />{/if}
         <span class="t">{row.label}</span>
-        {#if row.waiting}<span class="wait"><span class="dot waiting"></span>Needs you</span>{/if}
-        <span class="r">{#if row.dirty}<span class="ddot" role="img" aria-label="unsaved changes" title="Unsaved changes"></span>{/if}{row.detail}</span>
+        {#if row.waiting}<span class="wait"><span class="dot waiting"></span>Te necesita</span>{/if}
+        <span class="r">{#if row.dirty}<span class="ddot" role="img" aria-label="cambios sin guardar" title="Cambios sin guardar"></span>{/if}{row.detail}</span>
       </button>
     {:else}
-      <div class="none">No tab matches.</div>
+      <div class="none">Ninguna pestaña coincide.</div>
     {/each}
   </div>
 {/if}
@@ -423,19 +656,30 @@
   .scroll.fade { -webkit-mask-image: linear-gradient(to left, transparent, var(--surface-low) 36px); mask-image: linear-gradient(to left, transparent, var(--surface-low) 36px); }
   .tabs { display: flex; align-items: stretch; height: 100%; width: max-content; padding-left: 4px; }
   .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; border-right: var(--hair); }
-  .tab > button[role="tab"] { display: flex; align-items: center; gap: 6px; height: 100%; max-width: 280px; padding: 0 4px 0 10px; background: transparent; color: var(--on-surface-variant); font-size: 12px; font-weight: 400; border-radius: 0; white-space: nowrap; }
+  /* The S4 body size with an 18 px agent icon and the project's name under the console's (artboard 01, S10). */
+  .tab > button[role="tab"] { display: flex; align-items: center; gap: 7px; height: 100%; max-width: 300px; padding: 0 4px 0 12px; background: transparent; color: var(--on-surface-variant); font-size: 14px; font-weight: 400; border-radius: 0; white-space: nowrap; }
   .tab > button[role="tab"] > :global(svg) { width: 14px; height: 14px; flex: none; }
-  .tab :global(.agent-ring svg) { width: 16px; height: 16px; }
+  .tab :global(.agent-ring svg) { width: 18px; height: 18px; }
   .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .file .t { max-width: 200px; }
   .tab.preview .t { font-style: italic; }
-  .tab .sub { font: 11px/14px var(--mono); color: var(--outline); overflow: hidden; text-overflow: ellipsis; }
+  .tab .sub { font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; }
   .tab.active { background: var(--surface); }
   .tab.active > button[role="tab"] { color: var(--on-surface); }
   .tab.active .sub, .tab:hover .sub { color: var(--on-surface-variant); }
   .tab.active::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--primary); pointer-events: none; }
   .tab.exited > button[role="tab"] { text-decoration: line-through; }
   .tab.first { margin-left: 6px; border-left: var(--hair); }
+  /* A console being dragged drops its opacity; a 2 px accent marks the slot it would land in (before that tab, or
+     after the last one). */
+  .tab.held { opacity: 0.45; }
+  .tab.drop::before, .tab.dropend::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: -1px; width: 2px; z-index: 1; background: var(--primary); pointer-events: none; }
+  .tab.dropend::before { left: auto; right: -1px; }
+  /* Rename in place: the agent's icon stays beside the field, which is the tab's own label. */
+  .edit { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px 0 10px; }
+  .edit > :global(svg) { width: 14px; height: 14px; flex: none; }
+  .edit :global(.agent-ring svg) { width: 18px; height: 18px; }
+  .rt { width: 120px; height: 20px; padding: 0 4px; font-size: 14px; }
   .tab .x { width: 18px; height: 18px; padding: 0; margin-right: 6px; display: grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--outline); }
   .tab .x :global(svg) { width: 14px; height: 14px; }
   .tab .x:hover { color: var(--on-surface); }
@@ -454,7 +698,9 @@
   .ovf .n { position: absolute; top: 3px; right: 1px; font: 600 9.5px/12px var(--mono); color: var(--on-surface-variant); }
   /* Go to file (artboard 06): a 22 px search box at the right end; a 28 px icon when the strip is narrow. */
   .strip { container-type: inline-size; }
-  .goto { display: flex; align-items: center; gap: 8px; flex: none; align-self: center; width: 236px; height: 22px; padding: 0 6px 0 8px; margin: 0 8px 0 auto; border: var(--hair); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); font-size: 12px; font-weight: 400; white-space: nowrap; }
+  /* Wide enough for the project, "Ir a un archivo…" and the shortcut at 1920 and 1440 (S10); the strip folds it into
+     its icon under 600 px, which a window at 999 px or narrower already is with the panel open. */
+  .goto { display: flex; align-items: center; gap: 8px; flex: none; align-self: center; width: 288px; height: 22px; padding: 0 6px 0 8px; margin: 0 8px 0 auto; border: var(--hair); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); font-size: 12px; font-weight: 400; white-space: nowrap; }
   .goto :global(svg) { width: 14px; height: 14px; flex: none; }
   .goto .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   .goto b { font-weight: 600; color: var(--on-surface); }
@@ -470,23 +716,24 @@
   :global(.titlebar) .tab:first-child { border-left: var(--hair); }
 
   /* Menus (08 states 15 and 17): 24 px rows on --surface-high, the hint at the right in mono. */
-  .menu { position: fixed; z-index: 45; min-width: 240px; max-width: min(360px, calc(100vw - 8px)); max-height: min(420px, calc(100dvh - 48px)); overflow: auto; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-xs); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+  /* The menu recipe (design/hydro-sidebar 03): --surface-high, --r-sm, --shadow-pop, 32 px items, shortcut right. */
+  .menu { position: fixed; z-index: 45; min-width: 240px; max-width: min(360px, calc(100vw - 8px)); max-height: min(420px, calc(100dvh - 48px)); overflow: auto; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); }
   .menu.all { width: 300px; }
-  .menu [role="menuitem"] { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 8px; background: transparent; border-radius: var(--r-xs); text-align: left; font-size: 12px; font-weight: 400; color: var(--on-surface); white-space: nowrap; }
-  .menu [role="menuitem"] > :global(svg) { width: 14px; height: 14px; flex: none; }
+  .menu [role="menuitem"] { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; background: transparent; border-radius: var(--r-xs); text-align: left; font: var(--t-body); font-weight: 400; color: var(--on-surface); white-space: nowrap; }
+  .menu [role="menuitem"] > :global(svg) { width: 16px; height: 16px; flex: none; }
   .menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus-visible, .menu [role="menuitem"].on { background: var(--row-on); box-shadow: none; }
   .menu [role="menuitem"][aria-disabled="true"] { color: var(--outline); }
   .menu [role="menuitem"][aria-disabled="true"]:hover { background: transparent; }
-  .menu kbd, .menu .r { margin-left: auto; font: 11px/14px var(--mono); color: var(--outline); }
+  .menu kbd, .menu .r { margin-left: auto; font: var(--t-meta); color: var(--outline); }
   .menu .r { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .menu .r.path { max-width: 120px; display: block; }
   .menu [role="menuitem"]:hover :is(.r, kbd), .menu [role="menuitem"]:focus-visible :is(.r, kbd), .menu [role="menuitem"].on .r { color: var(--on-surface-variant); }
   .menu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--outline-variant); }
-  .menu .wait { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--waiting); flex: none; }
+  .menu .wait { display: flex; align-items: center; gap: 4px; font: var(--t-meta); color: var(--waiting); flex: none; }
   .ddot { width: 7px; height: 7px; border-radius: 50%; background: var(--on-surface-variant); flex: none; }
   .find { display: block; padding: 0 0 4px; }
   .find input { width: 100%; height: 24px; font-size: 12px; }
-  .none { padding: 4px 8px; font-size: 12px; color: var(--outline); }
+  .none { padding: 4px 10px; font: var(--t-meta); color: var(--outline); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
   /* Phones: console chips, 30 px in a 44 px row; each tab's hit area is the whole row. */

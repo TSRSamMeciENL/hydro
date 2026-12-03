@@ -9,8 +9,8 @@ use hydro_proto::{ApiError, Device, Paired, PairingCode};
 use serde_json::json;
 
 const MINUTE: Duration = Duration::from_secs(60);
-const INVALID_CODE: &str = "invalid or expired code";
-const LOCKED: &str = "too many attempts, try again later";
+const INVALID_CODE: &str = "código inválido o caducado";
+const LOCKED: &str = "demasiados intentos, inténtalo más tarde";
 
 fn devices_file(dir: &std::path::Path) -> Option<String> {
     std::fs::read_to_string(dir.join("devices.json")).ok()
@@ -95,9 +95,9 @@ async fn only_the_owner_creates_pairing_codes() {
     let (_, key) = srv.daemon.register_device("iPad", "ios").await.unwrap();
 
     let res = srv.client().post(srv.url("/api/devices/pairing")).bearer_auth(&key).send().await.unwrap();
-    assert_error(res, 403, "owner only").await;
+    assert_error(res, 403, "solo el propietario").await;
     let res = srv.client().post(srv.url("/api/devices/pairing")).send().await.unwrap();
-    assert_error(res, 401, "unauthorized").await;
+    assert_error(res, 401, "no autorizado").await;
 
     // The refused requests did not replace the owner's code.
     assert_eq!(pair(&srv, &pc.code).await.status(), 201);
@@ -128,7 +128,7 @@ async fn a_phone_pairs_once_with_the_code_and_gets_a_working_key() {
     assert_eq!(res.status(), 200);
     // A paired phone cannot pair others.
     let res = srv.client().post(srv.url("/api/devices/pairing")).bearer_auth(&paired.key).send().await.unwrap();
-    assert_error(res, 403, "owner only").await;
+    assert_error(res, 403, "solo el propietario").await;
 
     // The code works once.
     assert_pair_rejected(&srv, &dir, &pc.code, 400, INVALID_CODE).await;
@@ -187,7 +187,7 @@ async fn ten_failed_authentications_lock_the_ip_out_for_five_minutes() {
     let pc = new_code(&srv).await;
 
     for _ in 0..10 {
-        assert_error(wrong_key(&srv).await, 401, "unauthorized").await;
+        assert_error(wrong_key(&srv).await, 401, "no autorizado").await;
     }
     // Locked: device keys, wrong keys, no key and /api/pair all get 429; only the owner token passes.
     let res = srv.client().get(srv.url("/api/spaces")).bearer_auth(&key).send().await.unwrap();
@@ -219,7 +219,7 @@ async fn failed_pairing_attempts_count_toward_the_same_lockout() {
         assert_pair_rejected(&srv, &dir, "HYD-AAAA-AAAA", 400, INVALID_CODE).await;
     }
     for _ in 0..4 {
-        assert_error(wrong_key(&srv).await, 401, "unauthorized").await;
+        assert_error(wrong_key(&srv).await, 401, "no autorizado").await;
     }
     assert_eq!(anonymous_status(&srv).await, 401, "nine failures are not enough");
     assert_pair_rejected(&srv, &dir, "HYD-AAAA-AAAA", 400, INVALID_CODE).await;
@@ -237,7 +237,7 @@ async fn only_failures_within_five_minutes_count() {
         wrong_key(&srv).await;
     }
     srv.daemon.advance_clock(5 * MINUTE);
-    assert_error(wrong_key(&srv).await, 401, "unauthorized").await;
+    assert_error(wrong_key(&srv).await, 401, "no autorizado").await;
     assert_eq!(anonymous_status(&srv).await, 401, "the nine older failures fell out of the window");
 
     for _ in 0..8 {
@@ -276,9 +276,9 @@ async fn successful_and_credential_less_requests_do_not_count_and_valid_keys_sti
         let res = srv.client().get(srv.url("/api/spaces")).bearer_auth(&key).send().await.unwrap();
         assert_eq!(res.status(), 200);
         // A request without any credential (e.g. a browser before sign-in) is not a guess.
-        assert_error(srv.client().get(srv.url("/api/spaces")).send().await.unwrap(), 401, "unauthorized").await;
+        assert_error(srv.client().get(srv.url("/api/spaces")).send().await.unwrap(), 401, "no autorizado").await;
         let res = srv.client().get(srv.url("/api/spaces?token=")).bearer_auth("").send().await.unwrap();
-        assert_error(res, 401, "unauthorized").await;
+        assert_error(res, 401, "no autorizado").await;
     }
     let pc = new_code(&srv).await;
     assert_eq!(pair(&srv, &pc.code).await.status(), 201, "a successful pairing does not count either");
@@ -297,7 +297,7 @@ async fn the_owner_token_is_not_locked_out() {
     let pc = new_code(&srv).await;
 
     for _ in 0..10 {
-        assert_error(wrong_key(&srv).await, 401, "unauthorized").await;
+        assert_error(wrong_key(&srv).await, 401, "no autorizado").await;
     }
     // The exact owner token, by header or query, still works, owner-only routes included.
     assert_eq!(owner_status(&srv).await, 200);
@@ -330,9 +330,9 @@ async fn pairing_names_and_platforms_longer_than_64_characters_are_rejected() {
     // Rejected before the code is checked: nothing stored, the code stays open, no failure counted.
     for _ in 0..6 {
         for (code, name, platform, error) in [
-            (pc.code.as_str(), long.as_str(), "android", "name too long"),
-            ("HYD-AAAA-AAAA", long.as_str(), "android", "name too long"),
-            (pc.code.as_str(), "Pixel", long.as_str(), "platform too long"),
+            (pc.code.as_str(), long.as_str(), "android", "nombre demasiado largo"),
+            ("HYD-AAAA-AAAA", long.as_str(), "android", "nombre demasiado largo"),
+            (pc.code.as_str(), "Pixel", long.as_str(), "plataforma demasiado larga"),
         ] {
             let before = (srv.daemon.devices().await, devices_file(&dir));
             assert_error(pair_as(&srv, code, name, platform).await, 400, error).await;

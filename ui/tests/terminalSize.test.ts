@@ -2,7 +2,8 @@
 // daemon whether it is in use with each size, and never sends a size from a hidden or collapsed container.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inUse, nudge, sizeToSend, usable, SHOWN_GRACE } from "../src/lib/terminalSize.ts";
+import { fits, inUse, mergeFit, sizeToSend, usable, SHOWN_GRACE, type Fit } from "../src/lib/terminalSize.ts";
+import { nudge, redraw, repaint } from "../src/lib/terminalRedraw.ts";
 
 test("a hidden or collapsed terminal has no usable size", () => {
   assert.equal(usable(undefined), false, "fit cannot measure a hidden element");
@@ -78,7 +79,7 @@ test("attaching or the window coming back sends the size again, so this device t
 // blank or half-drawn terminal. The repaint changes the size and gives it back: the shell re-lays out and the TUI
 // redraws every row.
 test("a forced repaint shrinks one column and gives the grid back", () => {
-  const frames = nudge({ cols: 120, rows: 40 });
+  const frames = nudge({ cols: 120, rows: 40 }, usable);
   assert.deepEqual(frames, [
     { cols: 119, rows: 40 },
     { cols: 120, rows: 40 },
@@ -87,18 +88,113 @@ test("a forced repaint shrinks one column and gives the grid back", () => {
 
 test("the nudge never asks for a grid too small to use", () => {
   // The smallest usable width has no column to give away: it borrows a row instead.
-  assert.deepEqual(nudge({ cols: 10, rows: 40 }), [
+  assert.deepEqual(nudge({ cols: 10, rows: 40 }, usable), [
     { cols: 10, rows: 39 },
     { cols: 10, rows: 40 },
   ]);
   // The smallest usable grid can only grow and come back.
-  assert.deepEqual(nudge({ cols: 10, rows: 3 }), [
+  assert.deepEqual(nudge({ cols: 10, rows: 3 }, usable), [
     { cols: 11, rows: 3 },
     { cols: 10, rows: 3 },
   ]);
 });
 
 test("a grid too small to use is not nudged, so a hidden terminal keeps the console's size", () => {
-  assert.deepEqual(nudge(undefined), []);
-  assert.deepEqual(nudge({ cols: 2, rows: 1 }), []);
+  assert.deepEqual(nudge(undefined, usable), []);
+  assert.deepEqual(nudge({ cols: 2, rows: 1 }, usable), []);
+});
+
+// Fitting is not free (xterm re-measures its host and a resize frame goes to the daemon), and a mount asks for it
+// several times before the layout, the socket and the renderer settle (phase 21, S3): the asks of one animation frame
+// are one fit, made after the frame that changed the host.
+const fakeFrames = () => {
+  const waiting: (() => void)[] = [];
+  const stopped: number[] = [];
+  let next = 1;
+  return {
+    request: (run: () => void) => {
+      waiting.push(run);
+      return next++;
+    },
+    stop: (id: number) => {
+      stopped.push(id);
+    },
+    runFrame: () => {
+      waiting.shift()?.();
+    },
+    waiting,
+    stopped,
+  };
+};
+
+test("the fits a mount asks for in one frame are one fit, and a forced one stays forced", () => {
+  const frames = fakeFrames();
+  const ran: Fit[] = [];
+  const schedule = fits(frames.request, frames.stop, (fit) => ran.push(fit));
+  schedule.ask("fit"); // mounted
+  schedule.ask("fit"); // the resize observer
+  schedule.ask("force"); // the socket opened
+  schedule.ask("fit"); // the renderer loaded
+  assert.deepEqual(ran, [], "no fit runs before the frame it waits for");
+  assert.equal(frames.waiting.length, 1, "one frame gathers every ask");
+  frames.runFrame();
+  assert.deepEqual(ran, ["force"], "one fit, which still asserts the size");
+  assert.deepEqual(frames.waiting, [], "and no second frame waits");
+});
+
+test("a fit asked for after that frame runs asks for another one", () => {
+  const frames = fakeFrames();
+  const ran: Fit[] = [];
+  const schedule = fits(frames.request, frames.stop, (fit) => ran.push(fit));
+  schedule.ask("fit");
+  frames.runFrame();
+  schedule.ask("fit");
+  frames.runFrame();
+  assert.deepEqual(ran, ["fit", "fit"], "the second host size is measured on its own frame");
+});
+
+test("a fit whose terminal was disposed before its frame never runs", () => {
+  const frames = fakeFrames();
+  const ran: Fit[] = [];
+  const schedule = fits(frames.request, frames.stop, (fit) => ran.push(fit));
+  schedule.ask("force");
+  schedule.cancel();
+  assert.deepEqual(frames.stopped, [1], "the frame is dropped");
+  frames.runFrame();
+  assert.deepEqual(ran, [], "a disposed terminal is never fitted");
+});
+
+test("merging asks keeps the strongest one", () => {
+  assert.equal(mergeFit("none", "fit"), "fit");
+  assert.equal(mergeFit("none", "force"), "force");
+  assert.equal(mergeFit("fit", "force"), "force");
+  assert.equal(mergeFit("force", "fit"), "force", "a plain fit does not downgrade a forced one");
+  assert.equal(mergeFit("force", "force"), "force");
+  assert.equal(mergeFit("none", "none"), "none");
+});
+
+// A redraw touches the terminal through xterm's public API only (no renderer handle to keep), so it is driven here by a
+// fake screen: the glyph atlas is rebuilt, every row is refreshed, and the nudge's frames go out in order.
+test("a redraw rebuilds the atlas, refreshes every row and sends the nudge, which ends on the grid", () => {
+  const calls: string[] = [];
+  const frames: { type: "resize"; cols: number; rows: number; in_use: boolean }[] = [];
+  const term = {
+    cols: 120,
+    rows: 3,
+    clearTextureAtlas: () => calls.push("atlas"),
+    refresh: (start: number, end: number) => calls.push(`refresh ${start}-${end}`),
+  };
+  const end = redraw(term, usable, (f) => frames.push(f), true);
+  assert.deepEqual(calls, ["atlas", "refresh 0-2"], "the atlas is rebuilt before the rows are redrawn");
+  assert.deepEqual(frames, [
+    { type: "resize", cols: 119, rows: 3, in_use: true },
+    { type: "resize", cols: 120, rows: 3, in_use: true },
+  ]);
+  assert.deepEqual(end, { cols: 120, rows: 3 }, "the grid the console ends on, for the next fit to compare against");
+});
+
+test("a terminal with no rows is not repainted, so a disposed one is never touched", () => {
+  const calls: string[] = [];
+  repaint({ cols: 120, rows: 0, clearTextureAtlas: () => calls.push("atlas"), refresh: () => calls.push("refresh") });
+  assert.deepEqual(calls, []);
 });

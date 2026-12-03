@@ -16,7 +16,8 @@ Tauri v2 Android app, package `ec.perseo.hydro`, minSdk 24, compile/targetSdk 37
 | `gen/android/app/build.gradle.kts` | Signing, cleartext placeholder, conditional Google Services plugin, `checkReleaseInputs` |
 | `gen/android/build.gradle.kts:7-10` | AGP 9.3.1, Kotlin 2.2.10, `com.google.gms:google-services` 4.6.0 |
 | `gen/android/app/src/main/AndroidManifest.xml` | Permissions, network security, FCM defaults, `adjustResize` |
-| `gen/android/app/src/main/java/ec/perseo/hydro/MainActivity.kt` | Edge-to-edge, WebView insets, no overscroll, `agents` channel |
+| `gen/android/app/src/main/java/ec/perseo/hydro/MainActivity.kt` | Edge-to-edge, WebView insets, no overscroll, `agents` channel, the `hydroFiles`/`hydroOpen` bridges |
+| `gen/android/app/src/main/java/ec/perseo/hydro/ExternalLinks.kt` | `hydroOpen`: opens a link that leaves Hydro in the system browser (§`hydroOpen`) |
 | `gen/android/app/src/main/res/xml/network_security_config.xml` | Cleartext policy |
 | `gen/android/app/src/main/res/drawable/ic_stat_hydro.xml` | Push status-bar icon |
 
@@ -24,7 +25,7 @@ Tauri v2 Android app, package `ec.perseo.hydro`, minSdk 24, compile/targetSdk 37
 
 ## Capability and IPC
 
-`capabilities/mobile.json:5-21`: windows `["main"]`, platforms `["android"]`, `local: true`, 12 permissions — scanner `allow-scan`, `allow-cancel`, `allow-check-permissions`, `allow-request-permissions`; notifications `allow-is-permission-granted`, `allow-request-permission`, `allow-register-for-push-notifications`, `allow-unregister-for-push-notifications`, `allow-register-listener`, `allow-remove-listener`, `allow-set-click-listener-active`, `allow-notify`. Pages from a paired hydrod get no IPC (`capabilities.rs:37-43`). Adding a command means editing both files.
+`capabilities/mobile.json:5-22`: windows `["main"]`, platforms `["android"]`, `local: true`, 14 permissions — scanner `allow-scan`, `allow-cancel`, `allow-check-permissions`, `allow-request-permissions`; notifications `allow-is-permission-granted`, `allow-request-permission`, `allow-register-for-push-notifications`, `allow-unregister-for-push-notifications`, `allow-register-listener`, `allow-remove-listener`, `allow-set-click-listener-active`, `allow-notify`, `allow-register-action-types` (the "View console" action), and Tauri's own `core:app:allow-version` (read-only: it lets the UI read the app's own version, see §App version and the APK download). Pages from a paired hydrod get no IPC (`capabilities.rs:37-43`). Adding a command means editing both files, and `tests/capabilities.rs` pins the exact list (`the_local_ui_gets_only_the_scanner_push_and_version_commands`).
 
 The UI uses Tauri's injected `window.__TAURI_INTERNALS__` directly — no npm plugin packages (`native.ts:1-2`, `events.ts:139-143`).
 
@@ -37,7 +38,9 @@ Notifications (`ui/src/lib/native.ts`):
 - Listener protocol (`native.ts:19-40`): `id = transformCallback(cb)`; `invoke("plugin:notifications|register_listener", {event, handler: "__CHANNEL__:" + id})`. Messages arrive as `{message, index, end?}`; deliver in `index` order. Stop with `remove_listener {event, channelId: id}` then `unregisterCallback(id)`.
 - Events: `push-token` (`{token}`, rotation), `notification` (foreground push; `source: "push"` vs own `"local"`), `notificationClicked` (`{data}`; also the cold-start tap, held until `set_click_listener_active {active: true}`).
 - Token: `register_for_push_notifications` (asks POST_NOTIFICATIONS itself; failure → Settings shows "Notifications off", `native.ts:136-145`, `Settings.svelte:60-66`).
-- Foreground notify: `invoke("plugin:notifications|notify", {options: {id, title, body, channelId: "agents", autoCancel: true, extra}})`; `id` is a hash of `console_id` so a console's next notice replaces the last (`native.ts:93-109`).
+- Foreground notify: `invoke("plugin:notifications|notify", {options: {id, title, body, channelId: "agents", autoCancel: true, actionTypeId: "hydro-console", extra}})`; `id` is a hash of `console_id` so a console's next notice replaces the last, and `actionTypeId` is the one action type `register_action_types` declares: a **View console** button (`native.ts`, `consoleActions`). Its action carries the same `extra` as the tap, so both open that console.
+- Tap, all three cases (`PushClicks.kt`, `MainActivity.onCreate`/`onNewIntent`, `native.ts` `clickTarget`/`bridgeClick`): the ids travel on `window.hydroPushClick`, a WebMessageListener with the same origin rule as `hydroFiles`/`hydroOpen`. `MainActivity.onCreate` reads `console_id`/`space_id`/`device_id` from the launch intent's extras (what FCM puts there from the push `data` when the app is closed or in the background) and `PushClicks` also reads the plugin's `LocalNotficationObject` for a notification the app showed itself (app open); a tap that launched the app waits in `PushClicks` until the page posts `{ready:true}`, then comes back on the reply proxy. The launch intent is offered **once**, and only when `savedInstanceState == null`: an activity recreated for a configuration change gets the same intent again and must not reopen the console. Extras alone are not trusted: the console ids are read only when the intent carries a marker a notification sets — FCM's `google.message_id`/`from` (they survive on the click intent: FCM copies the receive bundle minus `gcm.n.*`/`google.c.*`) or the plugin's `LocalNotficationObject` — so an ordinary launcher intent, or another app's explicit start with a `console_id` extra, opens nothing. Limit: extras are not authenticated, so a caller that adds either marker too gets past this check; `clickTarget` still requires the console's machine to be paired on the phone. `native.ts` resolves it with `clickTarget` (a paired machine + a console id, snake_case or camelCase) and calls `open`. The plugin's own `notificationClicked` path still runs; both open the same console.
+- FCM limitation: the system notification FCM draws for a `notification` payload cannot carry actions (the HTTP v1 payload has no actions field), so **View console** appears on notifications the app shows itself — the app open. Keeping the `notification` payload is what makes older APKs still show a notification; a data-only payload plus a service in Kotlin would be needed for a button in every case, which breaks them.
 - hydrod side: `PUT /api/devices/self/push` and `DELETE` (`crates/hydrod/src/api.rs:95`), CORS methods include PUT (`crates/hydrod/src/cors.rs:14`).
 
 Downloads (`Downloads.kt`, `ui/src/lib/saveFile.ts`): Android's WebView drops `blob:` links, so in the app
@@ -47,6 +50,18 @@ Downloads (`Downloads.kt`, `ui/src/lib/saveFile.ts`): Android's WebView drops `b
 `chunk {id,data:base64 512 KiB}` → `end {id}` (each waits for `{id,ok}`), `abort {id}`; `end` answers `{name,folder}`.
 Android 10+: MediaStore Downloads with `IS_PENDING`, name read back (MediaStore renames duplicates); 7–9: app folder
 `Android/data/ec.perseo.hydro/files/Download`, no permission. Without the feature the old link path runs (no-op).
+
+## App version and the APK download
+
+The phone tells the user when a newer app exists (`odd/tasks/updates.md` S7, T4): it reads its **own** version and compares it with the release the paired PC reports. `core:app:allow-version` is what makes that read possible — `ui/src/lib/updates.ts` `appVersion(window)` calls `window.__TAURI_INTERNALS__.invoke("plugin:app|version")` and returns null in a browser or when the command is refused, so the notice simply stays away. It is read-only: no path, no privilege, nothing of the user's.
+
+"Download APK" is a plain `target="_blank"` link to the release asset's `browser_download_url`
+(`hydro-<version>.apk`, from `latest.apk_url` of `GET /api/updates`). In the app the click goes through the `hydroOpen`
+bridge (§`hydroOpen`): `externalLinks.ts` stops the WebView and `ExternalLinks.kt` starts an `ACTION_VIEW` intent, so
+the **system browser** opens the URL, the WebView never sees the bytes, and nothing is proxied through the PC. In a
+plain browser the page opens it itself. `Hydro-APP/hydro` is private, so that browser must be signed in to GitHub with
+an invited account; without that session GitHub answers its 404 page, which the row's text warns about. A release
+without the APK asset has no `apk_url` and the link falls back to the release notes (`phoneDownload`).
 
 ## Manifest, insets, network
 
@@ -62,7 +77,7 @@ Android 10+: MediaStore Downloads with `IS_PENDING`, name read back (MediaStore 
 - Firebase: `npm run firebase -- <path>` in `apps/mobile` (default `%USERPROFILE%\.hydro-signing\google-services.json`); it checks the file has an Android client for `ec.perseo.hydro` (`prepare-firebase.mjs:3,9-29`). The Google Services plugin applies only when the file exists (`build.gradle.kts:118-120`); debug builds without it work, push registration then fails at runtime (`:18-19`).
 - Keystore: `keystore.properties` at `$HYDRO_KEYSTORE_PROPERTIES` or `%USERPROFILE%\.hydro-signing\keystore.properties`, keys `storeFile` (absolute or relative to the properties file), `password`, `keyAlias`, optional `keyPassword` (`build.gradle.kts:22-33,46-56`). Do not read or echo it.
 - `checkReleaseInputs` fails every `pre*ReleaseBuild` when the Firebase file, the properties file or the keystore is missing (`build.gradle.kts:122-144`).
-- hydrod's service account is separate: `hydrod push setup <file>` → `<state>/fcm-service-account.json` (phase13 L6); `hydrod push status` never prints secrets.
+- hydrod's service account is separate: built into release builds (sealed, see build-and-test.md §Release workflow), or `hydrod push setup <file>` → `<state>/fcm-service-account.dpapi` on Windows (DPAPI; a legacy plain `.json` is migrated on first read); `hydrod push status` never prints secrets.
 
 ## Build
 
@@ -76,6 +91,33 @@ From `apps/mobile`:
 5. Capability test: `cargo test --manifest-path src-tauri/Cargo.toml`.
 
 `versionName`/`versionCode` come from the generated `tauri.properties` (`build.gradle.kts:43-44`; 0.1.0 → 1000).
+
+## `hydroOpen`: links that leave Hydro
+
+Android's WebView has no multiple windows and the app has no new-window handler, so a `target="_blank"` link used to
+navigate Hydro's own WebView to the other site — GitHub's login page or 404 for the new APK — and the system browser
+never saw it (`odd/tasks/updates.md` S7, L13, T8). Two pieces, no new dependency:
+
+- `MainActivity.addExternalLinks` (`MainActivity.kt:55-58`) registers
+  `WebViewCompat.addWebMessageListener(webView, "hydroOpen", setOf("http://tauri.localhost"), ExternalLinks(this))`
+  from `onWebViewCreate`, the same origin rule as `hydroFiles`: only the bundled UI's pages get the bridge, never a
+  page served by a paired hydrod. It is skipped when `WEB_MESSAGE_LISTENER` is unsupported (very old WebViews), and
+  the UI then installs nothing and a link keeps navigating in place.
+- `ExternalLinks.onPostMessage` (`ExternalLinks.kt:18-33`) accepts main-frame messages only, trims the URL and
+  refuses anything but `https://` with a host and no user info (`Uri.userInfo == null`); an accepted one becomes
+  `Intent(ACTION_VIEW, uri).addCategory(CATEGORY_BROWSABLE).addFlags(FLAG_ACTIVITY_NEW_TASK)`, started on the
+  activity; `ActivityNotFoundException` (no browser) is swallowed. Nothing is downloaded or installed by the app: the
+  bytes come from GitHub in the browser.
+- UI side, `ui/src/lib/externalLinks.ts`: `openBridge(window)` finds the injected `hydroOpen`; `externalUrl(href,
+  page)` is the rule (absolute, `https:`, another origin — the page's own links, `#hash` and relative hrefs stay put,
+  and `mailto:`/`http:`/`javascript:` are never opened); `externalClick` ignores modified clicks and other mouse
+  buttons; `watchExternalLinks(window)` installs one capturing `click` listener that `preventDefault`s and posts the
+  URL. It installs only when the bridge and Tauri's IPC are both there — the desktop app and a plain browser install
+  nothing — and is idempotent (`WeakSet`). `App.svelte:770` imports it lazily for the app only, so it costs no
+  first-load bytes.
+- A link inside a Hydro console, or one opened from a nested iframe that no click reaches, is not routed: only a real
+  click on an `<a href>` in the app's own page.
+- Not yet observed on a real phone (phase updates L15).
 
 ## Icons
 

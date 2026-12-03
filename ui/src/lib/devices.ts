@@ -25,29 +25,29 @@ export interface DeviceRow {
   revoked: boolean;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 /** Seen this recently, a device counts as active. */
 const ACTIVE_MS = 5 * 60_000;
 
-/** "Nov 18, 09:12" in local time; "Never" when there is no date. */
+/** "18 nov, 09:12" in local time; "Nunca" when there is no date. */
 export function formatWhen(iso: string | null): string {
-  if (!iso) return "Never";
+  if (!iso) return "Nunca";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
   const two = (n: number) => String(n).padStart(2, "0");
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${two(d.getHours())}:${two(d.getMinutes())}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
-/** "Now", "25 min ago", "3 h ago", "3 days ago", then the date. */
+/** "Ahora", "hace 25 min", "hace 3 h", "hace 3 días", then the date. */
 export function lastSeen(iso: string | null, now: number): string {
-  if (!iso) return "Never";
+  if (!iso) return "Nunca";
   const s = (now - Date.parse(iso)) / 1000;
   if (!Number.isFinite(s)) return "—";
-  if (s < 120) return "Now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 120) return "Ahora";
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
   const days = Math.floor(s / 86400);
-  if (days < 7) return `${days} day${days === 1 ? "" : "s"} ago`;
+  if (days < 7) return `hace ${days} día${days === 1 ? "" : "s"}`;
   return formatWhen(iso);
 }
 
@@ -64,7 +64,7 @@ export function deviceRows(devices: readonly Device[], now: number): DeviceRow[]
     .sort((a, b) => rank(a) - rank(b) || used(b) - used(a))
     .map((d) => {
       const tone = (["active", "idle", "revoked"] as const)[rank(d)];
-      const status = d.revoked_at ? `Revoked ${formatWhen(d.revoked_at)}` : tone === "active" ? "Active" : d.last_seen ? "Idle" : "Not used yet";
+      const status = d.revoked_at ? `Revocada ${formatWhen(d.revoked_at)}` : tone === "active" ? "Activa" : d.last_seen ? "Inactiva" : "Sin usar aún";
       return {
         id: d.id,
         name: d.name,

@@ -7,7 +7,7 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - In-app and native toasts both showed in the app (phase 11 L1, L6) — keep `showsToast`.
 - Browser `confirm()` looked bad (phase 10 L12, L13) — use `ask()`.
 - First-load budget margin was 0.02 KiB (phase 12 L8), then 2 bytes after phase 16 slice A (L8-L9); the limit is now
-  121.00 KiB (phase 16 L26) with 118.68 used after phase 18 T4e, about 2.3 KiB left. TitleBar, FileTab, Settings, Ask,
+  145.20 KiB (phase 16 L26) with 121.07 used after the SamDev merge, about 24 KiB left. TitleBar, FileTab, Settings, Ask,
   TabStrip, FileEditor and QuickOpen stay lazy.
 - Error page has no title bar — `show_error` re-enables decorations (phase 12 L8).
 - First installer shipped a stale hydrod (phase 10 L7): rebuild `hydrod`, `npm run sidecar`, then build.
@@ -46,5 +46,27 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   730 ms) while that file opens, never while typing or scrolling. Accepted deliberately; a Worker tokenizer was the
   rejected alternative (phase 18 L17).
 - Env dumps leaked a token twice (phase 10 L15, phase 12 L10).
-- Action Center toast clicks relaunch → single-instance handler only shows the window, not the
-  console (`lib.rs:38,46-48`).
+- A toast click carried no identity: the plugin's toasts have no `launch` attribute and no `activationType`, so a
+  click on screen reported an action and a click in the Action Center re-launched the app with no data — every click
+  opened the *last* toast's console (prs-and-notifications T2). The app now writes the toast XML itself
+  (`plan::toast_xml`: `launch="hydro://console/<id>"`, `activationType="protocol"`, a "View console" action with the
+  same URL) and shows it through `windows`, so each toast opens its own console (L6, `tauri-app.md`).
+- `tauri-plugin-notification` (→ `notify-rust` → `tauri-winrt-notification`) exposes no way to set a toast's
+  `launch`/`activationType`, so it cannot tell a toast click which console it was about. Do not go back to the plugin
+  for toasts; it left `Cargo.toml` when the app started writing the XML (prs-and-notifications L6).
+- A development build must never register `hydro://` nor show toasts with the app's own AUMID: it would take both
+  from the installed app. `plan::installed` gates the registration and picks PowerShell's AUMID instead: a build runs
+  from a Cargo profile directory (`debug`/`release`, whatever the target dir is called, e.g. `C:\hydro-target\debug`),
+  while the installed app lives in Tauri's install directory (`%LOCALAPPDATA%\Hydro`). Look only at the exe's own
+  folder: checking every folder up to the drive made a user named `target` lose the identity (L9).
+- A toast's text drops characters XML 1.0 cannot carry (controls other than `\t\n\r`, U+FFFE/U+FFFF): a terminal's
+  colour escapes in an agent's message made `LoadXml` reject the whole toast and Windows dropped it silently
+  (prs-and-notifications L8 advisory).
+- The NSIS uninstaller must remove `HKCU\Software\Classes\hydro`: the app writes it while running, and a leftover key
+  would point at a deleted exe. It does, through `windows/installer-hooks.nsh` +
+  `bundle.windows.nsis.installerHooks` (`NSIS_HOOK_PREUNINSTALL`), which no test can prove: check it on a real
+  uninstall.
+- A `target="_blank"` link did nothing in the desktop app: WebView2 asks the webview host for a new window and drops
+  the navigation when nothing answers. The app now builds its one window in `setup` with `create = false` in the
+  config and answers `on_new_window` (https only → default browser, everything else denied); still unobserved in a
+  real WebView2 (phase updates L11, L13, T6).

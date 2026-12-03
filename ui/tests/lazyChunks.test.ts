@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
-const FIRST_SCREEN = ["loadDrawer", "loadStatus", "loadTabs", "loadCrumbs", "loadMachines", "loadProjects", "loadProject", "loadReview", "loadBanner", "loadQuick"];
+const FIRST_SCREEN = ["loadSidebar", "loadSheet", "loadStatus", "loadTabs", "loadCrumbs", "loadMachines", "loadProjects", "loadProject", "loadReview", "loadBanner", "loadQuick"];
 
 /** The body of each `{#await name() …}` block, nested awaits included, found with a depth count. */
 function awaitBlocks(text: string): Map<string, string[]> {
@@ -35,6 +35,17 @@ test("every first-screen lazy block shows an error when its chunk fails to load"
 
 test("the phone screens' own first-screen lazy blocks show an error too", () => {
   for (const [file, names] of NESTED) check(readFileSync(new URL(`../src/lib/${file}`, import.meta.url), "utf8"), names, file);
+});
+
+// The start notice (updates S6/S7) is lazy too: a failed chunk must not leave an empty corner or a blank line.
+test("the update notice's lazy chunk shows an error when it fails to load", () => {
+  check(src, ["loadUpdateNotice"]);
+});
+
+// The centre's Changes, PR and commit views (sidebar-redesign S3, S11) load on first use; a failed chunk must say so,
+// not blank. App asks loadCenterReview for whichever one is open, so its catch covers all three.
+test("the centre's Changes, PR and commit views show an error when their chunk fails to load", () => {
+  check(src, ["loadCenterReview"]);
 });
 
 function check(text: string, names: string[], file = "App.svelte") {

@@ -4,7 +4,18 @@
   import PrView from "./PrView.svelte";
   import Icon from "./Icon.svelte";
 
-  let { token, space, compact = false }: { token: string; space: Space; compact?: boolean } = $props();
+  let {
+    token,
+    space,
+    compact = false,
+    onopenpr,
+  }: {
+    token: string;
+    space: Space;
+    compact?: boolean;
+    /** On a wide desktop the right panel is a list: a pull request opens its "#N" tab in the centre (S11). */
+    onopenpr?: (number: number) => void;
+  } = $props();
 
   let prState = $state<"open" | "closed" | "all">("open");
   let list = $state<PullList | null>(null);
@@ -53,10 +64,15 @@
     return `${Math.round(s / 86400)}d`;
   }
 
+  /** A PR opens PrView here (narrow desktop, phone) or its own centre tab on a wide one. */
+  function pickPr(n: number) {
+    return onopenpr ? onopenpr(n) : (opened = n);
+  }
+
   const states: [typeof prState, string][] = [
-    ["open", "Open"],
-    ["closed", "Closed"],
-    ["all", "All"],
+    ["open", "Abiertos"],
+    ["closed", "Cerrados"],
+    ["all", "Todos"],
   ];
 </script>
 
@@ -65,21 +81,21 @@
 {:else}
   <div class="pulls">
     <div class="toolbar">
-      <div class="segmented" role="group" aria-label="Pull request state">
+      <div class="segmented" role="group" aria-label="Estado de los PR">
         {#each states as [s, label]}
           <button class:on={prState === s} aria-pressed={prState === s} onclick={() => (prState = s)}>{label}</button>
         {/each}
       </div>
       <span class="grow"></span>
       {#if list?.repo}<span class="chip repo" title={list.repo}><Icon name="i-pr" size={16} /><span>{list.repo}</span></span>{/if}
-      <button class="icon-btn sm" onclick={load} disabled={loading} title="Refresh" aria-label="Refresh">{loading ? "…" : "↻"}</button>
+      <button class="icon-btn sm" onclick={load} disabled={loading} title="Actualizar" aria-label="Actualizar">{loading ? "…" : "↻"}</button>
     </div>
     {#if error}
       <div class="alert">{error}</div>
     {:else if list}
       <div class="list">
         {#each list.prs as pr (pr.number)}
-          <button class="pr" onclick={() => (opened = pr.number)} title="#{pr.number} {pr.title}">
+          <button class="pr" onclick={() => pickPr(pr.number)} title="#{pr.number} {pr.title}">
             <span class="state {pr.draft ? 'draft' : pr.state}"><Icon name={pr.state === "closed" && !pr.draft ? "i-close" : "i-pr"} size={16} />{pr.draft ? "draft" : pr.state}</span>
             <span class="main">
               <span class="title">{pr.title}<span class="num">#{pr.number}</span></span>
@@ -88,11 +104,11 @@
             <Icon name="i-chev" size={16} />
           </button>
         {:else}
-          <div class="empty">No {prState === "all" ? "" : prState} pull requests.</div>
+          <div class="empty">No hay PR{prState === "all" ? "" : prState === "open" ? " abiertos" : " cerrados"}.</div>
         {/each}
       </div>
     {:else}
-      <div class="empty">Loading…</div>
+      <div class="empty">Cargando…</div>
     {/if}
   </div>
 {/if}
@@ -102,26 +118,26 @@
   /* Compact tools row (artboard 07): the state filter as a segmented control, the repo chip, refresh. */
   .toolbar { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 6px 4px 10px; min-width: 0; flex: none; }
   .grow { flex: 1; }
-  .repo { height: 20px; padding: 0 6px; min-width: 0; overflow: hidden; font: 11px var(--mono); }
+  .repo { height: 20px; padding: 0 6px; min-width: 0; overflow: hidden; font: var(--t-meta); }
   .repo :global(svg) { width: 14px; height: 14px; flex: none; }
   .repo span { overflow: hidden; text-overflow: ellipsis; }
   .list { overflow: auto; flex: 0 1 auto; min-height: 0; border-top: var(--hair); }
   /* A pull request: state chip (colour + word) over two lines, title + number, author · branches · age. */
-  .pr { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 42px; text-align: left; background: transparent; border-radius: 0; padding: 4px 8px 4px 10px; color: var(--outline); border-bottom: var(--hair); }
+  .pr { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; text-align: left; background: transparent; border-radius: 0; padding: 4px 8px 4px 10px; color: var(--outline); border-bottom: var(--hair); }
   .pr > :global(svg) { width: 14px; height: 14px; flex: none; }
   .main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-  .title { font-size: 12.5px; line-height: 18px; color: var(--on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .meta { font-size: 11.5px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .num { margin-left: 4px; font: 11.5px var(--mono); color: var(--outline); }
+  .title { font: var(--t-body); color: var(--on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { font: var(--t-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .num { margin-left: 4px; font: var(--t-meta); color: var(--outline); }
   .pr:hover .meta, .pr:hover .num { color: var(--on-surface-variant); }
-  .mono { font: 11px var(--mono); }
-  .state { display: inline-flex; align-items: center; gap: 4px; min-width: 64px; height: 18px; padding: 0 6px 0 4px; border-radius: var(--r-xs); font: 600 10.5px/1 var(--mono); flex: none; }
+  .mono { font: var(--t-meta); }
+  .state { display: inline-flex; align-items: center; gap: 4px; min-width: 64px; height: 18px; padding: 0 6px 0 4px; border-radius: var(--r-xs); font: 600 11px/1 var(--mono); flex: none; }
   .state :global(svg) { width: 12px; height: 12px; flex: none; }
   .state.open { background: var(--done-container); color: var(--done); }
   .state.merged { background: var(--merged-bg); color: var(--merged); }
   .state.closed { background: var(--closed-bg); color: var(--error); }
   .state.draft { background: transparent; border: 1px dashed var(--outline); color: var(--on-surface-variant); }
-  .empty { color: var(--on-surface-variant); padding: 10px 12px; font-size: 12px; }
+  .empty { color: var(--on-surface-variant); padding: 10px 12px; font: var(--t-body); }
   @media (max-width: 760px), (pointer: coarse) {
     .pr { min-height: 52px; }
     .icon-btn.sm { width: 40px; height: 40px; }

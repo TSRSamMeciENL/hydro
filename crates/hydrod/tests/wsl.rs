@@ -18,7 +18,7 @@ use uuid::Uuid;
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 const LIST: &str = "  NAME            STATE           VERSION\r\n* Ubuntu-24.04    Running         2\r\n  Debian          Stopped         2\r\n";
-const NOT_INSTALLED: &str = "WSL is not installed on this machine";
+const NOT_INSTALLED: &str = "WSL no está instalado en este equipo";
 const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 3];
 
 /// A fake `wsl.exe` over the scenario directory `dir`; it lists `list` as its distros, or fails as without WSL.

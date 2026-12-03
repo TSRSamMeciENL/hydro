@@ -21,7 +21,7 @@ export function projectAvatar(name: string): string {
 /** Windows spaces first as "This computer", then one group per WSL distro in the order they first appear; a group
  * without spaces is left out. The distro is the daemon's `Space.wsl`, else read from the cwd (older daemons). */
 export function groupSpaces(spaces: readonly Space[], distroOf: (path: string) => string | null): SpaceGroup[] {
-  const windows: SpaceGroup = { distro: null, label: "This computer", spaces: [] };
+  const windows: SpaceGroup = { distro: null, label: "Este equipo", spaces: [] };
   const distros = new Map<string, SpaceGroup>();
   for (const s of spaces) {
     const distro = s.wsl?.distro ?? distroOf(s.cwd);
@@ -40,47 +40,7 @@ export function groupSpaces(spaces: readonly Space[], distroOf: (path: string) =
  * HEAD: `GitStatus.branch` is null for both); nothing while it has not been fetched. */
 export function branchLabel(branch: string | null | undefined): { text: string; title: string } {
   if (branch === undefined) return { text: "", title: "" };
-  return branch === null ? { text: "—", title: "No branch: not a git folder, or a detached HEAD" } : { text: branch, title: `Branch ${branch}` };
-}
-
-/** A repository's name from its shared git dir (`GitStatus.repo`): the folder holding `.git`, else the bare repo's
- * folder without its `.git` suffix. */
-export function repoName(commonDir: string): string {
-  const parts = commonDir.split(/[\\/]+/).filter(Boolean);
-  const last = parts.pop() ?? "";
-  if (last === ".git") return parts.pop() ?? last;
-  return last.replace(/\.git$/, "") || last;
-}
-
-/** A row of the projects list: a project, or a repository whose worktrees are open as 2+ projects, listed by branch. */
-export type ProjectEntry = { kind: "space"; space: Space } | { kind: "repo"; key: string; name: string; spaces: Space[] };
-
-/** Groups the projects that are worktrees of one repository (same `GitStatus.repo`) where the first of them sits; a
- * repository with one open project, or a project whose repository is unknown (not git, not fetched yet, an older
- * daemon), stays a plain row. */
-export function worktreeEntries(spaces: readonly Space[], repos: Readonly<Record<string, string | null | undefined>>): ProjectEntry[] {
-  const count = new Map<string, number>();
-  for (const s of spaces) {
-    const r = repos[s.id];
-    if (r) count.set(r, (count.get(r) ?? 0) + 1);
-  }
-  const entries: ProjectEntry[] = [];
-  const groups = new Map<string, ProjectEntry & { kind: "repo" }>();
-  for (const s of spaces) {
-    const r = repos[s.id];
-    if (!r || (count.get(r) ?? 0) < 2) {
-      entries.push({ kind: "space", space: s });
-      continue;
-    }
-    const g = groups.get(r);
-    if (g) g.spaces.push(s);
-    else {
-      const repo = { kind: "repo" as const, key: r, name: repoName(r), spaces: [s] };
-      groups.set(r, repo);
-      entries.push(repo);
-    }
-  }
-  return entries;
+  return branch === null ? { text: "—", title: "Sin rama: no es una carpeta git, o HEAD separado (detached)" } : { text: branch, title: `Rama ${branch}` };
 }
 
 /** A project row's badge: how many of its agents wait for you, else whether some work; `status` is `machineStatus`
@@ -100,23 +60,74 @@ export function spaceBadge(
 export function elapsedShort(since: string | undefined, now: number): string {
   const s = Math.max(0, (now - Date.parse(since ?? "")) / 1000);
   if (!Number.isFinite(s)) return "";
-  if (s < 60) return `${Math.floor(s)}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  return s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+  if (s < 60) return `${Math.floor(s)} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  return s < 86400 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
 }
 
 /** The status line's "±7" next to the branch, with its tooltip; nothing when the tree is clean or not known. */
 export function changedLabel(n: number | undefined): { text: string; title: string } | null {
-  return n ? { text: `±${n}`, title: `${n} changed file${n === 1 ? "" : "s"}` } : null;
+  return n ? { text: `±${n}`, title: `${n} archivo${n === 1 ? "" : "s"} cambiado${n === 1 ? "" : "s"}` } : null;
+}
+
+// The left panel's rows (sidebar-redesign S1, artboard design/hydro-sidebar/01): one flat agents list read top to
+// bottom, the project filter that appears once the list gets long, and the Agents header's counter.
+
+/** The agents list's filter: the artboard draws it from 9 projects on, and not with the 3 of its first case. */
+export function showsProjectFilter(projects: number): boolean {
+  return projects > 8;
+}
+
+/** Whether a project matches the filter box: its name or its path, ignoring case; an empty box shows everything. */
+export function matchesProject(space: Space, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  return !q || space.name.toLowerCase().includes(q) || space.cwd.toLowerCase().includes(q);
+}
+
+/** The Agents header's amber counter, in words that agree with the number; nothing while no agent waits. */
+export function needYou(n: number): string {
+  return n ? `${n} te necesita${n === 1 ? "" : "n"}` : "";
+}
+
+/** One row of the left panel's agents list: always two lines (project and console, then the activity on one line). */
+export interface SidebarAgentRow {
+  /** The console's id: what the row opens, and its key in the list. */
+  key: string;
+  project: string;
+  console: string;
+  state: AgentState;
+  /** What it is doing and how long ago it said so; else its state in words (`agentLook`), so the line is never empty. */
+  activity: string;
+  /** The row's tooltip: the activity, since the row truncates it with an ellipsis. */
+  title: string;
+}
+
+/** The agents list, in the order it is handed (top to bottom: the first agent sits right under the header, never
+ * reversed and never regrouped, S1: "Los agentes deben estar de arriba hacia abajo"). Its second line is never empty
+ * (sidebar-redesign S10): the last activity, else the state in words (`words`, agentState.ts `agentLook().label`, passed
+ * in because this file takes no value imports). */
+export function agentRows(
+  agents: readonly { space: Space; console: Console; agent: AgentInfo }[],
+  now: number,
+  words: (state: AgentState) => string,
+): SidebarAgentRow[] {
+  return agents.map(({ space, console, agent }) => {
+    const activity = agent.activity ? activityAgo(agent.activity, now) : words(agent.state);
+    return { key: console.id, project: space.name, console: consoleName(console), state: agent.state, activity, title: activity };
+  });
 }
 
 // The phone (phase 18 T6, artboard design/hydro-compact/03): what its rows, console chips and the lines around the
 // terminal say. Only what the daemon reports: an agent's state and `activity`, the space's consoles and branch.
 
+/** A console's label: the user's name when it has one, else its automatic title (`consoleLabel` in consoleTabs.ts,
+ * repeated as a local because the node tests import this file without value imports, ui-code.md). */
+const consoleName = (c: Console) => c.name?.trim() || c.title;
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** "Editing pairing.ts · 2m", or the text alone without a valid time. */
 const activityAgo = (a: AgentActivity, now: number) => [a.text, elapsedShort(a.since, now)].filter(Boolean).join(" · ");
-const needsDecision = (a: AgentInfo) => a.activity?.text || `${a.label} needs a decision`;
+const needsDecision = (a: AgentInfo) => a.activity?.text || `${a.label} necesita una decisión`;
 
 /** A phone project row (screen 2): a waiting lead agent's question, a working one's activity, else the branch and how
  * many consoles; `tone` is the chip at its right (only waiting and working get one). `lead` is mobile.ts `leadAgent`. */
@@ -128,25 +139,27 @@ export function projectRow(
 ): { tone: "waiting" | "working" | null; text: string; branch: string; consoles: string } {
   const tone = lead?.state === "waiting" || lead?.state === "working" ? lead.state : null;
   const text = tone === "waiting" ? needsDecision(lead!) : tone === "working" && lead!.activity ? activityAgo(lead!.activity, now) : "";
-  return { tone, text, branch: branch ?? "", consoles: space.consoles.length ? plural(space.consoles.length, "console") : "no consoles" };
+  return { tone, text, branch: branch ?? "", consoles: space.consoles.length ? plural(space.consoles.length, "consola") : "sin consolas" };
 }
 
-/** A phone console chip (screen 3): the console's title, its agent's icon and state dot, the WSL distro; `name` says
+/** A phone console chip (screen 3): the console's label, its agent's icon and state dot, the WSL distro; `name` says
  * the state in words (`look` is agentState.ts `agentLook(s).label`), since the dot is colour and shape only. */
 export function consoleChip(
   c: Console,
   look: (s: AgentState) => string,
 ): { label: string; kind: string | null; dot: AgentState | null; wsl: string | null; name: string } {
   const a = c.agent;
-  const name = [c.title, a ? `${a.label}: ${look(a.state)}` : c.exited ? "exited" : "", c.wsl ? `WSL ${c.wsl}` : ""].filter(Boolean).join(", ");
-  return { label: c.title, kind: a?.kind ?? null, dot: a?.state ?? null, wsl: c.wsl ?? null, name };
+  const label = consoleName(c);
+  const name = [label, a ? `${a.label}: ${look(a.state)}` : c.exited ? "finalizada" : "", c.wsl ? `WSL ${c.wsl}` : ""].filter(Boolean).join(", ");
+  return { label, kind: a?.kind ?? null, dot: a?.state ?? null, wsl: c.wsl ?? null, name };
 }
 
 /** The right side of the phone's status line above the key bar: the agent's activity and how long ago, else its name
  * (its state is in the top bar), else the console's title. */
 export function statusText(agent: AgentInfo | null, c: Console, now: number): { text: string; title: string } {
   if (agent?.activity) return { text: activityAgo(agent.activity, now), title: agent.activity.text };
-  const text = agent ? agent.label : c.exited ? `${c.title} · exited` : c.title;
+  const label = consoleName(c);
+  const text = agent ? agent.label : c.exited ? `${label} · finalizada` : label;
   return { text, title: text };
 }
 

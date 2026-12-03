@@ -8,7 +8,7 @@ use std::path::Path;
 use hydro_proto::{ApiError, AuditEvent, Preferences, Space, TreeEntry};
 use serde_json::json;
 
-const BAD_BODY: &str = "body must be {\"show_ignored\": true|false}";
+const BAD_BODY: &str = "el cuerpo debe ser {\"show_ignored\": true|false}";
 
 async fn error(res: reqwest::Response) -> (u16, String) {
     let status = res.status().as_u16();
@@ -79,7 +79,7 @@ async fn preferences_need_a_key() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
     let res = srv.client().get(srv.url("/api/preferences")).send().await.unwrap();
-    assert_eq!(error(res).await, (401, "unauthorized".into()));
+    assert_eq!(error(res).await, (401, "no autorizado".into()));
 }
 
 #[tokio::test]

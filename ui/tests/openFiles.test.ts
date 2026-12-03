@@ -41,8 +41,8 @@ test("the open files sheet opens only while files are open", () => {
 test("sheet rows show the file, its folder or the project root, its git state and the one on screen", () => {
   const git = indexStatus(status(["ui/src/App.svelte", "modified"], ["new.md", "untracked"]));
   assert.deepEqual(openFileRows(["ui/src/App.svelte", "new.md", "crates/x/lib.rs"], "new.md", git), [
-    { path: "ui/src/App.svelte", name: "App.svelte", folder: "ui/src", status: "modified", active: false },
-    { path: "new.md", name: "new.md", folder: "project root", status: "new", active: true },
+    { path: "ui/src/App.svelte", name: "App.svelte", folder: "ui/src", status: "modificado", active: false },
+    { path: "new.md", name: "new.md", folder: "raíz del proyecto", status: "nuevo", active: true },
     { path: "crates/x/lib.rs", name: "lib.rs", folder: "crates/x", status: null, active: false },
   ]);
 });

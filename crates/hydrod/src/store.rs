@@ -33,16 +33,16 @@ pub struct Store {
 
 impl Store {
     pub fn open(dir: &Path) -> anyhow::Result<Self> {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating state dir {}", dir.display()))?;
+        std::fs::create_dir_all(dir).with_context(|| format!("creando la carpeta de estado {}", dir.display()))?;
         let path = dir.join(STATE_FILE);
         let (spaces, show_ignored) = match std::fs::read(&path) {
             Ok(bytes) => {
                 let file: StateFile = serde_json::from_slice(&bytes)
-                    .with_context(|| format!("parsing {}", path.display()))?;
+                    .with_context(|| format!("leyendo {}", path.display()))?;
                 (file.spaces, file.show_ignored)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), false),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+            Err(e) => return Err(e).with_context(|| format!("leyendo {}", path.display())),
         };
         Ok(Self { path, spaces, show_ignored })
     }
@@ -52,8 +52,8 @@ impl Store {
         let file = StateFile { spaces: self.spaces.clone(), show_ignored: self.show_ignored };
         let tmp = self.path.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(&file)?)
-            .with_context(|| format!("writing {}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).with_context(|| format!("replacing {}", self.path.display()))?;
+            .with_context(|| format!("escribiendo {}", tmp.display()))?;
+        std::fs::rename(&tmp, &self.path).with_context(|| format!("reemplazando {}", self.path.display()))?;
         Ok(())
     }
 
@@ -78,13 +78,13 @@ pub fn load_or_create_token(dir: &Path) -> anyhow::Result<String> {
             // Safe characters need no URL encoding, so header and ?token= forms always match.
             let safe = t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
             if t.len() < 32 || !safe {
-                anyhow::bail!("token file must hold at least 32 characters from [A-Za-z0-9_-]");
+                anyhow::bail!("el archivo token debe tener al menos 32 caracteres de [A-Za-z0-9_-]");
             }
             return Ok(t.to_string());
         }
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        Err(e) => return Err(e).with_context(|| format!("leyendo {}", path.display())),
     }
     // Two v4 UUIDs: 244 bits from the OS CSPRNG.
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());

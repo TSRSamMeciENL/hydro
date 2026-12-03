@@ -184,16 +184,16 @@ impl fmt::Display for Outcome {
     /// `<agent>: <what happened>: <path>`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let what = match &self.state {
-            State::Installed => "installed",
-            State::Updated => "updated",
-            State::UpToDate => "up to date",
-            State::Removed => "removed",
-            State::NotInstalled => "not installed",
-            State::Outdated => "outdated",
-            State::Absent => "skipped, not installed",
-            State::Unparsable(_) => "cannot parse it, left untouched",
+            State::Installed => "instalado",
+            State::Updated => "actualizado",
+            State::UpToDate => "al día",
+            State::Removed => "quitado",
+            State::NotInstalled => "no instalado",
+            State::Outdated => "desactualizado",
+            State::Absent => "omitido, no instalado",
+            State::Unparsable(_) => "no se puede leer, se dejó intacto",
             State::Kept(why) => why,
-            State::Failed(_) => "failed",
+            State::Failed(_) => "falló",
         };
         write!(f, "{}: {what}: {}", self.agent, self.path.display())
     }
@@ -403,11 +403,11 @@ fn is_script(path: &str, agent: &str) -> bool {
 /// Gives `doc`'s `hooks` exactly one Hydro handler per wanted event (none when `wanted` is empty), keeping its
 /// place when it is already there; everything else stays as it is. Errors when `doc` is not shaped like a hooks file.
 fn edit_hooks(doc: &mut Value, wanted: &[(&str, Value)], ours: &dyn Fn(&Value) -> bool) -> Result<(), String> {
-    let root = doc.as_object_mut().ok_or("not a JSON object")?;
+    let root = doc.as_object_mut().ok_or("no es un objeto JSON")?;
     let had_hooks = root.contains_key("hooks");
-    let hooks = root.entry("hooks").or_insert_with(|| json!({})).as_object_mut().ok_or("`hooks` is not an object")?;
+    let hooks = root.entry("hooks").or_insert_with(|| json!({})).as_object_mut().ok_or("`hooks` no es un objeto")?;
     if let Some((event, _)) = hooks.iter().find(|(_, groups)| !groups.is_array()) {
-        return Err(format!("`hooks.{event}` is not a list"));
+        return Err(format!("`hooks.{event}` no es una lista"));
     }
     let mut removed_total = 0;
     let mut emptied = Vec::new();
@@ -525,7 +525,7 @@ fn codex_notify(files: &dyn Files, path: &Path, via: Via<'_>, op: Op) -> Outcome
             let parts: Vec<&str> = item.as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect();
             (true, parts.len() == wanted.len() && parts.iter().zip(&wanted).all(|(a, b)| *a == b.as_str()))
         }
-        Some(_) => return outcome(State::Kept("kept your own notify program")),
+        Some(_) => return outcome(State::Kept("se conservó tu propio programa notify")),
     };
     let state = match op {
         Op::Status if current => return outcome(State::Installed),
@@ -563,7 +563,7 @@ fn extension(files: &dyn Files, path: &Path, op: Op) -> Outcome {
         Err(e) => return outcome(State::Failed(e)),
     };
     let state = match (op, current.as_deref()) {
-        (_, Some(text)) if !text.starts_with(EXTENSION_MARKER) => return outcome(State::Kept("kept, not written by Hydro")),
+        (_, Some(text)) if !text.starts_with(EXTENSION_MARKER) => return outcome(State::Kept("se conservó, no lo escribió Hydro")),
         (Op::Status | Op::Uninstall, None) => return outcome(State::NotInstalled),
         (Op::Status, Some(text)) => return outcome(if text == EXTENSION { State::Installed } else { State::Outdated }),
         (Op::Install, Some(text)) if text == EXTENSION => return outcome(State::UpToDate),

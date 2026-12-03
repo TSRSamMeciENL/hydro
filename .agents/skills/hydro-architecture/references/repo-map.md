@@ -53,7 +53,9 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/browse.rs` | `/api/fs/dirs` folder picker with suggested space name; roots = drives, then WSL distros. |
 | `src/wsl.rs` | WSL: `\\wsl.localhost\<distro>\…` → distro + Linux path, `/mnt/<drive>/…` paths, `wsl.exe -l -v` distros (UTF-16), `-l --running -q`, console commands, the process-wide stop and `CALL_TIMEOUT` for its own calls. |
 | `src/tailscale.rs` | Tailscale CLI (`status --json`, `up`), never installs it. |
-| `src/push.rs` | FCM HTTP v1 sender (RS256 JWT with ring, token cache), `hydrod push setup|status`. |
+| `src/push.rs` | FCM HTTP v1 sender (RS256 JWT with ring, token cache), `hydrod push setup|status`, DPAPI local credential, built-in sealed credential. |
+| `src/updates.rs` | In-app updates: `hydro-updates` GitHub App device sign-in, the tokens in `<state>/github-updates.dpapi`, access detection via `Hydro-APP/access`, the release check (6-hour loop), and the installer download + sha256 + launch through the `Launcher` seam. |
+| `src/dpapi.rs` | DPAPI with the current user's key (`protect`/`unprotect`) and `write_private` (mode 0600 off Windows); used by `push.rs` and `updates.rs`. |
 | `src/service.rs` | `daemon.json` run file, `hydrod.log`, tiny HTTP client, `x-hydrod-pid`, Windows Run-key autostart, UI dir lookup. |
 | `src/bind.rs` | Listen address: loopback 7420 default, `--tailscale`, `--bind`. |
 | `src/clock.rs` | Injectable clock for tests. |
@@ -61,8 +63,8 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `assets/wsl-hook.sh` | The `sh` script installed into a distro as `<home>/.hydro/hook.sh`; posts with `curl --config`, marker `# @hydro-hooks`. |
 | `assets/wsl-probe.sh` | Prints the distro's processes that inherited a console's `HYDRO_CONSOLE_ID`, `US` separated. |
 | `build.rs` | Copies vendored ConPTY next to the binary (x86_64 Windows only). |
-| `tests/*.rs` | Integration tests per area (spaces, consoles, files, git, github, agents, hooks, hooks_install, devices, pairing, audit, machine, network, push, processes, service, browse, static_ui, wsl, wsl_hooks, wsl_paths). |
-| `tests/common/mod.rs` | `TestServer`, `NoGoogle`/`NoTailscale` fakes (tests never call Google or the real Tailscale), vendored ConPTY on PATH, `wsl_hooks: Target::Off` so no test writes into a distro's real home. |
+| `tests/*.rs` | Integration tests per area (spaces, consoles, files, git, github, agents, hooks, hooks_install, devices, pairing, audit, machine, network, push, processes, service, browse, static_ui, updates, wsl, wsl_hooks, wsl_paths). |
+| `tests/common/mod.rs` | `TestServer`, `NoGoogle`/`NoTailscale`/`NoLauncher` fakes (tests never call Google, the real Tailscale or an installer), `config_with_updates` to point the update state at a fake GitHub, vendored ConPTY on PATH, `wsl_hooks: Target::Off` so no test writes into a distro's real home. |
 | `tests/fixtures/fake-gh.mjs` | Fake `gh` for GitHub tests (nothing is ever posted to GitHub). |
 | `tests/fixtures/fake-wsl.mjs` | Fake `wsl.exe` for `tests/wsl.rs` and `tests/wsl_hooks.rs`: `-l -v` prints `list.txt` in UTF-16, else fails like a PC without WSL; `probe.txt` answers the probe; `hang-list.txt`, `hang.txt` and `hang-all.txt` make calls that never answer. |
 
@@ -83,6 +85,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/lib/PhoneMachines.svelte`, `PhoneProjects.svelte`, `PhoneProject.svelte` | Lazy phone screens: machine cards, a machine's projects (grouped, avatar rows), a project with its console chips, question bar, status line, tabs, menu and sheets (fetched on mount). |
 | `src/app.css` | Material-light tokens and base components (see hydro-design). |
 | `src/lib/api.ts` | Types mirroring hydro-proto, `api()` fetch wrapper, token in localStorage `hydro.token`, origin map for paired machines, WS URLs (`?token=`). |
+| `src/lib/updates.ts`, `UpdatesSection.svelte`, `UpdateNotice.svelte` | In-app updates: the pure rules in `updates.ts` (`updatesView` per access state and role, `shouldNotify`, `phoneUpdate`, `phoneDownload`, `shouldPoll` every 3 s, `DISMISSED_KEY` `hydro.updateDismissed`, `appVersion` through Tauri's app module) and their lazy pieces — Settings' Updates section (owner actions, or a device key's read-only view) and the app-start notice with Install/Not now (the phone's Download APK link). Tests: `updates`. |
 | `src/lib/events.ts` | `/api/events` socket per machine, backoff 1-30 s, polling 2.5 s/30 s, desktop/mobile client detection, toast rule. |
 | `src/lib/Terminal.svelte` | xterm.js console: WS attach, replay guard, resize with `in_use`, touch input. |
 | `src/lib/terminalSize.ts`, `directInput.ts`, `touch.ts`, `keyboard.ts` | Console sizing rule, phone typing diff, tap/swipe → mouse, phone keyboard/viewport. |
@@ -96,7 +99,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 | `src/lib/TitleBar.svelte`, `titlebar.ts` | Desktop-app frameless title bar (only with `client=desktop`). |
 | `src/lib/Sprite.svelte`, `Icon.svelte`, `AgentIcon.svelte`, `icons.ts`, `fileIcons.ts` | Inline SVG sprite and icon helpers. |
 | `src/lib/panels.ts`, `tabs.ts`, `mobile.ts`, `transfer.ts`, `text.ts` | Panel widths, tab logic (center tabs with the preview slot, saved in `hydro.centerFiles`), phone navigation, downloads/uploads. |
-| `tests/*.test.ts` | Node test runner tests of the plain-TS modules. Added in phase 18: `sidebar`, `tabStrip` (with `centerTabs`), `quickOpen`, `editorTools`, `highlight`, `lazyChunks`, `tokens` (compact tokens, editor tokens, no raw hex), plus `fileEdit`, `explorer`, `fileOps`, `preferences`. |
+| `tests/*.test.ts` | Node test runner tests of the plain-TS modules. Added in phase 18: `sidebar`, `tabStrip` (with `centerTabs`), `quickOpen`, `editorTools`, `highlight`, `lazyChunks`, `tokens` (compact tokens, editor tokens, no raw hex), plus `fileEdit`, `explorer`, `fileOps`, `preferences`; `updates` for the update rules. |
 
 ## apps/desktop
 
@@ -128,5 +131,7 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 
 `--state-dir`, default `<data dir>/hydro` = `%APPDATA%\hydro` (`crates/hydrod/src/main.rs:217-222`). Files: `token`,
 `state.json` (spaces), `devices.json`, `audit.jsonl` (+`audit.1.jsonl`), `daemon.json` (run file), `hydrod.log`,
-`processes.json`, `fcm-service-account.json` (all in `crates/hydrod/src/`: `store.rs:9-10`, `devices.rs:13`,
-`audit.rs:19-20`, `service.rs:11-12`, `procs.rs:15`, `push.rs:22`).
+`processes.json`, `fcm-service-account.dpapi` (legacy `fcm-service-account.json`), `github-updates.dpapi` (the GitHub
+sign-in tokens; a plain `github-updates.json` off Windows) and `updates/` (the installer being downloaded and checked)
+(all in `crates/hydrod/src/`: `store.rs:9-10`, `devices.rs:13`, `audit.rs:19-20`, `service.rs:11-12`, `procs.rs:15`, `push.rs:22`,
+`updates.rs:40-51`).

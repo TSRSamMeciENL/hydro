@@ -13,6 +13,7 @@ pub mod service;
 mod console;
 mod cors;
 mod devices;
+mod dpapi;
 mod files;
 mod git;
 mod github;
@@ -22,8 +23,10 @@ mod modes;
 mod pairing;
 mod procs;
 pub mod push;
+pub mod shells;
 mod store;
 pub mod tailscale;
+pub mod updates;
 mod wsl;
 
 use std::collections::{HashMap, HashSet};
@@ -116,6 +119,12 @@ pub struct Config {
     pub tailscale: Arc<dyn tailscale::Cli>,
     /// Firebase's endpoints for push notifications ([`push::Google`] outside tests).
     pub push: Arc<dyn push::Transport>,
+    /// GitHub's API ([`updates::API`] outside tests).
+    pub github_api: String,
+    /// GitHub's web endpoints, where the user signs in ([`updates::WEB`] outside tests).
+    pub github_web: String,
+    /// Starts a downloaded update installer ([`updates::Process`] outside tests).
+    pub updates_launcher: Arc<dyn updates::Launcher>,
 }
 
 #[derive(Clone)]
@@ -181,14 +190,23 @@ struct Inner {
     hooked: Mutex<HashMap<Uuid, u32>>,
     /// Each console's agent as last streamed to `/api/events`.
     streamed: Mutex<HashMap<Uuid, Option<AgentInfo>>>,
+    /// The consoles whose exit was streamed on `/api/events`, so each one is streamed once.
+    exited: Mutex<HashSet<Uuid>>,
     /// Agent changes and notifications for `/api/events`.
     events: tokio::sync::broadcast::Sender<DaemonEvent>,
+    /// The consoles clients report viewing on `/api/events`, one entry per socket.
+    viewed: Mutex<Viewed>,
     /// Each console's hook worker, fed in the order the hooks arrived.
     hook_queues: Mutex<HashMap<Uuid, tokio::sync::mpsc::UnboundedSender<HookJob>>>,
     /// Added to every hook's check of its sender; for tests (a slow process refresh under load).
     hook_delay: Mutex<std::time::Duration>,
+    /// How long a console gets to print its answer to a client's first size before the replay goes out without it;
+    /// [`api::REPAINT_GRACE`] in production, raised by tests that run a slow program under load.
+    repaint_grace: Mutex<std::time::Duration>,
     /// Sends notifications to the devices' phones.
     push: push::Push,
+    /// GitHub sign-in, access and update state for this machine.
+    updates: updates::Updates,
 }
 
 /// A distro's process list for a console: what its probe last answered, and when.
@@ -196,6 +214,27 @@ struct Inner {
 struct LinuxTree {
     rows: Vec<procs::Row>,
     at: std::time::Instant,
+}
+
+/// What clients report viewing over `/api/events`.
+#[derive(Default)]
+struct Viewed {
+    /// Each open events socket, and the console its page reports as viewed.
+    sockets: HashMap<u64, Uuid>,
+    /// How many sockets have existed, so a new one always gets a fresh entry.
+    next_socket: u64,
+    /// The distinct consoles streamed last, so only a change of the set is sent.
+    streamed: Vec<Uuid>,
+}
+
+impl Viewed {
+    /// The consoles viewed now, each once, in one order for every client.
+    fn consoles(&self) -> Vec<Uuid> {
+        let mut ids: Vec<Uuid> = self.sockets.values().copied().collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
 }
 
 /// A hook accepted from a console's agent.
@@ -221,6 +260,13 @@ impl Daemon {
         let audit = audit::Audit::new(&config.state_dir);
         let clock = Arc::new(clock::Clock::default());
         let push = push::Push::new(&config.state_dir, config.push, Arc::clone(&clock));
+        let updates = updates::Updates::new(
+            &config.state_dir,
+            &config.github_api,
+            &config.github_web,
+            config.updates_launcher,
+            Arc::clone(&clock),
+        );
         let daemon = Self {
             inner: Arc::new(Inner {
                 token,
@@ -257,15 +303,21 @@ impl Daemon {
                 reported: Mutex::new(HashMap::new()),
                 hooked: Mutex::new(HashMap::new()),
                 streamed: Mutex::new(HashMap::new()),
+                exited: Mutex::new(HashSet::new()),
                 events: tokio::sync::broadcast::channel(256).0,
+                viewed: Mutex::new(Viewed::default()),
                 hook_queues: Mutex::new(HashMap::new()),
                 hook_delay: Mutex::new(std::time::Duration::ZERO),
+                repaint_grace: Mutex::new(api::REPAINT_GRACE),
                 push,
+                updates,
             }),
         };
         // Logs whether pushing is set up.
         daemon.inner.push.account();
         tokio::spawn(push_worker(Arc::downgrade(&daemon.inner), daemon.inner.events.subscribe()));
+        // Asks GitHub for the update state at start when a token is on disk, and every six hours after.
+        tokio::spawn(updates_loop(Arc::downgrade(&daemon.inner)));
         // Whatever the previous run's consoles left alive is reported as orphaned.
         let d = daemon.clone();
         let orphans = tokio::task::spawn_blocking(move || {
@@ -305,13 +357,13 @@ impl Daemon {
         if found.subagents > 0 && state != AgentState::Waiting {
             state = AgentState::Working;
             let plural = if found.subagents == 1 { "" } else { "s" };
-            let text = format!("{} subagent{plural} running", found.subagents);
+            let text = format!("{} subagente{plural} en marcha", found.subagents);
             activity = Some(AgentActivity { text, since: found.subagents_since });
         } else if found.jobs > 0 && state != AgentState::Waiting {
             // Pi's own registry (`bash_background`, `monitor`) is background work of this agent, not a subagent.
             state = AgentState::Working;
             let plural = if found.jobs == 1 { "" } else { "s" };
-            let text = format!("{} background job{plural} running", found.jobs);
+            let text = format!("{} tarea{plural} en segundo plano en marcha", found.jobs);
             activity = Some(AgentActivity { text, since: found.jobs_since });
         }
         Some(AgentInfo { kind: found.kind.id.into(), label: found.kind.label.into(), pid: found.pid, state, activity, source, hooks })
@@ -336,6 +388,48 @@ impl Daemon {
             activity: agent.and_then(|a| a.activity),
         };
         let _ = self.inner.events.send(event);
+    }
+
+    /// Asks every client to open a console (`POST /api/consoles/{id}/focus`): the desktop app raises its window on
+    /// it, in the console the UI shows through its `#console=<id>` hash.
+    fn publish_focus(&self, console_id: Uuid, space_id: Uuid) {
+        let _ = self.inner.events.send(DaemonEvent::Focus { console_id, space_id });
+    }
+
+    /// Tells every client that the spaces or their consoles changed, so each one reads `GET /api/spaces` again at once
+    /// and a console opened on the phone shows up on the PC immediately, instead of at its next safety poll. Carries no
+    /// payload: a client that does not know the event ignores it and keeps the poll.
+    fn publish_spaces(&self) {
+        let _ = self.inner.events.send(DaemonEvent::Spaces);
+    }
+
+    /// The id of a new `/api/events` socket, which owns one entry of the viewed set for as long as it lives.
+    fn new_events_socket(&self) -> u64 {
+        let mut viewed = self.inner.viewed.lock().unwrap();
+        viewed.next_socket += 1;
+        viewed.next_socket
+    }
+
+    /// Records the console events socket `socket` reports as viewed (`None`: it shows none, or it is hidden or
+    /// blurred), streaming the new distinct set when it changed.
+    fn set_viewed(&self, socket: u64, console: Option<Uuid>) {
+        let mut viewed = self.inner.viewed.lock().unwrap();
+        match console {
+            Some(id) => viewed.sockets.insert(socket, id),
+            None => viewed.sockets.remove(&socket),
+        };
+        let consoles = viewed.consoles();
+        if consoles == viewed.streamed {
+            return;
+        }
+        viewed.streamed.clone_from(&consoles);
+        drop(viewed);
+        let _ = self.inner.events.send(DaemonEvent::Viewed { console_ids: consoles });
+    }
+
+    /// The consoles clients are viewing now, each once (`GET /api/consoles/viewed`).
+    fn viewed_consoles(&self) -> Vec<Uuid> {
+        self.inner.viewed.lock().unwrap().consoles()
     }
 
     /// Queues a hook from `console`'s agent for [`Daemon::apply_hook`]. The console's hook worker, owned by the daemon,
@@ -628,12 +722,12 @@ impl Daemon {
     /// Notifies that the console's main agent `kind` waits for the user or finished, named by its detected kind.
     fn notify(&self, console: &Console, kind: agents::Kind, state: AgentState, text: Option<String>, space: Option<String>) {
         let (what, fallback) = if state == AgentState::Waiting {
-            ("is waiting", "Waiting for your input")
+            ("te espera", "Esperando tu respuesta")
         } else {
-            ("finished", "Finished its turn")
+            ("ha terminado", "Terminó su turno")
         };
         let title = match space {
-            Some(name) => format!("{} {what} in {name}", kind.label),
+            Some(name) => format!("{} {what} en {name}", kind.label),
             None => format!("{} {what}", kind.label),
         };
         let body = text.unwrap_or_else(|| fallback.into());
@@ -800,6 +894,18 @@ impl Daemon {
         // Agents found, gone, or changing state with time (the terminal guess, a hook going stale).
         for console in &consoles {
             self.publish_agent(console);
+        }
+        // A console whose process ended is listed as exited: the list every client shows changed, once.
+        let now_exited: HashSet<Uuid> = consoles.iter().filter(|c| c.exited()).map(|c| c.id).collect();
+        let newly_exited = {
+            let mut exited = self.inner.exited.lock().unwrap();
+            let newly: Vec<Uuid> = now_exited.difference(&exited).copied().collect();
+            exited.retain(|id| live.contains(id));
+            exited.extend(newly.iter().copied());
+            !newly.is_empty()
+        };
+        if newly_exited {
+            self.publish_spaces();
         }
         let mut orphans = self.inner.orphans.lock().unwrap();
         orphans.retain(|o| table.is_alive(o.pid, o.start_time));
@@ -1002,6 +1108,13 @@ impl Daemon {
         *self.inner.hook_delay.lock().unwrap() = by;
     }
 
+    /// Makes the console's answer to a client's first size count as its repaint for up to `by`; for tests, so a slow
+    /// program (PowerShell through ConPTY on a loaded machine) still answers before the replay goes out.
+    #[doc(hidden)]
+    pub fn set_repaint_grace(&self, by: std::time::Duration) {
+        *self.inner.repaint_grace.lock().unwrap() = by;
+    }
+
     /// Where the daemon listens, for its consoles' `HYDRO_URL` and for telling local hook clients apart. Replaces the
     /// address given before; listeners added for Tailscale stay.
     pub fn set_listen(&self, addr: SocketAddr) {
@@ -1092,11 +1205,11 @@ impl Daemon {
             tailscale::Status::Stopped => {
                 let cli = Arc::clone(&self.inner.tailscale);
                 let up = tokio::task::spawn_blocking(move || cli.up()).await;
-                match up.unwrap_or_else(|_| tailscale::Up::Failed("tailscale up failed".into())) {
+                match up.unwrap_or_else(|_| tailscale::Up::Failed("tailscale up falló".into())) {
                     tailscale::Up::NeedsLogin(url) => return Enabled::NeedsLogin(url),
                     tailscale::Up::Failed(why) => {
                         audit(json!({ "event": "failed", "reason": why }));
-                        return Enabled::Failed(format!("tailscale did not start: {why}"));
+                        return Enabled::Failed(format!("Tailscale no se pudo iniciar: {why}"));
                     }
                     tailscale::Up::Started => audit(json!({ "event": "started" })),
                 }
@@ -1111,14 +1224,14 @@ impl Daemon {
             }
         }
         let tailscale::Status::Running { ip: tailnet_ip, .. } = status else {
-            let why = "tailscale started but has no address";
+            let why = "Tailscale arrancó pero no tiene dirección";
             audit(json!({ "event": "failed", "reason": why }));
-            return Enabled::Failed(format!("tailscale did not start: {why}"));
+            return Enabled::Failed(format!("Tailscale no se pudo iniciar: {why}"));
         };
         if !self.listens_on(tailnet_ip) {
             let addr = SocketAddr::new(tailnet_ip, self.port());
             if let Err(e) = self.listen_also(addr).await {
-                let why = format!("cannot listen on {addr}: {e}");
+                let why = format!("no se puede escuchar en {addr}: {e}");
                 audit(json!({ "event": "failed", "reason": why }));
                 return Enabled::Failed(why);
             }
@@ -1210,6 +1323,33 @@ impl Daemon {
         let idx = consoles.iter().position(|c| c.id == id)?;
         Some(consoles.remove(idx))
     }
+
+    /// Puts the space's consoles in `order`, when that lists exactly the ones it has, each once; otherwise leaves
+    /// the order alone and answers `false`. The consoles keep their places in the daemon's list, so other spaces are
+    /// untouched.
+    fn reorder_consoles(&self, space_id: Uuid, order: &[Uuid]) -> bool {
+        let mut consoles = self.inner.consoles.lock().unwrap();
+        let positions: Vec<usize> = consoles
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.space_id == space_id)
+            .map(|(i, _)| i)
+            .collect();
+        let current: Vec<Arc<Console>> = positions.iter().map(|&i| Arc::clone(&consoles[i])).collect();
+        let mut seen = std::collections::HashSet::new();
+        if order.len() != current.len()
+            || order.iter().any(|id| !seen.insert(*id))
+            || order.iter().any(|id| !current.iter().any(|c| c.id == *id))
+        {
+            return false;
+        }
+        let reordered: Vec<Arc<Console>> =
+            order.iter().map(|id| current.iter().find(|c| c.id == *id).expect("listed above").clone()).collect();
+        for (position, console) in positions.into_iter().zip(reordered) {
+            consoles[position] = console;
+        }
+        true
+    }
 }
 
 /// The agent a console runs and whether it was found in a distro: the console's own Windows process tree is judged
@@ -1285,6 +1425,19 @@ async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Rec
         let Some(inner) = inner.upgrade() else { return };
         let daemon = Daemon { inner };
         daemon.push_notice(push::Notice { console_id, space_id, title, body }, &limit).await;
+    }
+}
+
+/// Asks GitHub for this machine's update state when a check is due ([`updates::CHECK_EVERY`], and at start when a
+/// token is on disk) and never touches the network while signed out.
+async fn updates_loop(inner: Weak<Inner>) {
+    loop {
+        tokio::time::sleep(procs::TICK).await;
+        let Some(inner) = inner.upgrade() else { return };
+        let daemon = Daemon { inner };
+        if daemon.inner.updates.check_due() {
+            daemon.inner.updates.check().await;
+        }
     }
 }
 

@@ -56,26 +56,26 @@ test("a machine's agents are listed with the ones waiting for you first", () => 
 });
 
 test("a machine card says how many agents need you, else how many work, else nothing", () => {
-  assert.deepEqual(machineStatus([space("a", con("1", "waiting"), con("2", "working"))]), { tone: "waiting", text: "1 needs you" });
-  assert.deepEqual(machineStatus([space("a", con("1", "waiting")), space("b", con("2", "waiting"))]), { tone: "waiting", text: "2 need you" });
-  assert.deepEqual(machineStatus([space("a", con("1", "working"), con("2", "working"))]), { tone: "working", text: "2 working" });
+  assert.deepEqual(machineStatus([space("a", con("1", "waiting"), con("2", "working"))]), { tone: "waiting", text: "1 te necesita" });
+  assert.deepEqual(machineStatus([space("a", con("1", "waiting")), space("b", con("2", "waiting"))]), { tone: "waiting", text: "2 te necesitan" });
+  assert.deepEqual(machineStatus([space("a", con("1", "working"), con("2", "working"))]), { tone: "working", text: "2 trabajando" });
   assert.equal(machineStatus([space("a", con("1"))]), null);
 });
 
 test("a machine card counts only working agents: starting ones are not working yet", () => {
-  assert.deepEqual(machineStatus([space("a", con("1", "working"), con("2", "starting"))]), { tone: "working", text: "1 working" });
+  assert.deepEqual(machineStatus([space("a", con("1", "working"), con("2", "starting"))]), { tone: "working", text: "1 trabajando" });
   assert.equal(machineStatus([space("a", con("1", "starting"))]), null);
 });
 
 test("a machine card counts only working agents: idle ones do not work", () => {
-  assert.deepEqual(machineStatus([space("a", con("1", "working"), con("2", "idle"))]), { tone: "working", text: "1 working" });
+  assert.deepEqual(machineStatus([space("a", con("1", "working"), con("2", "idle"))]), { tone: "working", text: "1 trabajando" });
   assert.equal(machineStatus([space("a", con("1", "idle"))]), null);
 });
 
 test("the machines screen subtitle counts machines and what needs you", () => {
-  assert.equal(homeSubtitle(1, 0), "1 machine");
-  assert.equal(homeSubtitle(3, 1), "3 machines · 1 needs you");
-  assert.equal(homeSubtitle(2, 2), "2 machines · 2 need you");
+  assert.equal(homeSubtitle(1, 0), "1 equipo");
+  assert.equal(homeSubtitle(3, 1), "3 equipos · 1 te necesita");
+  assert.equal(homeSubtitle(2, 2), "2 equipos · 2 te necesitan");
 });
 
 test("a machine card's icon: a server for Linux, a terminal otherwise", () => {
@@ -150,10 +150,10 @@ test("a paired machine's card: its saved name until it answers, then what it rep
   assert.deepEqual(m, { id: "a", name: "home-server", os: "Linux", version: "0.9.0", url: e.url, current: false });
   assert.equal(machineDetail(m), "Linux · 100.88.12.4");
   assert.equal(machineIcon(m), "i-cpu");
-  assert.deepEqual(machineState("online"), { text: "Online", dot: "done" });
-  assert.deepEqual(machineState("offline"), { text: "Offline", dot: "off" });
-  assert.deepEqual(machineState("revoked"), { text: "Key revoked", dot: "error" });
-  assert.deepEqual(machineState("checking"), { text: "Checking…", dot: "off" });
+  assert.deepEqual(machineState("online"), { text: "En línea", dot: "done" });
+  assert.deepEqual(machineState("offline"), { text: "Sin conexión", dot: "off" });
+  assert.deepEqual(machineState("revoked"), { text: "Clave revocada", dot: "error" });
+  assert.deepEqual(machineState("checking"), { text: "Comprobando…", dot: "off" });
 });
 
 test("the OS hydrod reports reads as a product name", () => {

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "mobile",
-  "description": "The bundled UI (http://tauri.localhost) scans pairing QRs and registers for FCM push: only those plugin commands, nothing else. Pages from a paired hydrod never get IPC.",
+  "description": "The bundled UI (http://tauri.localhost) scans pairing QRs, registers for FCM push and reads the app's own version: only those commands, nothing else. Pages from a paired hydrod never get IPC.",
   "windows": ["main"],
   "platforms": ["android"],
   "local": true,
@@ -17,6 +17,8 @@
     "notifications:allow-register-listener",
     "notifications:allow-remove-listener",
     "notifications:allow-set-click-listener-active",
-    "notifications:allow-notify"
+    "notifications:allow-notify",
+    "notifications:allow-register-action-types",
+    "core:app:allow-version"
   ]
 }

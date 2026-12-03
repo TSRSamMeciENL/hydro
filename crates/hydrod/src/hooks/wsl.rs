@@ -33,7 +33,7 @@ pub const PROBE: &str = include_str!("../../assets/wsl-probe.sh");
 const FIELD: char = '\u{1f}';
 
 /// Why a distro that stopped answering is reported.
-const NOT_ANSWERING: &str = "the distro did not answer";
+const NOT_ANSWERING: &str = "la distro no respondió";
 
 /// Installs, checks or removes Hydro's hooks in `distro`, for the home `target` names. Nothing is written for
 /// [`Target::Off`].
@@ -42,7 +42,7 @@ pub fn run(wsl: &[String], distro: &str, target: &Target, op: Op) -> Vec<Outcome
     let files = WslFiles { wsl, distro, hung: std::cell::Cell::new(false), home: std::cell::OnceCell::new() };
     let Some(home) = home.map(str::to_string).or_else(|| files.distro_home()) else {
         // A distro that does not answer is reported once, for the distro, and not asked again.
-        let outcome = Outcome::new("wsl", Path::new(distro), State::Failed(format!("{NOT_ANSWERING}: cannot find the home directory of {distro}")));
+        let outcome = Outcome::new("wsl", Path::new(distro), State::Failed(format!("{NOT_ANSWERING}: no se encuentra la carpeta personal de {distro}")));
         return vec![outcome];
     };
     let home = Path::new(&home);
@@ -135,7 +135,7 @@ pub fn covered_distros_with(wsl: &[String]) -> Result<Vec<String>, String> {
 /// What `hydrod hooks …` reports when the list of running distros cannot be read: one failed line for WSL, so a distro
 /// that does not answer is never left out of the answer in silence.
 pub fn coverage_failure(why: String) -> Outcome {
-    Outcome::new("wsl", Path::new("the running distros"), State::Failed(why))
+    Outcome::new("wsl", Path::new("las distros en marcha"), State::Failed(why))
 }
 
 /// The install target from the environment, for `hydrod hooks …`; the distro user's home when unset.
@@ -155,7 +155,7 @@ fn script(files: &dyn Files, home: &Path, op: Op) -> Outcome {
     let ours = current.as_deref().is_some_and(|text| text.contains(SCRIPT_MARKER));
     let state = match (op, current.as_deref()) {
         (Op::Status | Op::Uninstall, None) => return outcome(State::NotInstalled),
-        (_, Some(_)) if !ours => return outcome(State::Kept("kept, not written by Hydro")),
+        (_, Some(_)) if !ours => return outcome(State::Kept("se conservó, no lo escribió Hydro")),
         (Op::Status, Some(text)) => return outcome(if text == SCRIPT { State::Installed } else { State::Outdated }),
         (Op::Install, Some(text)) if text == SCRIPT => return outcome(State::UpToDate),
         (Op::Install, current) => {
@@ -184,7 +184,7 @@ impl WslFiles<'_> {
             return Err(NOT_ANSWERING.to_string());
         }
         let out = exec(self.wsl, self.distro, script, args, stdin);
-        if out.as_ref().is_err_and(|why| why.contains("did not answer")) {
+        if out.as_ref().is_err_and(|why| why.contains("no respondió")) {
             self.hung.set(true);
         }
         out
@@ -227,11 +227,11 @@ impl Files for WslFiles<'_> {
         // changes, so the agent that reads the link sees Hydro's hooks. A link whose target is outside the home is
         // reported and left exactly as it is, rather than silently replacing it with a regular file.
         let script = concat!(
-            "if [ -d \"$1\" ]; then echo 'a directory is in the way' >&2; exit 5; fi\n",
+            "if [ -d \"$1\" ]; then echo 'hay una carpeta en ese camino' >&2; exit 5; fi\n",
             "target=\"$1\"\n",
             "if [ -L \"$1\" ]; then\n",
-            "\ttarget=$(readlink -f -- \"$1\") || { echo 'the link cannot be resolved' >&2; exit 6; }\n",
-            "\tcase \"$target\" in \"$3\"/*) ;; *) echo \"the link points outside $3\" >&2; exit 6 ;; esac\n",
+            "\ttarget=$(readlink -f -- \"$1\") || { echo 'no se puede resolver el enlace' >&2; exit 6; }\n",
+            "\tcase \"$target\" in \"$3\"/*) ;; *) echo \"el enlace apunta fuera de $3\" >&2; exit 6 ;; esac\n",
             "fi\n",
             "tmp=\"$target.hydro-tmp.$$\"\n",
             "trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\n",
@@ -247,7 +247,7 @@ impl Files for WslFiles<'_> {
             "if [ -f \"$target\" ]; then chmod --reference=\"$target\" \"$tmp\" 2>/dev/null || true; fi\n",
             "mv -f -- \"$tmp\" \"$target\"\n",
         );
-        let Some(home) = self.home.get() else { return Err("the home directory is unknown".into()) };
+        let Some(home) = self.home.get() else { return Err("no se conoce la carpeta personal".into()) };
         let (path, home, backup) = (linux_path(path), linux_path(home), if backup { "1" } else { "0" });
         let out = self.sh(script, &[&path, backup, &home], Some(text.as_bytes()))?;
         if out.status.success() {
@@ -290,7 +290,7 @@ pub fn linux_display(path: &Path) -> String {
 fn failure(out: &std::process::Output) -> String {
     let why = crate::wsl::decode(&out.stderr).trim().to_string();
     match why.is_empty() {
-        true => format!("wsl.exe exited with {:?}", out.status.code()),
+        true => format!("wsl.exe terminó con {:?}", out.status.code()),
         false => why,
     }
 }
@@ -336,9 +336,9 @@ pub fn kill_in_flight() {
 fn exec(wsl: &[String], distro: &str, script: &str, args: &[&str], stdin: Option<&[u8]>) -> Result<std::process::Output, String> {
     // Nothing is started while hydrod stops: an interrupted install must not leave a new `wsl.exe` behind.
     if crate::wsl::stopping() {
-        return Err("wsl.exe did not answer: hydrod is stopping".into());
+        return Err("wsl.exe no respondió: hydrod se está deteniendo".into());
     }
-    let Some(mut cmd) = crate::wsl::sync_command(wsl) else { return Err("wsl.exe is not available".into()) };
+    let Some(mut cmd) = crate::wsl::sync_command(wsl) else { return Err("wsl.exe no está disponible".into()) };
     cmd.args(["-d", distro, "--exec", "sh", "-c", script, "hydro"]);
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let child = cmd.spawn().map_err(|e| e.to_string())?;
@@ -354,7 +354,7 @@ fn exec(wsl: &[String], distro: &str, script: &str, args: &[&str], stdin: Option
 fn run_and_wait(handle: &std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>, stdin: Option<&[u8]>) -> Result<std::process::Output, String> {
     let (stdout, stderr, mut input) = {
         let mut guard = handle.lock().unwrap();
-        let child = guard.as_mut().ok_or("wsl.exe is gone")?;
+        let child = guard.as_mut().ok_or("wsl.exe ya no está")?;
         (child.stdout.take(), child.stderr.take(), child.stdin.take())
     };
     let written = stdin.map(<[u8]>::to_vec);
@@ -379,13 +379,13 @@ fn run_and_wait(handle: &std::sync::Arc<std::sync::Mutex<Option<std::process::Ch
     let deadline = std::time::Instant::now() + EXEC_TIMEOUT;
     let status = loop {
         let mut guard = handle.lock().unwrap();
-        let Some(child) = guard.as_mut() else { return Err("wsl.exe was stopped".into()) };
+        let Some(child) = guard.as_mut() else { return Err("wsl.exe se detuvo".into()) };
         if crate::wsl::stopping() {
             let _ = child.kill();
             let _ = child.wait();
             let _ = writer.join();
             let _ = (stdout.join(), stderr.join());
-            return Err("wsl.exe did not answer: hydrod is stopping".into());
+            return Err("wsl.exe no respondió: hydrod se está deteniendo".into());
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -394,7 +394,7 @@ fn run_and_wait(handle: &std::sync::Arc<std::sync::Mutex<Option<std::process::Ch
                 let _ = child.wait();
                 let _ = writer.join();
                 let _ = (stdout.join(), stderr.join());
-                return Err(format!("wsl.exe did not answer within {} s", EXEC_TIMEOUT.as_secs()));
+                return Err(format!("wsl.exe no respondió en {} s", EXEC_TIMEOUT.as_secs()));
             }
             Ok(None) => {}
             Err(e) => {

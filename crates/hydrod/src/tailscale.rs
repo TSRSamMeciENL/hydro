@@ -56,10 +56,10 @@ impl Cli for System {
     }
 
     fn up(&self) -> Up {
-        let Some(exe) = exe() else { return Up::Failed("tailscale is not installed".into()) };
+        let Some(exe) = exe() else { return Up::Failed("Tailscale no está instalado".into()) };
         let ran = match run(&exe, &["up"], UP_TIMEOUT, |out| login_url(out).is_some()) {
             Ok(ran) => ran,
-            Err(e) => return Up::Failed(format!("cannot run tailscale: {e}")),
+            Err(e) => return Up::Failed(format!("no se puede ejecutar tailscale: {e}")),
         };
         let all = format!("{}\n{}", ran.stdout, ran.stderr);
         if let Some(url) = login_url(&all) {
@@ -67,8 +67,8 @@ impl Cli for System {
         }
         match ran.code {
             Some(0) => Up::Started,
-            Some(_) => Up::Failed(last_line(&all).unwrap_or("tailscale up failed").to_string()),
-            None => Up::Failed("tailscale up did not finish in time".into()),
+            Some(_) => Up::Failed(last_line(&all).unwrap_or("tailscale up falló").to_string()),
+            None => Up::Failed("tailscale up no terminó a tiempo".into()),
         }
     }
 }

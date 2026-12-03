@@ -17,15 +17,15 @@ const RESERVED = new Set([
  * `valid_upload_name` in `crates/hydrod/src/files.rs`), so the answer arrives before a request is sent.
  */
 export function validName(name: string): string | null {
-  if (!name) return "Name cannot be empty.";
-  if (/[\u0000-\u001f]/.test(name)) return "Name cannot contain control characters.";
-  if (name.includes("/") || name.includes("\\")) return "Name cannot contain / or \\.";
-  if (name.includes(":")) return "Name cannot contain :.";
-  if (/[<>"|?*]/.test(name)) return "Name cannot contain < > \" | ? *.";
-  if (name.endsWith(".") || name.endsWith(" ")) return "Name cannot end with a dot or a space.";
+  if (!name) return "El nombre no puede estar vacío.";
+  if (/[\u0000-\u001f]/.test(name)) return "El nombre no puede tener caracteres de control.";
+  if (name.includes("/") || name.includes("\\")) return "El nombre no puede contener / ni \\.";
+  if (name.includes(":")) return "El nombre no puede contener :.";
+  if (/[<>"|?*]/.test(name)) return "El nombre no puede contener < > \" | ? *.";
+  if (name.endsWith(".") || name.endsWith(" ")) return "El nombre no puede acabar en punto ni en espacio.";
   const stem = name.split(".")[0].trimEnd().toLowerCase();
-  if (RESERVED.has(stem)) return "That name is reserved on Windows.";
-  if (new TextEncoder().encode(name).length > 255) return "Name is too long.";
+  if (RESERVED.has(stem)) return "Ese nombre está reservado en Windows.";
+  if (new TextEncoder().encode(name).length > 255) return "El nombre es demasiado largo.";
   return null;
 }
 
@@ -178,21 +178,21 @@ export function draftIsStale(draft: Draft, modified?: number): boolean {
 /** The question before unsaved text is dropped by leaving the file; `name` says which file it is. */
 export function unsavedMessage(name: string): Asked {
   return {
-    title: "Discard changes?",
-    message: `${name} has unsaved changes. They are lost if you leave now.`,
-    confirm: "Discard",
+    title: "¿Descartar los cambios?",
+    message: `${name} tiene cambios sin guardar. Se pierden si sales ahora.`,
+    confirm: "Descartar",
     danger: true,
   };
 }
 
 /** The confirmation for a delete; a folder says how many entries go with it (null for a file). */
 export function deleteMessage(name: string, entries: number | null): Asked {
-  const tail = "This cannot be undone.";
+  const tail = "Esto no se puede deshacer.";
   let message = tail;
   if (entries !== null) {
-    if (entries === 0) message = `The folder is empty. ${tail}`;
-    else if (entries >= 500) message = `At least ${entries} entries inside are deleted too. ${tail}`;
-    else message = `Its ${entries} entr${entries === 1 ? "y" : "ies"} inside ${entries === 1 ? "is" : "are"} deleted too. ${tail}`;
+    if (entries === 0) message = `La carpeta está vacía. ${tail}`;
+    else if (entries >= 500) message = `Se eliminan también al menos ${entries} elementos de dentro. ${tail}`;
+    else message = `Se elimina${entries === 1 ? "" : "n"} también ${entries} elemento${entries === 1 ? "" : "s"} de dentro. ${tail}`;
   }
-  return { title: `Delete ${name}?`, message, confirm: "Delete", danger: true };
+  return { title: `¿Eliminar ${name}?`, message, confirm: "Eliminar", danger: true };
 }

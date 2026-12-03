@@ -78,7 +78,7 @@ async fn devices_get_403_on_owner_only_routes_and_the_owner_keeps_them() {
 
     let res = srv.client().post(srv.url("/api/shutdown")).bearer_auth(&key).send().await.unwrap();
     assert_eq!(res.status(), 403);
-    assert_eq!(res.json::<ApiError>().await.unwrap().error, "owner only");
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "solo el propietario");
     let stopped = tokio::time::timeout(Duration::from_millis(200), srv.daemon.shutdown_requested()).await;
     assert!(stopped.is_err(), "a device must not stop the daemon");
 
@@ -103,7 +103,7 @@ async fn wrong_device_keys_are_rejected_and_leave_the_registry_unchanged() {
             srv.client().get(srv.url(&format!("/api/spaces?token={wrong}"))).send().await.unwrap(),
         ] {
             assert_eq!(res.status(), 401, "{wrong:?}");
-            assert_eq!(res.json::<ApiError>().await.unwrap().error, "unauthorized");
+            assert_eq!(res.json::<ApiError>().await.unwrap().error, "no autorizado");
         }
     }
     let res = srv.client().post(srv.url("/api/spaces")).bearer_auth(&near).json(&json!({ "name": "x", "cwd": dir.to_string_lossy() })).send().await.unwrap();
@@ -248,7 +248,7 @@ async fn only_the_owner_lists_renames_and_revokes_devices() {
             c.delete(srv.url(&format!("/api/devices/{target}"))).bearer_auth(&key).send().await.unwrap(),
         ] {
             assert_eq!(res.status(), 403);
-            assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "owner only" }));
+            assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "solo el propietario" }));
         }
     }
     let after = srv.daemon.devices().await;
@@ -286,7 +286,7 @@ async fn invalid_renames_and_unknown_devices_are_rejected_and_change_nothing() {
     for name in ["", "   "] {
         let res = srv.patch(&format!("/api/devices/{}", phone.id)).json(&json!({ "name": name })).send().await.unwrap();
         assert_eq!(res.status(), 400, "{name:?}");
-        assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "name must not be empty" }));
+        assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "el nombre no puede estar vacío" }));
     }
     let unknown = uuid::Uuid::new_v4();
     for res in [
@@ -294,7 +294,7 @@ async fn invalid_renames_and_unknown_devices_are_rejected_and_change_nothing() {
         srv.delete(&format!("/api/devices/{unknown}")).send().await.unwrap(),
     ] {
         assert_eq!(res.status(), 404);
-        assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "device not found" }));
+        assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "dispositivo no encontrado" }));
     }
     assert_eq!((srv.daemon.devices().await, devices_file(&dir)), before);
 }
@@ -329,7 +329,7 @@ async fn revoking_a_device_stops_its_key_at_once_and_keeps_it_listed() {
         c.get(srv.url(&format!("/api/spaces?token={key}"))).send().await.unwrap(),
     ] {
         assert_eq!(res.status(), 401);
-        assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "unauthorized" }));
+        assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "no autorizado" }));
     }
     let url = format!("ws://{}/api/consoles/{}/ws?token={key}", srv.addr, console.id);
     assert_eq!(ws_status(tokio_tungstenite::connect_async(url).await.expect_err("revoked key")), 401);
@@ -385,7 +385,7 @@ async fn renames_longer_than_64_characters_are_rejected_and_change_nothing() {
     for name in ["x".repeat(65), format!(" {} ", "é".repeat(65))] {
         let res = srv.patch(&format!("/api/devices/{}", phone.id)).json(&json!({ "name": name })).send().await.unwrap();
         assert_eq!(res.status(), 400);
-        assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "name too long" }));
+        assert_eq!(res.json::<serde_json::Value>().await.unwrap(), json!({ "error": "nombre demasiado largo" }));
     }
     assert_eq!((srv.daemon.devices().await, devices_file(&dir)), before);
 

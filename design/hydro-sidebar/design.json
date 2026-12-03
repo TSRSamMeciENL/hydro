@@ -1,0 +1,34 @@
+{
+  "title": "Hydro — panel izquierdo, tipografía mono y overlays",
+  "brief": "Rediseño del panel izquierdo de escritorio (hoy demasiado compacto): botón de colapsar, agentes anclados abajo que crecen hacia arriba, proyectos y agentes con tope en la mitad y scroll interno (mostrar pocos y muchos), cambios y PR visibles desde la consola central. Toda la app en la fuente monoespaciada, un poco más grande, con una escala coherente entre los paneles izquierdo, central y derecho, y modales, hojas, menús y avisos estandarizados. Misma paleta de ui/src/app.css; solo datos que Hydro ya tiene (rama, archivos cambiados, PR sin checks).",
+  "artboards": [
+    {
+      "file": "01-rail-and-context-bar.html",
+      "title": "01 · Riel colapsable + barra de contexto",
+      "tradeoff": "Colapsado no pierde nada: el riel de 52 px sigue mostrando proyectos y agentes con su estado, y Changes/PR se abren en el centro solo al pedirlos desde la barra de contexto. A cambio, la fila de proyecto es de una línea y los nombres largos se truncan cuando la rama también es larga; la consola gana 244 px en vez de 296",
+      "width": 1520,
+      "height": 6928
+    },
+    {
+      "file": "02-hide-and-center-tabs.html",
+      "title": "02 · Ocultar del todo + pestañas fijas",
+      "tradeoff": "Filas de proyecto en dos líneas: nombre y rama siempre legibles, y Changes/PR siempre a un clic como pestañas fijas. A cambio, entran menos proyectos en la mitad (~8 frente a ~12), las pestañas fijas ocupan lugar en la barra, y con el panel oculto los agentes de otros proyectos solo avisan por el banner y las notificaciones",
+      "width": 1520,
+      "height": 6612
+    },
+    {
+      "file": "03-system-type-and-overlays.html",
+      "title": "03 · Sistema: tipografía mono y overlays",
+      "tradeoff": "Una escala de cuatro estilos y una receta por capa ordenan toda la app. A cambio, cambia la métrica de cada fila (14 px mono es más ancho que 12.5 px sans), así que hay que revisar los truncados y la franja de 761 a 999 px, y el cambio toca casi todos los componentes",
+      "width": 1440,
+      "height": 3067
+    },
+    {
+      "file": "04-font-options.html",
+      "title": "04 · Tipografía: propuestas menos cuadradas",
+      "tradeoff": "Seis opciones con fuentes del sistema sobre el mismo trozo de la app. La C (Segoe UI Variable para la interfaz + Cascadia para datos) es la más suave y se ve igual en Windows y Android (Roboto); las todo-mono (A, B, F) son más técnicas pero cuadradas, y la F solo existe en esta PC",
+      "width": 1520,
+      "height": 1807
+    }
+  ]
+}

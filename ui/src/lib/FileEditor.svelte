@@ -9,6 +9,7 @@
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import { api, HttpError, type FileView } from "./api";
   import { clearDraft, draftIsStale, forEdit, forSave, loadDraft, saveDraft, type DraftStorage } from "./fileEdit";
+  import { createAutosave, loadAutosave, type SaveResult } from "./autosave";
   import { writeFile, type FileWritten } from "./fileOps";
   import { ask } from "./dialog";
   import type { LineMark } from "./explorer";
@@ -146,6 +147,9 @@
   let baseText = $derived(forEdit(original));
   // The textarea's value only ever holds LF newlines, so the text is unsaved exactly when it differs from what was read.
   let dirty = $derived(editable && text !== baseText);
+  // Autosave (Settings → Autosave, on by default per device): a dirty file is written 1 s after typing stops, through
+  // the same save path Ctrl+S uses, and a file changed on disk (409) stops it until the user answers.
+  const autosave = untrack(() => createAutosave({ save: autosaveWrite }));
   let draftTimer: ReturnType<typeof setTimeout> | undefined;
   /** False once the draft was settled (saved or dropped), so leaving the editor does not write it back. */
   let keepDraft = true;
@@ -636,8 +640,8 @@
 
   function gotoHint(): string {
     if (target && "error" in target) return target.error;
-    if (target) return `Go to line ${target.line}${target.col ? `, column ${target.col}` : ""} of ${lines}. Enter goes, Esc returns.`;
-    return `Type a line from 1 to ${lines}, or line:column · now at ${cur.line}:${cur.col}.`;
+    if (target) return `Ir a la línea ${target.line}${target.col ? `, columna ${target.col}` : ""} de ${lines}. Enter va, Esc vuelve.`;
+    return `Escribe una línea de 1 a ${lines}, o línea:columna · ahora en ${cur.line}:${cur.col}.`;
   }
 
   /** Replaces the whole text (a reload, a revert, a dropped draft); typing never goes through here. */
@@ -668,6 +672,9 @@
       clearTimeout(findTimer);
       findTimer = setTimeout(() => search(area.selectionStart), 150);
     }
+    // Read on every edit, so a switch flipped in Settings applies to the file that is open.
+    if (editable && loadAutosave(localStorage)) autosave.edit();
+    else autosave.settled();
   }
 
   $effect(() => {
@@ -693,10 +700,13 @@
   });
 
   // Being unmounted is how the app shell leaves this editor (phone tab, console tab, space switch, closed center tab):
-  // whatever is in the field is written at once, so text typed in the last 300 ms is kept too.
+  // whatever is in the field is written at once, so text typed in the last 300 ms is kept too. An autosave still
+  // waiting for its second is written first when it can be; the draft below is the fallback if that write does not
+  // land.
   $effect(() =>
     () => {
       clearTimeout(draftTimer);
+      void autosave.flush().then(() => autosave.stop(), () => autosave.stop());
       const store = editable ? storage() : null;
       if (!store) return;
       untrack(() => {
@@ -733,8 +743,9 @@
     if (store) clearDraft(store, file.spaceId, file.path);
   }
 
-  async function save() {
-    if (busy || !dirty) return;
+  /** Writes the text once and reports what happened; the callers decide what the autosave makes of it. */
+  async function attempt(): Promise<SaveResult> {
+    if (busy || !dirty) return "saved";
     busy = true;
     error = null;
     conflict = false;
@@ -748,11 +759,33 @@
       restored = false;
       stale = false;
       onsaved?.(written);
+      return "saved";
     } catch (e) {
-      if (e instanceof HttpError && e.status === 409) conflict = true;
-      else error = (e as Error).message;
+      if (e instanceof HttpError && e.status === 409) {
+        conflict = true;
+        return "conflict";
+      }
+      error = (e as Error).message;
+      return "failed";
     } finally {
       busy = false;
+    }
+  }
+
+  /** The autosave's write: the same attempt, without Ctrl+S's own bookkeeping. */
+  function autosaveWrite(): Promise<SaveResult> {
+    return attempt();
+  }
+
+  /** Ctrl+S and the Save button: at once, and whatever the autosave was waiting to write has nothing left. */
+  async function save() {
+    if (busy || !dirty) return;
+    const outcome = await attempt();
+    if (outcome === "conflict") autosave.conflict();
+    else {
+      // A save the user asked for is their answer to a conflict; a failed one only lets the next edit retry.
+      if (outcome === "saved") autosave.resume();
+      autosave.settled();
     }
   }
 
@@ -762,7 +795,7 @@
     try {
       const v = await api<FileView>(token, "GET", `/spaces/${spaceId}/file/view?${new URLSearchParams({ path })}`);
       if (v.content.kind !== "text" || v.editable === false) {
-        error = "The file is no longer text Hydro can edit.";
+        error = "El archivo ya no es texto que Hydro pueda editar.";
         return;
       }
       forgetDraft();
@@ -774,6 +807,8 @@
       stale = false;
       conflict = false;
       error = null;
+      // Reload is one of the two answers to a conflict: autosave waits for the next edit again.
+      autosave.resume();
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -783,11 +818,11 @@
 
   /** Keeps the text on screen: takes the file's new mtime, then saves over it once the user confirms. */
   async function keepMine() {
-    if (!(await ask({ title: `Overwrite ${name} on disk?`, message: "The version on disk is replaced with yours.", confirm: "Overwrite", danger: true }))) return;
+    if (!(await ask({ title: `¿Sobrescribir ${name} en disco?`, message: "La versión en disco se reemplaza por la tuya.", confirm: "Sobrescribir", danger: true }))) return;
     busy = true;
     try {
       const v = await api<FileView>(token, "GET", `/spaces/${spaceId}/file/view?${new URLSearchParams({ path })}`);
-      if (v.modified === undefined) throw new Error("This daemon does not report when the file changed; reload instead.");
+      if (v.modified === undefined) throw new Error("Este daemon no informa de cuándo cambió el archivo; recarga en su lugar.");
       seen = v.modified;
       stale = false;
     } catch (e) {
@@ -811,7 +846,7 @@
 
   /** Revert asks first: it throws away everything typed since the file was read. */
   async function revert() {
-    if (dirty && !(await ask({ title: "Discard changes?", message: `${name} keeps what is on disk.`, confirm: "Discard", danger: true }))) return;
+    if (dirty && !(await ask({ title: "¿Descartar los cambios?", message: `${name} conserva lo que hay en disco.`, confirm: "Descartar", danger: true }))) return;
     discardDraft();
   }
 
@@ -935,8 +970,10 @@
       if (document.activeElement === area) schedule();
     };
     document.addEventListener("selectionchange", selection);
-    // A reload or a closed page inside the draft's 300 ms debounce still keeps what was typed.
+    // A reload or a closed page inside the draft's 300 ms debounce still keeps what was typed, and a pending
+    // autosave gets its write started (best effort: the page may be gone before the answer).
     const flush = () => {
+      void autosave.flush();
       const store = editable ? storage() : null;
       if (store && keepDraft && dirty) saveDraft(store, file.spaceId, file.path, seen, text);
     };
@@ -959,18 +996,18 @@
     {@render crumbs?.()}
     <span class="acts">
       {#if markdown}
-        <span class="seg" role="group" aria-label="Markdown view">
-          <button aria-pressed={shown === "code"} onclick={() => setMode("code")}>Code</button>
-          {#if wide}<button aria-pressed={shown === "split"} onclick={() => setMode("split")}>Split</button>{/if}
-          <button aria-pressed={shown === "preview"} onclick={() => setMode("preview")}>Preview</button>
+        <span class="seg" role="group" aria-label="Vista Markdown">
+          <button aria-pressed={shown === "code"} onclick={() => setMode("code")}>Código</button>
+          {#if wide}<button aria-pressed={shown === "split"} onclick={() => setMode("split")}>Dividida</button>{/if}
+          <button aria-pressed={shown === "preview"} onclick={() => setMode("preview")}>Vista previa</button>
         </span>
       {/if}
       {#if shown !== "preview"}
-        <button class="ib" aria-pressed={finding} aria-label="Find" title="Find (Ctrl+F)" onclick={() => (finding ? closeFind() : openFind())}><Icon name="i-search" size={16} /></button>
+        <button class="ib" aria-pressed={finding} aria-label="Buscar" title="Buscar (Ctrl+F)" onclick={() => (finding ? closeFind() : openFind())}><Icon name="i-search" size={16} /></button>
       {/if}
       {#if editable}
-        <button class="tbtn revert" class:clean={!dirty} onclick={revert} disabled={busy || !dirty}>Revert</button>
-        <button class="fbtn save" class:clean={!dirty} onclick={save} disabled={busy || !dirty} title="Save (Ctrl+S)">{busy ? "Saving…" : "Save"}<kbd>Ctrl S</kbd></button>
+        <button class="tbtn revert" class:clean={!dirty} onclick={revert} disabled={busy || !dirty}>Revertir</button>
+        <button class="fbtn save" class:clean={!dirty} onclick={save} disabled={busy || !dirty} title="Guardar (Ctrl+S)">{busy ? "Guardando…" : "Guardar"}<kbd>Ctrl S</kbd></button>
       {/if}
       {@render tools?.()}
     </span>
@@ -979,21 +1016,21 @@
     <div class="ban ro" role="status"><span class="grow"><b>{headBanner(size)}</b></span>{@render download?.()}</div>
   {:else if body === "readonly"}
     <div class="ban ro" role="status">
-      <span class="grow"><b>Read-only:</b> this file is not UTF-8. Characters Hydro cannot read show as �; saving would change those bytes.</span>
+      <span class="grow"><b>Solo lectura:</b> este archivo no es UTF-8. Los caracteres que Hydro no puede leer se ven como �; guardar cambiaría esos bytes.</span>
       {@render download?.()}
     </div>
   {/if}
   {#if restored}
     <div class="ban info" role="status">
-      <span class="grow"><b>Restored your unsaved changes.</b>{#if stale}{" "}The file changed on disk since then; saving asks you to reload first.{/if}</span>
-      <button class="tbtn" onclick={discardDraft} disabled={busy}>Discard</button>
+      <span class="grow"><b>Se recuperaron tus cambios sin guardar.</b>{#if stale}{" "}El archivo cambió en disco desde entonces; al guardar se te pedirá recargar primero.{/if}</span>
+      <button class="tbtn" onclick={discardDraft} disabled={busy}>Descartar</button>
     </div>
   {/if}
   {#if conflict}
     <div class="ban warn" role="alert">
-      <span class="grow"><b>{name}</b> changed on disk after you opened it. Nothing was saved.</span>
-      <button class="tbtn" onclick={reload} disabled={busy}>Reload</button>
-      <button class="tbtn" onclick={keepMine} disabled={busy}>Keep mine</button>
+      <span class="grow"><b>{name}</b> cambió en disco después de abrirlo. No se guardó nada.</span>
+      <button class="tbtn" onclick={reload} disabled={busy}>Recargar</button>
+      <button class="tbtn" onclick={keepMine} disabled={busy}>Conservar el mío</button>
     </div>
   {:else if error}
     <div class="ban err" role="alert"><span class="grow">{error}</span></div>
@@ -1038,7 +1075,7 @@
         onpointerup={() => schedule()}
         onkeyup={() => schedule()}
         style:padding-left="{padLeft}px"
-        aria-label="Text of {path}"
+        aria-label="Texto de {path}"
         autocapitalize="off"
         autocomplete="off"
         spellcheck="false"
@@ -1064,23 +1101,23 @@
                   step(ev.shiftKey);
                 }
               }}
-              placeholder="Find"
-              aria-label="Find in {name}"
+              placeholder="Buscar"
+              aria-label="Buscar en {name}"
               autocapitalize="off"
               autocomplete="off"
               spellcheck="false"
             />
-            <button class="opt" aria-pressed={matchCase} aria-label="Match case" title="Match case" onclick={() => ((matchCase = !matchCase), onquery())}>Aa</button>
-            <button class="opt word" aria-pressed={wholeWord} aria-label="Whole word" title="Whole word" onclick={() => ((wholeWord = !wholeWord), onquery())}>ab</button>
+            <button class="opt" aria-pressed={matchCase} aria-label="Distinguir mayúsculas" title="Distinguir mayúsculas" onclick={() => ((matchCase = !matchCase), onquery())}>Aa</button>
+            <button class="opt word" aria-pressed={wholeWord} aria-label="Palabra completa" title="Palabra completa" onclick={() => ((wholeWord = !wholeWord), onquery())}>ab</button>
           </span>
           <span class="cnt" aria-live="polite">{findLabel(hit, total, FIND_LIMIT, query)}</span>
-          <button class="ib up" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!total} onclick={() => step(true)}><Icon name="i-chev" size={16} /></button>
-          <button class="ib down" aria-label="Next match" title="Next match (Enter)" disabled={!total} onclick={() => step(false)}><Icon name="i-chev" size={16} /></button>
-          <button class="ib" aria-label="Close find" title="Close (Escape)" onclick={closeFind}><Icon name="i-close" size={16} /></button>
+          <button class="ib up" aria-label="Coincidencia anterior" title="Coincidencia anterior (Shift+Enter)" disabled={!total} onclick={() => step(true)}><Icon name="i-chev" size={16} /></button>
+          <button class="ib down" aria-label="Siguiente coincidencia" title="Siguiente coincidencia (Enter)" disabled={!total} onclick={() => step(false)}><Icon name="i-chev" size={16} /></button>
+          <button class="ib" aria-label="Cerrar la búsqueda" title="Cerrar (Escape)" onclick={closeFind}><Icon name="i-close" size={16} /></button>
         </div>
       {/if}
       {#if going}
-        <div class="qo" role="dialog" aria-label="Go to line" onfocusout={() => setTimeout(() => going && !root.querySelector(".qo")?.contains(document.activeElement) && (going = false))}>
+        <div class="qo" role="dialog" aria-label="Ir a la línea" onfocusout={() => setTimeout(() => going && !root.querySelector(".qo")?.contains(document.activeElement) && (going = false))}>
           <span class="in">
             <input
               bind:this={gotoInput}
@@ -1095,8 +1132,8 @@
                   goTo();
                 }
               }}
-              placeholder="Line, or line:column"
-              aria-label="Line, or line:column"
+              placeholder="Línea, o línea:columna"
+              aria-label="Línea, o línea:columna"
               autocomplete="off"
             />
           </span>
@@ -1116,10 +1153,10 @@
   </div>
   <footer class="sbar">
     {#if dirty}
-      <span class="uns">Unsaved<span class="fold">{conflict ? " · conflict" : restored ? " · restored" : ""}</span></span>
-      <span class="fold keyhint">Ctrl+S saves</span>
+      <span class="uns">Sin guardar<span class="fold">{conflict ? " · conflicto" : restored ? " · restaurado" : ""}</span></span>
+      <span class="fold keyhint">Ctrl+S guarda</span>
     {:else if !editable}
-      <span class="ro">Read-only{body === "head" ? " · first 2 MiB" : ""}</span>
+      <span class="ro">Solo lectura{body === "head" ? " · primeros 2 MiB" : ""}</span>
     {/if}
     {#if plan.note}
       <span class="plain" title={plan.note}>{plan.note}</span>
@@ -1128,12 +1165,12 @@
       <span class="git"><span class="st {git.tone}">{git.letter}</span>{#if git.additions || git.deletions}<span class="plus">+{git.additions}</span><span class="minus">−{git.deletions}</span>{/if}</span>
     {/if}
     <span class="grow"></span>
-    <button class="sb" title="Go to line (Ctrl+G)" onclick={openGoto}>{parts[0]}</button>
+    <button class="sb" title="Ir a la línea (Ctrl+G)" onclick={openGoto}>{parts[0]}</button>
     <span class="fold">{parts[1]}</span>
     <span class:fold={body !== "readonly"} class:warn={body === "readonly"}>{parts[2]}</span>
     <span class="fold">{parts[3]}</span>
     <span class="lang">{parts[4]}</span>
-    <button class="sb" aria-pressed={wrap} title="Soft wrap (Alt+Z)" onclick={toggleWrap}>{parts[5]}</button>
+    <button class="sb" aria-pressed={wrap} title="Ajuste de línea (Alt+Z)" onclick={toggleWrap}>{parts[5]}</button>
     <span class="fold">{parts[6]}</span>
   </footer>
 </div>

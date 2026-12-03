@@ -8,6 +8,9 @@ export type StripTab = { console: string } | { file: string };
 
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+/** `name ?? title`, trimmed: the rule `consoleLabel` (consoleTabs.ts) keeps, repeated as a local because the node
+ * tests import this file without value imports (ui-code.md) — the same way `baseName` is shared with tabs.ts. */
+const consoleName = (c: Console) => c.name?.trim() || c.title;
 
 /** One strip: the consoles first, then the files (the order arrow keys and the list of all tabs follow). */
 export function stripOrder(consoles: string[], c: CenterFiles): StripTab[] {
@@ -41,9 +44,9 @@ export function closeFiles(
 export function discardQuestion(paths: string[], one: (name: string) => Asked): Asked {
   if (paths.length === 1) return one(baseName(paths[0]));
   return {
-    title: "Discard changes?",
-    message: `${paths.length} files have unsaved changes: ${paths.map(baseName).join(", ")}. They are lost if you close them now.`,
-    confirm: "Discard",
+    title: "¿Descartar los cambios?",
+    message: `${paths.length} archivos tienen cambios sin guardar: ${paths.map(baseName).join(", ")}. Se perderán si los cierras ahora.`,
+    confirm: "Descartar",
     danger: true,
   };
 }
@@ -155,14 +158,14 @@ export interface TabRow {
   active: boolean;
 }
 
-/** The list of every tab behind the strip's ⌄ button. */
+/** The list of every tab behind the strip's ⌄ button. A console the user named shows that name; its automatic title
+ * stays as the detail. */
 export function listRows(consoles: Console[], activeConsole: string | null, c: CenterFiles, dirty: ReadonlySet<string>): TabRow[] {
   return [
     ...consoles.map((k) => ({
       tab: { console: k.id },
-      label: k.agent?.label ?? k.title,
-      detail: k.agent ? k.title : "console",
-      waiting: k.agent?.state === "waiting",
+      label: k.name?.trim() || k.agent?.label || consoleName(k),
+      detail: k.agent || k.name?.trim() ? k.title : "consola",      waiting: k.agent?.state === "waiting",
       dirty: false,
       active: c.file === null && k.id === activeConsole,
     })),
@@ -178,6 +181,6 @@ export function filterRows(rows: TabRow[], query: string): TabRow[] {
 
 /** A file tab's tooltip: the full path, and whether it is a preview or holds unsaved text. */
 export function fileTabTitle(path: string, preview: boolean, dirty: boolean): string {
-  if (dirty) return `${path} · unsaved changes`;
-  return preview ? `${path} · preview: the next single click in Files replaces it; double-click or edit to keep it` : path;
+  if (dirty) return `${path} · cambios sin guardar`;
+  return preview ? `${path} · vista previa: el siguiente clic en Archivos la reemplaza; haz doble clic o edita para conservarla` : path;
 }

@@ -167,7 +167,7 @@ pub fn autostart_get() -> Option<String> {
 
 pub fn autostart_set(command: &str) -> anyhow::Result<()> {
     let out = reg(&["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", command, "/f"])?;
-    anyhow::ensure!(out.status.success(), "reg add failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    anyhow::ensure!(out.status.success(), "no se pudo escribir el inicio automático (reg add): {}", String::from_utf8_lossy(&out.stderr).trim());
     Ok(())
 }
 
@@ -177,7 +177,7 @@ pub fn autostart_remove() -> anyhow::Result<bool> {
         return Ok(false);
     }
     let out = reg(&["delete", RUN_KEY, "/v", RUN_VALUE, "/f"])?;
-    anyhow::ensure!(out.status.success(), "reg delete failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    anyhow::ensure!(out.status.success(), "no se pudo quitar el inicio automático (reg delete): {}", String::from_utf8_lossy(&out.stderr).trim());
     Ok(true)
 }
 

@@ -134,7 +134,7 @@ fn claude_or_codex(e: &Value) -> Signal {
         "UserPromptSubmit" => set(AgentState::Working, text(str_of(e, "prompt")), false),
         "PreToolUse" | "PostToolUse" => set(AgentState::Working, tool(e, "tool_name", "tool_input"), false),
         "PermissionRequest" => {
-            let what = tool(e, "tool_name", "tool_input").map(|t| format!("Permission: {t}"));
+            let what = tool(e, "tool_name", "tool_input").map(|t| format!("Permiso: {t}"));
             set(AgentState::Waiting, text(what.as_deref()), true)
         }
         "Notification" => match str_of(e, "notification_type") {

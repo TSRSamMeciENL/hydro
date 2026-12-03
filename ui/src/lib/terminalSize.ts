@@ -53,19 +53,51 @@ export const sizeToSend = (measured: Grid | undefined, last: Grid | undefined, f
 };
 
 /**
- * The two resize frames that force the console's program to repaint its screen, or none when there is no usable grid.
- *
- * A TUI (Claude, Codex, Pi) draws by moving the cursor, and the daemon trims those modes from the scrollback it replays
- * when a client attaches: a freshly attached terminal can stay blank or half-drawn until new output arrives. A resize
- * makes the shell re-lay out and the TUI redraw every row, so the repaint changes the grid and gives it back. It shrinks
- * one column, borrows a row when the width is already the smallest usable, and grows one column when both are.
+ * A fit a console terminal asks for: `fit` measures its host and tells the daemon the grid it then shows, `force` does
+ * the same even when the grid did not change (attaching, the page coming back to this device).
  */
-export const nudge = (grid: Grid | undefined): Grid[] => {
-  if (!usable(grid)) return [];
-  const at = { cols: grid!.cols, rows: grid!.rows };
-  const narrower = { cols: at.cols - 1, rows: at.rows };
-  if (usable(narrower)) return [narrower, at];
-  const shorter = { cols: at.cols, rows: at.rows - 1 };
-  if (usable(shorter)) return [shorter, at];
-  return [{ cols: at.cols + 1, rows: at.rows }, at];
+export type Fit = "none" | "fit" | "force";
+
+/**
+ * Two fits asked for before the frame that runs them are one: a forced one keeps its force, and a plain fit never
+ * downgrades it.
+ */
+export const mergeFit = (asked: Fit, again: Fit): Fit =>
+  asked === "force" || again === "force" ? "force" : asked === "fit" || again === "fit" ? "fit" : "none";
+
+/** The fits one terminal asks for. */
+export interface Fits {
+  /** Asks for a fit: it runs in the next animation frame, joined with every ask made before that frame. */
+  ask(fit: Fit): void;
+  /** Forgets a fit whose frame has not run yet (the terminal was disposed). */
+  cancel(): void;
+}
+
+/**
+ * Gathers a terminal's fits into the animation frame that runs them. A fit measured in the same task as the mount, the
+ * socket opening or the renderer loading measures a host the layout has not settled yet (and, on the first frame, a cell
+ * xterm's renderer has not measured), so each of those fits would fit and send its own grid (phase 21, S3). One frame
+ * comes after the layout, and the asks that reach it are one fit carrying the strongest ask.
+ */
+export const fits = (request: (run: () => void) => number, stop: (id: number) => void, run: (fit: Fit) => void): Fits => {
+  let pending: Fit = "none";
+  let frame: number | undefined;
+  const flush = () => {
+    frame = undefined;
+    const fit = pending;
+    pending = "none";
+    if (fit !== "none") run(fit);
+  };
+  return {
+    ask(fit: Fit) {
+      pending = mergeFit(pending, fit);
+      if (pending === "none" || frame !== undefined) return;
+      frame = request(flush);
+    },
+    cancel() {
+      if (frame !== undefined) stop(frame);
+      frame = undefined;
+      pending = "none";
+    },
+  };
 };

@@ -15,7 +15,7 @@ npm run check -w ui        # svelte-check, must report 0 errors / 0 warnings
 Do not use `npm run ui:dev` for checks: Vite proxies `/api` to `127.0.0.1:7420`, the user's own hydrod
 (`ui/vite.config.ts`). Serve `ui/dist` from a throwaway hydrod instead (below).
 
-### First-load JS budget: 121.00 KiB gzip (phase 16 L26; 118.68 used after phase 18 T4e)
+### First-load JS budget: 145.20 KiB gzip (121.00 in phase 16 L26, raised 20 % in the SamDev merge of upstream v0.1.10; 121.07 used after it)
 
 First-load JS = the JS files `ui/dist/index.html` references (entry `<script type="module">` + `<link
 rel="modulepreload">`), each gzipped at the default level (6), summed. After `npm run build -w ui`:
@@ -29,7 +29,8 @@ It gave 120.372 KiB in phase 13 L35, 120.397 KiB after phase 16 slice A (phase 1
 between 117.8 and 118.5). Phase 18 T1 freed 3.17 KiB by moving the desktop drawer body (`Drawer.svelte`), the review
 panel's tabs (`ReviewPanel.svelte`), the phone's Machines, Projects and Project screens (`PhoneMachines`,
 `PhoneProjects`, `PhoneProject.svelte`) and the waiting banner (`WaitingBanner.svelte`) into lazy chunks: 120.896 →
-117.833 KiB. About 2.3 KiB of headroom is left. Over budget → move code to a lazy `import()` (pattern: those
+117.833 KiB. After the SamDev merge of upstream v0.1.10: 121.07 KiB of a budget raised 20 % to 145.20, about 24 KiB of
+headroom. Over budget → move code to a lazy `import()` (pattern: those
 components, `fileIcons.ts`, `probe.ts`, `transfer.ts`, `hooks.ts`, `sprite-lazy.svg`); raising the budget is the
 parent's call.
 
@@ -115,6 +116,51 @@ cargo test --manifest-path src-tauri/Cargo.toml           # tests/capabilities.r
 - Debug builds work without Firebase (push registration fails at runtime).
 - hydrod's push side: `hydrod push setup <service-account.json> --state-dir <dir>`; `hydrod push status` never prints
   secrets (`crates/hydrod/src/main.rs:555-583`). Do not run `push setup` against the user's state dir unasked.
+- Built-in push credential (release builds): `node scripts/seal-fcm.mjs <service-account.json> <dir>` writes `fcm.key`
+  and `fcm.sealed` (AES-256-GCM, AAD `hydro-fcm-v1`); building hydrod with `HYDRO_FCM_SEALED_DIR=<dir>` embeds them
+  (`crates/hydrod/build.rs`). Without the variable nothing is embedded. Local builds never need it.
+
+### Release workflow (GitHub Actions)
+
+- `.github/workflows/release.yml`, repo `Hydro-APP/hydro` (private). Runs only when started by hand: Actions → Release →
+  Run workflow, or `gh workflow run release.yml [-f version=x.y.z]` (default `0.1.<run number>`).
+- Jobs: `test` (Windows; ui tests, check, first-load budget, ConPTY, `cargo test` skipping the four load-sensitive /
+  hung-stop tests by name), `desktop` (Windows; NSIS with the sealed credential) and `android` (Ubuntu; signed APK) run
+  in parallel; `release` waits for all three (`v<version>` with the installer, the APK and `SHA256SUMS.txt`; the only
+  job with `contents: write`). About 29 min sequential before the cache and parallel jobs.
+- Caches: `desktop` caches the dependencies of the root workspace and of `apps/desktop/src-tauri`; its step "Drop
+  hydrod from the build cache" deletes every `*hydrod*` output, `bundle` and `nsis` before rust-cache saves and fails
+  the job if any is left (hydrod there holds the sealed credential). `android` caches `apps/mobile/src-tauri`.
+- Repository secrets (names only, values never in logs): `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, `GOOGLE_SERVICES_JSON_B64`, `FCM_SERVICE_ACCOUNT_B64` (restricted `hydro-push` account, role
+  `roles/firebasecloudmessaging.admin`). Decoded only under `$RUNNER_TEMP`, removed with `if: always()`.
+- `node scripts/release-version.mjs <x.y.z>` sets the version in both `tauri.conf.json`, both app `Cargo.toml` and the
+  workspace `Cargo.toml`; CI only, never committed.
+- A workflow started by hand must be on `master` to run.
+
+### In-app updates: the GitHub App, the access repo and approvals
+
+The user signs in to GitHub from Hydro with the `hydro-updates` App's device flow (no `gh` on the user's PC,
+`odd/tasks/updates.md` S2). The App belongs to the `Hydro-APP` org; its client id `Iv23liHcgcRG4LbC0Goe` is public and
+lives in the code (`updates::CLIENT_ID`, `crates/hydrod/src/updates.rs:33`). Its permissions are administration write,
+contents read, issues write and metadata read, and it is installed on the org with a repository selection (an App
+token is needed to read or change that selection).
+
+- `Hydro-APP/hydro` stays private: only accounts the org invited can read its releases.
+- `Hydro-APP/access` is **public**: it holds the access requests (one issue per user) and the approval workflow
+  `.github/workflows/approve.yml`. The label `aprobado` is the approval.
+- The workflow runs on `issues: labeled` and nothing else. When the label is `aprobado` it mints an installation token
+  of the App with `actions/create-github-app-token@v3` (the public client id plus the repository secret
+  `APP_PRIVATE_KEY`; v3 takes the client id, so `APP_ID` is kept but unused), scope repo `hydro`, adds the issue's
+  author to `Hydro-APP/hydro` with permission `pull`, comments that the invitation was sent with the link
+  `https://github.com/Hydro-APP/hydro/invitations`, and closes the issue. The author login is validated
+  (`^[A-Za-z0-9-]{1,39}$`) and passed through the environment, never interpolated into a script.
+- **How an owner approves**: GitHub → `Hydro-APP/access` → the request issue → add the label `aprobado`. Hydro then
+  reports `access: "invited"` with the invitation link; after the user accepts it, `GET /repos/Hydro-APP/hydro`
+  answers 200 and the status becomes `granted` (releases appear). Rejecting is closing the issue without the label:
+  the status goes back to `none`.
+- `APP_PRIVATE_KEY` is a repository secret of `Hydro-APP/access`: never print, copy or commit it, and do not run the
+  workflow to "try it".
 
 ## Icons
 

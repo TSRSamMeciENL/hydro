@@ -17,21 +17,21 @@ const device = (over: Partial<Device>): Device => ({
   ...over,
 });
 
-test("dates read as 'Nov 18, 09:12' in local time", () => {
-  assert.equal(formatWhen(at(11, 18, 9, 12)), "Nov 18, 09:12");
-  assert.equal(formatWhen(at(1, 2, 23, 5)), "Jan 2, 23:05");
-  assert.equal(formatWhen(null), "Never");
+test("dates read as '18 nov, 09:12' in local time", () => {
+  assert.equal(formatWhen(at(11, 18, 9, 12)), "18 nov, 09:12");
+  assert.equal(formatWhen(at(1, 2, 23, 5)), "2 ene, 23:05");
+  assert.equal(formatWhen(null), "Nunca");
   assert.equal(formatWhen("garbage"), "—");
 });
 
 test("last seen: now, minutes, hours, days, then the date", () => {
-  assert.equal(lastSeen(at(11, 21, 13, 59), now), "Now");
-  assert.equal(lastSeen(at(11, 21, 13, 35), now), "25 min ago");
-  assert.equal(lastSeen(at(11, 21, 11, 0), now), "3 h ago");
-  assert.equal(lastSeen(at(11, 20, 14, 0), now), "1 day ago");
-  assert.equal(lastSeen(at(11, 18, 9, 0), now), "3 days ago");
-  assert.equal(lastSeen(at(11, 1, 19, 22), now), "Nov 1, 19:22");
-  assert.equal(lastSeen(null, now), "Never");
+  assert.equal(lastSeen(at(11, 21, 13, 59), now), "Ahora");
+  assert.equal(lastSeen(at(11, 21, 13, 35), now), "hace 25 min");
+  assert.equal(lastSeen(at(11, 21, 11, 0), now), "hace 3 h");
+  assert.equal(lastSeen(at(11, 20, 14, 0), now), "hace 1 día");
+  assert.equal(lastSeen(at(11, 18, 9, 0), now), "hace 3 días");
+  assert.equal(lastSeen(at(11, 1, 19, 22), now), "1 nov, 19:22");
+  assert.equal(lastSeen(null, now), "Nunca");
 });
 
 test("device rows: active ones (seen in the last 5 minutes) first, idle next, revoked last", () => {
@@ -50,23 +50,23 @@ test("device rows: active ones (seen in the last 5 minutes) first, idle next, re
     name: "Pixel 8",
     platform: "Android 15 · browser",
     icon: "phone",
-    paired: "Nov 18, 09:10",
-    firstSeen: "Nov 18, 09:12",
-    lastSeen: "2 min ago",
+    paired: "18 nov, 09:10",
+    firstSeen: "18 nov, 09:12",
+    lastSeen: "hace 2 min",
     ip: "100.101.4.22",
     tone: "active",
-    status: "Active",
+    status: "Activa",
     revoked: false,
   });
-  assert.equal(rows[1].status, "Idle");
+  assert.equal(rows[1].status, "Inactiva");
   assert.equal(rows[1].ip, "—");
-  assert.deepEqual([rows[2].firstSeen, rows[2].lastSeen, rows[2].status], ["Never", "Never", "Not used yet"]);
-  assert.deepEqual([rows[3].tone, rows[3].status, rows[3].revoked], ["revoked", "Revoked Nov 2, 19:30", true]);
+  assert.deepEqual([rows[2].firstSeen, rows[2].lastSeen, rows[2].status], ["Nunca", "Nunca", "Sin usar aún"]);
+  assert.deepEqual([rows[3].tone, rows[3].status, rows[3].revoked], ["revoked", "Revocada 2 nov, 19:30", true]);
   assert.equal(activeCount([device({}), device({ revoked_at: at(11, 2, 1, 1) }), device({ last_seen: null })]), 2);
 });
 
 test("a device's icon follows its platform", () => {
-  assert.equal(deviceIcon("Android 14 · browser"), "phone");
+  assert.equal(deviceIcon("Android 14 · navegador"), "phone");
   assert.equal(deviceIcon("iOS 18.1 · browser"), "phone");
   assert.equal(deviceIcon("iPadOS · browser"), "tablet");
   assert.equal(deviceIcon("Windows · browser"), "browser");

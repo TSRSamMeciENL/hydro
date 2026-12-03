@@ -40,7 +40,7 @@
   {#each groups as g (g.distro ?? "")}
     <div class="ph label-s">
       {#if g.distro}<span class="wsl">WSL</span>{/if}<span class="gl">{g.label}</span>
-      <span class="n" title={plural(g.spaces.length, "project")}>{g.spaces.length}</span>
+      <span class="n" title={plural(g.spaces.length, "proyecto")}>{g.spaces.length}</span>
     </div>
     {#each g.spaces as s (s.id)}
       {@const row = projectRow(s, leadAgent(s), branches[s.id], now)}
@@ -58,10 +58,10 @@
       </button>
     {/each}
   {:else}
-    <p class="hint">No projects yet. Open a project folder to start.</p>
+    <p class="hint">Aún no hay proyectos. Abre una carpeta de proyecto para empezar.</p>
   {/each}
 </div>
-<button class="fab" onclick={oncreate}><Icon name="i-add" />Project</button>
+<button class="fab" onclick={oncreate}><Icon name="i-add" />Proyecto</button>
 
 <style>
   .pscroll { flex: 1; overflow: auto; padding: 0 0 96px; }

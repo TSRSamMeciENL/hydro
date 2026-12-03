@@ -148,11 +148,11 @@ impl Filter {
             None => default,
             Some(l) => match l.parse::<usize>() {
                 Ok(n) if n > 0 => n.min(max),
-                _ => return Err(ApiErr(StatusCode::BAD_REQUEST, "invalid limit".into())),
+                _ => return Err(ApiErr(StatusCode::BAD_REQUEST, "limit inválido".into())),
             },
         };
         if q.before.as_deref().is_some_and(|b| !is_rfc3339_ms(b)) {
-            return Err(ApiErr(StatusCode::BAD_REQUEST, "invalid before".into()));
+            return Err(ApiErr(StatusCode::BAD_REQUEST, "before inválido".into()));
         }
         Ok(Self { limit, before: q.before, kind: q.kind })
     }

@@ -135,7 +135,7 @@ async fn write_creates_a_new_file_and_keeps_the_newlines_it_was_given() {
     assert_no_temp_files(&root.join("src"));
 
     let res = write(&srv, &space, "nested/dir/new.rs", "x", None).await;
-    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "path not found".into()), "a missing parent is not created");
+    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "ruta no encontrada".into()), "a missing parent is not created");
 }
 
 #[tokio::test]
@@ -145,19 +145,19 @@ async fn a_stale_modified_is_a_conflict_and_writes_nothing() {
     let before = snapshot(&root);
 
     let res = write(&srv, &space, "README.md", "mine\n", Some(seen + 5_000)).await;
-    assert_eq!(error(res).await, (StatusCode::CONFLICT, "file changed on disk".into()));
+    assert_eq!(error(res).await, (StatusCode::CONFLICT, "el archivo cambió en el disco".into()));
     assert_eq!(snapshot(&root), before);
 
     // Someone else wrote the file after the editor read it.
     std::thread::sleep(std::time::Duration::from_millis(40));
     std::fs::write(root.join("README.md"), "# theirs\n").unwrap();
     let res = write(&srv, &space, "README.md", "mine\n", Some(seen)).await;
-    assert_eq!(error(res).await, (StatusCode::CONFLICT, "file changed on disk".into()));
+    assert_eq!(error(res).await, (StatusCode::CONFLICT, "el archivo cambió en el disco".into()));
     assert_eq!(std::fs::read_to_string(root.join("README.md")).unwrap(), "# theirs\n");
 
     // Editing a file that was deleted meanwhile is the same conflict, not a new file.
     let res = write(&srv, &space, "gone.txt", "mine\n", Some(seen)).await;
-    assert_eq!(error(res).await, (StatusCode::CONFLICT, "file changed on disk".into()));
+    assert_eq!(error(res).await, (StatusCode::CONFLICT, "el archivo cambió en el disco".into()));
     assert!(!root.join("gone.txt").exists());
 }
 
@@ -166,11 +166,11 @@ async fn write_refuses_binary_content_and_binary_files() {
     let (_d, srv, space, root) = project().await;
     let before = snapshot(&root);
     let res = write(&srv, &space, "src/main.rs", "fn main() {\0}", None).await;
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "cannot write binary content".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no se puede escribir contenido binario".into()));
     assert_eq!(snapshot(&root), before);
 
     let res = write(&srv, &space, "logo.png", "not a png\n", None).await;
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "cannot edit a binary file".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no se puede editar un archivo binario".into()));
     assert_eq!(snapshot(&root), before);
 }
 
@@ -180,7 +180,7 @@ async fn a_file_over_the_limit_is_never_replaced() {
     let before = snapshot(&root);
     // big.txt is 2 MiB + 1: too large for the editor, so even a tiny body must not replace it.
     let res = write(&srv, &space, "big.txt", "abcd", None).await;
-    assert_eq!(error(res).await, (StatusCode::PAYLOAD_TOO_LARGE, "file too large to edit".into()));
+    assert_eq!(error(res).await, (StatusCode::PAYLOAD_TOO_LARGE, "archivo demasiado grande para editarlo".into()));
     assert_eq!(snapshot(&root), before);
 
     // The first 2 MiB a `head=1` view shows, sent back with its `modified`, would cut the file: still refused.
@@ -189,7 +189,7 @@ async fn a_file_over_the_limit_is_never_replaced() {
     let FileContent::Text { text } = &head.content else { panic!("head=1 answers text: {:?}", head.content) };
     assert_eq!((head.truncated, head.editable), (true, Some(false)));
     let res = write(&srv, &space, "big.txt", text, head.modified).await;
-    assert_eq!(error(res).await, (StatusCode::PAYLOAD_TOO_LARGE, "file too large to edit".into()));
+    assert_eq!(error(res).await, (StatusCode::PAYLOAD_TOO_LARGE, "archivo demasiado grande para editarlo".into()));
     assert_eq!(snapshot(&root), before);
 }
 
@@ -210,7 +210,7 @@ async fn a_file_that_is_not_utf8_is_never_rewritten() {
     assert_eq!(raw["editable"], json!(false), "the viewer must not offer Edit for a file it cannot save back");
 
     let res = write(&srv, &space, "latin1.txt", "a\u{fffd}o\nx\n", None).await;
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "cannot edit a file that is not UTF-8".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no se puede editar un archivo que no es UTF-8".into()));
     assert_eq!(std::fs::read(root.join("latin1.txt")).unwrap(), b"a\xf1o\n");
 
     // A valid UTF-8 file carries no flag at all: the field is additive.
@@ -235,7 +235,7 @@ async fn a_file_another_program_holds_exclusively_is_a_conflict_not_an_internal_
     // Windows `share_mode(0)` is what another program holding a file for itself looks like to the daemon.
     let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join("README.md")).unwrap();
     let res = write(&srv, &space, "README.md", "x", None).await;
-    assert_eq!(error(res).await, (StatusCode::CONFLICT, "the file is in use by another program".into()));
+    assert_eq!(error(res).await, (StatusCode::CONFLICT, "otro programa tiene el archivo abierto".into()));
     drop(lock);
     assert_eq!(std::fs::read_to_string(root.join("README.md")).unwrap(), "# proj\n");
 }
@@ -246,17 +246,17 @@ async fn git_is_refused_through_short_names_and_links() {
     std::fs::write(root.join(".git/config"), "[core]\n").unwrap();
     if root.join("GIT~1").exists() {
         let res = write(&srv, &space, "GIT~1/config", "x", None).await;
-        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "refusing to write inside .git".into()));
+        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "no se escribe dentro de .git".into()));
         let res = fs(&srv, &space, json!({ "op": "create", "path": "GIT~1/evil" })).await;
-        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "refusing to write inside .git".into()));
+        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "no se escribe dentro de .git".into()));
     } else {
         eprintln!("note: this volume has no 8.3 short names, so the GIT~1 cases did not run");
     }
     if make_dir_link(&root.join(".git"), &root.join("gl")) {
         let res = write(&srv, &space, "gl/config", "x", None).await;
-        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "refusing to write inside .git".into()));
+        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "no se escribe dentro de .git".into()));
         let res = fs(&srv, &space, json!({ "op": "delete", "path": "gl/config" })).await;
-        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "refusing to write inside .git".into()));
+        assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "no se escribe dentro de .git".into()));
     } else {
         eprintln!("skipping: cannot create a junction here");
     }
@@ -273,11 +273,11 @@ async fn a_folder_holding_hydro_s_state_is_never_renamed_or_deleted() {
     let space = srv.create_space("home", &root).await;
     assert_eq!(
         error(fs(&srv, &space, json!({ "op": "rename", "path": "AppData", "to": "Moved" })).await).await,
-        (StatusCode::FORBIDDEN, "refusing to write Hydro's own state".into())
+        (StatusCode::FORBIDDEN, "no se escribe en el estado propio de Hydro".into())
     );
     assert_eq!(
         error(fs(&srv, &space, json!({ "op": "delete", "path": "AppData", "recursive": true })).await).await,
-        (StatusCode::FORBIDDEN, "refusing to write Hydro's own state".into())
+        (StatusCode::FORBIDDEN, "no se escribe en el estado propio de Hydro".into())
     );
     assert!(state.join("token").is_file());
     assert!(!root.join("Moved").exists());
@@ -290,7 +290,7 @@ async fn a_folder_is_never_moved_into_itself() {
     std::fs::create_dir_all(root.join("src/deep")).unwrap();
     let before = snapshot(&root);
     let res = fs(&srv, &space, json!({ "op": "rename", "path": "src", "to": "src/deep/src" })).await;
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "cannot move a folder into itself".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "no se puede mover una carpeta dentro de sí misma".into()));
     assert_eq!(snapshot(&root), before);
 }
 
@@ -299,11 +299,11 @@ async fn write_rejects_bodies_over_the_view_limit() {
     let (_d, srv, space, root) = project().await;
     let before = snapshot(&root);
     let res = write(&srv, &space, "src/main.rs", &"a".repeat(2 * 1024 * 1024 + 1), None).await;
-    assert_eq!(error(res).await, (StatusCode::PAYLOAD_TOO_LARGE, "file too large to edit".into()));
+    assert_eq!(error(res).await, (StatusCode::PAYLOAD_TOO_LARGE, "archivo demasiado grande para editarlo".into()));
     assert_eq!(snapshot(&root), before);
 
     let res = put_file(&srv, &space, json!({ "path": "src/main.rs" })).await;
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, r#"body must be {"path": "…", "content": "…"}"#.into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, r#"el cuerpo debe ser {"path": "…", "content": "…"}"#.into()));
     assert_eq!(snapshot(&root), before);
 }
 
@@ -317,23 +317,23 @@ async fn write_rejects_every_path_that_leaves_the_space_or_targets_hydro() {
     let outside = root.parent().unwrap().join("outside.txt");
     let before = snapshot(&root);
     let cases: Vec<(&str, StatusCode, &str)> = vec![
-        ("../outside.txt", StatusCode::BAD_REQUEST, "path escapes the space"),
-        ("src/../../outside.txt", StatusCode::BAD_REQUEST, "path escapes the space"),
-        ("..\\outside.txt", StatusCode::BAD_REQUEST, "path escapes the space"),
-        ("/etc/passwd", StatusCode::BAD_REQUEST, "path escapes the space"),
-        ("C:/Windows/win.ini", StatusCode::BAD_REQUEST, "path escapes the space"),
-        ("\\\\?\\C:\\Windows\\win.ini", StatusCode::BAD_REQUEST, "path escapes the space"),
-        ("\\\\server\\share\\x.txt", StatusCode::BAD_REQUEST, "path escapes the space"),
-        ("README.md::$DATA", StatusCode::BAD_REQUEST, "path escapes the space"),
-        ("a*b.txt", StatusCode::BAD_REQUEST, "invalid path"),
-        ("", StatusCode::BAD_REQUEST, "path must not be the space root"),
-        (".", StatusCode::BAD_REQUEST, "path must not be the space root"),
-        ("CON", StatusCode::BAD_REQUEST, "invalid file name"),
-        ("nul.txt", StatusCode::BAD_REQUEST, "invalid file name"),
-        ("trailing.txt.", StatusCode::BAD_REQUEST, "invalid file name"),
-        ("trailing.txt ", StatusCode::BAD_REQUEST, "invalid file name"),
-        (".git/config", StatusCode::FORBIDDEN, "refusing to write inside .git"),
-        ("src/.git/hooks/pre-commit", StatusCode::FORBIDDEN, "refusing to write inside .git"),
+        ("../outside.txt", StatusCode::BAD_REQUEST, "la ruta se sale del espacio"),
+        ("src/../../outside.txt", StatusCode::BAD_REQUEST, "la ruta se sale del espacio"),
+        ("..\\outside.txt", StatusCode::BAD_REQUEST, "la ruta se sale del espacio"),
+        ("/etc/passwd", StatusCode::BAD_REQUEST, "la ruta se sale del espacio"),
+        ("C:/Windows/win.ini", StatusCode::BAD_REQUEST, "la ruta se sale del espacio"),
+        ("\\\\?\\C:\\Windows\\win.ini", StatusCode::BAD_REQUEST, "la ruta se sale del espacio"),
+        ("\\\\server\\share\\x.txt", StatusCode::BAD_REQUEST, "la ruta se sale del espacio"),
+        ("README.md::$DATA", StatusCode::BAD_REQUEST, "la ruta se sale del espacio"),
+        ("a*b.txt", StatusCode::BAD_REQUEST, "ruta inválida"),
+        ("", StatusCode::BAD_REQUEST, "la ruta no puede ser la raíz del espacio"),
+        (".", StatusCode::BAD_REQUEST, "la ruta no puede ser la raíz del espacio"),
+        ("CON", StatusCode::BAD_REQUEST, "nombre de archivo inválido"),
+        ("nul.txt", StatusCode::BAD_REQUEST, "nombre de archivo inválido"),
+        ("trailing.txt.", StatusCode::BAD_REQUEST, "nombre de archivo inválido"),
+        ("trailing.txt ", StatusCode::BAD_REQUEST, "nombre de archivo inválido"),
+        (".git/config", StatusCode::FORBIDDEN, "no se escribe dentro de .git"),
+        ("src/.git/hooks/pre-commit", StatusCode::FORBIDDEN, "no se escribe dentro de .git"),
     ];
     for (path, status, message) in cases {
         let res = write(&srv, &space, path, "pwned\n", None).await;
@@ -341,7 +341,7 @@ async fn write_rejects_every_path_that_leaves_the_space_or_targets_hydro() {
     }
     // The absolute path of a file that really exists next to the space is an escape too.
     let res = write(&srv, &space, &outside.to_string_lossy(), "pwned\n", None).await;
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "path escapes the space".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "la ruta se sale del espacio".into()));
     assert_eq!(su_read(&outside), "secret");
     assert_eq!(snapshot(&root), before, "every rejection left the disk alone");
 }
@@ -356,7 +356,7 @@ async fn write_refuses_links_that_leave_the_space_and_writes_through_the_ones_th
     }
 
     let res = write(&srv, &space, "escape/evil.txt", "pwned\n", None).await;
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "path escapes the space".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "la ruta se sale del espacio".into()));
     assert!(!outside.join("evil.txt").exists());
 
     // A link that stays inside the space is followed: the editor edits the file it sees.
@@ -387,12 +387,12 @@ async fn fs_creates_a_file_and_a_folder() {
 
     let before = snapshot(&root);
     let cases = [
-        ("create", "src/main.rs", StatusCode::CONFLICT, "target already exists: main.rs"),
-        ("mkdir", "src", StatusCode::CONFLICT, "target already exists: src"),
-        ("create", "nope/x.txt", StatusCode::NOT_FOUND, "path not found"),
-        ("mkdir", "", StatusCode::BAD_REQUEST, "path must not be the space root"),
-        ("create", "CON", StatusCode::BAD_REQUEST, "invalid file name"),
-        ("mkdir", ".git", StatusCode::FORBIDDEN, "refusing to write inside .git"),
+        ("create", "src/main.rs", StatusCode::CONFLICT, "el destino ya existe: main.rs"),
+        ("mkdir", "src", StatusCode::CONFLICT, "el destino ya existe: src"),
+        ("create", "nope/x.txt", StatusCode::NOT_FOUND, "ruta no encontrada"),
+        ("mkdir", "", StatusCode::BAD_REQUEST, "la ruta no puede ser la raíz del espacio"),
+        ("create", "CON", StatusCode::BAD_REQUEST, "nombre de archivo inválido"),
+        ("mkdir", ".git", StatusCode::FORBIDDEN, "no se escribe dentro de .git"),
     ];
     for (op, path, status, message) in cases {
         let res = fs(&srv, &space, json!({ "op": op, "path": path })).await;
@@ -401,7 +401,7 @@ async fn fs_creates_a_file_and_a_folder() {
     assert_eq!(snapshot(&root), before);
 
     let res = fs(&srv, &space, json!({ "op": "chmod", "path": "src" })).await;
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "unknown op".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "operación desconocida".into()));
 }
 
 #[tokio::test]
@@ -416,13 +416,13 @@ async fn fs_renames_within_the_space_and_never_overwrites() {
 
     let before = snapshot(&root);
     let res = fs(&srv, &space, json!({ "op": "rename", "path": "src/lib.rs", "to": "README.md" })).await;
-    assert_eq!(error(res).await, (StatusCode::CONFLICT, "target already exists: README.md".into()));
+    assert_eq!(error(res).await, (StatusCode::CONFLICT, "el destino ya existe: README.md".into()));
     let res = fs(&srv, &space, json!({ "op": "rename", "path": "src/lib.rs", "to": ".git/lib.rs" })).await;
-    assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "refusing to write inside .git".into()));
+    assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "no se escribe dentro de .git".into()));
     let res = fs(&srv, &space, json!({ "op": "rename", "path": "src/lib.rs", "to": "../out.rs" })).await;
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "path escapes the space".into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, "la ruta se sale del espacio".into()));
     let res = fs(&srv, &space, json!({ "op": "rename", "path": "src/lib.rs" })).await;
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, r#"body must be {"op": "rename", "path": "…", "to": "…"}"#.into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, r#"el cuerpo debe ser {"op": "rename", "path": "…", "to": "…"}"#.into()));
     assert_eq!(snapshot(&root), before);
     assert!(!root.parent().unwrap().join("out.rs").exists());
 }
@@ -441,7 +441,7 @@ async fn fs_deletes_files_and_only_empty_folders_unless_recursive() {
 
     let before = snapshot(&root);
     let res = fs(&srv, &space, json!({ "op": "delete", "path": "target" })).await;
-    assert_eq!(error(res).await, (StatusCode::CONFLICT, "directory not empty: target".into()));
+    assert_eq!(error(res).await, (StatusCode::CONFLICT, "la carpeta no está vacía: target".into()));
     assert_eq!(snapshot(&root), before);
 
     let res = fs(&srv, &space, json!({ "op": "delete", "path": "target", "recursive": true })).await;
@@ -449,10 +449,10 @@ async fn fs_deletes_files_and_only_empty_folders_unless_recursive() {
     assert!(!root.join("target").exists());
 
     for (op, path, status, message) in [
-        ("delete", "", StatusCode::BAD_REQUEST, "path must not be the space root"),
-        ("delete", "../proj/README.md", StatusCode::BAD_REQUEST, "path escapes the space"),
-        ("delete", ".git", StatusCode::FORBIDDEN, "refusing to write inside .git"),
-        ("delete", "nope.txt", StatusCode::NOT_FOUND, "path not found"),
+        ("delete", "", StatusCode::BAD_REQUEST, "la ruta no puede ser la raíz del espacio"),
+        ("delete", "../proj/README.md", StatusCode::BAD_REQUEST, "la ruta se sale del espacio"),
+        ("delete", ".git", StatusCode::FORBIDDEN, "no se escribe dentro de .git"),
+        ("delete", "nope.txt", StatusCode::NOT_FOUND, "ruta no encontrada"),
     ] {
         let res = fs(&srv, &space, json!({ "op": op, "path": path })).await;
         assert_eq!(error(res).await, (status, message.to_string()), "{op} {path:?}");
@@ -489,12 +489,12 @@ async fn write_never_touches_hydro_s_own_state_inside_a_space() {
         let res = write(&srv, &space, path, "pwned\n", None).await;
         assert_eq!(
             error(res).await,
-            (StatusCode::FORBIDDEN, "refusing to write Hydro's own state".into()),
+            (StatusCode::FORBIDDEN, "no se escribe en el estado propio de Hydro".into()),
             "write {path}"
         );
     }
     let res = fs(&srv, &space, json!({ "op": "delete", "path": "state/token" })).await;
-    assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "refusing to write Hydro's own state".into()));
+    assert_eq!(error(res).await, (StatusCode::FORBIDDEN, "no se escribe en el estado propio de Hydro".into()));
     // The rejections themselves are audited in that same folder, so only the files that matter are compared.
     assert_eq!(std::fs::read_to_string(dir.join("state/token")).unwrap(), token);
     assert!(!dir.join("state/new.txt").exists(), "nothing new was created in the state dir");
@@ -512,7 +512,7 @@ async fn the_state_dir_is_refused_through_short_names_casing_and_junctions() {
     let srv = common::start(&state).await;
     let space = srv.create_space("home", &root).await;
     let token = std::fs::read_to_string(state.join("token")).unwrap();
-    let refused = (StatusCode::FORBIDDEN, "refusing to write Hydro's own state".to_string());
+    let refused = (StatusCode::FORBIDDEN, "no se escribe en el estado propio de Hydro".to_string());
 
     for (op, path) in [
         ("delete", "longstatefolder"),
@@ -566,7 +566,7 @@ async fn malformed_bodies_are_rejected_and_audited() {
         .send()
         .await
         .unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, r#"body must be {"path": "…", "content": "…"}"#.into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, r#"el cuerpo debe ser {"path": "…", "content": "…"}"#.into()));
     let res = srv
         .client()
         .post(srv.url(&format!("/api/spaces/{}/fs", space.id)))
@@ -576,7 +576,7 @@ async fn malformed_bodies_are_rejected_and_audited() {
         .send()
         .await
         .unwrap();
-    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, r#"body must be {"op": "create"|"mkdir"|"delete", "path": "…"}"#.into()));
+    assert_eq!(error(res).await, (StatusCode::BAD_REQUEST, r#"el cuerpo debe ser {"op": "create"|"mkdir"|"delete", "path": "…"}"#.into()));
     assert_eq!(snapshot(&root), before);
 
     let rejected = audit(&srv, "file.rejected").await;
@@ -636,7 +636,7 @@ async fn every_write_and_rejection_is_audited_with_who_and_path_but_never_conten
     assert_eq!(rejected.len(), 1);
     assert_eq!(rejected[0].detail["path"], "../outside.txt");
     assert_eq!(rejected[0].detail["op"], "write");
-    assert_eq!(rejected[0].detail["reason"], "path escapes the space");
+    assert_eq!(rejected[0].detail["reason"], "la ruta se sale del espacio");
 
     for event in written.iter().chain(created.iter()).chain(rejected.iter()) {
         let text = serde_json::to_string(&event.detail).unwrap();

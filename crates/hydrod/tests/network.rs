@@ -116,7 +116,7 @@ async fn network_is_for_the_owner_only() {
     for (method, path) in [(reqwest::Method::GET, "/api/network"), (reqwest::Method::POST, "/api/network/tailscale")] {
         let res = srv.client().request(method.clone(), srv.url(path)).bearer_auth(&key).send().await.unwrap();
         assert_eq!(res.status(), 403, "{path}");
-        assert_eq!(res.json::<ApiError>().await.unwrap().error, "owner only");
+        assert_eq!(res.json::<ApiError>().await.unwrap().error, "solo el propietario");
         let res = srv.client().request(method, srv.url(path)).send().await.unwrap();
         assert_eq!(res.status(), 401, "{path}");
     }
@@ -127,7 +127,7 @@ async fn network_is_for_the_owner_only() {
 async fn enabling_tailscale_when_it_is_not_installed_is_a_conflict() {
     let none = Arc::new(Fake { status: Mutex::new(Status::NotInstalled), up: Up::Started, name: None, ups: AtomicUsize::new(0) });
     let (_d, srv) = start(&none).await;
-    assert_eq!(post_tailscale(&srv).await, (409, json!({ "error": "tailscale is not installed" })));
+    assert_eq!(post_tailscale(&srv).await, (409, json!({ "error": "Tailscale no está instalado" })));
     assert_eq!(none.ups(), 0);
     assert_eq!(get_network(&srv).await, network(&srv, false, None, false));
 }
@@ -183,7 +183,7 @@ async fn a_failed_start_is_reported_and_audited() {
     let fake = Fake::new(Status::Stopped, Up::Failed("failed to connect to local Tailscale service".into()));
     let (_d, srv) = start(&fake).await;
     let (status, body) = post_tailscale(&srv).await;
-    assert_eq!((status, body), (502, json!({ "error": "tailscale did not start: failed to connect to local Tailscale service" })));
+    assert_eq!((status, body), (502, json!({ "error": "Tailscale no se pudo iniciar: failed to connect to local Tailscale service" })));
     assert_eq!(
         tailscale_audit(&srv).await,
         [json!({ "event": "failed", "reason": "failed to connect to local Tailscale service" })]
@@ -264,7 +264,7 @@ async fn hooks_are_accepted_on_the_tailnet_listener() {
     let fake = Fake::new(Fake::running(Some(TS_NAME)), Up::Started);
     let (_d, srv) = start(&fake).await;
     post_tailscale(&srv).await;
-    // Reaches the hook route (not "hooks are local only"): only the secret is wrong.
+    // Reaches the hook route (not "los hooks solo valen desde esta máquina"): only the secret is wrong.
     let res = srv
         .client()
         .post(format!("http://{TS_IP}:{}/api/hooks/claude", srv.addr.port()))

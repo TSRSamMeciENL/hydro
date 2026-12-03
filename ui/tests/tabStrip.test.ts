@@ -36,9 +36,9 @@ test("close to the right closes the file tabs after it; the one on screen stays 
 test("closing several dirty tabs asks once and names them; one dirty tab asks the usual question", () => {
   assert.deepEqual(discardQuestion(["ui/src/a.ts"], unsavedMessage), unsavedMessage("a.ts"));
   assert.deepEqual(discardQuestion(["a.ts", "lib/b.rs", "c.md"], unsavedMessage), {
-    title: "Discard changes?",
-    message: "3 files have unsaved changes: a.ts, b.rs, c.md. They are lost if you close them now.",
-    confirm: "Discard",
+    title: "¿Descartar los cambios?",
+    message: "3 archivos tienen cambios sin guardar: a.ts, b.rs, c.md. Se perderán si los cierras ahora.",
+    confirm: "Descartar",
     danger: true,
   });
 });
@@ -114,7 +114,7 @@ test("the list of all tabs shows consoles then files, with the waiting agent, di
   const rows = listRows(consoles, "c1", { files: ["ui/lib/a.ts", "b.md"], file: "b.md" }, new Set(["ui/lib/a.ts"]));
   assert.deepEqual(rows, [
     { tab: { console: "c1" }, label: "Claude Code", detail: "api-work", waiting: true, dirty: false, active: false },
-    { tab: { console: "c2" }, label: "pwsh", detail: "console", waiting: false, dirty: false, active: false },
+    { tab: { console: "c2" }, label: "pwsh", detail: "consola", waiting: false, dirty: false, active: false },
     { tab: { file: "ui/lib/a.ts" }, label: "a.ts", detail: "ui/lib", waiting: false, dirty: true, active: false },
     { tab: { file: "b.md" }, label: "b.md", detail: ".", waiting: false, dirty: false, active: true },
   ]);
@@ -124,10 +124,27 @@ test("the list of all tabs shows consoles then files, with the waiting agent, di
   assert.equal(filterRows(rows, "").length, 4);
 });
 
+// A console the user named (odd/tasks/console-tabs.md S5): its name is the label, its automatic title the detail.
+test("the list of all tabs labels a named console with its name, its automatic title as the detail", () => {
+  const consoles = [
+    { ...con("c1", "api-work", { label: "Claude Code", state: "waiting" }), name: "Backend" },
+    { ...con("c2", "pwsh"), name: "  Deploy  " },
+    { ...con("c3", "pwsh"), name: "   " },
+  ];
+  assert.deepEqual(
+    listRows(consoles, null, { files: [], file: null }, new Set()).map((r) => [r.label, r.detail]),
+    [
+      ["Backend", "api-work"],
+      ["Deploy", "pwsh"],
+      ["pwsh", "consola"],
+    ],
+  );
+});
+
 test("a file tab's tooltip is its full path and says preview or unsaved", () => {
   assert.equal(fileTabTitle("ui/a.ts", false, false), "ui/a.ts");
-  assert.equal(fileTabTitle("ui/a.ts", true, false), "ui/a.ts · preview: the next single click in Files replaces it; double-click or edit to keep it");
-  assert.equal(fileTabTitle("ui/a.ts", false, true), "ui/a.ts · unsaved changes");
+  assert.equal(fileTabTitle("ui/a.ts", true, false), "ui/a.ts · vista previa: el siguiente clic en Archivos la reemplaza; haz doble clic o edita para conservarla");
+  assert.equal(fileTabTitle("ui/a.ts", false, true), "ui/a.ts · cambios sin guardar");
 });
 
 test("Files tells the tab owner what a rename or a delete moved; only listeners at that moment hear it", () => {

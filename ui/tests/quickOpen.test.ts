@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { footer, focusKind, fresh, fuzzyMatch, MAX_AGE, MAX_ROWS, moveIndex, opensQuickOpen, pieces, recentFiles, search, splitPath } from "../src/lib/quickOpen.ts";
+import { footer, fresh, fuzzyMatch, listings, loadListing, MAX_AGE, MAX_ROWS, moveIndex, pieces, recentFiles, search, splitPath } from "../src/lib/quickOpen.ts";
 
 const order = (files: string[], query: string, recent: string[] = []) => search(files, query, recent).rows.map((r) => r.path);
 
@@ -107,32 +107,30 @@ test("the cached list is used for 30 s in the same space with the same ignored-f
   assert.equal(fresh(entry, "s1", true, 1_001), false);
 });
 
+test("a listing is fetched once and reused while it is fresh, and again for the other ignored-files setting", async () => {
+  listings.clear();
+  const asked: string[] = [];
+  const fetch = async (path: string) => {
+    asked.push(path);
+    return { files: ["a.ts"], truncated: true };
+  };
+  const first = await loadListing(fetch, "s1", true);
+  assert.deepEqual(asked, ["/spaces/s1/files?all=1"]);
+  assert.deepEqual(first, { space: "s1", all: true, at: first.at, files: ["a.ts"], truncated: true });
+  assert.equal(await loadListing(fetch, "s1", true), first, "a fresh list is reused, not fetched again");
+  assert.equal(asked.length, 1);
+  await loadListing(fetch, "s1", false);
+  assert.deepEqual(asked, ["/spaces/s1/files?all=1", "/spaces/s1/files"], "ignored files are another list");
+  listings.set("s2", { space: "s2", all: true, at: first.at - MAX_AGE, files: [], truncated: false });
+  await loadListing(fetch, "s2", true);
+  assert.equal(asked.at(-1), "/spaces/s2/files?all=1", "a list older than MAX_AGE is fetched again");
+  listings.clear();
+});
+
 test("the footer counts the files and says when the daemon cut the list", () => {
-  assert.equal(footer(300, false), "300 files");
-  assert.equal(footer(1, false), "1 file");
-  assert.equal(footer(20000, true), "20000 files, list truncated at 20000");
-});
-
-test("Ctrl+P opens quick open outside a console; in a console only Ctrl+Shift+P or Cmd+P do", () => {
-  const key = (k: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>>) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
-  assert.equal(opensQuickOpen(key("p", { ctrlKey: true }), "other"), true);
-  assert.equal(opensQuickOpen(key("P", { ctrlKey: true }), "other"), true);
-  assert.equal(opensQuickOpen(key("p", { metaKey: true }), "other"), true);
-  assert.equal(opensQuickOpen(key("p", { ctrlKey: true }), "console"), false);
-  assert.equal(opensQuickOpen(key("P", { ctrlKey: true, shiftKey: true }), "console"), true);
-  assert.equal(opensQuickOpen(key("P", { ctrlKey: true, shiftKey: true }), "other"), true);
-  assert.equal(opensQuickOpen(key("p", { metaKey: true }), "console"), true);
-  assert.equal(opensQuickOpen(key("p", { ctrlKey: true, altKey: true }), "other"), false);
-  assert.equal(opensQuickOpen(key("o", { ctrlKey: true }), "other"), false);
-  assert.equal(opensQuickOpen(key("p", {}), "other"), false);
-});
-
-test("focus inside xterm or the touch keyboard field counts as a console", () => {
-  const el = (inside: string | null) => ({ closest: (sel: string) => (inside && sel.split(",").some((s) => s.trim() === inside) ? {} : null) });
-  assert.equal(focusKind(el(".xterm")), "console");
-  assert.equal(focusKind(el(".direct")), "console");
-  assert.equal(focusKind(el(null)), "other");
-  assert.equal(focusKind(null), "other");
+  assert.equal(footer(300, false), "300 archivos");
+  assert.equal(footer(1, false), "1 archivo");
+  assert.equal(footer(20000, true), "20000 archivos, lista truncada en 20000");
 });
 
 test("arrows wrap, pages and Home/End stop at the ends", () => {

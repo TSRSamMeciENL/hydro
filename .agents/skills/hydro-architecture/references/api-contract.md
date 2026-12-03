@@ -50,13 +50,30 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 | `POST /api/spaces` | `{name, cwd}` → 201 `Space` | 400 `name must not be empty`, `cwd must be an absolute path`, `cwd is not a directory` | `api.rs:149-170` |
 | `PATCH /api/spaces/{id}` | `{name}` → `Space` | 400 `name must not be empty`; 404 `space not found` | `api.rs:172-187` |
 | `DELETE /api/spaces/{id}` | → 204; kills every console tree | 404 `space not found` | `api.rs:197-220` |
-| `POST /api/spaces/{id}/consoles` | `{title?, command?: string[], cols?, rows?, wsl?: bool}` (default shell, 80×24) → 201 `Console` `{id, space_id, title, exited, pid, agent, wsl?}` | 404 `space not found`; 400 `command must not be empty`; 400 `WSL is not installed on this machine`; 400 `failed to start console: <e>` | `api.rs:222-270` |
+| `POST /api/spaces/{id}/consoles` | `{title?, command?: string[], cols?, rows?, wsl?: bool}` (default shell, 80×24) → 201 `Console` `{id, space_id, title, name?, exited, pid, agent, wsl?}` | 404 `space not found`; 400 `command must not be empty`; 400 `WSL is not installed on this machine`; 400 `failed to start console: <e>` | `api.rs:222-270` |
+| `PUT /api/spaces/{id}/consoles/order` | `{order: [console id, …]}` — exactly the space's consoles, each once → 200 `Space` with them in the new order | 400 `the order must list each console of the space once` (nothing changes); 404 `space not found` | `api.rs` `reorder_consoles` |
+| `PATCH /api/consoles/{id}` | `{name: "<text>" \| null}` → 200 `Console`; trimmed, empty after trimming or `null` clears it back to `title`; at most 64 characters; an exited console can be renamed | 400 `a console name has at most 64 characters`, 400 `a console name cannot contain control characters` (nothing changes); 404 `console not found` | `api.rs` `rename_console` |
 | `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:272-280` |
 | `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:527-547` |
+| `POST /api/consoles/{id}/focus` | → 204 (empty); audits `console.focused` `{console_id, space_id, title}` and broadcasts a `focus` event (the desktop app raises its window and opens that console); for outside apps (phase 19; public guide `docs/integrations.md`) | 404 `console not found`; 401 `unauthorized` | `api.rs` |
+| `GET /api/consoles/viewed` | → `{console_ids: string[]}`: distinct consoles a UI client shows right now while visible and focused (UUID-sorted, may be `[]`) | 401 `unauthorized` | `api.rs` |
 
 `Console.agent` = `AgentInfo` `{kind, label, pid, state, activity?: {text, since}, source: "hook"|"terminal",
 hooks?: "reporting"|"silent"}`; `state` ∈ `working | waiting | starting | idle`; `kind` ∈ `pi, claude, codex,
 opencode, gemini, aider` (`hydro-proto/src/lib.rs:54-115`).
+
+Console tabs (name and order, phase 19 S3-S4):
+
+- `Console.name` is the user's own name, optional and omitted when absent (also from older daemons); `title` stays the
+  automatic one (`consola N`, or what `POST …/consoles` was asked for). Clients show `name ?? title`. Names live with
+  the consoles in memory: like the consoles, they do not survive a daemon restart.
+- The order is the space's `consoles` array, which is what the daemon lists everywhere: a new console goes to the end,
+  deleting one keeps the others' order. Both routes take the owner token and a device key alike.
+- Every change of that list is streamed on `/api/events` as `{"type":"spaces"}` (below): other clients read
+  `GET /api/spaces` again at once instead of waiting for their next poll (the UI keeps a 30 s safety poll while its
+  events socket is up, and 2.5 s while it is down).
+- Audited `console.renamed` `{console_id, space_id, from, to}` (`from`/`to` `null` for none) and `console.reordered`
+  `{space_id}`.
 
 ### WSL (phase 16 slices A-C) — `crates/hydrod/src/wsl.rs`, `hooks/wsl.rs`
 
@@ -148,6 +165,100 @@ from the distro's git and `gh api` still runs on Windows (`github.rs:174`).
 
 Never post to real GitHub from tests or verification (phase 4 L3); tests use `tests/fixtures/fake-gh.mjs`.
 
+## Updates (any / owner) — `crates/hydrod/src/updates.rs`
+
+Sign in to the `hydro-updates` GitHub App (device flow), ask for access to the private `Hydro-APP/hydro` repository
+(an issue in `Hydro-APP/access` that the owner approves with the `aprobado` label) and install a newer release
+(`odd/tasks/updates.md` S2-S4). `GET /api/updates` answers the owner token and every paired device key. The five
+actions are owner only, and a device key gets 403 `only the PC's owner can do this` — deliberately not the shared
+403 `owner only` (`OWNER_ONLY`, `updates.rs:62`, checked in `owner_only` at `updates.rs:1036`). Every `POST`/`DELETE`
+here answers the same `UpdateStatus` as `GET`, so one client rule renders all of them; a device key's status never
+carries `sign_in` (`Updates::status(owner)`, `updates.rs:225`).
+
+| Method path | Auth | Request → response | Errors | Code |
+|---|---|---|---|---|
+| `GET /api/updates` | any | → `UpdateStatus` (below) | — | `api.rs:108`, `updates.rs:1044` |
+| `POST /api/updates/sign-in` | owner | → `UpdateStatus` with `sign_in`; a second call while a flow runs answers the same code and starts nothing | 409 `already signed in` (signed in already: no flow starts, so the answer is a code nobody needs); 502 `GitHub answered <status> to the sign-in request`, `cannot reach GitHub: …` | `api.rs:109`, `updates.rs:263` |
+| `DELETE /api/updates/sign-in` | owner | → `UpdateStatus` signed out; deletes the token file and clears the flow, report and install state | — | `updates.rs:286` |
+| `POST /api/updates/check` | owner | → the status after asking GitHub now | — (a failed check is `error` with 200) | `updates.rs:321` |
+| `POST /api/updates/request` | owner | → `UpdateStatus` with `access: "requested"` and `request_url`; an open request or an invitation is answered as it is, without opening another | 409 `sign in first`, 409 `this account already has access`; 502 GitHub's failure | `updates.rs:455` |
+| `POST /api/updates/install` | owner | → **202** `UpdateStatus` (`install.state: "launching"`); downloads the installer, checks it and starts it | 409 `no update is available`; 502 the reason (`checksum did not match`, `the update is larger than 300 MiB`, `the latest release has no …`) with `install.state: "failed"` in the status | `updates.rs:506` |
+
+```json
+{
+  "current": "0.1.2",
+  "account": { "login": "octo" },
+  "signed_in": true,
+  "access": "unknown | none | requested | invited | granted",
+  "request_url": "https://github.com/Hydro-APP/access/issues/3",
+  "invitation_url": "https://github.com/Hydro-APP/hydro/invitations",
+  "sign_in": { "user_code": "ABCD-1234", "verification_uri": "https://github.com/login/device", "expires_at": "<rfc3339>" },
+  "latest": { "version": "0.1.3", "published_at": "<rfc3339>", "notes_url": "…/releases/tag/v0.1.3", "apk_url": "…/releases/download/v0.1.3/hydro-0.1.3.apk" },
+  "available": true,
+  "install": { "state": "downloading | verifying | launching | failed", "error": "text" },
+  "checked_at": "<rfc3339>",
+  "error": "text"
+}
+```
+
+- Always present: `current` (hydrod's own `CARGO_PKG_VERSION`), `access` and `available`. Every other field is
+  omitted when it is unknown or absent (`skip_serializing_if`, `hydro-proto/src/lib.rs:643`), so older clients keep
+  parsing. Signed out the answer is `{"current": "<v>", "access": "unknown", "available": false}`, plus `error`
+  only in the case below.
+- `signed_in: true` while this machine holds a GitHub token, omitted when it does not (`std::ops::Not::not`). It is
+  the field that says a sign-in happened even when no check could read the account (B1): a client keeps its
+  signed-in view and its Sign out, because `POST /api/updates/sign-in` answers 409 `already signed in` here. Device
+  keys get it too (it is about this PC, not a secret); a signed-out status is byte for byte what it always was.
+- `sign_in` exists only while a device flow runs, and only in the owner token's answer: a device key never sees the
+  code. `account` appears once a check read it; `access: "unknown"` means signed out, not checked yet, or a check
+  that could not read the access.
+- **Signed in, access unknown** (S8, B1): `{"current": "<v>", "signed_in": true, "access": "unknown",
+  "available": false, "checked_at": "<rfc3339>", "error": "<text>"}` — with `account` as soon as a check read it.
+  The token is there, so this is never the signed-out view; `error` says what the check could not read (`GitHub
+  answered 503 for the account`, a network failure, …). It is the shape right after a sign-in whose follow-up check
+  failed, and the shape of a machine whose `/user` read keeps failing: the client shows "Signed in as <login>" (or
+  "Signed in to GitHub" without the account), the error, Check again and Sign out, never Get updates.
+- **Signed out because GitHub refused the token** (S8): the status carries `error: "GitHub refused the token; sign in
+  again"` — or the refresh's own words, `cannot refresh the GitHub token: …` — while signed out, so the signed-out
+  view can say why. It stays until the next sign-in and is cleared by the user's own sign-out (`updates.rs:64`,
+  `:297`, `:302`). Never a token.
+- **A device flow that stopped** (S8, A3): whichever way it ends without a token — `access_denied`, `expired_token`,
+  another GitHub error, a poll that cannot reach GitHub or an answer nobody can read — the status keeps the reason
+  in `error` while signed out, so the client never just shows the code vanish: `GitHub sign-in was cancelled`,
+  `The sign-in code expired; sign in again`, `GitHub sign-in failed: <error code>` or `GitHub sign-in failed: <why>`.
+  Cleared by the next sign-in and by the user's own sign-out (`sign_in_reason`, `Updates::leave_reason`,
+  `updates.rs:834`, `:807`). A flow that simply runs out of time on the daemon's own clock leaves no reason.
+- `request_url` only with `access: "requested"`, `invitation_url` only with `"invited"` (the web URL
+  `<github web>/Hydro-APP/hydro/invitations`).
+- `latest` only with `access: "granted"`, from `GET /repos/Hydro-APP/hydro/releases/latest`; `version` is the tag
+  without its `v`, `notes_url` the release page, `published_at` as GitHub says it, `apk_url` the
+  `browser_download_url` of the `hydro-<version>.apk` asset (absent when the release ships no APK, `updates.rs:451`).
+  A tag that is not `x.y.z` is reported as `error` and leaves `latest` out.
+- `available` = `latest.version` newer than `current`, compared as three numbers (never as text) and only while
+  signed in with access.
+- `install` is the last attempt: `downloading` → `verifying` → `launching`, or `failed` with `error`; it stays after
+  the installer started and is cleared by signing out.
+- `checked_at` and `error` are the last check: when it finished, and why it could not tell (network, GitHub status,
+  a failed refresh) — or, while signed out, why the last device flow stopped (above). Never a token or a code.
+  hydrod logs one `update check failed: <error>` warning per failed check (`updates.rs:334`).
+- When a check runs: at start when a token is on disk, every 6 hours (`CHECK_EVERY`, the `updates_loop` worker
+  `lib.rs:1313`), right after a sign-in and on `POST /api/updates/check`. Signed out, hydrod never touches the
+  network.
+- Access rule (`collect`, `updates.rs:346`): `GET /repos/Hydro-APP/hydro` 200 → `granted`; 404 → the user's newest
+  issue in `Hydro-APP/access` (`creator=<login>&state=all&sort=created&direction=desc&per_page=1`): open →
+  `requested`, closed with label `aprobado` → `invited`, none or closed otherwise → `none`. A 401 signs the user out.
+  The same holds for the account read: a 401 on `GET /user` — after the one refresh-and-retry, so also for a token
+  GitHub issued without an expiry — signs the user out with `error: "GitHub refused the token; sign in again"`
+  instead of keeping a token every call refuses (`collect`, `updates.rs:351`). A 5xx or a network failure there is
+  only `error`, never a sign-out.
+- Install (`updates.rs:532`): assets `Hydro_<version>_x64-setup.exe` and `SHA256SUMS.txt` into `<state>/updates/`,
+  `Accept: application/octet-stream` and the user token on the first host only — a redirect to another host is
+  followed without it (`same_origin`, `updates.rs:979`); an asset over 300 MiB is refused; the sha256 must match its
+  line in `SHA256SUMS.txt`, else the file is deleted, `install.state: failed` and the route answers 502.
+- Audit events (owner actor, detail `{}`, never a token, account or path): `updates.sign_in`, `updates.sign_out`,
+  `updates.request`, `updates.install`, one per successful call (a refused or failed action is not audited). A check
+  and a status read are not audited.
+
 ## Processes and folders (any)
 
 | Method path | Request → response | Errors | Code |
@@ -156,6 +267,7 @@ Never post to real GitHub from tests or verification (phase 4 L3); tests use `te
 | `DELETE /api/orphans/{pid}` | → 204, kills a recorded orphan's tree | 404 `process not found` | `api.rs:509-525` |
 | `GET /api/fs/dirs?path=` | → `DirListing` `{path, parent, roots, named_roots?, home, git, suggested_name, name_source: "git"\|"folder", entries:[{name,path,git}]}` (default: home). `roots`: drives, then `\\wsl.localhost\<distro>` per distro; `named_roots` `[{name, path}]` names them (a drive by its path, a distro `<distro> (WSL)`, `browse.rs:162-172`); a distro root suggests the distro name (`browse.rs:70-73`); the distro list is cached 30 s (`lib.rs:60,598`) | 400 `path must be absolute`, `not a directory`, `cannot read directory`; 404 `path not found` | `browse.rs:24-58` |
 | `GET /api/wsl/distros` | → `[{name, default}]` from `wsl.exe -l -v` (10 s), cached 30 s; `[]` when WSL is missing, has no distro or does not answer | never an error | `api.rs:288-290`, `wsl.rs:82-97` |
+| `GET /api/shells` | → `Shell[]` `{id, label, command?, wsl?}`: the console kinds this machine can start, the default one first. Windows: `powershell` (`powershell.exe -NoLogo`, `platform_shell()`), `cmd` (`cmd.exe`), `git-bash` only when found (`<abs>\bash.exe --login -i`, probed in `%ProgramFiles%\Git\bin`, `%ProgramFiles(x86)%\Git\bin`, `%LocalAppData%\Programs\Git\bin` and `<dir of git.exe on PATH>\..\bin`), and `wsl` (`command` absent, `wsl: true` — the existing WSL console body of the default distro, from the same cached distro list). Any other machine: `shell` (its `platform_shell()`). A client sends `command` as `CreateConsole.command`, or `{"wsl": true}` for the WSL kind, so starting a console is unchanged | 401 `unauthorized` (older daemons: 404 `not found`, and the client falls back to today's Windows/WSL choice) | `api.rs` `shells`, `shells.rs` |
 | `GET /api/machine` | → `{name, os, version, url}` (Tailscale URL while listening there, else `http://<Host>`) | 400 `missing Host header` | `api.rs:390-393` |
 | `GET /api/preferences` | → `{show_ignored}`: this machine's preferences, false until set (absent from daemons older than phase 17, which answer 404 and whose clients hide ignored files) | — | `api.rs:395-398` |
 | `PUT /api/preferences` | `{show_ignored: bool}` → the stored `{show_ignored}`; audited `preferences.updated` with the value only | 400 `body must be {"show_ignored": true\|false}` (nothing stored; the body must be that object, not a bare `true` or a sequence) | `api.rs:400-415` |
@@ -186,14 +298,29 @@ tokens, codes, comment text or file contents.
 
 ## Events WebSocket — `GET /api/events` (any; `?token=`)
 
-Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:117-136`, `api.rs:589-626`); client frames ignored; revoked
-device → close 1008.
+Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:142-164`, `api.rs:589-626`); revoked device → close 1008. No
+snapshot on connect (read `GET /api/spaces` and `GET /api/consoles/viewed`) and no heartbeat.
+
+Client frames (phase 19): `{"type":"viewed","console_id":"…"|null}` reports the console this UI shows while its
+document is visible and focused (`null` otherwise); the daemon keeps one entry per socket and drops it when the
+socket closes. Any other client frame is ignored (no disconnect).
 
 ```json
 {"type":"agent","console_id":"…","space_id":"…","kind":"pi","label":"Pi","state":"working",
  "activity":{"text":"Bash: npm test","since":"2026-…Z"},"source":"hook","hooks":"reporting"}
 {"type":"notify","console_id":"…","space_id":"…","kind":"pi","title":"Pi is waiting in <space>","body":"…"}
+{"type":"focus","console_id":"…","space_id":"…"}
+{"type":"viewed","console_ids":["…"]}
+{"type":"spaces"}
 ```
+
+`focus` follows `POST /api/consoles/{id}/focus`; `viewed` is sent whenever the set of viewed consoles changes;
+`spaces` whenever the spaces or their consoles change: `POST/PATCH/DELETE /api/spaces…`, `POST /api/spaces/{id}/consoles`,
+`PATCH`/`DELETE /api/consoles/{id}`, `PUT /api/spaces/{id}/consoles/order`, and once when a console's process exits
+(the monitor's 1 s tick). It carries no payload and is sent per change, not coalesced: a client answers it with one
+`GET /api/spaces`. A client that does not know it ignores it and keeps its own poll (`ui/src/lib/events.ts`
+`refreshesSpaces`), and the desktop app reads only `notify` and `focus` frames (`apps/desktop/src-tauri/src/plan.rs`),
+so older clients are unaffected.
 
 `agent` fields other than the ids are `null` when the console has no agent; `hooks` is omitted for agents without
 hooks. Notify titles: `<Label> is waiting in <space>` / `<Label> finished in <space>`; default bodies

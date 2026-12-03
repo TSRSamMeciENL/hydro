@@ -16,8 +16,8 @@ test("anything thrown becomes non-empty text", () => {
   assert.equal(errorMessage(new Error("git failed: timed out after 30 s")), "git failed: timed out after 30 s");
   assert.equal(errorMessage(new TypeError("")), "TypeError");
   assert.equal(errorMessage("boom"), "boom");
-  assert.equal(errorMessage(undefined), "Unknown error");
-  assert.equal(errorMessage(null), "Unknown error");
+  assert.equal(errorMessage(undefined), "Error desconocido");
+  assert.equal(errorMessage(null), "Error desconocido");
 });
 
 test("api() rejects with the daemon's error, the status of a non-JSON answer, or why the request never arrived", async (t) => {
@@ -32,7 +32,7 @@ test("api() rejects with the daemon's error, the status of a non-JSON answer, or
   t.mock.method(globalThis, "fetch", () => answers.shift()!());
   await assert.rejects(api("t", "GET", "/spaces/1/git/status"), { message: "git failed: bad object HEAD" });
   await assert.rejects(api("t", "GET", "/spaces/1/git/diff"), { message: "HTTP 504 Gateway Timeout" });
-  await assert.rejects(api("t", "GET", "/spaces/1/git/diff"), (e: Error) => e.message.startsWith("Invalid answer from hydrod (HTTP 200): "));
-  await assert.rejects(api("t", "GET", "/spaces/1/git/diff"), { message: "Cannot reach hydrod: Failed to fetch" });
+  await assert.rejects(api("t", "GET", "/spaces/1/git/diff"), (e: Error) => e.message.startsWith("Respuesta inválida de hydrod (HTTP 200): "));
+  await assert.rejects(api("t", "GET", "/spaces/1/git/diff"), { message: "No se puede llegar a hydrod: Failed to fetch" });
   void mock;
 });

@@ -21,11 +21,11 @@ export function hookHealth(a: AgentInfo | null | undefined, key: string, now: nu
 
 /** The tooltip line; empty while it is not known yet. */
 export const hookTip = (h: HookHealth) =>
-  h === "reporting" ? "Reporting through hooks" : h === "silent" ? "Not reporting through hooks — state is guessed from the terminal" : "";
+  h === "reporting" ? "Informa por hooks" : h === "silent" ? "No informa por hooks — el estado se deduce de la terminal" : "";
 
 /** "reporting" / "not reporting" for the Processes and Settings lists. */
 export const hookWords = (h: HookHealth) =>
-  h === "reporting" ? "reporting" : h === "silent" ? "not reporting" : h === "pending" ? "checking…" : "unknown";
+  h === "reporting" ? "informa" : h === "silent" ? "sin informar" : h === "pending" ? "comprobando…" : "desconocido";
 
 /** The agent row's "no hooks" marker: shown once a silent agent is past its starting grace. */
 export const silent = (a: AgentInfo, key: string, now: number) => hookHealth(a, key, now) === "silent";

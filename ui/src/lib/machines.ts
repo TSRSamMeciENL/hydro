@@ -84,7 +84,7 @@ export function machineAgents(spaces: readonly Space[]): AgentRef[] {
   return [...all.filter((a) => a.agent.state === "waiting"), ...all.filter((a) => a.agent.state !== "waiting")];
 }
 
-const needYou = (n: number) => `${n} need${n === 1 ? "s" : ""} you`;
+const needYou = (n: number) => `${n} te necesita${n === 1 ? "" : "n"}`;
 
 /** The status chip of a machine card. */
 export function machineStatus(spaces: readonly Space[]): { tone: "waiting" | "working"; text: string } | null {
@@ -93,11 +93,11 @@ export function machineStatus(spaces: readonly Space[]): { tone: "waiting" | "wo
   if (waiting) return { tone: "waiting", text: needYou(waiting) };
   // Starting and idle agents are not working.
   const working = agents.filter((a) => a.agent.state === "working").length;
-  return working ? { tone: "working", text: `${working} working` } : null;
+  return working ? { tone: "working", text: `${working} trabajando` } : null;
 }
 
 export function homeSubtitle(machines: number, waiting: number): string {
-  const count = `${machines} machine${machines === 1 ? "" : "s"}`;
+  const count = `${machines} equipo${machines === 1 ? "" : "s"}`;
   return waiting ? `${count} · ${needYou(waiting)}` : count;
 }
 /** A paired machine's card: the name saved when linking until the machine answers, then what it reports. */
@@ -122,7 +122,7 @@ export function savePaired(store: Pick<Storage, "setItem">, list: readonly Paire
 }
 
 export function machineState(state: MachineState): { text: string; dot: "done" | "off" | "error" } {
-  if (state === "online") return { text: "Online", dot: "done" };
-  if (state === "revoked") return { text: "Key revoked", dot: "error" };
-  return { text: state === "checking" ? "Checking…" : "Offline", dot: "off" };
+  if (state === "online") return { text: "En línea", dot: "done" };
+  if (state === "revoked") return { text: "Clave revocada", dot: "error" };
+  return { text: state === "checking" ? "Comprobando…" : "Sin conexión", dot: "off" };
 }

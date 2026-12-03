@@ -18,17 +18,17 @@
   <div class="link">
     {#await loadLink() then view}
       <!-- The machine serving the UI gives this browser its key, which becomes its token. -->
-      <view.default url={location.origin} subtitle="Link this browser to {location.host}" onlinked={(e: PairedEntry) => onsignin(e.key)} oncancel={() => (linking = false)} />
+      <view.default url={location.origin} subtitle="Vincula este navegador a {location.host}" onlinked={(e: PairedEntry) => onsignin(e.key)} oncancel={() => (linking = false)} />
     {/await}
   </div>
 {:else}
   <main class="login">
     <form onsubmit={login}>
       <h1 class="title-l"><span class="logo"><Icon name="i-hydro" size={18} /></span>Hydro</h1>
-      <p>Open the URL printed by <code>hydrod</code>, or paste its token.</p>
+      <p>Abre la URL que imprime <code>hydrod</code>, o pega su token.</p>
       <input type="password" placeholder="token" bind:value={tokenInput} autocomplete="off" />
-      <button class="btn filled" type="submit" disabled={!tokenInput.trim()}>Connect</button>
-      <button class="btn text" type="button" onclick={() => (linking = true)}>Link with a pairing code</button>
+      <button class="btn filled" type="submit" disabled={!tokenInput.trim()}>Conectar</button>
+      <button class="btn text" type="button" onclick={() => (linking = true)}>Vincular con un código</button>
     </form>
   </main>
 {/if}

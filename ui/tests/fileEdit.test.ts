@@ -72,9 +72,9 @@ test("the majority newline decides the whole save, and a tie keeps LF (phase 17 
 
 test("leaving with unsaved changes asks first, naming the file", () => {
   assert.deepEqual(unsavedMessage("notes.md"), {
-    title: "Discard changes?",
-    message: "notes.md has unsaved changes. They are lost if you leave now.",
-    confirm: "Discard",
+    title: "¿Descartar los cambios?",
+    message: "notes.md tiene cambios sin guardar. Se pierden si sales ahora.",
+    confirm: "Descartar",
     danger: true,
   });
 });
@@ -101,37 +101,37 @@ test("a new name is refused with the same rules the daemon applies", () => {
   assert.equal(validName("notes.md"), null);
   assert.equal(validName("a b.txt"), null, "spaces inside a name are fine");
   assert.equal(validName("ñandú.txt"), null);
-  assert.equal(validName(""), "Name cannot be empty.");
-  assert.equal(validName("a/b.txt"), "Name cannot contain / or \\.");
-  assert.equal(validName("a\\b.txt"), "Name cannot contain / or \\.");
-  assert.equal(validName("a:b"), "Name cannot contain :.");
-  assert.equal(validName("a?.txt"), "Name cannot contain < > \" | ? *.");
-  assert.equal(validName("a*b"), "Name cannot contain < > \" | ? *.");
-  assert.equal(validName("a\u0000b"), "Name cannot contain control characters.");
-  assert.equal(validName("a."), "Name cannot end with a dot or a space.");
-  assert.equal(validName("a "), "Name cannot end with a dot or a space.");
-  assert.equal(validName("CON"), "That name is reserved on Windows.");
-  assert.equal(validName("nul.txt"), "That name is reserved on Windows.");
+  assert.equal(validName(""), "El nombre no puede estar vacío.");
+  assert.equal(validName("a/b.txt"), "El nombre no puede contener / ni \\.");
+  assert.equal(validName("a\\b.txt"), "El nombre no puede contener / ni \\.");
+  assert.equal(validName("a:b"), "El nombre no puede contener :.");
+  assert.equal(validName("a?.txt"), "El nombre no puede contener < > \" | ? *.");
+  assert.equal(validName("a*b"), "El nombre no puede contener < > \" | ? *.");
+  assert.equal(validName("a\u0000b"), "El nombre no puede tener caracteres de control.");
+  assert.equal(validName("a."), "El nombre no puede acabar en punto ni en espacio.");
+  assert.equal(validName("a "), "El nombre no puede acabar en punto ni en espacio.");
+  assert.equal(validName("CON"), "Ese nombre está reservado en Windows.");
+  assert.equal(validName("nul.txt"), "Ese nombre está reservado en Windows.");
   assert.equal(validName("console.txt"), null, "a name that only contains a reserved word is fine");
-  assert.equal(validName("a".repeat(256)), "Name is too long.");
+  assert.equal(validName("a".repeat(256)), "El nombre es demasiado largo.");
 });
 
 test("deleting a folder says how many entries go with it", () => {
   assert.deepEqual(deleteMessage("notes.md", null), {
-    title: "Delete notes.md?",
-    message: "This cannot be undone.",
-    confirm: "Delete",
+    title: "¿Eliminar notes.md?",
+    message: "Esto no se puede deshacer.",
+    confirm: "Eliminar",
     danger: true,
   });
   assert.deepEqual(deleteMessage("src", 1), {
-    title: "Delete src?",
-    message: "Its 1 entry inside is deleted too. This cannot be undone.",
-    confirm: "Delete",
+    title: "¿Eliminar src?",
+    message: "Se elimina también 1 elemento de dentro. Esto no se puede deshacer.",
+    confirm: "Eliminar",
     danger: true,
   });
-  assert.deepEqual(deleteMessage("src", 7).message, "Its 7 entries inside are deleted too. This cannot be undone.");
-  assert.deepEqual(deleteMessage("src", 0).message, "The folder is empty. This cannot be undone.");
-  assert.deepEqual(deleteMessage("src", 500).message, "At least 500 entries inside are deleted too. This cannot be undone.");
+  assert.deepEqual(deleteMessage("src", 7).message, "Se eliminan también 7 elementos de dentro. Esto no se puede deshacer.");
+  assert.deepEqual(deleteMessage("src", 0).message, "La carpeta está vacía. Esto no se puede deshacer.");
+  assert.deepEqual(deleteMessage("src", 500).message, "Se eliminan también al menos 500 elementos de dentro. Esto no se puede deshacer.");
 });
 
 // Unsaved text outlives the component that held it: the draft lives in sessionStorage, keyed by the space, the path

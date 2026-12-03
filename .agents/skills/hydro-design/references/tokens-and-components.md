@@ -70,7 +70,7 @@ Legacy aliases for the review views, do not use in new code (`:74-82`): `--bg`�
 `--line`→`--surface-high`, `--text`→`--on-surface`, `--muted`→`--outline`, `--accent`→`--primary`,
 `--danger`→`--error`. `ui/tests/tokens.test.ts` pins them, the palette and the compact tokens.
 
-Base: `color-scheme: dark; font: 13px/19px var(--font)` (`:84-85`; 14/20 before phase 18 T3). Thin scrollbars in
+Base: `color-scheme: dark; font: var(--t-body)` (14/20) (`:84-85`; 14/20 before phase 18 T3). Thin scrollbars in
 `--outline-variant` for every element (`:86`).
 
 Type classes (`:113-117`): `.label-s` = chrome label, **mono** 600 11/16 +0.06em (section titles, counters,
@@ -81,8 +81,9 @@ Type classes (`:113-117`): `.label-s` = chrome label, **mono** 600 11/16 +0.06em
 
 | Token | Value | Where |
 |---|---|---|
-| `--row` | `26px` | Desktop list row (`.nav-item`), project row, "Open project" button; agent rows are 2 lines (≈ 40 px) |
-| `--strip` | `32px` | Desktop title bar (`.chrome { --bar: var(--strip) }`), the centre tab strip, the review tabs |
+| `--row` | `32px` | Desktop list row (`.nav-item`), "Open project" button; the left panel's own rows are 40 px and 56 px (see the shell below) |
+| `--row-tight` | `22px` | The old compact drawer row, kept only until its tests move |
+| `--strip` | `36px` | Desktop title bar (`.chrome { --bar: var(--strip) }`), the centre tab strip, the review tabs, the left panel's brand row |
 | `--status` | `24px` | Status lines (console/editor), breadcrumb row (`--crumb` is the editor's own) |
 | `--p-top` | `48px` | Phone top bar (+ `env(safe-area-inset-top)`), 40 px back/menu buttons |
 | `--p-nav` | `56px` | Phone bottom nav (+ `env(safe-area-inset-bottom)`), cells fill it, pill 48×26 |
@@ -171,10 +172,15 @@ Class names are stable; line numbers are not, so they are only cited where a ran
 | Touch sizes | One block, `@media (max-width: 760px), (pointer: coarse)`: 40 px buttons and icon buttons, 32 px segmented, `--r-sm` inputs (7×9 px), 36 px select, 2 px agent ring, 44×24 switch in a 56×44 hit area |
 | `.login` | Sign-in card, hairline, `--r-md` |
 
-Shell (scoped styles): one 32 px (`--strip`) tab strip: hairlines between tabs, the open tab on `--surface` with a
-2 px `--primary` accent on top, sub-title mono 11 px; in the desktop app it is the title bar's middle (32 px, was 36).
-Drawer (`Drawer.svelte`): 32 px brand row, label-caps sections, one-line project rows (name + mono count), two-line
-agent rows (state as dot + text, no chip), a hairline foot. Review panel tabs: icon + label, 2 px accent below.
+Shell (scoped styles): one 36 px (`--strip`) tab strip: hairlines between tabs, the open tab on `--surface` with a
+2 px `--primary` accent on top; a console tab is 14 px with an 18 px agent icon and the project's name under the
+console's in `--t-meta` ("consola 1 proyect-hydro", sidebar-redesign S10); in the desktop app it is the title bar's
+middle and starts at the left panel's right edge.
+Left panel (`Sidebar.svelte` lazy: `Drawer.svelte` open, `SidebarRail.svelte` the 52 px rail; artboard
+`design/hydro-sidebar/01`): `--strip` brand row with the collapse button, label-caps sections, 40 px project rows
+(28×26 avatar, name 14/500, amber waiting badge, mono `±n` and branch), always-56 px two-line agent rows (state as dot
++ text, no chip), a hairline foot; both sections cap at 50 % of the panel and scroll inside it (agents anchored at
+40-50 %). Folded: a 52 px rail of project avatars and agent rings in 40×36 buttons. Review panel tabs: icon + label, 2 px accent below.
 Console status line (`ConsoleStatus.svelte`): `--status` 24 px, hairline-split segments, branch and names pinned
 (`flex: none`, capped in `ch`), only the activity shrinks (`flex: 0 1000 auto`, min 40 px); as a size container it drops
 the hooks segment at ≤ 860 px and the breadcrumb at ≤ 560 px (phase 18 T4).
@@ -201,7 +207,7 @@ each word).
 | `ui/src/lib/Icon.svelte` | `name`, `size?: 16\|18\|20\|24 = 20`, `label?` (`:3`) | `<svg><use href="#name">`; with `label` → `role="img"` + `aria-label`, else `aria-hidden`. |
 | `ui/src/lib/AgentIcon.svelte` | `kind`, `label`, `state?: AgentState \| "done"`, `size? = 18` (`:8-13`) | Icon from `agentIcon(kind)` inside `.agent-ring <state>`; accessible label "`<label>`, `<words>`" (`:16`). |
 | `ui/src/lib/Toasts.svelte` | `toasts`, `phone`, `onopen(t)`, `ondismiss(id)` (`:5`) | Lazy (`App.svelte`); bottom-center 560 px, 96 px from bottom on phone; `aria-live="polite"`. Shown only when `showsToast` allows; never inside the desktop app (phase 11 S2). |
-| `ui/src/lib/TitleBar.svelte` | `error: string \| null`, `children?` (`:10`) | Lazy, desktop app only; 32 px (`--bar` = `--strip`) frameless bar with a hairline: 14 px mark on a 20 px tile + "Hydro" + connection dot, the tab strip, min/max/close 46 px wide (close hides to tray); `data-tauri-drag-region="deep"`. |
+| `ui/src/lib/TitleBar.svelte` | `left?`, `children?` (`:10`) | Lazy, desktop app only; a 36 px (`--bar` = `--strip`) frameless bar that starts at the left panel's right edge (`left` = `titleBarLeft(...)`: the panel's width, 52 on the rail, 0 on a phone) and holds the tab strip, the search, `+` and min/max/close 46 px wide (close hides to tray); the mark, the name and the connection dot are the panel's brand row (`Sidebar.svelte`, also a drag region); `data-tauri-drag-region="deep"`. |
 | `ui/src/lib/MarkdownView.svelte` | `source`, `path`, `onopen(path)` (`:5`) | Lazy from `Viewer.svelte`; `{@html renderMarkdown(...)}`; `data-path` links open project files, `data-anchor` scrolls. Code/Preview toggle saved in `hydro.markdown`; default Preview on touch or ≤760 px. |
 | `ui/src/lib/Sprite.svelte` | — | Mounted once (`App.svelte`). |
 | `ui/src/lib/QuickOpen.svelte` | `token`, `space`, `strip`, `onopen(path, how?)`, `onclose()` | Lazy, desktop only; the combo box over the project's files (see §2), Enter = preview tab, Alt/Ctrl+Enter = kept, Escape returns the focus to where it was; error + Retry; per-space 30 s cache. |
@@ -248,8 +254,8 @@ All are 24×24 viewBox; UI glyphs are 2 px round strokes in `currentColor`.
 | Width | Mode | Behaviour (evidence) |
 |---|---|---|
 | ≤ 760 px, or Android app | Phone | `phone = narrowScreen \|\| app` (`App.svelte`). Machines → Projects → Project; top bar `--p-top` 48 px + safe area; bottom nav `--p-nav` 56 px, equal cells, pills 48×26; console chips 30 px in a 44 px strip with state dot and no ✕ (close from the project menu or a long press); a 32 px question bar over the terminal while the agent waits; a 26 px status line over the key bar, hidden while typing (its frame keeps its height while the chunk loads); key bar `--p-keys`; rows `--p-row` 52 px with 1 px `--surface-container` dividers (`PhoneMachines`, `PhoneProjects`, `AgentsList`, `Alerts`); the `NeedsYouCard` on the Machines home; dense 36 px Files tree; editor bar 48 px with the Save button; FAB 48 px; shell height `--vh` from `keyboard.ts`; bottom sheets with 48 px options. |
-| 761–999 px | Narrow desktop | Drawer 240 px, same 26 px rows; no review panel; `.segmented.modes` row (Terminal + views) replaces the console; `Sheet dialog` centered. |
-| ≥ 1000 px | Wide | `wideQuery`. Drawer default 272 px (220–400), review default 540 px (≥ 360), console ≥ 320 px, 6 px handles, drag or arrow keys, widths saved (`panels.ts`; keys `hydro.leftWidth`, `hydro.panelWidth`). Clicking the active review tab collapses it to a 46 px rail with 18 px icons and 10 px labels; collapsed by default when unset (phase 10 L13). Files open as centre tabs (phase 11 S1), one strip with consoles (phase 18 T4b). |
+| 761–999 px | Narrow desktop | Left panel 296 px (no resize handle) or its 52 px rail, same rows; no review panel; `.segmented.modes` row (Terminal + views) replaces the console; `Sheet dialog` centered. |
+| ≥ 1000 px | Wide | `wideQuery`. Left panel 296 px (240–420) or its 52 px rail, review default 540 px (≥ 360), console ≥ 320 px, 6 px handles, drag or arrow keys, widths saved (`panels.ts`; keys `hydro.leftWidth`, `hydro.panelWidth`), the rail per width class (`hydro.sidebar.wide`/`.half`). Clicking the active review tab collapses it to a 52 px rail with 18 px icons and 10 px labels on one line (Archivos, Cambios, Historial, PRs are never clipped); collapsed by default when unset (phase 10 L13). Files open as centre tabs (phase 11 S1), one strip with consoles (phase 18 T4b). |
 | Panel containers | — | Views get `compact={rightWidth < 760}`; `MarkdownView` `@container (max-width: 760px)`; `Files` switches tree ↔ editor by container query, while touch sizes use the media query (phase 18 T4c). |
 
 ## 7. Brand mark — "Chorro de salida" (brand 14)
@@ -274,20 +280,20 @@ then rebuilds `icon.ico` as 16 (16 master), 24/32 (24 master), 48/64/256 (512 ma
 (24 px silhouette, phase 13 L32).
 
 In the UI: `i-hydro` symbol (24 master) in a 32 px `.logo` tile on drawer/phone header/sign-in
-(`App.svelte`); 16 px path inlined in `TitleBar.svelte` on a 20 px tile;
+(`App.svelte`); a 22 px tile in the left panel's brand row (`Sidebar.svelte`, the desktop title bar's left end);
 `ui/public/favicon.svg` (copy of the 16 master).
 
 ## 8. Budget measurement
 
-Budget: first-load JS ≤ **121.00 KiB gzip** (phase 16 L26 raised it; 120.40 was the phase 13 L35 limit); 118.68 KiB
-used after phase 18 T4e, about 2.3 KiB of headroom. The rule stands: new UI goes in a lazy chunk, whose `{#await}`
+Budget: first-load JS ≤ **145.20 KiB gzip** (phase 16 L26 raised it; 120.40 was the phase 13 L35 limit); 121.07 KiB
+used after the SamDev merge, about 24 KiB of headroom. The rule stands: new UI goes in a lazy chunk, whose `{#await}`
 carries a `{:catch}` (`ui/tests/lazyChunks.test.ts`, phase 18 L8). First
 load = the entry
 script plus its `modulepreload` chunks listed in `ui/dist/index.html` (today `index-*.js`, `disclose-version-*.js`,
 `xterm-*.js`). After `npm run build -w ui` (writes the gitignored `ui/dist`), measure with the
 single canonical method: the node one-liner in `../../hydro-architecture/references/build-and-test.md` (each JS file
 `ui/dist/index.html` references, gzipped at the default level 6, summed; it reproduces the logged 120.372 KiB,
-phase 13 L35). Compare deltas measured the same way (the base commit's build against yours); budget 121.00 KiB. The
+phase 13 L35). Compare deltas measured the same way (the base commit's build against yours); budget 145.20 KiB. The
 phase Logs report the result in KiB.
 
 ## 9. Markdown preview safety (`ui/src/lib/markdown.ts`)

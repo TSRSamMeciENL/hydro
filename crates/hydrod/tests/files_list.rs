@@ -132,15 +132,40 @@ async fn a_huge_tree_is_capped_and_says_so() {
     assert_eq!(&sorted, files, "a capped list is still sorted");
 }
 
+/// An ignored folder that sorts before the project's own folders (as `node_modules` does before `routes`) holds more
+/// files than the cap: with `?all=1` it must not crowd the project's own files out of the list.
+#[tokio::test]
+async fn with_all_an_ignored_folder_never_crowds_out_the_projects_own_files() {
+    let (_d, srv, space, root) = project().await;
+    let modules = root.join("node_modules");
+    let routes = root.join("routes");
+    std::fs::create_dir_all(&modules).unwrap();
+    std::fs::create_dir_all(&routes).unwrap();
+    std::fs::write(root.join(".gitignore"), "node_modules/\ntarget/\n*.log\n").unwrap();
+    std::fs::write(routes.join("web.php"), "<?php\n").unwrap();
+    for i in 0..20_001 {
+        std::fs::File::create(modules.join(format!("a{i:05}.txt"))).unwrap();
+    }
+    let files = list(&srv, &space, "?all=1").await;
+    assert!(files.files.contains(&"routes/web.php".to_string()), "an ignored folder hid the project's own file");
+    assert!(files.files.contains(&"node_modules/a00000.txt".to_string()), "ignored files are still listed while there is room");
+    assert_eq!(files.files.len(), 20_000, "the cap still bounds the list");
+    assert!(files.truncated, "not every file is listed");
+    // Without `all` nothing changed: the project's own files are the whole list.
+    let plain = list(&srv, &space, "").await;
+    assert!(plain.files.contains(&"routes/web.php".to_string()));
+    assert!(!plain.truncated);
+}
+
 #[tokio::test]
 async fn unknown_spaces_are_404_and_the_token_is_required() {
     let (_d, srv, space, _) = project().await;
     let res = srv.get(&format!("/api/spaces/{}/files", uuid::Uuid::new_v4())).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "space not found".into()));
+    assert_eq!(error(res).await, (StatusCode::NOT_FOUND, "espacio no encontrado".into()));
 
     let url = srv.url(&format!("/api/spaces/{}/files", space.id));
     let res = srv.client().get(&url).send().await.unwrap();
-    assert_eq!(error(res).await, (StatusCode::UNAUTHORIZED, "unauthorized".into()));
+    assert_eq!(error(res).await, (StatusCode::UNAUTHORIZED, "no autorizado".into()));
     let res = srv.client().get(&url).bearer_auth("not-a-key").send().await.unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 

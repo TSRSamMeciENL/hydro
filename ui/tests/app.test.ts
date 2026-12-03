@@ -94,11 +94,11 @@ test("the app's home lists only the paired machines; a browser still starts with
 
 test("the app links as \"Hydro app\" on its Android version", () => {
   assert.deepEqual(appLabel("Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"), {
-    name: "Hydro app",
+    name: "App de Hydro",
     platform: "Android 14 · app",
   });
-  assert.deepEqual(appLabel("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36"), { name: "Hydro app", platform: "Android 10 · app" });
-  assert.deepEqual(appLabel("Mozilla/5.0 (X11; Linux x86_64)"), { name: "Hydro app", platform: "Android · app" });
+  assert.deepEqual(appLabel("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36"), { name: "App de Hydro", platform: "Android 10 · app" });
+  assert.deepEqual(appLabel("Mozilla/5.0 (X11; Linux x86_64)"), { name: "App de Hydro", platform: "Android · app" });
 });
 
 test("Alerts replaces Processes in the phone's bottom navigation; an old saved Processes starts on machines", () => {
@@ -127,7 +127,7 @@ test("a new token is sent again everywhere; a machine that fails keeps waiting a
   const skip = new Set<string>();
   const put = async (key: string) => {
     puts.push(key);
-    if (key === "key-bbb") throw new Error("Cannot reach hydrod");
+    if (key === "key-bbb") throw new Error("No se puede llegar a hydrod");
   };
   await syncPush([entry("aa"), entry("bbb")], "tok-2", s, skip, put);
   assert.deepEqual(puts, ["key-aa", "key-bbb"]);

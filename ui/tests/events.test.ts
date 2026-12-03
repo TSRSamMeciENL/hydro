@@ -10,6 +10,7 @@ import {
   parseEvent,
   pollEvery,
   pushToast,
+  refreshesSpaces,
   type AgentEvent,
   type Toast,
 } from "../src/lib/events.ts";
@@ -64,7 +65,18 @@ test("an agent event for a console not listed yet changes nothing, so the caller
   assert.equal(applyAgent(before, event({ console_id: "c9" })), before);
 });
 
-test("only agent and notify frames are events", () => {
+test("a spaces event only says the list changed: the caller refreshes, and it is no agent or notify event", () => {
+  const changed = { type: "spaces" as const };
+  assert.deepEqual(parseEvent(JSON.stringify(changed)), changed);
+  assert.equal(refreshesSpaces(changed), true);
+  assert.equal(refreshesSpaces(event({})), false);
+  const notify = { type: "notify", console_id: "c1", space_id: "s1", kind: "claude", title: "t", body: "b" } as const;
+  assert.equal(refreshesSpaces(notify), false);
+  // A daemon older than the event never sends it, and a frame nobody knows is still no event.
+  assert.equal(parseEvent(JSON.stringify({ type: "spaces", extra: 1 }))?.type, "spaces");
+});
+
+test("only agent, notify and spaces frames are events", () => {
   assert.deepEqual(parseEvent(JSON.stringify(event({}))), event({}));
   const notify = { type: "notify", console_id: "c1", space_id: "s1", kind: "claude", title: "Claude Code is waiting in hydro", body: "Allow?" };
   assert.deepEqual(parseEvent(JSON.stringify(notify)), notify);
@@ -88,10 +100,15 @@ class FakeSocket {
   onmessage: ((m: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   closed = false;
+  /** The text frames the page sent. */
+  sent: string[] = [];
   url: string;
   constructor(url: string) {
     this.url = url;
     FakeSocket.all.push(this);
+  }
+  send(text: string) {
+    this.sent.push(text);
   }
   close() {
     this.closed = true;
@@ -144,11 +161,11 @@ test("the events socket reports up and down, reconnects with backoff, and stops 
 test("what an agent is doing reads with how long ago it said so", () => {
   const now = Date.parse("2026-11-21T10:00:00Z");
   const at = (secs: number) => ({ text: "Bash: npm test", since: new Date(now - secs * 1000).toISOString() });
-  assert.equal(activityLine(at(3), now), "Bash: npm test · just now");
-  assert.equal(activityLine(at(45), now), "Bash: npm test · 45s ago");
-  assert.equal(activityLine(at(185), now), "Bash: npm test · 3m ago");
-  assert.equal(activityLine(at(7300), now), "Bash: npm test · 2h ago");
-  assert.equal(activityLine(at(-5), now), "Bash: npm test · just now", "a clock slightly ahead is just now");
+  assert.equal(activityLine(at(3), now), "Bash: npm test · ahora mismo");
+  assert.equal(activityLine(at(45), now), "Bash: npm test · hace 45 s");
+  assert.equal(activityLine(at(185), now), "Bash: npm test · hace 3 min");
+  assert.equal(activityLine(at(7300), now), "Bash: npm test · hace 2 h");
+  assert.equal(activityLine(at(-5), now), "Bash: npm test · ahora mismo", "a clock slightly ahead is just now");
   assert.equal(activityLine({ text: "Thinking", since: "bad" }, now), "Thinking");
   assert.equal(activityLine(null, now), "");
   assert.equal(activityLine(undefined, now), "");
@@ -156,8 +173,8 @@ test("what an agent is doing reads with how long ago it said so", () => {
 
 test("the waiting banner says the agent's real question when it reported one, else that it needs a decision", () => {
   assert.equal(waitingText({ ...claude, state: "waiting", activity: { text: "Allow Bash: rm -rf dist?", since: "2026-11-21T10:00:00Z" } }), "Claude Code: Allow Bash: rm -rf dist?");
-  assert.equal(waitingText({ ...claude, state: "waiting", activity: null }), "Claude Code needs a decision");
-  assert.equal(waitingText({ kind: "pi", label: "Pi", pid: 1, state: "waiting" }), "Pi needs a decision", "older daemons send no activity");
+  assert.equal(waitingText({ ...claude, state: "waiting", activity: null }), "Claude Code necesita una decisión");
+  assert.equal(waitingText({ kind: "pi", label: "Pi", pid: 1, state: "waiting" }), "Pi necesita una decisión", "older daemons send no activity");
 });
 
 const toast = (id: number, console_id: string, body = "b", machine = "local"): Toast => ({ id, machine, console_id, space_id: "s1", kind: "claude", title: "t", body });
@@ -183,9 +200,45 @@ test("#console=<id> in the address names a console to open; anything else does n
 test("an agent event carries whether the agent reports through hooks; an older daemon's event leaves it unknown", () => {
   const silent = applyAgent(spaces(), event({ state: "idle", source: "terminal", hooks: "silent" }));
   assert.equal(silent[0].consoles[0].agent?.hooks, "silent");
-  const reporting = applyAgent(spaces(), event({ hooks: "reporting" }));
-  assert.equal(reporting[0].consoles[0].agent?.hooks, "reporting");
+  const reporting = applyAgent(spaces(), event({ hooks: "informa" }));
+  assert.equal(reporting[0].consoles[0].agent?.hooks, "informa");
   const older = applyAgent(spaces(), event({}));
   assert.equal("hooks" in older[0].consoles[0].agent!, false);
   assert.deepEqual(parseEvent(JSON.stringify(event({ hooks: "silent" })))?.hooks, "silent");
+});
+
+test("the events socket hands out a way to send frames while it is up, and takes it back when it closes", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const real = globalThis.WebSocket;
+  FakeSocket.all = [];
+  globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+  try {
+    const feeds: (((text: string) => void) | null)[] = [];
+    const stop = connectEvents(
+      "ws://h/api/events?token=k",
+      () => {},
+      () => {},
+      (send) => feeds.push(send),
+    );
+    const sock = FakeSocket.all[0];
+    assert.deepEqual(feeds, [], "nothing to send on before the socket is up");
+    sock.onopen!();
+    assert.equal(feeds.length, 1);
+    feeds[0]!('{"type":"viewed","console_id":null}');
+    assert.deepEqual(sock.sent, ['{"type":"viewed","console_id":null}']);
+    // Down again: the sender is taken back, and the retry hands out a new one.
+    sock.onclose!();
+    assert.deepEqual(feeds.slice(1), [null]);
+    mock.timers.tick(1000);
+    assert.equal(FakeSocket.all.length, 2);
+    FakeSocket.all[1].onopen!();
+    assert.equal(typeof feeds[2], "function");
+    feeds[2]!('{"type":"viewed","console_id":"c1"}');
+    assert.deepEqual(FakeSocket.all[1].sent, ['{"type":"viewed","console_id":"c1"}']);
+    stop();
+    assert.equal(FakeSocket.all[1].closed, true);
+  } finally {
+    globalThis.WebSocket = real;
+    mock.timers.reset();
+  }
 });

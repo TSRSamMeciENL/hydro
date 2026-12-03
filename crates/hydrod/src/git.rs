@@ -42,17 +42,17 @@ enum GitErr {
 impl From<GitErr> for ApiErr {
     fn from(e: GitErr) -> Self {
         match e {
-            GitErr::NotRepo => ApiErr(StatusCode::BAD_REQUEST, "not a git repository".into()),
+            GitErr::NotRepo => ApiErr(StatusCode::BAD_REQUEST, "no es un repositorio git".into()),
             GitErr::Untrusted => ApiErr(
                 StatusCode::BAD_REQUEST,
-                "git refuses this repository (dubious ownership); add it to safe.directory".into(),
+                "git rechaza este repositorio (propiedad dudosa); agrégalo a safe.directory".into(),
             ),
-            GitErr::InvalidRef => ApiErr(StatusCode::BAD_REQUEST, "invalid ref".into()),
-            GitErr::UnknownRef(r) => ApiErr(StatusCode::BAD_REQUEST, format!("unknown ref: {r}")),
+            GitErr::InvalidRef => ApiErr(StatusCode::BAD_REQUEST, "ref inválida".into()),
+            GitErr::UnknownRef(r) => ApiErr(StatusCode::BAD_REQUEST, format!("ref desconocida: {r}")),
             // What git said is the only useful answer here (a corrupt index, a locked file...): pass it on.
             GitErr::Failed(msg) => {
                 tracing::error!("git failed: {msg}");
-                ApiErr(StatusCode::INTERNAL_SERVER_ERROR, format!("git failed: {msg}"))
+                ApiErr(StatusCode::INTERNAL_SERVER_ERROR, format!("git falló: {msg}"))
             }
         }
     }
@@ -85,7 +85,7 @@ where
             cmd
         }
         Some((distro, path)) => {
-            let mut cmd = crate::wsl::command(wsl).ok_or_else(|| GitErr::Failed("cannot run WSL".into()))?;
+            let mut cmd = crate::wsl::command(wsl).ok_or_else(|| GitErr::Failed("no se puede ejecutar WSL".into()))?;
             // Without a shell; Windows variables do not reach Linux, so `env` sets them there.
             cmd.args(["-d", distro, "--cd", path, "--exec", "env"]).args(vars.map(|(k, v)| format!("{k}={v}"))).arg("git");
             cmd
@@ -106,13 +106,13 @@ where
     // Windows git keeps its own timeout, exactly as before.
     let out = match &in_wsl {
         Some(_) => crate::wsl::output_within(cmd, TIMEOUT).await.ok_or_else(|| {
-            let why = if crate::wsl::stopping() { "hydrod is stopping".to_string() } else { format!("timed out after {} s", TIMEOUT.as_secs()) };
+            let why = if crate::wsl::stopping() { "hydrod se está deteniendo".to_string() } else { format!("se agotó el tiempo tras {} s", TIMEOUT.as_secs()) };
             GitErr::Failed(why)
         })?,
         None => tokio::time::timeout(TIMEOUT, cmd.output())
             .await
-            .map_err(|_| GitErr::Failed(format!("timed out after {} s", TIMEOUT.as_secs())))?
-            .map_err(|e| GitErr::Failed(format!("cannot run git: {e}")))?,
+            .map_err(|_| GitErr::Failed(format!("se agotó el tiempo tras {} s", TIMEOUT.as_secs())))?
+            .map_err(|e| GitErr::Failed(format!("no se puede ejecutar git: {e}")))?,
     };
     if out.status.success() {
         return Ok(out.stdout);
@@ -434,7 +434,7 @@ pub async fn log(
 ) -> Result<Json<CommitLog>, ApiErr> {
     let limit = q.limit.unwrap_or(50);
     if !(1..=200).contains(&limit) {
-        return Err(ApiErr(StatusCode::BAD_REQUEST, "limit must be between 1 and 200".into()));
+        return Err(ApiErr(StatusCode::BAD_REQUEST, "limit debe estar entre 1 y 200".into()));
     }
     let dir = space_dir(&d, space).await?;
     let repo = Repo::open(&dir, &d.inner.wsl_command).await?;
@@ -777,7 +777,7 @@ mod tests {
         let ended = tokio::time::timeout(std::time::Duration::from_secs(5), call).await;
         crate::wsl::resume();
         let err = ended.expect("the git call ended with the daemon").unwrap().expect_err("not a success");
-        assert!(matches!(err, GitErr::Failed(ref why) if why.contains("stopping")), "{err:?}");
+        assert!(matches!(err, GitErr::Failed(ref why) if why.contains("deteniendo")), "{err:?}");
     }
 
     #[test]

@@ -26,7 +26,17 @@ export interface NotifyEvent {
   body: string;
 }
 
-export type DaemonEvent = AgentEvent | NotifyEvent;
+/** A space or one of its consoles changed (created, renamed, reordered, deleted, exited): read the list again. */
+export interface SpacesEvent {
+  type: "spaces";
+}
+
+export type DaemonEvent = AgentEvent | NotifyEvent | SpacesEvent;
+
+/** Whether `e` says the spaces or their consoles changed, so the caller reads `GET /api/spaces` again at once. A type
+ *  guard: once it returns false, `e` is an agent or notify event again. An older daemon never sends it (the caller keeps
+ *  its own poll). */
+export const refreshesSpaces = (e: DaemonEvent): e is SpacesEvent => e.type === "spaces";
 
 /** A notification shown in the page, for a console of `machine` (`CURRENT` or a paired machine's id). */
 export interface Toast extends Omit<NotifyEvent, "type"> {
@@ -56,7 +66,7 @@ export function applyAgent(spaces: Space[], e: AgentEvent): Space[] {
 export function parseEvent(text: string): DaemonEvent | null {
   try {
     const e = JSON.parse(text);
-    return e?.type === "agent" || e?.type === "notify" ? e : null;
+    return e?.type === "agent" || e?.type === "notify" || e?.type === "spaces" ? e : null;
   } catch {
     return null;
   }
@@ -68,16 +78,26 @@ export const backoff = (n: number) => Math.min(30_000, 1000 * 2 ** n);
 /** How often the spaces refresh: a safety net while events arrive live, the old polling while they do not. */
 export const pollEvery = (live: boolean) => (live ? 30_000 : 2_500);
 
-/** Keeps a socket to `url` open, reconnecting with `backoff`; an older daemon without the endpoint just stays down. */
-export function connectEvents(url: string, onEvent: (e: DaemonEvent) => void, onLive: (up: boolean) => void): () => void {
+/** Keeps a socket to `url` open, reconnecting with `backoff`; an older daemon without the endpoint just stays down.
+ *  `onSocket` receives a way to send text frames while the socket is up, and `null` once it is down (or replaced), so a
+ *  client can report on it — the viewed console goes over this socket. */
+export function connectEvents(
+  url: string,
+  onEvent: (e: DaemonEvent) => void,
+  onLive: (up: boolean) => void,
+  onSocket?: (send: ((text: string) => void) | null) => void,
+): () => void {
   let ws: WebSocket | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let tries = 0;
   let stopped = false;
   const open = () => {
     const s = (ws = new WebSocket(url));
+    let up = false;
     s.onopen = () => {
       tries = 0;
+      up = true;
+      onSocket?.((text) => up && s.send(text));
       onLive(true);
     };
     s.onmessage = (m) => {
@@ -85,6 +105,8 @@ export function connectEvents(url: string, onEvent: (e: DaemonEvent) => void, on
       if (e) onEvent(e);
     };
     s.onclose = () => {
+      up = false;
+      onSocket?.(null);
       onLive(false);
       if (!stopped) timer = setTimeout(open, backoff(tries++));
     };
@@ -100,9 +122,9 @@ export function connectEvents(url: string, onEvent: (e: DaemonEvent) => void, on
 function ago(iso: string, now: number): string {
   const s = (now - Date.parse(iso)) / 1000;
   if (!Number.isFinite(s)) return "";
-  if (s < 10) return "just now";
-  if (s < 60) return `${Math.floor(s)}s ago`;
-  return s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`;
+  if (s < 10) return "ahora mismo";
+  if (s < 60) return `hace ${Math.floor(s)} s`;
+  return s < 3600 ? `hace ${Math.floor(s / 60)} min` : `hace ${Math.floor(s / 3600)} h`;
 }
 
 /** "Bash: npm test · 3m ago"; empty without an activity. */

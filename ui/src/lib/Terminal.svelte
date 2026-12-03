@@ -5,10 +5,11 @@
   import "@xterm/xterm/css/xterm.css";
   import { consoleSocketUrl } from "./api";
   import { applyEdit, keyToSequence, SENTINEL } from "./directInput";
-  import { inUse, nudge, sizeToSend, usable, type Grid } from "./terminalSize";
-  import type { WebglAddon } from "@xterm/addon-webgl";
+  import { fits, inUse, sizeToSend, usable, type Grid } from "./terminalSize";
 
-  let { token, consoleId }: { token: string; consoleId: string } = $props();
+  // `boundkey`: whether the app runs an action on this key. It is taken out of xterm's hands so the app's dispatcher
+  // performs it; a key nobody bound (a plain Ctrl+letter above all) still reaches the shell.
+  let { token, consoleId, boundkey = () => false }: { token: string; consoleId: string; boundkey?: (e: KeyboardEvent) => boolean } = $props();
 
   let host: HTMLDivElement;
   let term: Terminal;
@@ -108,12 +109,13 @@
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
+    // xterm labels its own field in English; the page's text is Spanish (sidebar-redesign S9).
+    term.textarea?.setAttribute("aria-label", "Entrada de la terminal");
+    term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && boundkey(e)));
 
     let disposed = false;
     /** The last size sent to the daemon, so the same grid is not sent twice (see `sizeToSend`). */
     let sent: Grid | undefined;
-    /** The WebGL renderer while it is loaded (desktop only); its glyph atlas is what a blurry terminal has wrong. */
-    let renderer: WebglAddon | undefined;
     let exited = false;
     /** While the scrollback is replayed, replies xterm generates to old queries must not reach the shell. */
     let replaying = false;
@@ -121,14 +123,14 @@
     /** When the page was last shown (performance clock); a page loaded visible counts from its load. */
     let shownAt = document.hidden ? -Infinity : 0;
     /** Fits the terminal unless it is hidden or collapsed (a minimized window, a hidden layer): then it keeps its size. */
-    const fits = () => usable(fit.proposeDimensions()) && (fit.fit(), true);
+    const measure = () => usable(fit.proposeDimensions()) && (fit.fit(), true);
 
     /** Whether this device is the one in use, which is what makes the daemon apply a size at all. */
     const useFlag = () => inUse(!document.hidden, navigator.userActivation?.isActive, performance.now() - shownAt);
 
     /** Tells the daemon the grid the terminal shows, unless this fit has nothing new to say (`force`: attaching). */
     const resize = (force = false) => {
-      if (!fits()) return;
+      if (!measure()) return;
       const size = sizeToSend({ cols: term.cols, rows: term.rows }, sent, force);
       if (!size) return;
       sent = size;
@@ -139,44 +141,27 @@
     };
 
     /**
-     * Measures the host again and tells the daemon the grid it then shows. The fit below runs with whatever cell size the
-     * terminal has at that moment, which is not the host's: xterm measures its cell when its renderer (WebGL, loaded on
-     * demand) and the system font are ready. Neither changes the host's size, so no resize observer fires; a terminal
-     * mounted in an already laid out host would keep a grid that does not fill it, with the shell wrapping early, until
-     * something else resized the window (phase 17, S6). They ask for this fit instead.
+     * Fits the terminal once the frame that changed it has run. The mount, the socket opening, the renderer loading and
+     * the system font finishing all ask for a fit, several of them before any layout has happened: measured in the same
+     * task, each measured an unsettled host and fitted its own grid, and the daemon got every one of them (S3). Their
+     * asks for one frame are one fit, made after the layout, and the strongest ask keeps its force.
      */
-    const refit = () => resize();
+    const scheduled = fits(
+      (run) => requestAnimationFrame(run),
+      (id) => cancelAnimationFrame(id),
+      (want) => resize(want === "force"),
+    );
 
     /**
-     * Redraws what is already in the buffer: the WebGL renderer's glyph atlas is built at whatever cell it had when it
-     * loaded, and glyphs stay blurry (and stale spans of rows stay blank) until it is rebuilt at the cell the font and the
-     * fit settle on.
+     * The status line's Redraw button and the replay ending: measure again, rebuild the glyph atlas, make the program
+     * repaint (`redraw` in terminalRedraw.ts, loaded on first use so it stays out of the first-load bundle).
      */
-    const repaint = () => {
-      if (disposed || term.rows < 1) return;
-      renderer?.clearTextureAtlas();
-      term.refresh(0, term.rows - 1);
-    };
-
-    /**
-     * Makes the console's program redraw its screen by changing the grid and giving it back (`nudge` in terminalSize.ts):
-     * a TUI repaints every row on a resize, which is the only way a just-attached terminal gets back the drawing the
-     * replay dropped.
-     */
-    const redrawProgram = () => {
-      const frames = nudge({ cols: term.cols, rows: term.rows });
-      if (!frames.length) return;
-      const in_use = useFlag();
-      for (const f of frames) send({ type: "resize", cols: f.cols, rows: f.rows, in_use });
-      // The console ends on the grid the terminal shows, so the next fit compares against that one.
-      sent = frames[frames.length - 1];
-    };
-
-    /** The status line's Redraw button: measure again, rebuild the atlas, make the program repaint. */
     redrawNow = () => {
       resize(true);
-      repaint();
-      redrawProgram();
+      import("./terminalRedraw").then((r) => {
+        // The nudge's last frame is the grid the console ends on, so the next fit compares against it.
+        if (!disposed) sent = r.redraw(term, usable, send, useFlag()) ?? sent;
+      }, () => {});
     };
 
     if (!narrow && !touch) {
@@ -189,22 +174,22 @@
           webgl.onContextLoss(() => {
             // The DOM renderer takes over with its own cell size.
             webgl.dispose();
-            if (renderer === webgl) renderer = undefined;
-            refit();
+            scheduled.ask("fit");
           });
           term.loadAddon(webgl);
-          renderer = webgl;
           // The atlas this addon built on load used the cell it could measure then; rebuilding it at the settled cell is
-          // what takes the terminal from blurry to sharp.
-          repaint();
-          refit();
+          // what takes the terminal from blurry to sharp. The renderer also measures its own cell when it draws, which is
+          // not the one the fits before it measured.
+          term.clearTextureAtlas();
+          scheduled.ask("fit");
         })
         .catch(() => {
-          // Falls back to the DOM renderer.
+          // Falls back to the DOM renderer, whose cell only the next frame measures.
+          scheduled.ask("fit");
         });
     }
     // System fonts load after the first layout, and a cell measured before that is the wrong width.
-    document.fonts?.ready.then(() => refit()).catch(() => {});
+    document.fonts?.ready.then(() => scheduled.ask("fit")).catch(() => {});
 
     const connect = () => {
       const socket = new WebSocket(consoleSocketUrl(token, consoleId));
@@ -213,8 +198,9 @@
         // The daemon replays its scrollback on every attach.
         term.reset();
         replaying = true;
-        // Attaching asserts this device's size, even when it is the one already in use.
-        resize(true);
+        // Attaching asserts this device's size, even when it is the one already in use. It is measured in the next
+        // frame so the daemon gets the settled grid before its replay, never a pre-layout one.
+        scheduled.ask("force");
       };
       socket.onmessage = (ev) => {
         if (typeof ev.data === "string") {
@@ -225,13 +211,11 @@
               replaying = false;
               // Attaching replays the scrollback without the cursor moves a TUI draws with, and the atlas may still be the
               // first one: show the screen again now rather than when the agent next writes something.
-              repaint();
-              resize(true);
-              redrawProgram();
+              redrawNow?.();
             });
           } else if (msg.type === "exit") {
             exited = true;
-            term.write(`\r\n\x1b[90m[process exited${msg.code == null ? "" : " with code " + msg.code}]\x1b[0m\r\n`);
+            term.write(`\r\n\x1b[90m[proceso finalizado${msg.code == null ? "" : " con código " + msg.code}]\x1b[0m\r\n`);
           }
         } else {
           term.write(new Uint8Array(ev.data));
@@ -265,24 +249,24 @@
     const input = term.onData((data) => {
       if (!replaying) send({ type: "input", data });
     });
-    const observer = new ResizeObserver(() => resize());
+    const observer = new ResizeObserver(() => scheduled.ask("fit"));
     observer.observe(host);
     // Opening the app or bringing its window back is using this device.
     const onShown = () => {
       if (document.hidden) return;
       shownAt = performance.now();
       // Coming back is using this device: it takes the console's size back, even if it never changed here.
-      resize(true);
+      scheduled.ask("force");
     };
     document.addEventListener("visibilitychange", onShown);
-    fits();
+    scheduled.ask("fit");
     connect();
     if (!narrow) term.focus();
 
     return () => {
       disposed = true;
       redrawNow = undefined;
-      renderer = undefined;
+      scheduled.cancel();
       unbindTouch();
       stopKeyboard();
       clearTimeout(retry);
@@ -312,7 +296,7 @@
     autocapitalize="off"
     spellcheck="false"
     enterkeyhint="enter"
-    aria-label="Terminal input"
+    aria-label="Entrada de la terminal"
   ></textarea>
 {/if}
 

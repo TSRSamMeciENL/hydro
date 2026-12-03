@@ -57,12 +57,12 @@ test("maximize toggles the window and reports the state it ended in", async () =
 });
 
 test("the maximize button shows restore while the window is maximized", () => {
-  assert.equal(maximizeLook(false).label, "Maximize");
-  assert.equal(maximizeLook(true).label, "Restore");
+  assert.equal(maximizeLook(false).label, "Maximizar");
+  assert.equal(maximizeLook(true).label, "Restaurar");
   assert.notEqual(maximizeLook(false).path, maximizeLook(true).path, "a different icon for each state");
 });
 
-test("the collapsed review rail is slim with small icons", () => {
-  assert.ok(RAIL >= 44 && RAIL <= 48, `rail ${RAIL} px`);
+test("the collapsed review rail is slim, holds its labels and keeps small icons", () => {
+  assert.ok(RAIL >= 50 && RAIL <= 56, `rail ${RAIL} px`);
   assert.equal(RAIL_ICON, 18);
 });

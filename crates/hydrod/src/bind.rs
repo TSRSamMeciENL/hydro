@@ -14,8 +14,8 @@ pub struct BindOpts {
 /// Resolves the listen address; `tailscale_ip` is called only for `--tailscale`.
 pub fn resolve(opts: &BindOpts, tailscale_ip: impl FnOnce() -> anyhow::Result<IpAddr>) -> anyhow::Result<SocketAddr> {
     match (opts.bind, opts.tailscale) {
-        (Some(_), true) => anyhow::bail!("--bind and --tailscale cannot be used together"),
-        (Some(_), _) if opts.port.is_some() => anyhow::bail!("--port cannot be used with --bind; put the port in --bind"),
+        (Some(_), true) => anyhow::bail!("--bind y --tailscale no se pueden usar juntos"),
+        (Some(_), _) if opts.port.is_some() => anyhow::bail!("--port no se puede usar con --bind; pon el puerto en --bind"),
         (Some(addr), false) => Ok(addr),
         (None, true) => Ok(SocketAddr::new(tailscale_ip()?, opts.port.unwrap_or(DEFAULT_PORT))),
         (None, false) => Ok(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), opts.port.unwrap_or(DEFAULT_PORT))),
@@ -28,13 +28,13 @@ pub fn tailscale_ipv4() -> anyhow::Result<IpAddr> {
     let out = std::process::Command::new(exe)
         .args(["ip", "-4"])
         .output()
-        .map_err(|e| anyhow::anyhow!("running `tailscale ip -4`: {e} (is Tailscale installed?)"))?;
+        .map_err(|e| anyhow::anyhow!("al ejecutar `tailscale ip -4`: {e} (¿está Tailscale instalado?)"))?;
     if !out.status.success() {
-        anyhow::bail!("`tailscale ip -4` failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        anyhow::bail!("`tailscale ip -4` falló: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let first = text.lines().next().unwrap_or("").trim();
-    first.parse().map_err(|_| anyhow::anyhow!("unexpected `tailscale ip -4` output: {first:?}"))
+    first.parse().map_err(|_| anyhow::anyhow!("salida inesperada de `tailscale ip -4`: {first:?}"))
 }
 
 #[cfg(test)]
@@ -69,9 +69,9 @@ mod tests {
     #[test]
     fn conflicting_flags_are_rejected() {
         let both = BindOpts { bind: Some("127.0.0.1:1".parse().unwrap()), tailscale: true, port: None };
-        assert_eq!(resolve(&both, no_tailscale).unwrap_err().to_string(), "--bind and --tailscale cannot be used together");
+        assert_eq!(resolve(&both, no_tailscale).unwrap_err().to_string(), "--bind y --tailscale no se pueden usar juntos");
         let port = BindOpts { bind: Some("127.0.0.1:1".parse().unwrap()), tailscale: false, port: Some(2) };
-        assert_eq!(resolve(&port, no_tailscale).unwrap_err().to_string(), "--port cannot be used with --bind; put the port in --bind");
+        assert_eq!(resolve(&port, no_tailscale).unwrap_err().to_string(), "--port no se puede usar con --bind; pon el puerto en --bind");
     }
 
     #[test]

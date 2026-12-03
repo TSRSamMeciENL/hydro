@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "comments": [
+    {
+      "id": "h8s8mezd",
+      "file": "01-rail-and-context-bar.html",
+      "selector": "body",
+      "excerpt": "01 · Riel colapsable + barra de contexto en la consola Panel izquierdo de 296 px con toda la app en monoespaciada (base 14 px, filas de 32 px). Proyectos arriba y agentes anclados abajo que crecen hacia arriba; cada bloque se detiene en la mitad de la altura y hace scroll interno. El botón de colaps",
+      "comment": "Esta muy compacto lo de proyecto y la de agentes esta muy baja para ser solo dos por defecto debe ser un poco mas alta",
+      "createdAt": "2026-11-27T21:34:32.566Z",
+      "status": "resolved",
+      "sentAt": "2026-11-27T21:34:32.584Z",
+      "resolvedAt": "2026-11-27T21:35:48.201Z",
+      "resolution": "Project rows 22→40 px with 28 px avatars; the agents block is now at least 30% tall, with 80 px cards when there are 3 or fewer agents and 56 px rows above that"
+    },
+    {
+      "id": "11gnxto2",
+      "file": "01-rail-and-context-bar.html",
+      "selector": "#root > section:nth-of-type(1) > div:nth-of-type(1) > nav > section:nth-of-type(2) > ul > li:nth-of-type(2) > button",
+      "excerpt": "✳ perseo-webconsole 2 Needs you Allow: php artisan migrate --force?",
+      "comment": "Los agentes deben estar de arriba hacia abajo",
+      "createdAt": "2026-11-27T21:37:00.503Z",
+      "status": "resolved",
+      "sentAt": "2026-11-27T21:37:00.516Z",
+      "resolvedAt": "2026-11-27T21:38:03.747Z",
+      "resolution": "Agents now listed top to bottom (first right under the Agents header) in the panel and the rail; the block stays anchored to the bottom and the notes match"
+    },
+    {
+      "id": "93crqfdb",
+      "file": "01-rail-and-context-bar.html",
+      "selector": "#root > section:nth-of-type(1) > div:nth-of-type(1) > nav > section:nth-of-type(1) > ul > li:nth-of-type(2) > button > span:nth-of-type(3) > span:nth-of-type(1)",
+      "excerpt": "1",
+      "comment": "Diminuye un poco el padding",
+      "createdAt": "2026-11-27T21:37:45.322Z",
+      "status": "resolved",
+      "sentAt": "2026-11-27T21:37:45.511Z",
+      "resolvedAt": "2026-11-27T21:38:32.319Z",
+      "resolution": "Needs-you badge in project rows trimmed: 18→16 px tall, horizontal padding 5→3 px, 10.5 px digit"
+    }
+  ]
+}
