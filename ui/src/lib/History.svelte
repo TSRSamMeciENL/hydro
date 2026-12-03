@@ -44,9 +44,13 @@
   );
   let current = $derived<FileDiff | null>(detail?.diff.files.find((f) => f.path === file) ?? null);
 
-  async function load(append: boolean) {
+  /** The branch chip's text: the branch's name, "separada (detached)" for a repository without one; nothing until the
+   * branch list answers, so a first load never shows a "detached" that is only the absence of an answer (S9, B2). */
+  let branchChip = $derived(branches === null ? null : (branches.current ?? "separada (detached)"));
+
+  async function load(append: boolean, start = true) {
     const mine = ++seq;
-    beginLoad(busy);
+    if (start) beginLoad(busy);
     const q = new URLSearchParams({ limit: String(PAGE), skip: String(append ? commits.length : 0) });
     if (onlyBranch && base) q.set("base", base);
     try {
@@ -88,7 +92,11 @@
     untrack(async () => {
       resetLoad(busy);
       resetLoad(detailBusy);
+      // The first load starts before the branch list is asked for, so the panel shows the bar and then its skeleton
+      // instead of an empty log and a "detached" chip while that request is in flight (S9, B2).
+      beginLoad(busy);
       commits = [];
+      branches = null;
       selected = null;
       detail = null;
       onlyBranch = false;
@@ -98,7 +106,7 @@
       } catch {
         branches = null;
       }
-      load(false);
+      load(false, false);
     });
   });
 
@@ -133,7 +141,7 @@
   <div class="list">
     {#if view.bar}<LoadBar label="Cargando historial" />{/if}
     <div class="colhead">
-      <span class="chip" title="Rama actual"><Icon name="i-branch" size={16} />{branches?.current ?? "separada (detached)"}</span>
+      {#if branchChip}<span class="chip" title="Rama actual"><Icon name="i-branch" size={16} />{branchChip}</span>{/if}
       {#if bases.length}
         <span class="grow"></span>
         <span class="label-m on-variant only">Solo esta rama frente a</span>
@@ -168,7 +176,7 @@
           <span class="meta"><span class="sha">{c.short}</span>{#if agent}<Icon name={agentIcon(agent)} size={16} />{/if}<span class="author">{c.author}</span></span>
         </button>
       {:else}
-        <div class="empty">{onlyBranch ? `No hay commits más allá de ${base}.` : "Aún no hay commits."}</div>
+        {#if !view.bar}<div class="empty">{onlyBranch ? `No hay commits más allá de ${base}.` : "Aún no hay commits."}</div>{/if}
       {/each}
       {#if hasMore}<button class="btn text sm more" onclick={() => load(true)} disabled={busy.loading}>{busy.loading ? "Cargando…" : "Cargar más"}</button>{/if}
     </div>
@@ -246,7 +254,7 @@
   .colhead .chip :global(svg) { width: 14px; height: 14px; flex: none; }
   .colhead select { max-width: 130px; min-height: 22px; padding: 0 4px; font: 11px var(--mono); }
   .grow { flex: 1; }
-  .only { white-space: nowrap; font: var(--t-meta); font-weight: 400; }
+  .only { font: var(--t-meta); font-weight: 400; }
   .commits { flex: 1; overflow: auto; padding: 2px 0 8px; }
   /* A commit: graph node and line, subject + relative time, then sha, agent icon and author (two 16-18 px lines). */
   .commit { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; grid-template-rows: 22px 16px; column-gap: 8px; width: 100%; padding: 4px 10px 4px 12px; position: relative; text-align: left; background: transparent; border-radius: 0; }
@@ -313,6 +321,8 @@
     .commit { grid-template-rows: 20px 18px; padding-block: 6px; }
     .colhead select { min-height: 36px; }
     .icon-btn.sm { width: 40px; height: 40px; }
+    /* "Solo esta rama frente a" wraps instead of losing its end on a 360 px phone (T9 advisory). */
+    .only { white-space: normal; }
   }
   .compact .diff { display: none; }
   .compact.file-open .files { display: none; }

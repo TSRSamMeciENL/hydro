@@ -58,3 +58,29 @@ test("every project row draws its branch, with the whole name in its title", () 
   assert.match(style, /\.br \{[^}]*text-overflow: ellipsis/, "a long branch truncates with an ellipsis");
   assert.deepEqual(branchLabel("feat/migracion-de-datos"), { text: "feat/migracion-de-datos", title: "Rama feat/migracion-de-datos" });
 });
+
+// T9 defect B3 (S8): the left project rows were 40 px with 14 px text while the right tree rows are 26 px and 13 px,
+// and the project filter only showed from 9 projects while artboard 01 (S8) always draws it.
+const drawerSrc = () => readFileSync(new URL("../src/lib/Drawer.svelte", import.meta.url), "utf8");
+const drawerStyle = () => ((drawerSrc().match(/<style>([\s\S]*?)<\/style>/) ?? ["", ""])[1]).replace(/\/\*[\s\S]*?\*\//g, "");
+
+test("left project rows share the right tree's --tree-row height, 13 px text and an 18 px tile (S8)", () => {
+  const style = drawerStyle();
+  const row = style.match(/\.spaces \.nav-item \{[^}]*\}/)?.[0] ?? "";
+  assert.match(row, /height: var\(--tree-row\)/, "the row is the right tree's 26 px");
+  assert.match(row, /font: 13px\/20px var\(--font\)/, "and its text the same 13 px");
+  const tile = style.match(/\.av \{[^}]*\}/)?.[0] ?? "";
+  assert.match(tile, /width: 18px/, "the tile is the artboard's 18 px");
+  assert.match(tile, /height: 18px/);
+});
+
+test("the project filter is always drawn, shaped like the right panel's search field (S8)", () => {
+  const src = drawerSrc();
+  assert.doesNotMatch(src, /showsProjectFilter/, "no visibility rule is left");
+  const markup = src.slice(0, src.indexOf("<style>"));
+  assert.match(markup, /<label class="filter">[\s\S]*?placeholder="Filtrar proyectos"/, "the field is a labelled search box");
+  assert.doesNotMatch(markup, /\{#if [^}]*\}\s*<label class="filter">/, "nothing hides it any more");
+  const filter = drawerStyle().match(/(?:^|\s)\.filter \{[^}]*\}/)?.[0] ?? "";
+  assert.match(filter, /height: 32px/, "the right panel's field height");
+  assert.match(filter, /border: 1px solid var\(--outline-variant\)/, "and its hairline edge");
+});

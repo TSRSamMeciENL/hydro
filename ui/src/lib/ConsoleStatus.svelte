@@ -127,10 +127,11 @@
   .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .br { max-width: 24ch; color: var(--on-surface); font: 12px/16px var(--mono); }
   .brseg .t.br { max-width: 24ch; }
-  /* The narrow desktop's Vista central selector (cases 5-6): 22 px tabs on one hairline, blocked when selected and
-     never wider than the bar, so it stays on one line. */
-  .modes { display: inline-flex; max-width: 100%; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); overflow: hidden; flex: 0 1 auto; }
-  .modes button { height: 22px; padding: 0 7px; border-radius: 0; background: transparent; color: var(--on-surface-variant); font: var(--t-meta); white-space: nowrap; }
+  /* The narrow desktop's Vista central selector (cases 5-6): 22 px tabs on one hairline, blocked when selected. Its
+     segments never shrink (a 761 px window cut "Historial" to "His…" and left PRs unreachable), so the strip scrolls
+     instead. */
+  .modes { display: inline-flex; max-width: 100%; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; flex: 0 1 auto; }
+  .modes button { flex: none; height: 22px; padding: 0 7px; border-radius: 0; background: transparent; color: var(--on-surface-variant); font: var(--t-meta); white-space: nowrap; }
   .modes button + button { border-left: 1px solid var(--outline-variant); }
   .modes button.on { background: var(--secondary-container); color: var(--on-secondary-container); }
   .modes .c { margin-left: 4px; font-weight: 600; color: var(--waiting); }
@@ -143,5 +144,6 @@
   /* The console frame is a size container (App.svelte .viewport): narrow frames cap the branch. */
   @container (max-width: 860px) {
     .br, .brseg .t.br { max-width: 16ch; }
+    .modes button { padding: 0 4px; font-size: 11px; }
   }
 </style>

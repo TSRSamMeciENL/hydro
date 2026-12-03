@@ -120,3 +120,12 @@ test("right-panel lists keep their row height on the density token so 32 px reac
     assert.match(style(name), /height: var\(--tree-row\)/, `${name} rows follow --tree-row`);
   }
 });
+
+// T9 defect B4: at the 296 px default the Changes list measured 306 px inside a 294 px box (the rows added a 6 px
+// margin on each side of width: 100 %), so a horizontal scrollbar appeared and the −N column was clipped. The inset
+// belongs to the list, and the rows fill what is left.
+test("the Changes list fits its panel: the row's inset comes out of its width, so nothing scrolls sideways (B4)", () => {
+  const row = style("Changes").match(/(?:^|\s)\.row \{[^}]*\}/)?.[0] ?? "";
+  assert.match(row, /margin: 0 6px/, "the row keeps its 6 px inset");
+  assert.match(row, /width: calc\(100% - 12px\)/, "which is taken out of its width, never added to 100 %");
+});

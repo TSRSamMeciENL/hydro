@@ -7,7 +7,7 @@
   import type { AgentInfo, Space } from "./api";
   import { machineStatus, type AgentRef } from "./machines";
   import { agentLook } from "./agentState";
-  import { agentRows, branchLabel, matchesProject, needYou, projectAvatar, showsProjectFilter, spaceBadge } from "./sidebar";
+  import { agentRows, branchLabel, matchesProject, needYou, projectAvatar, spaceBadge } from "./sidebar";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
@@ -49,7 +49,7 @@
   } = $props();
 
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  /** The filter box: only drawn from 9 projects (S1), and it searches names and paths. */
+  /** The filter box, always drawn (S8): it searches project names and paths. */
   let query = $state("");
   let shown = $derived(query.trim() ? spaces.filter((s) => matchesProject(s, query)) : spaces);
   let waiting = $derived(agents.filter((a) => a.agent.state === "waiting").length);
@@ -64,9 +64,10 @@
       <span class="n">{shown.length}</span>
       <button class="icon-btn sm mini" title="Abrir proyecto" aria-label="Abrir proyecto" onclick={oncreate}><Icon name="i-add" size={16} /></button>
     </div>
-    {#if showsProjectFilter(spaces.length)}
-      <input class="filter" type="search" placeholder="Filtrar proyectos" aria-label="Filtrar proyectos" bind:value={query} />
-    {/if}
+    <label class="filter">
+      <Icon name="i-search" size={16} />
+      <input type="search" placeholder="Filtrar proyectos" aria-label="Filtrar proyectos" bind:value={query} />
+    </label>
     <ul class="list spaces">
       {#each shown as space (space.id)}
         {@const on = space.id === activeSpaceId && page === "console"}
@@ -158,17 +159,21 @@
   .mini { width: 26px; height: 26px; color: var(--outline); }
   .mini:hover { color: var(--on-surface); }
   .mini :global(svg) { width: 14px; height: 14px; }
-  .filter { flex: none; margin: 0 10px 8px; width: calc(100% - 20px); height: 32px; padding: 0 8px; font: var(--t-meta); color: var(--on-surface); background: var(--surface); border: 1px solid var(--outline-variant); border-radius: var(--r-xs); }
-  .filter::placeholder { color: var(--outline); }
+  .filter { display: flex; align-items: center; gap: 6px; height: 32px; margin: 0 10px 8px; padding: 0 10px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); flex: none; }
+  .filter:focus-within { border-color: var(--primary); }
+  .filter :global(svg) { width: 14px; height: 14px; flex: none; }
+  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font: var(--t-body); color: var(--on-surface); min-width: 0; }
+  .filter input::placeholder { color: var(--outline); }
   .list { list-style: none; margin: 0; min-height: 0; overflow: auto; padding: 2px 0 8px; }
 
-  /* A project row: 40 px, a 28 px avatar, the name at 14/500 and, at the right, the waiting badge, ±N and the branch. */
+  /* A project row: the right tree's 26 px row and 13 px text (S8), an 18 px tile, and at the right the waiting badge,
+     the state dot and the branch. */
   .spaces { padding: 2px 6px 8px; }
   .spaces li { position: relative; margin-bottom: 2px; }
-  .spaces .nav-item { height: 40px; min-height: 40px; gap: 12px; padding: 0 10px; border-radius: var(--r-sm); }
-  .spaces .nav-item.active::before { left: -6px; top: 8px; bottom: 8px; width: 3px; }
+  .spaces .nav-item { height: var(--tree-row); min-height: var(--tree-row); gap: 7px; padding: 0 8px; border-radius: var(--r-xs); font: 13px/20px var(--font); }
+  .spaces .nav-item.active::before { left: -6px; top: 4px; bottom: 4px; width: 3px; }
   .spaces .text b { font-weight: 500; }
-  .av { width: 28px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 6px; background: var(--surface-highest); color: var(--on-surface-variant); font: 600 12px/1 var(--mono); text-transform: lowercase; }
+  .av { width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/1 var(--font); text-transform: lowercase; }
   .nav-item.active .av { background: var(--primary-container); color: var(--on-primary-container); }
   .pright { margin-left: auto; flex: none; display: flex; align-items: center; gap: 8px; max-width: 112px; font: var(--t-meta); color: var(--outline); }
   .br { flex: 0 1 auto; max-width: 84px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

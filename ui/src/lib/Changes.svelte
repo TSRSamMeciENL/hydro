@@ -263,8 +263,9 @@
   .sec .n { font-weight: 500; letter-spacing: 0; color: var(--outline); }
   .files { overflow: auto; flex: 0 1 auto; padding: 0 0 8px; min-height: 0; }
   /* A changed file at --tree-row (26 px) and 13 px, with the drawer's list padding (S8): icon, name then its folder,
-     the status letter and right-aligned +/−. */
-  .row { position: relative; display: flex; align-items: center; gap: 7px; width: 100%; height: var(--tree-row); background: transparent; border-radius: var(--r-xs); margin: 0 6px; padding: 0 8px; font: 13px/20px var(--font); text-align: left; white-space: nowrap; }
+     the status letter and right-aligned +/−. The 6 px inset comes out of the row's own width: 100 % plus that margin
+     made 306 px inside 294 px, so a horizontal scrollbar clipped the −N column (S9, T9 defect B4). */
+  .row { position: relative; display: flex; align-items: center; gap: 7px; width: calc(100% - 12px); height: var(--tree-row); background: transparent; border-radius: var(--r-xs); margin: 0 6px; padding: 0 8px; font: 13px/20px var(--font); text-align: left; white-space: nowrap; }
   .row :global(svg) { width: 15px; height: 15px; flex: none; }
   .row.active { background: var(--row-on); }
   .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }

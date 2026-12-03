@@ -1,8 +1,8 @@
-// A skeleton block shaped like the content it stands in for (odd/tasks/hydro-floating.md S9, artboards 14-15). The
-// views decide when it shows (ui/src/lib/loading.ts: a first load only, after 150 ms); it is always decorative, so
-// screen readers get the view's own busy state instead. The shimmer stops with prefers-reduced-motion (app.css kills
-// every animation there; this keeps the static gradient too).
 <script lang="ts">
+  // A skeleton block shaped like the content it stands in for (odd/tasks/hydro-floating.md S9, artboards 14-15). The
+  // views decide when it shows (ui/src/lib/loading.ts: a first load only, after 150 ms); it is always decorative, so
+  // screen readers get the view's own busy state instead. The shimmer stops with prefers-reduced-motion (app.css kills
+  // every animation there; this keeps the static gradient too).
   let {
     width = 120,
     height = 10,

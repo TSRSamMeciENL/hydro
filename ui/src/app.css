@@ -118,6 +118,9 @@ html, body { overflow: hidden; overscroll-behavior: none; }
 /* The desktop app's frameless window: the page's own title bar (TitleBar.svelte) on top, the app below it. */
 .chrome { --bar: var(--title-h); }
 .chrome #app { padding-top: var(--bar); }
+/* The title bar starts at the left panel's right edge (hydro-floating S14); the shell opens with the outer gutter, so
+   the bar does too. `#app` outranks TitleBar's own scoped rule, which is what lets this live here instead of in it. */
+.chrome #app .titlebar { left: calc(var(--left) + var(--gutter)); }
 /* Inset, so a dense row or a clipped strip never cuts it; focus is never drawn like selection (fill + accent). */
 :focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 button { font: inherit; color: inherit; background: var(--surface-high); border: 0; border-radius: var(--r-xs); padding: 4px 10px; cursor: pointer; }

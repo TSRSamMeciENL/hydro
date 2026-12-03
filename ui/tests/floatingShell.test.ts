@@ -58,9 +58,21 @@ test("the shell is rounded panels with a hairline on a glowing backdrop, separat
   for (const selector of [".drawer", ".main", ".panel", ".rrail"]) {
     assert.ok(app.includes(`${selector} {`) || app.includes(`${selector},`), `${selector} has its own column rule`);
   }
-  assert.match(app, /\.shell \{[^}]*padding: 0 var\(--gutter\) var\(--gutter\)/, "the gutter surrounds the panels");
+  assert.match(app, /\.shell \{[^}]*padding: 0 var\(--gutter\) var\(--gutter\) var\(--gutter\)/, "the gutter surrounds the panels");
+  assert.match(app, /\.drawer \{[^}]*margin-top: var\(--gutter\)/, "the left panel starts 8 px below the top row, as artboard 01 draws it");
   assert.match(app, /radial-gradient\([^)]*var\(--primary-container\)/, "the backdrop glows in Hydro colours");
   assert.match(app, /\.drawer, \.main, \.panel \{ margin-right: var\(--gutter\)/, "each panel leaves the gutter beside it");
+});
+
+test("the outer 8 px gutter covers the left and bottom edges and the drawer's top, the title bar after it (S1, S14)", () => {
+  assert.match(app, /\.shell \{[^}]*padding: 0 var\(--gutter\) var\(--gutter\) var\(--gutter\)/, "left, right and bottom share the gutter");
+  assert.match(app, /\.drawer \{[^}]*margin-top: var\(--gutter\)/, "the open panel starts under the top row");
+  assert.match(app, /:global\(\.chrome\) \.drawer \{[^}]*margin-top: calc\(-1 \* var\(--bar\)\)/, "in the app window the panel still reaches the top (S14)");
+  assert.match(
+    css,
+    /\.chrome #app \.titlebar \{[^}]*left: calc\(var\(--left\) \+ var\(--gutter\)\)/,
+    "the bar starts at the panel's right edge, one gutter in from the window",
+  );
 });
 
 // ── 16 px line icons (stroke 1.6) ────────────────────────────────────────────────────────────────────────────────
@@ -131,6 +143,8 @@ test("below 761-999 px the search folds into its icon and the centre selector st
   const tabs = style("TabStrip.svelte");
   assert.match(tabs, /@container \(max-width: 760px\) \{\s*\.goto \{ width: 28px;/, "the search box becomes an icon");
   assert.match(style("ConsoleStatus.svelte"), /\.modes \{[^}]*max-width: 100%/, "the selector never spills");
+  assert.match(style("ConsoleStatus.svelte"), /\.modes \{[^}]*overflow-x: auto/, "at 761 px it scrolls instead of clipping 'PRs'");
+  assert.match(style("ConsoleStatus.svelte"), /\.modes button \{[^}]*flex: none/, "its segments keep their whole label");
   assert.match(style("ConsoleStatus.svelte"), /\.modes button \{[^}]*white-space: nowrap/, "its buttons stay on one line");
 });
 

@@ -147,3 +147,28 @@ test("the bar is a 2 px --primary strip and both pieces stop animating with redu
   assert.doesNotMatch(skeleton, /#[0-9a-f]{3,8}\b/i, "the skeleton reads tokens, not raw colours");
   assert.doesNotMatch(bar, /#[0-9a-f]{3,8}\b/i, "the bar reads tokens, not raw colours");
 });
+
+// T9 defect B2 (S9): the history panel reset the list and then awaited GET /git/branches before its first load began,
+// so it showed "separada (detached)" and "Aún no hay commits." instead of the skeleton. The load starts first, and
+// neither text is drawn while that first load is in flight.
+const historySrc = () => readFileSync(new URL("../src/lib/History.svelte", import.meta.url), "utf8");
+
+test("the history panel starts its first load before it asks for the branches (B2, S9)", () => {
+  const src = historySrc();
+  const reset = src.indexOf("resetLoad(busy);");
+  const begin = src.indexOf("beginLoad(busy);", reset);
+  const branches = src.indexOf("branches = await", reset);
+  assert.ok(reset >= 0, "the project reset loads nothing of the previous one");
+  assert.ok(begin > reset, "the first load starts right after the reset");
+  assert.ok(branches > begin, "and before the branch request, which therefore waits behind it");
+});
+
+test("the history panel names a detached HEAD and an empty log only once it knows (B2, S9)", () => {
+  const src = historySrc();
+  assert.match(
+    src,
+    /branches === null \? null : \(branches\.current \?\? "separada \(detached\)"\)/,
+    "the branch chip says nothing until the branch list answers",
+  );
+  assert.match(src, /\{#if !view\.bar\}<div class="empty">\{onlyBranch/, "the empty log waits for the load to end");
+});

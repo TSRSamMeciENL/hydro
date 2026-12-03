@@ -1262,15 +1262,11 @@
       {#if !collapsed}
         {@render handle("right", "Redimensionar el panel de revisión")}
         <aside class="panel" aria-label="Revisión" style:width="{rightWidth}px">
-          {#await loadReview() then view}
-            <view.default {views} {panel} {collapsed} rail={false} space={activeSpace} token={session!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
-          {:catch e}{@render chunkFail(e)}{/await}
+          {@render reviewPanel(false)}
         </aside>
       {/if}
       <aside class="rrail" style:--rail="{RAIL}px">
-        {#await loadReview() then view}
-          <view.default {views} {panel} {collapsed} rail={true} space={activeSpace} token={session!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
-        {:catch e}{@render chunkFail(e)}{/await}
+        {@render reviewPanel(true)}
       </aside>
     {/if}
     {#if creating}{@render openProject(machineName)}{/if}
@@ -1309,6 +1305,12 @@
         <view.default token={session!} {machine} oncreated={spaceCreated} oncancel={closeCreating} />
       {/await}
     </sheet.default>
+  {:catch e}{@render chunkFail(e)}{/await}
+{/snippet}
+
+{#snippet reviewPanel(rail: boolean)}
+  {#await loadReview() then view}
+    <view.default {views} {panel} {collapsed} {rail} space={activeSpace} token={session!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
@@ -1382,9 +1384,10 @@
 {/snippet}
 
 <style>
-  /* A floating shell (hydro-floating S1): rounded panels on a glowing backdrop, an 8 px gutter between them and at the
-     bottom; the left panel runs to the window's top edge (S14). */
-  .shell { display: flex; height: calc(100dvh - var(--bar, 0px)); padding: 0 var(--gutter) var(--gutter) 0; background:
+  /* A floating shell (hydro-floating S1): rounded panels on a glowing backdrop, an 8 px gutter between them, at the
+     window's left and bottom edges, and under the left panel's top row (artboard 01); in the desktop app the panel
+     climbs to the top edge instead (S14). */
+  .shell { display: flex; height: calc(100dvh - var(--bar, 0px)); padding: 0 var(--gutter) var(--gutter) var(--gutter); background:
     radial-gradient(900px 600px at 12% 108%, color-mix(in srgb, var(--primary-container) 38%, transparent), transparent 70%),
     radial-gradient(800px 520px at 92% -8%, color-mix(in srgb, var(--secondary-container) 42%, transparent), transparent 70%),
     radial-gradient(700px 500px at 55% 55%, color-mix(in srgb, var(--on-primary) 18%, transparent), transparent 70%),
@@ -1397,8 +1400,9 @@
   .drawer, .main, .panel, .rrail { background: var(--panel-bg); border: 1px solid var(--panel-line); border-radius: var(--r-sm); overflow: hidden; }
   .drawer, .main, .panel { margin-right: var(--gutter); }
   .main, .panel, .rrail { height: 100%; }
-  /* The left column (Sidebar.svelte, lazy): the open panel or its 52 px rail. */
-  .drawer { flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; }
+  /* The left column (Sidebar.svelte, lazy): the open panel or its 52 px rail, one gutter below the window's top edge
+     as artboard 01 draws it; the panels to its right start at the top of their own row. */
+  .drawer { flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; margin-top: var(--gutter); }
   /* The desktop app's window is frameless: its title bar floats above the page (app.css pads #app for it) and the panel
      climbs over that row, so the brand row IS the bar's left end and no empty row is left at the top of the panel
      (sidebar-redesign S10, hydro-floating S14). */

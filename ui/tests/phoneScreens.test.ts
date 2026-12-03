@@ -153,3 +153,15 @@ test("the phone screens write no raw colour, only tokens (S1)", () => {
     assert.deepEqual(raw, allowed, screen);
   }
 });
+
+// T9 advisories on the phone layout: five 34 px project tabs must fit at 360-390 px (the fifth was cut to "Ag…"),
+// and the history header's "Solo esta rama frente a" must wrap at 360 px instead of being cut.
+test("the five project tabs fit the narrowest phones, their glyph over their label (S13)", () => {
+  const s = style("PhoneProject");
+  assert.doesNotMatch(s, /\.ptabs button :global\(svg\) \{ display: none \}/, "no tab drops its glyph");
+  assert.match(s, /@media \(max-width: 420px\) \{[\s\S]*?\.ptabs button \{[^}]*flex-direction: column/, "the glyph sits over the label");
+});
+
+test("the phone's history header lets its 'Solo esta rama frente a' label wrap (S9, T9 advisory)", () => {
+  assert.match(style("History"), /@media \(max-width: 760px\)[^{]*\{[\s\S]*?\.only \{[^}]*white-space: normal/, "it wraps instead of clipping");
+});

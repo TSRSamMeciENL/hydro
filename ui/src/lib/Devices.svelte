@@ -322,7 +322,7 @@
             </td>
           </tr>
         {:else}
-          <tr><td colspan="7" class="empty">Aún no hay teléfonos vinculados. Usa “Vincular un teléfono” y escanea el código con el teléfono.</td></tr>
+          <tr><td colspan="7" class="empty">Aún no hay teléfonos vinculados. Usa “Vincular un teléfono o PC” y escanea el código con el teléfono.</td></tr>
         {/each}
       </tbody>
     </table>

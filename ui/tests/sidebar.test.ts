@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { agentRows, branchLabel, changedLabel, consoleChip, elapsedShort, groupSpaces, matchesProject, needYou, projectAvatar, projectRow, questionBar, showsProjectFilter, spaceBadge, statusText } from "../src/lib/sidebar.ts";
+import { agentRows, branchLabel, changedLabel, consoleChip, elapsedShort, groupSpaces, matchesProject, needYou, projectAvatar, projectRow, questionBar, spaceBadge, statusText } from "../src/lib/sidebar.ts";
 import { wslDistro } from "../src/lib/wsl.ts";
 import { machineStatus } from "../src/lib/machines.ts";
 import type { AgentState, Console, Space } from "../src/lib/api.ts";
@@ -130,10 +130,9 @@ test("an agent without activity falls back to its state in words, so the second 
 
 const LOOK = { working: "Trabajando", waiting: "Te necesita", starting: "Iniciando", idle: "Inactivo" } as const;
 
-test("the filter appears from 9 projects and matches a project's name or its path, ignoring case", () => {
-  assert.equal(showsProjectFilter(0), false);
-  assert.equal(showsProjectFilter(8), false, "case 1 of the artboard draws no filter with 3 projects");
-  assert.equal(showsProjectFilter(9), true, "case 2 (18 projects) filters");
+// hydro-floating S8 changed the older "from 9 projects" rule: the drawer always draws the filter (T9 defect B3), so
+// sidebar.ts no longer has a visibility rule; matchesProject is what that field searches with.
+test("the filter matches a project's name or its path, ignoring case", () => {
   const p = space("proyect-hydro", "C:\\dev\\Proyect-Hydro");
   assert.equal(matchesProject(p, ""), true);
   assert.equal(matchesProject(p, "hydro"), true);

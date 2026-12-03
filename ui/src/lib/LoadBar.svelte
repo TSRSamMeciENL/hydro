@@ -1,6 +1,6 @@
-// The 2 px progress bar under a panel header while its view loads (odd/tasks/hydro-floating.md S9, artboards 14-15).
-// A reload with data on screen shows only this, so the content is never replaced for work already on screen.
 <script lang="ts">
+  // The 2 px progress bar under a panel header while its view loads (odd/tasks/hydro-floating.md S9, artboards 14-15).
+  // A reload with data on screen shows only this, so the content is never replaced for work already on screen.
   let { label = "Cargando" }: { label?: string } = $props();
 </script>
 

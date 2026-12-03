@@ -264,8 +264,14 @@
   .ptabs button.on { background: var(--surface-high); color: var(--on-surface); }
   .ptabs .lb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptabs .app-badge { position: static; flex: none; }
-  /* Five tabs on the narrowest phones: the labels stay whole, the glyphs step aside. */
-  @media (max-width: 380px) { .ptabs button :global(svg) { display: none; } }
+  /* Five tabs on the narrowest phones (T9 advisory): the glyph over its label, so "Agentes" is not cut to "Ag…" at
+     360-390 px and no tab loses its icon. */
+  @media (max-width: 420px) {
+    .ptabs { gap: 2px; padding: 0 6px 8px; }
+    .ptabs button { position: relative; flex-direction: column; gap: 0; padding: 0; font-size: 10.5px; line-height: 12px; }
+    .ptabs button :global(svg) { width: 15px; height: 15px; }
+    .ptabs .app-badge { position: absolute; top: 2px; right: 8px; }
+  }
   /* The Revisión switch (artboard 08 `.seg`), above the list inside the body. */
   .seg { display: inline-flex; gap: 2px; margin: 8px 12px; padding: 2px; align-self: flex-start; border-radius: var(--r-sm); border: 1px solid var(--panel-line); background: color-mix(in srgb, var(--surface-lowest) 35%, transparent); flex: none; }
   .seg button { height: 28px; padding: 0 12px; border-radius: var(--r-xs); background: transparent; font-size: 12px; color: var(--outline); }
