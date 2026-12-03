@@ -78,14 +78,14 @@ test("modified files read the git amber in both panels, never the waiting violet
   assert.doesNotMatch(changesStyle, /var\(--waiting\)/, "Changes has no waiting colour");
   assert.match(filesStyle, /\.row\.mod \.name \{[^}]*var\(--git-mod\)/);
   assert.match(filesStyle, /\.g\.mod \{[^}]*var\(--git-mod\)/);
-  assert.match(filesStyle, /\.dotg \{[^}]*var\(--git-mod\)/);
+  assert.doesNotMatch(filesStyle, /\.dotg \{/, "folders carry no change dot any more (artboard 01)");
   assert.match(changesStyle, /\.nm\.mod \{[^}]*var\(--git-mod\)/);
 });
 
 test("the right panel matches the left drawer: one header, one search field, 26 px rows at 13 px (S8)", () => {
-  assert.match(filesStyle, /\.tools \{[^}]*height: 40px/);
-  assert.match(filesStyle, /\.filter \{[^}]*height: 32px/s);
-  assert.match(filesStyle, /\.filter \{[^}]*margin: 0 10px 8px/);
+  assert.match(filesStyle, /\.rhead \{[^}]*height: 44px/, "the drawer's brand-row height");
+  assert.match(filesStyle, /\.filter \{[^}]*height: 30px/s, "the drawer's 30 px field");
+  assert.match(filesStyle, /\.filter \{[^}]*margin: 8px 10px/);
   assert.match(filesStyle, /\.row \{[^}]*height: var\(--tree-row\)/);
   assert.match(filesStyle, /\.row \{[^}]*font: 13px/);
   assert.match(filesStyle, /\.rowline \{[^}]*margin: 0 6px/, "the list padding of the drawer's rows");

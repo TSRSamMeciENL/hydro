@@ -64,5 +64,5 @@ test("the maximize button shows restore while the window is maximized", () => {
 
 test("the collapsed review rail is slim, holds its labels and keeps small icons", () => {
   assert.equal(RAIL, 44, "hydro-floating S1: the Revisión rail is 44 px");
-  assert.equal(RAIL_ICON, 16);
+  assert.equal(RAIL_ICON, 17, "the mockup's 17 px rail icons (T11 fidelity)");
 });

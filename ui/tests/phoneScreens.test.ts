@@ -162,6 +162,6 @@ test("the five project tabs fit the narrowest phones, their glyph over their lab
   assert.match(s, /@media \(max-width: 420px\) \{[\s\S]*?\.ptabs button \{[^}]*flex-direction: column/, "the glyph sits over the label");
 });
 
-test("the phone's history header lets its 'Solo esta rama frente a' label wrap (S9, T9 advisory)", () => {
-  assert.match(style("History"), /@media \(max-width: 760px\)[^{]*\{[\s\S]*?\.only \{[^}]*white-space: normal/, "it wraps instead of clipping");
+test("the phone's history header lets its 'frente a' label wrap (S9, T9 advisory)", () => {
+  assert.match(style("History"), /@media \(max-width: 760px\)[^{]*\{[\s\S]*?\.vs \{[^}]*white-space: normal/, "it wraps instead of clipping");
 });

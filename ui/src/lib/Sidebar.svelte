@@ -145,12 +145,14 @@
 {/if}
 
 <style>
-  /* The brand row is --title-h tall (hydro-floating S8): the mark, the name and the machine, then the collapse button. */
-  .brand { display: flex; align-items: center; gap: 10px; height: var(--title-h); padding: 0 6px 0 12px; border-bottom: var(--hair); flex: none; min-width: 0; position: relative; }
+  /* The brand row is the left panel's header: 44 px like the right panel's heads (hydro-floating S8), while the Tauri
+     title bar keeps its 40 px (S14) — the panel climbs over the bar's row and its head is the taller of the two. The
+     18 px mark, the name, the machine menu and the collapse button share the mockup's 9 px gaps and 14 px inset. */
+  .brand { display: flex; align-items: center; gap: 9px; height: var(--brand-h); padding: 0 8px 0 14px; border-bottom: var(--hair); flex: none; min-width: 0; position: relative; }
   .brand.rail { padding: 0; justify-content: center; }
-  .logo { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
-  .logo :global(svg) { width: 14px; height: 14px; }
-  .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+  .logo { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  .logo :global(svg) { width: 12px; height: 12px; }
+  .name { font: 600 14px/20px var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
   /* The machine as a button (artboard 12's `.hostbtn`): a dot, its name and a small chevron. */
   .host { display: inline-flex; align-items: center; gap: 6px; height: 26px; min-width: 0; padding: 0 6px 0 8px; border-radius: var(--r-sm); border: 1px solid var(--panel-line); background: var(--surface-low); color: var(--on-surface-variant); font: 11.5px/16px var(--mono); }
   .host:hover { color: var(--on-surface); }

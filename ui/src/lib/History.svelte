@@ -4,10 +4,10 @@
   import { api, errorMessage, type Branches, type CommitDetail, type CommitInfo, type CommitLog, type FileDiff, type Space } from "./api";
   import DiffView from "./DiffView.svelte";
   import Icon from "./Icon.svelte";
+  import AgentIcon from "./AgentIcon.svelte";
   import LoadBar from "./LoadBar.svelte";
   import Skeleton from "./Skeleton.svelte";
   import { gitMark } from "./explorer";
-  import { agentIcon } from "./icons";
   import { fileIcon } from "./fileIcons";
   import { beginLoad, finishLoad, loadView, newLoad, resetLoad } from "./loading";
   import { commitAgent, splitPath } from "./review";
@@ -139,16 +139,25 @@
 
 <div class="history" class:compact class:open={selected !== null && !onopencommit} class:file-open={file !== null} class:list-only={!!onopencommit}>
   <div class="list">
+    {#if onopencommit}
+      <!-- The panel's own head (S8, artboard 03 `.rhead`): 44 px, the history glyph and the title. -->
+      <div class="rhead">
+        <Icon name="i-history" size={15} />
+        <b>Historial</b>
+      </div>
+    {/if}
     {#if view.bar}<LoadBar label="Cargando historial" />{/if}
-    <div class="colhead">
-      {#if branchChip}<span class="chip" title="Rama actual"><Icon name="i-branch" size={16} />{branchChip}</span>{/if}
-      {#if bases.length}
+    <div class="tools">
+      <div class="segmented" role="group" aria-label="Qué historial mostrar">
+        <button class:on={!onlyBranch} aria-pressed={!onlyBranch} onclick={() => onlyBranch && toggleOnly()}><Icon name="i-branch" size={13} />Rama actual</button>
+        <button class:on={onlyBranch} aria-pressed={onlyBranch} onclick={() => !onlyBranch && toggleOnly()}>Todas</button>
+      </div>
+      {#if onlyBranch && bases.length}
         <span class="grow"></span>
-        <span class="label-m on-variant only">Solo esta rama frente a</span>
-        <select bind:value={base} onchange={() => onlyBranch && load(false)} aria-label="Rama base">
+        <span class="vs">frente a</span>
+        <select bind:value={base} onchange={() => load(false)} aria-label="Rama base">
           {#each bases as b}<option value={b}>{b}</option>{/each}
         </select>
-        <button class="switch" role="switch" aria-checked={onlyBranch} aria-label="Solo esta rama" onclick={toggleOnly}></button>
       {/if}
     </div>
     {#if view.reason}
@@ -156,7 +165,7 @@
         <Icon name="i-close" size={20} />
         <div class="what">No se pudo cargar el historial</div>
         <p class="why">{view.reason}</p>
-        <button class="btn tonal sm" onclick={() => load(false)}>↻ Reintentar</button>
+        <button class="btn tonal sm" onclick={() => load(false)}><Icon name="i-refresh" size={15} /> Reintentar</button>
       </div>
     {:else if view.skeleton}
       <div class="commits" aria-busy="true">
@@ -166,20 +175,26 @@
       </div>
     {:else}
     <div class="commits">
-      {#each commits as c, i (c.sha)}
+      {#each commits as c (c.sha)}
         {@const agent = commitAgent(c)}
         <button class="commit" class:active={c.sha === selected} onclick={() => pickCommit(c)} title="{c.short} · {c.subject}">
-          {#if i < commits.length - 1 || hasMore}<span class="line"></span>{/if}
-          <span class="node"></span>
-          <span class="subj">{c.subject}{#if c.parents.length > 1}<span class="merge">merge</span>{/if}</span>
-          <span class="when">{ago(c.date)}</span>
-          <span class="meta"><span class="sha">{c.short}</span>{#if agent}<Icon name={agentIcon(agent)} size={16} />{/if}<span class="author">{c.author}</span></span>
+          {#if agent}<AgentIcon kind={agent} label={agent} size={18} />{:else}<span class="atile" aria-hidden="true">{c.author.slice(0, 1).toUpperCase()}</span>{/if}
+          <span class="blk">
+            <span class="subj">{c.subject}{#if c.parents.length > 1}<span class="merge">merge</span>{/if}</span>
+            <span class="meta"><span class="sha">{c.short}</span><span class="when">{ago(c.date)}</span><span class="author">{c.author}</span></span>
+          </span>
         </button>
       {:else}
         {#if !view.bar}<div class="empty">{onlyBranch ? `No hay commits más allá de ${base}.` : "Aún no hay commits."}</div>{/if}
       {/each}
       {#if hasMore}<button class="btn text sm more" onclick={() => load(true)} disabled={busy.loading}>{busy.loading ? "Cargando…" : "Cargar más"}</button>{/if}
     </div>
+    {/if}
+    {#if branchChip}
+      <footer class="rfoot">
+        <Icon name="i-branch" size={13} />
+        <span class="branch">{branchChip}</span>
+      </footer>
     {/if}
   </div>
 
@@ -231,7 +246,7 @@
         <Icon name="i-close" size={20} />
         <div class="what">No se pudo cargar el commit</div>
         <p class="why">{detailView.reason}</p>
-        <button class="btn tonal sm" onclick={retryDetail}>↻ Reintentar</button>
+        <button class="btn tonal sm" onclick={retryDetail}><Icon name="i-refresh" size={15} /> Reintentar</button>
       </div>
     {:else if selected}
       <div class="empty">Cargando…</div>
@@ -248,30 +263,35 @@
   .history.list-only { grid-template-columns: minmax(0, 1fr); }
   .list-only .detail { display: none; }
   .list { display: flex; flex-direction: column; min-height: 0; border-right: var(--hair); }
-  /* Compact tools row (artboard 07): branch chip, then "Only this branch vs <base>" and its switch. */
-  .colhead { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; min-height: 32px; flex-wrap: wrap; flex: none; }
-  .colhead .chip { height: 20px; padding: 0 6px; font: 11px var(--mono); overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-  .colhead .chip :global(svg) { width: 14px; height: 14px; flex: none; }
-  .colhead select { max-width: 130px; min-height: 22px; padding: 0 4px; font: 11px var(--mono); }
+  /* The panel's own head (S8, artboard 03 `.rhead`): the drawer's brand-row height, the glyph and the title. */
+  .rhead { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 14px; border-bottom: var(--hair); color: var(--on-surface-variant); flex: none; min-width: 0; }
+  .rhead b { font-size: 13.5px; font-weight: 600; color: var(--on-surface); }
+  /* Tools row (artboard 03): the branch scope as the mockup's segmented pill, then "frente a <rama>". */
+  .tools { display: flex; align-items: center; gap: 8px; padding: 10px 12px 6px; min-height: 32px; flex-wrap: wrap; flex: none; }
+  .tools .segmented button { display: inline-flex; align-items: center; gap: 6px; }
+  .tools select { min-width: 0; max-width: 130px; min-height: 0; height: 22px; padding: 0 4px; border: 0; background: transparent; font: 11.5px/16px var(--mono); color: var(--on-surface-variant); }
+  .vs { font: 11.5px/16px var(--font); color: var(--outline); white-space: normal; }
   .grow { flex: 1; }
-  .only { font: var(--t-meta); font-weight: 400; }
   .commits { flex: 1; overflow: auto; padding: 2px 0 8px; }
-  /* A commit: graph node and line, subject + relative time, then sha, agent icon and author (two 16-18 px lines). */
-  .commit { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; grid-template-rows: 22px 16px; column-gap: 8px; width: 100%; padding: 4px 10px 4px 12px; position: relative; text-align: left; background: transparent; border-radius: 0; }
-  .commit .line { position: absolute; left: 18px; top: 14px; bottom: -14px; width: 1px; background: var(--outline-variant); }
-  .commit .node { grid-row: 1; align-self: center; width: 9px; height: 9px; margin-left: 2px; border-radius: 50%; border: 2px solid var(--outline); background: var(--surface-low); position: relative; z-index: 1; }
+  /* A commit (artboard 03 `.crow`): an 18 px agent tile instead of the old graph, the subject over its sha, age and
+     author. */
+  .commit { display: flex; gap: 10px; align-items: flex-start; width: calc(100% - 12px); margin: 0 6px; padding: 8px 10px; border-radius: var(--r-xs); background: transparent; text-align: left; position: relative; }
+  .commit:hover { background: var(--hover); }
   .commit.active { background: var(--row-on); }
-  .commit.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
-  .commit.active .node { border-color: var(--primary); background: var(--primary); }
-  .subj { font: var(--t-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .when { font: var(--t-meta); color: var(--outline); }
-  .meta { grid-column: 2 / -1; font: var(--t-meta); color: var(--outline); display: flex; gap: 6px; align-items: center; min-width: 0; }
-  .meta :global(svg) { width: 14px; height: 14px; flex: none; }
+  .commit :global(.agent-ring svg) { width: 18px; height: 18px; }
+  .atile { width: 18px; height: 18px; border-radius: var(--r-xs); background: var(--surface-high); color: var(--on-surface-variant); font: 700 11px/1 var(--font); display: grid; place-items: center; flex: none; }
+  .blk { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .subj { font: 13px/18px var(--font); color: var(--on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { display: flex; align-items: center; gap: 8px; min-width: 0; font: 11.5px/16px var(--mono); color: var(--outline); }
+  .when { flex: none; }
   .commit:hover .when, .commit:hover .meta, .commit.active .when, .commit.active .meta { color: var(--on-surface-variant); }
-  .author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .author { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sha { font: var(--t-meta); color: var(--on-surface-variant); }
   .merge { margin-left: 6px; padding: 0 4px; border-radius: 3px; background: var(--surface-highest); color: var(--on-surface-variant); font: 600 10px/14px var(--mono); }
   .more { display: block; margin: 6px auto 0; }
+  /* The panel's footer (artboard 03 `.rfoot`): 34 px, the current branch on its glyph. */
+  .rfoot { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-top: var(--hair); color: var(--on-surface-variant); font: 11.5px/16px var(--mono); white-space: nowrap; overflow: hidden; flex: none; }
+  .rfoot .branch { overflow: hidden; text-overflow: ellipsis; }
   .detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .dhead { display: flex; align-items: flex-start; gap: 6px; padding: 6px 10px; border-bottom: var(--hair); flex: none; }
   .dhead h2 { margin: 0 0 2px; font: var(--t-title); overflow-wrap: anywhere; }
@@ -318,11 +338,10 @@
   .compact .files { display: block; max-height: none; flex: 1; border-bottom: 0; }
   @media (max-width: 760px), (pointer: coarse) {
     .row { height: 44px; }
-    .commit { grid-template-rows: 20px 18px; padding-block: 6px; }
-    .colhead select { min-height: 36px; }
+    .tools select { min-height: 36px; }
     .icon-btn.sm { width: 40px; height: 40px; }
-    /* "Solo esta rama frente a" wraps instead of losing its end on a 360 px phone (T9 advisory). */
-    .only { white-space: normal; }
+    /* "frente a" wraps instead of losing its end on a 360 px phone (T9 advisory). */
+    .vs { white-space: normal; }
   }
   .compact .diff { display: none; }
   .compact.file-open .files { display: none; }

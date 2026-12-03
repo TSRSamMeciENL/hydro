@@ -34,7 +34,8 @@ test("the panel spans the window's full height: it climbs over the title-bar row
   assert.match(drawer, /margin-top: calc\(-1 \* var\(--bar\)\)/, "the drawer starts at the window's top edge");
   assert.match(style("App.svelte"), /\.drawer, \.main, \.panel, \.rrail \{[^}]*border: 1px solid var\(--panel-line\)/, "its edge is the floating panel's");
   // The panel is a flex column of brand row + body; without a height the negative margin would collapse the body.
-  assert.match(style("lib/Sidebar.svelte"), /\.brand \{[^}]*height: var\(--title-h\)/);
+  // Its head is 44 px like the other panel headers (S8), while the Tauri bar keeps its 40 px (S14).
+  assert.match(style("lib/Sidebar.svelte"), /\.brand \{[^}]*height: var\(--brand-h\)/, "a 44 px panel head");
 });
 
 test("the desktop app draws the tabs, +, search and window buttons from the panel's edge, never over it", () => {
@@ -64,17 +65,15 @@ test("the centre console fills the centre edge to edge: no outer margin, border 
 
 // ── console tabs on the S4 scale, with the project under the console name ────────────────────────────────────────
 
-test("a console tab reads at 14 px with an 18 px agent icon and the project's name in the mono meta style", () => {
+test("a console tab is the mockup's one-line 13 px pill with a 16 px agent icon and no project after it", () => {
   const css = style("lib/TabStrip.svelte");
   const tab = rule(css, ".tab > button[role=\"tab\"]");
-  assert.match(tab, /font-size: 14px/, "the S4 body size, not 12 px");
-  assert.match(css, /\.tab :global\(\.agent-ring svg\) \{ width: 18px; height: 18px; \}/, "the agent icon is 18 px");
-  const sub = rule(css, ".tab .sub");
-  assert.match(sub, /font: var\(--t-meta\)/, "the project sub-label is the mono meta style (12/16 mono)");
-  assert.match(markup("lib/TabStrip.svelte"), /<span class="sub label-m">\{space\.name\}<\/span>/, "and it is the project's name, as the artboard's 'console 1 proyect-hydro'");
+  assert.match(tab, /font-size: 13px/, "the mockup's tab size (T11 fidelity)");
+  assert.match(css, /\.tab :global\(\.agent-ring svg\) \{ width: 16px; height: 16px; \}/, "the agent tile is 16 px");
+  assert.equal(rule(css, ".tab .sub"), "", "no project sub-label: the mockup's tab is the console's own name");
+  assert.doesNotMatch(markup("lib/TabStrip.svelte"), /class="sub/, "and nothing draws one");
   assert.match(markup("lib/TabStrip.svelte"), /<span class="t">\{consoleLabel\(c\)\}<\/span>/, "the label is the console's, never the agent's (artboard: 'console 1', not 'Claude')");
   assert.match(css, /\.phone \.tab > button\[role="tab"\] \{[^}]*font-size: 12\.5px/, "the phone keeps its 12.5 px chip");
-  assert.match(css, /\.phone \.tab \.sub \{ display: none; \}/, "and draws no project sub-label");
 });
 
 // ── the title-bar search keeps its label ─────────────────────────────────────────────────────────────────────────
@@ -83,7 +82,8 @@ test("'Ir a un archivo' fits at 1920 and 1440; a narrow 761-999 px strip folds t
   const css = style("lib/TabStrip.svelte");
   const goto = rule(css, ".goto");
   const width = Number(goto.match(/width: ([\d.]+)px/)?.[1] ?? 0);
-  assert.ok(width >= 280, `the box is ${width} px wide, enough for the project, the label and the shortcut`);
+  assert.equal(width, 260, "the mockup's 260 px box (artboard 01 .tsearch)");
+  assert.match(goto, /height: 28px/, "and its 28 px height");
   assert.match(css, /@container \(max-width: 760px\) \{\s*\.goto \{ width: 28px;/, "it folds on a narrow desktop window");
 });
 

@@ -20,15 +20,15 @@ test("the menu offers exactly two items, a console and an agent, with their own 
   // In order: Consola with the terminal glyph, then Agente with the robot.
   assert.ok(body.indexOf("Consola") < body.indexOf("Agente"), "Consola first, Agente second");
   assert.match(body, /<Icon name="i-terminal"[^>]*\/>\s*[^<]*Consola/, "the console item carries `>_`");
-  assert.match(body, /<Icon name="i-agent"[^>]*\/>\s*[^<]*Agente/, "the agent item carries the robot");
+  assert.match(body, /<Icon name="i-bot"[^>]*\/>\s*[^<]*Agente/, "the agent item carries the robot");
   // Nothing about what each one runs: no command text in the menu.
   assert.doesNotMatch(body, /command|\.initial|startBody/, "the menu never shows a command");
 });
 
-test("the menu is small (150 px) and follows the popover recipe", () => {
+test("the menu is the mockup's popover: a narrow dialog surface, its edge and elevation, 32 px rows", () => {
   const style = (newMenu.match(/<style>([\s\S]*?)<\/style>/) ?? ["", ""])[1];
-  assert.match(style, /width: 150px/, "a 150 px menu, as artboard 10 draws it");
-  for (const token of ["--surface-high", "--shadow-pop", "--r-sm"]) assert.ok(style.includes(`var(${token})`), token);
+  assert.match(style, /width: 156px/, "a narrow menu, as artboard 01 draws it");
+  for (const token of ["--surface-container", "--panel-line", "--shadow-dialog", "--r-md", "--r-sm"]) assert.ok(style.includes(`var(${token})`), token);
   assert.match(style, /height: 32px/, "32 px items");
 });
 

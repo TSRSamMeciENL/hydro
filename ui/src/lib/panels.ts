@@ -9,9 +9,9 @@ export const CENTER_MIN = 320;
 /** Width of each resize handle. */
 export const HANDLE = 6;
 export const DEFAULTS = { left: 296, right: 296 };
-/** The Revisión rail at the far right (hydro-floating S1): always visible, 44 px, its tab icons 16 px. */
+/** The Revisión rail at the far right (hydro-floating S1): always visible, 44 px, its tab icons 17 px. */
 export const RAIL = 44;
-export const RAIL_ICON = 16;
+export const RAIL_ICON = 17;
 /** The left panel folded to its rail (sidebar-redesign S2): project avatars on top, agent icons at the bottom. */
 export const LEFT_RAIL = 52;
 const LIMITS = { left: { min: 240, max: 420 }, right: { min: 240, max: Infinity } };

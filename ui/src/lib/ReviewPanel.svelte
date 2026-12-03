@@ -22,6 +22,8 @@
     onpick,
     onopen,
     onreview,
+    counts = { changes: null, prs: null },
+    onrailtoggle,
   }: {
     views: [View, string, string][];
     panel: View;
@@ -38,7 +40,17 @@
     /** A wide desktop opens every diff in the centre (S11): Cambios hands over its file, Historial its commit, PRs its
      * pull request. The panel itself stays a list and keeps the highlight. */
     onreview: (r: CenterReview) => void;
+    /** The rail's two counts (artboard 01): the changed files and the open pull requests, when known. */
+    counts?: { changes?: number | null; prs?: number | null };
+    /** The rail's own toggle at the foot: folds or unfolds the panel beside it. */
+    onrailtoggle?: () => void;
   } = $props();
+
+  /** The badge of a rail tab: Cambios' count on --primary, PRs' on the neutral tone, nothing when it is not known. */
+  function badge(v: View): number | null {
+    const n = v === "changes" ? counts.changes : v === "prs" ? counts.prs : null;
+    return typeof n === "number" && n > 0 ? n : null;
+  }
 </script>
 
 {#if rail}
@@ -56,8 +68,17 @@
         onclick={() => onpick(v)}
       >
         <Icon name={icon} size={RAIL_ICON} />
+        {#if badge(v) !== null}
+          <span class="rbadge" class:p={v === "changes"} aria-hidden="true">{badge(v)}</span>
+          <span class="sr">{badge(v)} {v === "changes" ? "archivos cambiados" : "pull requests abiertas"}</span>
+        {/if}
       </button>
     {/each}
+    {#if onrailtoggle}
+      <button class="rbtn foot" title="Mostrar u ocultar la Revisión" aria-label="Mostrar u ocultar la Revisión" aria-expanded={!collapsed} onclick={onrailtoggle}>
+        <Icon name="i-panel-r" size={RAIL_ICON} />
+      </button>
+    {/if}
   </div>
 {:else}
   <div class="panel-body">
@@ -91,5 +112,11 @@
   .rbtn { width: 32px; height: 32px; flex: none; display: grid; place-items: center; padding: 0; border-radius: var(--r-xs); background: transparent; color: var(--on-surface-variant); }
   .rbtn:hover { background: var(--hover); color: var(--on-surface); }
   .rbtn.on { background: var(--surface-high); color: var(--primary); }
+  /* The rail's counts (artboard 01 `.rrail .ib .badge`): a 14 px pill at the button's top-right corner. */
+  .rbtn { position: relative; }
+  .rbadge { position: absolute; right: -3px; top: -2px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: var(--r-full); background: var(--surface-highest); color: var(--on-surface-variant); font: 600 9.5px/14px var(--mono); text-align: center; }
+  .rbadge.p { background: var(--primary); color: var(--on-primary); }
+  .rrail .foot { margin-top: auto; }
   .panel-body { flex: 1; min-height: 0; position: relative; container-type: inline-size; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

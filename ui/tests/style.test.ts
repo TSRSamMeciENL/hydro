@@ -11,7 +11,7 @@ const style = (name: string) => (src(name).match(/<style>([\s\S]*?)<\/style>/) ?
 
 test("one type scale for the whole app, and the base text is body (design/hydro-sidebar 03, S4)", () => {
   assert.equal(tokens.get("--t-title"), "600 16px/22px var(--font)");
-  assert.equal(tokens.get("--t-body"), "14px/20px var(--font)");
+  assert.equal(tokens.get("--t-body"), "13px/18px var(--font)", "the mockup's base text (hydro-floating 01 body)");
   assert.equal(tokens.get("--t-meta"), "12px/16px var(--mono)");
   assert.equal(tokens.get("--t-label"), "600 11.5px/16px var(--mono)");
   assert.equal(tokens.get("--font"), '"Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif', "font C");
@@ -87,9 +87,11 @@ test("floating notices float on --surface-highest, and the waiting banner is inl
     const s = style(name);
     for (const token of ["--surface-highest", "--shadow-pop", "--r-sm"]) assert.ok(s.includes(`var(${token})`), `${name} uses ${token}`);
   }
+  // The mockup's strip (hydro-floating 01 `.banner`): a gradient tone, the line under it and a 3 px accent bar inset at
+  // the left — an inline layer, never a floating card.
   const banner = style("WaitingBanner");
-  for (const token of ["--waiting-container", "--r-sm"]) assert.ok(banner.includes(`var(${token})`), `WaitingBanner uses ${token}`);
-  assert.doesNotMatch(banner, /box-shadow/, "an inline banner does not float");
+  for (const token of ["--waiting-line", "--waiting"]) assert.ok(banner.includes(`var(${token})`), `WaitingBanner uses ${token}`);
+  assert.match(banner, /box-shadow: inset 3px 0 0/, "only the accent bar's inset, no elevation");
 });
 
 test("no overlay invents its own scrim or shadow: both come from the tokens", () => {

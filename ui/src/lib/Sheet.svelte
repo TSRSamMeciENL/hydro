@@ -38,7 +38,7 @@
   <div class="grip"></div>
   <div class="title">
     <span>{title}</span>
-    <button class="icon-btn sm x" aria-label="Cerrar" title="Cerrar · Esc" onclick={onclose}><Icon name="i-close" /></button>
+    <button class="icon-btn sm x" aria-label="Cerrar" title="Cerrar · Esc" onclick={onclose}><Icon name="i-close" size={18} /></button>
   </div>
   <div class="body">{@render children()}</div>
 </div>
@@ -49,8 +49,10 @@
   /* Phones: a bottom sheet (--r-xl top, 48 px title row) on the dialog's own surface, elevation and scrim. */
   .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-height: 80dvh; overflow: auto; background: var(--surface-container); border: 1px solid var(--panel-line); border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: var(--shadow-dialog); padding: 6px 0 calc(8px + env(safe-area-inset-bottom)); outline: none; }
   .grip { width: 32px; height: 4px; border-radius: 2px; background: var(--outline); margin: 4px auto 0; }
-  .title { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 8px 0 20px; font: var(--t-title); }
+  /* The mockup's title row (artboard 01 `.dlg .dh`): 14/12 px above and below an 18 px inset, around a 15/22 heading. */
+  .title { display: flex; align-items: center; gap: 10px; height: 48px; padding: 14px 12px 12px 18px; font: 600 15px/22px var(--font); }
   .title span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .title :global(svg) { width: 18px; height: 18px; }
   .sheet.dialog { height: 85dvh; max-height: none; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
   .body { min-height: 0; }
   .dialog .body { flex: 1; container-type: inline-size; }

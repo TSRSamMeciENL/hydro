@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { api, getPreferences, isRemote, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
-  import { Conflict, downloadClick, downloadStream, downloadToDevice, downloadUrl, formatSize, openSaved, showDownloads, upload } from "./transfer";
+  import { Conflict, downloadClick, downloadStream, downloadToDevice, downloadUrl, openSaved, showDownloads, upload } from "./transfer";
   import { filesBridge, saveBlob } from "./saveFile";
   import { beginLoad, finishLoad, loadView, newLoad, resetLoad } from "./loading";
   import { ask } from "./dialog";
@@ -114,6 +114,9 @@
   let actions = $state<TreeEntry | null>(null);
   let menu = $state<{ entry: TreeEntry; x: number; y: number } | null>(null);
   let menuEl = $state<HTMLDivElement>();
+  /** The header's ⋯ menu (artboard 01): the actions the mockup's three buttons leave out of the head. */
+  let tools = $state<{ x: number; y: number } | null>(null);
+  let toolsEl = $state<HTMLDivElement>();
 
   let git = $derived(indexStatus(status));
   let kinds = $derived(new Map<string, ChangeKind>((status?.files ?? []).map((f) => [f.path, f.kind])));
@@ -740,6 +743,20 @@
     return () => removeEventListener("pointerdown", down, true);
   });
 
+  /** The header's ⋯ menu, under its button. */
+  function openTools(ev: MouseEvent) {
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    tools = { x: r.right - 236, y: r.bottom + 4 };
+  }
+
+  // Outside the header's menu a press closes it too.
+  $effect(() => {
+    if (!tools) return;
+    const down = (ev: PointerEvent) => !toolsEl?.contains(ev.target as Node) && (tools = null);
+    addEventListener("pointerdown", down, true);
+    return () => removeEventListener("pointerdown", down, true);
+  });
+
   /** The folder a row's New file / New folder goes into: the folder itself, or the file's folder. */
   const folderOf = (entry: TreeEntry) => (entry.dir ? entry.path : parentPath(entry.path));
 
@@ -752,21 +769,40 @@
 
 <div class="files" class:solo={!!onopen} class:viewing={viewing && active !== null}>
   <section class="explorer" aria-label="Archivos del proyecto">
-    <div class="tools">
-      <span class="label-s lb" title={currentDir || space.name}>EXPLORADOR</span>
-      <span class="grow pn" title={space.name}>{space.name}</span>
-      <button class="icon-btn sm ofiles" title="Archivos abiertos ({tabs.length})" aria-label="Archivos abiertos ({tabs.length})" aria-haspopup="dialog" onclick={() => apply({ type: "sheet", open: true })}><Icon name="i-files" size={16} />{#if tabs.length}<span class="app-badge" aria-hidden="true">{tabs.length}</span>{/if}</button>
-      <button class="icon-btn sm" title="Nuevo archivo en /{currentDir}" aria-label="Nuevo archivo" onclick={() => startNew("create", currentDir)}><Icon name="i-file-add" size={16} /></button>
-      <button class="icon-btn sm newfolder" title="Nueva carpeta en /{currentDir}" aria-label="Nueva carpeta" onclick={() => startNew("mkdir", currentDir)}><Icon name="i-folder-add" size={16} /></button>
-      <button class="icon-btn sm" title={busy ? "Subiendo…" : `Subir a /${currentDir}`} aria-label="Subir archivos" disabled={busy} onclick={() => picker.click()}><Icon name="i-upload" size={16} /></button>
-      <button class="icon-btn sm collapse" title="Contraer todo" aria-label="Contraer todo" onclick={collapseAll}><Icon name="i-back" size={16} /></button>
-      <button class="icon-btn sm" class:on={showIgnored} aria-pressed={showIgnored} title="Mostrar los archivos ignorados" aria-label="Mostrar los archivos ignorados" onclick={toggleIgnored}><Icon name="i-tune" size={16} /></button>
+    <div class="rhead">
+      <Icon name="i-folder" size={15} />
+      <b class="pn" title={space.name}>{space.name}</b>
+      <span class="grow"></span>
+      <button class="icon-btn sm ofiles" title="Archivos abiertos ({tabs.length})" aria-label="Archivos abiertos ({tabs.length})" aria-haspopup="dialog" onclick={() => apply({ type: "sheet", open: true })}><Icon name="i-files" size={15} />{#if tabs.length}<span class="app-badge" aria-hidden="true">{tabs.length}</span>{/if}</button>
+      <button class="icon-btn sm" title="Nuevo archivo en /{currentDir}" aria-label="Nuevo archivo" onclick={() => startNew("create", currentDir)}><Icon name="i-file-add" size={15} /></button>
+      <button class="icon-btn sm newfolder" title="Nueva carpeta en /{currentDir}" aria-label="Nueva carpeta" onclick={() => startNew("mkdir", currentDir)}><Icon name="i-folder-add" size={15} /></button>
+      <button class="icon-btn sm" title="Más acciones" aria-label="Más acciones" aria-haspopup="menu" aria-expanded={!!tools} onclick={openTools}><Icon name="i-more" size={15} /></button>
       <input type="file" multiple hidden bind:this={picker} onchange={onPick} />
     </div>
+    {#if tools}
+      <div
+        class="cmenu"
+        role="menu"
+        aria-label="Más acciones"
+        tabindex="-1"
+        bind:this={toolsEl}
+        onkeydown={(ev) => ev.key === "Escape" && (tools = null)}
+        style:left="{Math.max(4, Math.min(tools.x, innerWidth - 244))}px"
+        style:top="{Math.max(4, Math.min(tools.y, innerHeight - 200))}px"
+      >
+        {#if tabs.length}
+          <button role="menuitem" tabindex="-1" onclick={() => { tools = null; apply({ type: "sheet", open: true }); }}><Icon name="i-files" size={16} />Archivos abiertos<span class="r">{tabs.length}</span></button>
+        {/if}
+        <button role="menuitem" tabindex="-1" disabled={busy} onclick={() => { tools = null; picker.click(); }}><Icon name="i-upload" size={16} />Subir archivos a /{currentDir}</button>
+        <button role="menuitem" tabindex="-1" onclick={() => { tools = null; collapseAll(); }}><Icon name="i-panel-l" size={16} />Contraer todo</button>
+        <button role="menuitemcheckbox" tabindex="-1" aria-checked={showIgnored} onclick={() => { tools = null; toggleIgnored(); }}><Icon name="i-eye" size={16} />{showIgnored ? "Ocultar los archivos ignorados" : "Mostrar los archivos ignorados"}</button>
+      </div>
+    {/if}
     {#if treeView.bar}<LoadBar label="Cargando archivos" />{/if}
     <label class="filter">
-      <Icon name="i-search" size={16} />
-      <input type="search" placeholder="Filtrar archivos…" bind:this={filterEl} bind:value={filter} aria-label="Filtrar archivos" />
+      <Icon name="i-search" size={14} />
+      <input type="search" placeholder="Buscar archivos" bind:this={filterEl} bind:value={filter} aria-label="Buscar archivos" />
+      <kbd>Ctrl K</kbd>
     </label>
     <!-- Phones (artboard 03 screen 6): the folder on screen under the toolbar, 30 px, the project at its root. -->
     <div class="crumbrow" title={absolutePath(space.cwd, currentDir)} aria-hidden="true"><span>{space.name}</span>{#each currentDir.split("/").filter(Boolean) as part, i (i)}<span class="sep">/</span><span>{part}</span>{/each}</div>
@@ -787,7 +823,7 @@
               onclick={() => void pick(hit)}
             >
               <span class="chev"></span>
-              <Icon name={fileIcon(hit.path, hit.dir)} size={16} />
+              <Icon name={hit.dir ? "i-folder" : fileIcon(hit.path)} size={15} />
               <span class="name">{hit.name}</span>
               {#if hit.folder}<span class="sfolder label-s">{hit.folder}</span>{/if}
             </button>
@@ -809,26 +845,25 @@
         <Icon name="i-close" size={20} />
         <div class="what">No se pudieron cargar los archivos</div>
         <p class="why">{treeView.reason}</p>
-        <button class="btn tonal sm" onclick={() => load("")}>↻ Reintentar</button>
+        <button class="btn tonal sm" onclick={() => load("")}><Icon name="i-refresh" size={15} /> Reintentar</button>
       </div>
     {:else if treeView.skeleton}
       <div class="tree sktree" aria-busy="true">
         {#each SKELETON_TREE as row, i (i)}
-          <div class="skrow" style:padding-left="{8 + row.depth * 12}px"><Skeleton width={12} height={10} /><Skeleton width={15} height={13} /><Skeleton width={row.w} height={10} /></div>
+          <div class="skrow" style:padding-left="{8 + row.depth * 14}px"><Skeleton width={12} height={10} /><Skeleton width={15} height={13} /><Skeleton width={row.w} height={10} /></div>
         {/each}
       </div>
     {:else}
     <div class="tree" role="tree" aria-label="Archivos" bind:this={tree}>
-      {#if edit && edit.kind !== "rename" && edit.dir === ""}{@render field(0, edit.kind === "mkdir" ? "f-folder" : "f-file")}{/if}
+      {#if edit && edit.kind !== "rename" && edit.dir === ""}{@render field(0, edit.kind === "mkdir" ? "i-folder" : "i-file")}{/if}
       {#each rows as row (row.entry.path)}
         {@const e = row.entry}
         {@const st = rowStatus(row, git)}
         {#if row.deleted}
           <div class="rowline ghost" role="treeitem" aria-level={row.depth + 1} aria-selected="false" aria-disabled="true" aria-label="{e.name}, eliminado" title="{e.path} · eliminado en el árbol de trabajo: no está en disco (su diff está en Cambios)">
-            <span class="row del" style:padding-left="{8 + row.depth * 12}px">
-              {#each { length: row.depth } as _, i}<span class="guide" style:left="{14 + i * 12}px"></span>{/each}
+            <span class="row del" style:padding-left="{8 + row.depth * 14}px">
               <span class="chev"></span>
-              <Icon name={fileIcon(e.path, false)} size={16} />
+              <Icon name={fileIcon(e.path)} size={15} />
               <span class="name">{e.name}</span>
               <span class="g del" title="Eliminado">D</span>
             </span>
@@ -848,7 +883,7 @@
               aria-expanded={e.dir ? row.expanded : undefined}
               aria-selected={e.path === shownPath}
               aria-haspopup="menu"
-              style:padding-left="{8 + row.depth * 12}px"
+              style:padding-left="{8 + row.depth * 14}px"
               title={e.path}
               onclick={() => (e.dir ? toggle(e) : open(e))}
               ondblclick={() => !e.dir && onopen && open(e, true)}
@@ -858,14 +893,11 @@
                 openActions(e, ev.currentTarget, ev);
               }}
             >
-              {#each { length: row.depth } as _, i}<span class="guide" style:left="{14 + i * 12}px"></span>{/each}
-              <span class="chev">{e.dir ? (row.expanded ? "▾" : "▸") : ""}</span>
-              <Icon name={fileIcon(e.path, e.dir)} size={16} />
+              <span class="chev">{#if e.dir}<Icon name={row.expanded ? "i-chev-d" : "i-chev-r"} size={12} />{/if}</span>
+              <Icon name={e.dir ? (row.expanded ? "i-folder-open" : "i-folder") : fileIcon(e.path)} size={15} />
               <span class="name">{e.name}</span>
               {#if st.tone === "ign" && ignored.has(e.path) && !ignored.has(parentPath(e.path))}<span class="ign-tag">ignorado</span>{/if}
-              {#if st.dot}<span class="dotg {st.tone}" role="img" aria-label="tiene cambios" title="Tiene cambios"></span>
-              {:else if st.letter}<span class="g {st.tone}">{st.letter}</span>
-              {:else if compact && !e.dir}<span class="size">{formatSize(e.size)}</span>{/if}
+              {#if st.letter}<span class="g {st.tone}">{st.letter}</span>{/if}
             </button>
             <span class="racts">
               <button class="icon-btn sm hover" tabindex="-1" title="Renombrar (F2)" aria-label="Renombrar {e.name}" onclick={() => startRename(e)}><Icon name="i-edit" size={16} /></button>
@@ -874,14 +906,19 @@
             </span>
           </div>
         {/if}
-        {#if edit && edit.kind !== "rename" && edit.dir === e.path && e.dir && row.expanded}{@render field(row.depth + 1, edit.kind === "mkdir" ? "f-folder" : "f-file")}{/if}
+        {#if edit && edit.kind !== "rename" && edit.dir === e.path && e.dir && row.expanded}{@render field(row.depth + 1, edit.kind === "mkdir" ? "i-folder" : "i-file")}{/if}
       {:else}
         {#if !edit}<div class="empty">Carpeta vacía.</div>{/if}
       {/each}
     </div>
     {/if}
-    {#if showIgnored || status?.branch}
-      <footer class="pfoot"><span>{showIgnored ? "Archivos ignorados a la vista · este equipo" : ""}</span><span class="grow"></span><span class="branch">{status?.branch ?? ""}</span></footer>
+    {#if status?.branch}
+      <footer class="pfoot">
+        <Icon name="i-branch" size={13} />
+        <span class="branch">{status.branch}</span>
+        <span class="grow"></span>
+        {#if status.files.length}<span>{status.files.length} cambio{status.files.length === 1 ? "" : "s"}</span>{/if}
+      </footer>
     {/if}
   </section>
   {#if !onopen}
@@ -939,10 +976,9 @@
     {@const what = edit.kind === "rename" ? `Nombre nuevo para ${edit.from}` : edit.kind === "mkdir" ? `Nueva carpeta en /${edit.dir}` : `Nuevo archivo en /${edit.dir}`}
     {@const name = edit.value.trim() || "…"}
     <div class="rowline editing">
-      <div class="row edit" role="treeitem" aria-level={depth + 1} aria-selected="false" style:padding-left="{8 + depth * 12}px">
-        {#each { length: depth } as _, i}<span class="guide" style:left="{14 + i * 12}px"></span>{/each}
+      <div class="row edit" role="treeitem" aria-level={depth + 1} aria-selected="false" style:padding-left="{8 + depth * 14}px">
         <span class="chev"></span>
-        <Icon name={icon} size={16} />
+        <Icon name={icon} size={15} />
         <input
           class="name-in"
           value={edit.value}
@@ -1018,21 +1054,22 @@
   .explorer { display: flex; flex-direction: column; min-height: 0; border-right: var(--hair); }
   .solo { grid-template-columns: minmax(0, 1fr); }
   .solo .explorer { border-right: 0; }
-  /* Explorer head (artboard 07): label-caps title, the project in mono, then the tools; the filter under it. */
-  .tools { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 14px; color: var(--on-surface-variant); flex: none; min-width: 0; }
-  .tools .lb { letter-spacing: 0.08em; flex: none; }
-  .tools .pn { flex: 1; min-width: 0; margin-left: 6px; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tools .on { background: var(--secondary-container); color: var(--on-secondary-container); }
+  /* The right panel's header (S8, artboard 01), the drawer's brand row: 44 px, the folder glyph, the project, the
+     three actions the mockup draws. The rest live in its ⋯ menu. */
+  .rhead { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 6px 0 14px; border-bottom: var(--hair); color: var(--on-surface-variant); flex: none; min-width: 0; }
+  .rhead .pn { flex: 1; min-width: 0; font: 600 13.5px/18px var(--font); color: var(--on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* Phone only (artboard 03 screen 6): the open-files button and the folder crumbs; desktop keeps its head. */
   .ofiles, .crumbrow { display: none; }
   .crumbrow { align-items: center; gap: 4px; height: 30px; padding: 0 16px; font: var(--t-meta); color: var(--on-surface-variant); white-space: nowrap; overflow: hidden; flex: none; }
   .crumbrow .sep { color: var(--outline); }
   .crumbrow span { overflow: hidden; text-overflow: ellipsis; }
-  /* The drawer's own search field (S8): 32 px, inset 10 px, so both panels read equal. */
-  .filter { display: flex; align-items: center; gap: 6px; height: 32px; margin: 0 10px 8px; padding: 0 10px; border: 1px solid var(--outline-variant); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); flex: none; }
+  /* The shared search field (S8, artboard 01 `.search`): 30 px, r 8, a dark inset and the shortcut at the right. */
+  .filter { display: flex; align-items: center; gap: 8px; height: 30px; margin: 8px 10px; padding: 0 10px; border: 1px solid var(--panel-line); border-radius: var(--r-sm); background: var(--search-bg); color: var(--outline); flex: none; }
   .filter:focus-within { border-color: var(--primary); }
   .filter :global(svg) { width: 14px; height: 14px; flex: none; }
-  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font: var(--t-body); min-width: 0; }
+  .filter input { border: 0; background: transparent; padding: 0; height: 100%; font: 13px/18px var(--font); color: var(--on-surface); min-width: 0; }
+  .filter input::placeholder { color: var(--outline); }
+  .filter kbd { margin-left: auto; padding: 0 4px; border: 1px solid var(--panel-line); border-radius: var(--r-xs); font: 11px/16px var(--mono); color: var(--outline); flex: none; }
   .tree { overflow: auto; flex: 1; padding: 2px 0 8px; }
   .rowline { display: flex; align-items: center; min-width: 0; margin: 0 6px; padding-right: 4px; border-radius: var(--r-xs); }
   .rowline .row { flex: 1; min-width: 0; }
@@ -1071,18 +1108,18 @@
   .cmenu .r { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
   .cmenu [role="menuitem"]:hover :is(kbd, .r), .cmenu [role="menuitem"]:focus-visible :is(kbd, .r) { color: var(--on-surface-variant); }
   .cmenu [role="separator"] { height: 1px; margin: 4px 2px; background: var(--outline-variant); }
-  /* Tree rows at --tree-row (26 px) and 13 px, the drawer's list padding (S8): 12 px per level, 1 px guides, a 2 px
-     accent when selected. */
+  /* Tree rows at --tree-row (26 px) and 13 px, the drawer's list padding (S8): 14 px per level, an outline chevron,
+     a 2 px accent when selected. No indent guides, no folder dots and no file sizes (artboard 01). */
   .row { display: flex; align-items: center; gap: 7px; width: 100%; height: var(--tree-row); padding: 0 4px 0 0; position: relative; background: transparent; border-radius: 0; text-align: left; font: 13px/20px var(--font); white-space: nowrap; color: var(--on-surface); }
   .row.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
   .row :global(svg) { width: 15px; height: 15px; flex: none; }
-  .row .chev { width: 12px; color: var(--on-surface-variant); font-size: 10px; text-align: center; flex: none; }
+  .row .chev { width: 12px; display: inline-flex; align-items: center; justify-content: center; color: var(--outline); flex: none; }
+  .row .chev :global(svg) { width: 12px; height: 12px; }
   .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* A search row's folder, at the right: where the file or folder is in the project. */
   .row .sfolder { flex: 0 1 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; color: var(--on-surface-variant); }
   /* The line under a search: how many matched, and whether the daemon cut the list. */
   .note { margin: 4px 8px 0; color: var(--on-surface-variant); }
-  .row .guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--outline-variant); }
   /* Git's modified files keep the amber (S5, artboard 01), never the waiting violet. */
   .row.mod .name { color: var(--git-mod); }
   .row.new .name { color: var(--add-fg); }
@@ -1094,10 +1131,6 @@
   .g.mod { color: var(--git-mod); }
   .g.new { color: var(--done); }
   .g.del, .g.conflict { color: var(--del-fg); }
-  .dotg { width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; flex: none; background: var(--git-mod); }
-  .dotg.new { background: var(--done); }
-  .dotg.del, .dotg.conflict { background: var(--del-fg); }
-  .size { font: var(--t-meta); color: var(--on-surface-variant); flex: none; }
   .empty { padding: 8px 12px; font: var(--t-body); color: var(--on-surface-variant); }
   /* First load of the tree (S9, artboard 15): rows shaped like folders and files, then the reason and Reintentar. */
   .sktree { padding-top: 6px; }
@@ -1107,7 +1140,8 @@
   .loaderror .what { font: var(--t-body); }
   .loaderror .why { margin: 0; color: var(--on-surface-variant); font: var(--t-meta); overflow-wrap: anywhere; }
   .loaderror .btn { margin-top: 2px; }
-  .pfoot { display: flex; align-items: center; gap: 6px; height: var(--status); padding: 0 10px; border-top: var(--hair); color: var(--outline); font: var(--t-meta); white-space: nowrap; overflow: hidden; flex: none; }
+  /* The panel's footer (artboard 01 `.rfoot`): 34 px, the branch on its glyph and how much changed. */
+  .pfoot { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-top: var(--hair); color: var(--on-surface-variant); font: 11.5px/16px var(--mono); white-space: nowrap; overflow: hidden; flex: none; }
   .pfoot span { overflow: hidden; text-overflow: ellipsis; }
   .pfoot .grow { flex: 1; }
   .pfoot .branch { flex: none; max-width: 50%; }
@@ -1124,7 +1158,7 @@
   .error { background: var(--closed-bg); color: var(--error); padding: 6px 10px; font: var(--t-meta); }
   /* Touch: 40 px rows and an always visible actions button (05 §3). */
   @media (max-width: 760px), (pointer: coarse) {
-    .tools { height: 44px; }
+    .rhead { height: 44px; }
     .icon-btn.sm { width: 40px; height: 40px; }
     .filter { height: 40px; margin: 0 10px 6px; padding: 0 12px; border-radius: var(--r-sm); }
     .filter input { font-size: 14px; }
@@ -1142,8 +1176,8 @@
      filter with 40 px show-ignored / new / upload buttons, the 30 px crumbs and the open-files badge in the head. This
      is the documented exception to the 40 px touch target; desktop and the narrow desktop keep their sizes. */
   @media (max-width: 760px) {
-    .tools { height: 44px; padding: 0 4px; gap: 0; }
-    .tools .lb, .tools .pn, .tools .newfolder, .tools .collapse { display: none; }
+    .rhead { height: 44px; padding: 0 4px; gap: 0; }
+    .rhead .pn, .rhead .newfolder { display: none; }
     .ofiles { display: inline-grid; position: relative; }
     .filter { height: 36px; margin: 0 6px 4px; padding: 0 10px; }
     .crumbrow { display: flex; }

@@ -2,59 +2,30 @@
   // Static markup only: mounted once at the top of the app so every <use href="#..."> resolves.
 </script>
 
-<!-- One inline sprite for every icon: UI glyphs (i-*), agents (a-*), folders and the plain file, from design/hydro-material/04.
-     The other file types (f-*) come with fileIcons.ts, loaded with the views that show files, and the glyphs only lazy
-     views use with public/sprite-lazy.svg, which App.svelte adds on mount. -->
+<!-- The symbols the first screen itself draws (App.svelte), with the mockup's geometry (design/hydro-floating 01):
+     24 viewBox, no presentation attributes (Icon.svelte inherits fill none, currentColor, the 1.6 stroke and the round
+     caps from app.css `.ic`), only what needs it overriding them on its own path. Everything else lives in
+     public/sprite-lazy.svg, which App.svelte fetches on mount, and the tree/file glyphs in fileIcons.ts. -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-<defs>
-<linearGradient id="hy-gem" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4285F4"/><stop offset="1" stop-color="#9B72CB"/></linearGradient></defs>
-
-  <!-- The Hydro mark (brand 14, apps/desktop/icons-src/hydro-24.svg): the 24 px master, filled; TitleBar inlines the 16 px one. -->
+  <!-- The Hydro mark (brand 14, apps/desktop/icons-src/hydro-24.svg): the 24 px master, filled; the brand tile behind
+       it is CSS (.logo), here and in the drawer's brand row. -->
   <symbol id="i-hydro" viewBox="0 0 24 24"><path d="M8 2.5h1a.5.5 0 0 1 .5.5v1.5a.5.5 0 0 1-.5.5h-1a.5.5 0 0 1-.5-.5v-1.5a.5.5 0 0 1 .5-.5zm-3 6.5v-1a3.5 3.5 0 0 1 7 0v1h-7zm0-1.5h7a1 1 0 0 1 1 1v.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-.5a1 1 0 0 1 1-1zm1 2h5a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5zm-3.5 2.5h3a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-2a.5.5 0 0 1 .5-.5zm9 0h2a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1-.5-.5v-2a.5.5 0 0 1 .5-.5zm-6.5 7h7a1 1 0 0 1 1 1v.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-.5a1 1 0 0 1 1-1zm1.85-6.11l.98.61l-.98.61a.75.75 0 0 0 .8 1.28l2-1.25a.75.75 0 0 0 0-1.28l-2-1.25a.75.75 0 0 0-.8 1.28zm9.15-1.89a1 1 0 0 1 0-2h4a1 1 0 0 1 0 2zm0 3.5a1 1 0 0 1 0-2h6a1 1 0 0 1 0 2zm0 3.5a1 1 0 0 1 0-2h2a1 1 0 0 1 0 2z" fill="currentColor"/></symbol>
 
-  <symbol id="i-agent" viewBox="0 0 24 24"><path d="M8 9h8a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3zM12 5v4M12 5a1 1 0 1 0 0-.01M9.5 14h.01M14.5 14h.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <!-- The phone's bottom navigation: Equipos (monitor), Agentes (bot), Alertas (bell), Ajustes (tune). -->
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4H8M2 14h2M20 14h2M9 13v2M15 13v2"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol>
+  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
 
-  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <!-- The old names for those two: Sidebar and Drawer ask for i-home and i-agent, so both are the same glyph. -->
+  <symbol id="i-home" viewBox="0 0 24 24"><use href="#i-monitor"/></symbol>
+  <symbol id="i-agent" viewBox="0 0 24 24"><use href="#i-bot"/></symbol>
 
-  <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 6h.01M12 12h.01M12 18h.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-
-  <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM7 10h.01M11 10h.01M15 10h.01M7 14h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-
-  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-
-
-
-
-
-  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-  <symbol id="a-pi" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#7C4DFF"/><path d="M6.5 8.5h11M9.6 8.5v8.2M14.4 8.5v6.6c0 .9.5 1.5 1.6 1.5" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></symbol>
-
-  <symbol id="a-claude" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#D97757"/><g stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13M7.4 7.4l9.2 9.2M16.6 7.4l-9.2 9.2"/></g></symbol>
-
-  <symbol id="a-codex" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#10A37F"/><path d="M12 5.5l5.7 3.3v6.4L12 18.5l-5.7-3.3V8.8z" stroke="#fff" fill="none" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2" fill="#fff"/></symbol>
-
-  <symbol id="a-opencode" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#262626" stroke="#5c5c5c"/><path d="M9.5 7.5L5.5 12l4 4.5M14.5 7.5l4 4.5-4 4.5" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-  <symbol id="a-gemini" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="url(#hy-gem)"/><path d="M12 4.5c.6 4 3.5 6.9 7.5 7.5-4 .6-6.9 3.5-7.5 7.5-.6-4-3.5-6.9-7.5-7.5 4-.6 6.9-3.5 7.5-7.5z" fill="#fff"/></symbol>
-
-  <symbol id="a-aider" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#0E9F8E"/><path d="M7 17l5-10 5 10M9 13.5h6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-  <symbol id="f-folder" viewBox="0 0 24 24"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h5.2l2 2H20a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5z" fill="#E8B84B"/><path d="M2.5 9.5h19" stroke="#B88A23" stroke-width="1"/></symbol>
-
-  <symbol id="f-git" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="4" fill="#F05033"/><path d="M9 7.5v9M9 16.5a1.5 1.5 0 1 0 0 .01M15 9.5a1.5 1.5 0 1 0 0 .01M15 11c0 2.5-3 2.5-6 4" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></symbol>
-
-  <symbol id="f-file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="#5F6670"/><path d="M14 3v5h5" fill="#8D9199"/></symbol>
-
+  <!-- Commands: the plus, the close, the back arrow, the chevron, the vertical menu dots and the keyboard. -->
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-more-v" viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10"/></symbol>
 </svg>

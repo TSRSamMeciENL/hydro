@@ -124,7 +124,7 @@ test("the Revisión rail is 44 px and always at the far right, the panel opening
 test("left and right panels share one default width, header height and row density (S8)", () => {
   assert.deepEqual(DEFAULTS, { left: 296, right: 296 });
   assert.equal(tokens.get("--title-h"), "40px");
-  assert.match(style("Sidebar.svelte"), /\.brand \{[^}]*height: var\(--title-h\)/);
+  assert.match(style("Sidebar.svelte"), /\.brand \{[^}]*height: var\(--brand-h\)/, "the drawer's head is the 44 px panel header (S8), not the 40 px bar");
   assert.match(app, /\.main, \.panel, \.rrail \{[^}]*height: 100%/, "all three columns share the title-bar row");
 });
 
@@ -164,7 +164,8 @@ test("dialogs keep the floating edge and the waiting banner becomes a tonal viol
   assert.match(style("Sheet.svelte"), /border: 1px solid var\(--panel-line\)/);
   assert.match(style("Ask.svelte"), /border: 1px solid var\(--panel-line\)/);
   const banner = style("WaitingBanner.svelte");
-  assert.match(banner, /border: 1px solid var\(--waiting-line\)/);
-  assert.match(banner, /border-left: 3px solid var\(--waiting\)/, "the accent bar");
+  assert.match(banner, /border-bottom: 1px solid var\(--waiting-line\)/, "the strip's own line");
+  assert.match(banner, /box-shadow: inset 3px 0 0 var\(--waiting\)/, "the accent bar inside it");
+  assert.match(banner, /linear-gradient\(90deg, rgba\(201, 182, 255, 0\.12\)/, "the gradient tone");
   assert.match(banner, /\.banner \.reply \{[^}]*border-radius: var\(--r-full\)/, "the pill Responder");
 });

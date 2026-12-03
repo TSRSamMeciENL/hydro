@@ -248,7 +248,7 @@
       <Icon name="i-close" size={20} />
       <div class="what">No se pudo cargar el PR</div>
       <p class="why">{view.reason}</p>
-      <button class="btn tonal sm" onclick={load}>↻ Reintentar</button>
+      <button class="btn tonal sm" onclick={load}><Icon name="i-refresh" size={15} /> Reintentar</button>
     </div>
   {:else if view.skeleton}
     <div class="prskeleton" aria-busy="true">

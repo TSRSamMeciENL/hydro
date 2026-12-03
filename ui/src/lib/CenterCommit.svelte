@@ -91,7 +91,7 @@
       <Icon name="i-close" size={20} />
       <div class="what">No se pudo cargar el commit</div>
       <p class="why">{view.reason}</p>
-      <button class="btn tonal sm" onclick={reload}>↻ Reintentar</button>
+      <button class="btn tonal sm" onclick={reload}><Icon name="i-refresh" size={15} /> Reintentar</button>
     </div>
   {:else if view.skeleton}
     <div class="commitskeleton" aria-busy="true">

@@ -81,6 +81,8 @@ test("the project filter is always drawn, shaped like the right panel's search f
   assert.match(markup, /<label class="filter">[\s\S]*?placeholder="Filtrar proyectos"/, "the field is a labelled search box");
   assert.doesNotMatch(markup, /\{#if [^}]*\}\s*<label class="filter">/, "nothing hides it any more");
   const filter = drawerStyle().match(/(?:^|\s)\.filter \{[^}]*\}/)?.[0] ?? "";
-  assert.match(filter, /height: 32px/, "the right panel's field height");
-  assert.match(filter, /border: 1px solid var\(--outline-variant\)/, "and its hairline edge");
+  assert.match(filter, /height: 30px/, "the mockup's search field height");
+  assert.match(filter, /border: 1px solid var\(--panel-line\)/, "and its panel edge");
+  assert.match(filter, /background: var\(--search-bg\)/, "on the field tone");
+  assert.match(markup, /<kbd>Ctrl K<\/kbd>/, "with its shortcut at the right");
 });

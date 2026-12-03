@@ -41,7 +41,7 @@
     linked?: PairedEntry[];
     linkStates?: Record<string, { state: MachineState }>;
     /** The page opened on this section (the left panel's "Vincular un teléfono o PC…"). */
-    initialTab?: "general" | "updates" | "devices";
+    initialTab?: "general" | "commands" | "updates" | "devices";
     onforget?: (id: string) => void;
     onreset: () => void;
     ondisconnect: () => void;
@@ -53,8 +53,9 @@
   // The updates UI is its own lazy chunk: Settings opens it only when the user asks for it (or on a phone, below).
   const loadUpdates = () => import("./UpdatesSection.svelte");
   // svelte-ignore state_referenced_locally
-  let tab = $state<"general" | "updates" | "devices">(initialTab);
+  let tab = $state<"general" | "commands" | "updates" | "devices">(initialTab);
   let devices = $derived(!phone && tab === "devices");
+  let commands = $derived(!phone && tab === "commands");
   let updates = $derived(!phone && tab === "updates");
   /** Only the PC's owner signs in, asks for access or installs; a device key (the phone) sees that PC's state read-only. */
   let role = $derived<"owner" | "device">(owner ? "owner" : "device");
@@ -113,20 +114,42 @@
   <!-- General and the updates always; Equipos y dispositivos too, where the linked machines can be removed even when
        this page holds a device key (the owner's own machine lists its devices as well). -->
   {#if !phone}
+    <!-- The mockup's Ajustes (artboard 01 `.dlg` + `.sec`): a left column of icon rows, each with its subtitle, and the
+         section on the right. -->
     <nav class="subtabs" aria-label="Secciones de Ajustes">
-      <button class:on={tab === "general"} aria-current={tab === "general" ? "page" : undefined} onclick={() => (tab = "general")}>General</button>
-      <button class:on={updates} aria-current={updates ? "page" : undefined} onclick={() => (tab = "updates")}>Actualizaciones</button>
-      <button class:on={devices} aria-current={devices ? "page" : undefined} onclick={() => (tab = "devices")}>Equipos y dispositivos</button>
+      <button class:on={tab === "general"} aria-current={tab === "general" ? "page" : undefined} onclick={() => (tab = "general")}>
+        <Icon name="i-tune" size={15} /><span>General<small>Paneles, atajos y archivos</small></span>
+      </button>
+      <button class:on={commands} aria-current={commands ? "page" : undefined} onclick={() => (tab = "commands")}>
+        <Icon name="i-terminal" size={15} /><span>Consolas y agentes<small>El "+" y los comandos de este equipo</small></span>
+      </button>
+      <button class:on={devices} aria-current={devices ? "page" : undefined} onclick={() => (tab = "devices")}>
+        <Icon name="i-monitor" size={15} /><span>Equipos y dispositivos<small>Los que abres desde aquí y los que entran</small></span>
+      </button>
+      <button class:on={updates} aria-current={updates ? "page" : undefined} onclick={() => (tab = "updates")}>
+        <Icon name="i-dl" size={15} /><span>Actualizaciones<small>Versión de Hydro y GitHub</small></span>
+      </button>
     </nav>
   {/if}
   {#if updates}
-    {#await loadUpdates() then view}
-      <view.default {token} {role} />
-    {:catch e}<div class="alert" role="alert">{errorMessage(e)}</div>{/await}
+    <div class="sbody">
+      {#await loadUpdates() then view}
+        <view.default {token} {role} />
+      {:catch e}<div class="alert" role="alert">{errorMessage(e)}</div>{/await}
+    </div>
   {:else if devices}
-    {#await loadDevices() then view}
-      <view.default {token} {machine} machines={linked} states={linkStates} manage={owner} {onforget} />
-    {/await}
+    <div class="sbody">
+      {#await loadDevices() then view}
+        <view.default {token} {machine} machines={linked} states={linkStates} manage={owner} {onforget} />
+      {/await}
+    </div>
+  {:else if commands}
+    <div class="sbody">
+      <!-- S6: what the "+" asks, the console and agent commands of this device, and their defaults. -->
+      {#await loadCommands() then view}
+        <view.default {token} />
+      {:catch e}<div class="alert" role="alert">{errorMessage(e)}</div>{/await}
+    </div>
   {:else}
     {#if phone}
       <!-- Phone: grouped cards with a label-caps section title (artboard 08 screen 7): the section, then 48 px rows
@@ -183,15 +206,11 @@
         {:catch e}<div class="alert" role="alert">{errorMessage(e)}</div>{/await}
       {/if}
     {:else}
+      <div class="sbody">
       <div class="setting">
         <span class="text"><b>Paneles laterales</b><span>{panels}, guardados en este dispositivo</span></span>
         <button class="btn outlined sm" onclick={onreset}>Restablecer tamaños</button>
       </div>
-      <!-- S6: what the "+" asks, the console and agent commands of this device, and their defaults. -->
-      <div class="lbl">Consolas y agentes</div>
-      {#await loadCommands() then view}
-        <view.default {token} />
-      {:catch e}<div class="alert" role="alert">{errorMessage(e)}</div>{/await}
       <!-- The desktop's keymap (desktop-ux-batch S6): one row per action, recorded here and kept on this device. -->
       <div class="lbl">Atajos</div>
       <Shortcuts />
@@ -225,19 +244,27 @@
           {/each}
         </span>
       </div>
+      </div>
     {/if}
   {/if}
 </div>
 
 <style>
-  .settings { padding: 0 16px 16px; display: flex; flex-direction: column; height: 100%; overflow: auto; box-sizing: border-box; }
-  .settings.phone { max-width: 640px; padding: 0 0 16px; height: auto; overflow: visible; }
-  /* Sections as a 30 px tab strip over a hairline, the open one with a 2 px accent (as the review panel's). */
-  .subtabs { display: flex; height: var(--strip); border-bottom: var(--hair); margin-bottom: 4px; flex: none; }
-  .subtabs button { height: 100%; padding: 0 12px; background: transparent; border-radius: 0; color: var(--on-surface-variant); font: var(--t-body); position: relative; }
-  .subtabs button:hover { box-shadow: none; color: var(--on-surface); }
-  .subtabs .on { color: var(--on-surface); }
-  .subtabs .on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--primary); }
+  /* Ajustes (artboard 01): a left navigation column of icon rows and the open section beside it, both inside the
+     dialog's own surface. The phone keeps its single scrolling page. */
+  .settings { display: grid; grid-template-columns: 196px minmax(0, 1fr); column-gap: 8px; height: 100%; overflow: hidden; box-sizing: border-box; padding: 8px 16px 16px 8px; }
+  .settings.phone { display: block; max-width: 640px; padding: 0 0 16px; height: auto; overflow: visible; }
+  .sbody { min-height: 0; min-width: 0; overflow: auto; padding: 4px 4px 8px; }
+  .settings.phone .sbody { overflow: visible; padding: 0; }
+  /* The sections as rows in the left column: 13 px label, a 12 px subtitle on --outline, the open one on --row-on. */
+  .subtabs { display: flex; flex-direction: column; gap: 2px; flex: none; min-height: 0; overflow: auto; padding: 4px 0; }
+  .subtabs button { display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-height: 40px; padding: 6px 10px; background: transparent; border-radius: var(--r-sm); color: var(--on-surface-variant); font-size: 13px; font-weight: 400; text-align: left; }
+  .subtabs button > :global(svg) { width: 15px; height: 15px; flex: none; color: var(--outline); }
+  .subtabs button:hover { box-shadow: none; background: var(--hover); color: var(--on-surface); }
+  .subtabs .on { background: var(--row-on); color: var(--on-surface); }
+  .subtabs .on > :global(svg) { color: var(--primary); }
+  .subtabs button span { display: flex; flex-direction: column; min-width: 0; }
+  .subtabs button span small { font-size: 12px; line-height: 16px; color: var(--outline); font-weight: 400; }
   /* One row per setting over a hairline, no tonal cards. */
   .setting { display: flex; align-items: center; gap: 16px; padding: 10px 4px; border-bottom: var(--hair); flex: none; }
   .settings.phone .setting { padding: 12px 12px 12px 16px; border-bottom: 1px solid var(--surface-container); }

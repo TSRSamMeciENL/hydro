@@ -269,8 +269,8 @@
   /** The phone keyboard is up while the console's keyboard field has focus; the bottom navigation steps aside. */
   let typing = $state(false);
   const sections: [Section, string, string][] = [
-    ["machines", "Equipos", "i-home"],
-    ["agents", "Agentes", "i-agent"],
+    ["machines", "Equipos", "i-monitor"],
+    ["agents", "Agentes", "i-bot"],
     ["alerts", "Alertas", "i-bell"],
     ["settings", "Ajustes", "i-tune"],
   ];
@@ -514,6 +514,8 @@
   /** The review tab of the space on screen — the changed files, a pull request or a commit — shown instead of the console. */
   let centerReview = $derived(activeSpaceId ? (reviews[activeSpaceId] ?? null) : null);
   let reviewContext = $derived(activeSpaceId ? contexts[activeSpaceId] : undefined);
+  /** The two numbers the Revisión rail badges (artboard 01): its changed files, and the open pull requests when known. */
+  let reviewCounts = $derived({ changes: reviewContext?.changed ?? null, prs: null as number | null });
 
   /** Opens Changes or a PR in the centre (the context bar's two buttons), replacing the review tab on screen. */
   function openReviewTab(next: CenterReview) {
@@ -1067,7 +1069,7 @@
       <header class="ptop">
         <button class="icon-btn" aria-label="Volver a equipos" onclick={goBack}><Icon name="i-back" /></button>
         <span class="t"><b>{m.name}</b><span><span class="dot {look.dot}"></span> {look.text}{m.os ? ` · ${m.os}` : ""}</span></span>
-        <button class="icon-btn" aria-label="Menú del equipo" onclick={() => (menu = "machine")}><Icon name="i-more" /></button>
+        <button class="icon-btn" aria-label="Menú del equipo" title="Menú del equipo" onclick={() => (menu = "machine")}><Icon name="i-more-v" size={20} /></button>
       </header>
       {#if error}<div class="error">{error}</div>{/if}
       <div class="pbody">
@@ -1310,7 +1312,7 @@
 
 {#snippet reviewPanel(rail: boolean)}
   {#await loadReview() then view}
-    <view.default {views} {panel} {collapsed} {rail} space={activeSpace} token={session!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
+    <view.default {views} {panel} {collapsed} {rail} space={activeSpace} token={session!} width={rightWidth} opened={strip} {loaders} counts={reviewCounts} onrailtoggle={() => setCollapsed(!collapsed)} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
@@ -1393,13 +1395,17 @@
     radial-gradient(700px 500px at 55% 55%, color-mix(in srgb, var(--on-primary) 18%, transparent), transparent 70%),
     var(--surface-lowest); }
   .shell.dragging { cursor: col-resize; user-select: none; }
-  .logo { width: 28px; height: 28px; border-radius: 7px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  /* The brand tile (artboard 01 `.logo`): an 18 px gradient square with the mark on it, here and in the drawer. */
+  .logo { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  .logo :global(svg) { width: 12px; height: 12px; }
 
   /* Every column is a floating panel with the thin panel edge; each leaves the gutter to its right, and the rail closes
      the row. */
   .drawer, .main, .panel, .rrail { background: var(--panel-bg); border: 1px solid var(--panel-line); border-radius: var(--r-sm); overflow: hidden; }
   .drawer, .main, .panel { margin-right: var(--gutter); }
   .main, .panel, .rrail { height: 100%; }
+  /* The review panel is a column: its header, its scrolling list and its footer (Files) meet the panel's edges. */
+  .panel { display: flex; flex-direction: column; min-height: 0; }
   /* The left column (Sidebar.svelte, lazy): the open panel or its 52 px rail, one gutter below the window's top edge
      as artboard 01 draws it; the panels to its right start at the top of their own row. */
   .drawer { flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; margin-top: var(--gutter); }
@@ -1424,7 +1430,7 @@
   /* The narrow window's context bar over the centre; the console frame below it has no status line of its own. */
   .ctxbar { flex: none; }
   /* The tab strip (lazy TabStrip.svelte) and the file tab's breadcrumbs keep their height while they load. */
-  .strip-wait { height: var(--title-h); flex: none; background: var(--surface-low); border-bottom: var(--hair); }
+  .strip-wait { height: var(--title-h); flex: none; background: transparent; }
   :global(.titlebar) .strip-wait { flex: 1; height: 100%; background: transparent; border-bottom: 0; }
   .phone .strip-wait { height: 44px; }
   div.error { background: var(--closed-bg); color: var(--error); padding: 4px 10px; margin: 6px 6px 0; border-radius: var(--r-xs); font-size: 12px; }
@@ -1455,7 +1461,11 @@
 
   /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03). */
   /* As tall as what the keyboard leaves visible (`--vh`, keyboard.ts); nothing in it scrolls the page. */
-  .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); overflow: hidden; background: var(--surface); }
+  /* The phone screens sit on the same glowing backdrop as the desktop shell (artboard 08), never on a flat tone. */
+  .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); overflow: hidden; background:
+    radial-gradient(600px 420px at 12% 108%, color-mix(in srgb, var(--primary-container) 38%, transparent), transparent 70%),
+    radial-gradient(520px 380px at 92% -8%, color-mix(in srgb, var(--secondary-container) 42%, transparent), transparent 70%),
+    var(--surface-lowest); }
   /* The compact phone header (hydro-floating S13): 44 px, a 15 px one-line title with ellipsis, an 11.5 px subtitle
      and 34 px back/menu buttons. */
   .ptop { display: flex; align-items: center; gap: 2px; min-height: calc(var(--p-top-compact) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 6px 0 2px; border-bottom: var(--hair); flex: none; min-width: 0; }
@@ -1469,12 +1479,14 @@
   .pbody { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
   .pbody > .viewport { flex: 1; }
   .viewport.scroll { overflow: auto; }
-  .pnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: calc(var(--p-nav) + env(safe-area-inset-bottom)); padding: 0 0 env(safe-area-inset-bottom); background: var(--surface-low); border-top: var(--hair); flex: none; }
-  .pnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; background: transparent; border-radius: 0; font-size: 11px; line-height: 14px; font-weight: 500; color: var(--on-surface-variant); }
+  /* The floating phone bar (artboard 08 `.pnav`): 64 px of a translucent tone, an 11.5 px label under the icon and a
+     52x28 pill behind the section on screen. */
+  .pnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: calc(var(--p-nav-h) + env(safe-area-inset-bottom)); padding: 0 0 env(safe-area-inset-bottom); background: var(--p-nav-bg); border-top: var(--hair); flex: none; }
+  .pnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0; background: transparent; border-radius: 0; font-size: 11.5px; line-height: 15px; font-weight: 400; color: var(--outline); }
   .pnav button:hover, .pnav button:active { box-shadow: none; }
-  .pnav .pill { position: relative; width: 48px; height: 26px; border-radius: 13px; display: grid; place-items: center; }
+  .pnav .pill { position: relative; width: 52px; height: 28px; border-radius: var(--r-full); display: grid; place-items: center; }
   .pnav .app-badge { top: -4px; right: 2px; }
   .pnav .on { color: var(--on-surface); }
-  .pnav .on .pill { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .pnav .on .pill { background: var(--row-on); color: var(--primary); }
   .phone .keys { display: flex; }
 </style>

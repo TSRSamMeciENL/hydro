@@ -167,7 +167,7 @@
       {/if}{subtitle}
     </span>
   </span>
-  <button class="icon-btn" aria-label="Menú del proyecto" title="Menú del proyecto" onclick={() => openMenu(null)}><Icon name="i-more" /></button>
+  <button class="icon-btn" aria-label="Menú del proyecto" title="Menú del proyecto" onclick={() => openMenu(null)}><Icon name="i-more-v" size={20} /></button>
 </header>
 <div class="ptabs">
   {#each projectTabs as [t, label, icon]}
@@ -235,7 +235,7 @@
       {@const bounds = moveBounds(here.consoles.map((k) => k.id), c.id)}
       <button class="opt" onclick={() => startRename(c)}><Icon name="i-tune" /><span class="tx"><b>Renombrar</b><span>{consoleLabel(c)}</span></span></button>
       <button class="opt" disabled={!bounds.left} onclick={() => moveConsole(c, -1)}><Icon name="i-back" /><span class="tx"><b>Mover a la izquierda</b><span>{bounds.left ? "Una posición antes" : "Ya es la primera"}</span></span></button>
-      <button class="opt" disabled={!bounds.right} onclick={() => moveConsole(c, 1)}><Icon name="i-chev" /><span class="tx"><b>Mover a la derecha</b><span>{bounds.right ? "Una posición después" : "Ya es la última"}</span></span></button>
+      <button class="opt" disabled={!bounds.right} onclick={() => moveConsole(c, 1)}><Icon name="i-chev-r" /><span class="tx"><b>Mover a la derecha</b><span>{bounds.right ? "Una posición después" : "Ya es la última"}</span></span></button>
       <button class="opt" onclick={() => { onmenu(null); onkill(c.id); }}><Icon name="i-terminal" /><span class="tx"><b>Cerrar la consola {consoleLabel(c)}</b><span>{c.agent ? `Termina ${c.agent.label} y sus procesos` : "Termina sus procesos"}</span></span></button>
     {/if}
     <button class="opt danger" onclick={() => ondelete(here)}><Icon name="i-close" /><span class="tx"><b>Eliminar proyecto</b><span>Cierra sus {plural(here.consoles.length, "consola")}</span></span></button>
@@ -258,9 +258,9 @@
   .ptop .ps .state.waiting { color: var(--waiting); }
   .ptop .ps .state.working { color: var(--working); }
   .ptop .t > span .sep { flex: none; }
-  /* The project's tabs (artboard 08 `.ptabs`): 34 px, the open one filled with --surface-high. */
+  /* The project's tabs (artboard 08 `.ptabs`): 34 px, 12 px text with a 6 px gap, the open one filled. */
   .ptabs { display: flex; gap: 4px; padding: 0 10px 8px; border-bottom: var(--hair); flex: none; min-width: 0; }
-  .ptabs button { flex: 1 1 0; min-width: 0; height: 34px; padding: 0 2px; border-radius: var(--r-sm); border: 0; background: transparent; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 11px; color: var(--outline); }
+  .ptabs button { flex: 1 1 0; min-width: 0; height: 34px; padding: 0 2px; border-radius: var(--r-sm); border: 0; background: transparent; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: var(--outline); }
   .ptabs button.on { background: var(--surface-high); color: var(--on-surface); }
   .ptabs .lb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptabs .app-badge { position: static; flex: none; }
@@ -268,7 +268,7 @@
      360-390 px and no tab loses its icon. */
   @media (max-width: 420px) {
     .ptabs { gap: 2px; padding: 0 6px 8px; }
-    .ptabs button { position: relative; flex-direction: column; gap: 0; padding: 0; font-size: 10.5px; line-height: 12px; }
+    .ptabs button { position: relative; flex-direction: column; gap: 0; padding: 0; }
     .ptabs button :global(svg) { width: 15px; height: 15px; }
     .ptabs .app-badge { position: absolute; top: 2px; right: 8px; }
   }

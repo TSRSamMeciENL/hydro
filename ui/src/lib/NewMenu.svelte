@@ -64,16 +64,17 @@
   <button class="scrim" aria-label="Cerrar el menú" onclick={close}></button>
   <div class="menu" role="menu" aria-label="Nueva consola o agente" tabindex="-1" data-layer bind:this={box} onkeydown={arrows} style:left="{shown.x}px" style:top="{shown.y}px">
     <button role="menuitem" tabindex="-1" onclick={() => pick("console")}><Icon name="i-terminal" size={16} />Consola</button>
-    <button role="menuitem" tabindex="-1" onclick={() => pick("agent")}><Icon name="i-agent" size={16} />Agente</button>
+    <button role="menuitem" tabindex="-1" onclick={() => pick("agent")}><Icon name="i-bot" size={16} />Agente</button>
   </div>
 {/if}
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 44; padding: 0; border-radius: 0; background: transparent; }
   .scrim:hover, .scrim:active { box-shadow: none; }
-  /* The popover recipe, at the 150 px artboard 10 draws: --surface-high, --r-sm, --shadow-pop, 32 px items. */
-  .menu { position: fixed; z-index: 45; width: 150px; padding: 4px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); outline: none; }
-  .menu [role="menuitem"] { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; background: transparent; border-radius: var(--r-xs); text-align: left; font: var(--t-body); font-weight: 400; color: var(--on-surface); }
+  /* The mockup's menu (artboard 01's dialog and row recipes): the dialog's own surface, a --panel-line edge, --r-md and
+     --shadow-dialog, 5 px of padding and 32 px rows on --r-sm; the hover is the 8 % --hover layer. */
+  .menu { position: fixed; z-index: 45; width: 156px; padding: 5px; background: var(--surface-container); border: 1px solid var(--panel-line); border-radius: var(--r-md); box-shadow: var(--shadow-dialog); outline: none; }
+  .menu [role="menuitem"] { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 10px; background: transparent; border-radius: var(--r-sm); text-align: left; font-size: 13px; font-weight: 400; color: var(--on-surface); }
   .menu [role="menuitem"] > :global(svg) { width: 15px; height: 15px; flex: none; color: var(--on-surface-variant); }
-  .menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus-visible { background: var(--row-on); box-shadow: none; }
+  .menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus-visible { background: var(--hover); box-shadow: none; }
 </style>
