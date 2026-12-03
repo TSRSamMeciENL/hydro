@@ -31,9 +31,10 @@
 </header>
 
 <style>
-  /* One 36 px strip (--bar = --strip): the console and file tabs, then the window buttons (artboard 01). It begins where
-     the left panel ends, whose brand row (Sidebar.svelte) covers the same row. */
-  .titlebar { position: fixed; top: 0; left: var(--left); right: 0; z-index: 40; display: flex; align-items: stretch; height: var(--bar); background: var(--surface-low); border-bottom: var(--hair); user-select: none; }
+  /* One 40 px strip (--bar = --title-h, hydro-floating S14): the console and file tabs, then the window buttons. It
+     begins where the left panel ends, whose brand row (Sidebar.svelte) covers the same row, and it fills the window
+     maximized or restored (its left follows the panel's width on every resize). */
+  .titlebar { position: fixed; top: 0; left: var(--left); right: 0; z-index: 40; display: flex; align-items: stretch; height: var(--bar); background: transparent; user-select: none; }
   .mid { flex: 1; min-width: 0; display: flex; }
   .ctl { display: flex; flex: none; }
   .ctl button { width: 46px; height: 100%; padding: 0; border-radius: 0; background: transparent; color: var(--on-surface-variant); display: grid; place-items: center; }

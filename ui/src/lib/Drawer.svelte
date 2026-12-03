@@ -7,7 +7,7 @@
   import type { AgentInfo, Space } from "./api";
   import { machineStatus, type AgentRef } from "./machines";
   import { agentLook } from "./agentState";
-  import { agentRows, branchLabel, changedLabel, matchesProject, needYou, projectAvatar, showsProjectFilter, spaceBadge } from "./sidebar";
+  import { agentRows, branchLabel, matchesProject, needYou, projectAvatar, showsProjectFilter, spaceBadge } from "./sidebar";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
@@ -75,7 +75,6 @@
         {@const on = space.id === activeSpaceId && page === "console"}
         {@const badge = spaceBadge(space, machineStatus)}
         {@const br = branchLabel(branches[space.id])}
-        {@const ch = changedLabel(changed[space.id])}
         <li>
           <button
             class="nav-item"
@@ -91,7 +90,6 @@
               {#if badge?.tone === "waiting"}
                 <span class="wbadge" title={badge.text}>{badge.count}</span>
               {:else if badge}<span class="dot {badge.tone}" title={badge.text}></span>{/if}
-              {#if ch}<span class="chg" title={ch.title}>{ch.text}</span>{/if}
               {#if br.text}<span class="br" title={br.title}>{br.text}</span>{/if}
             </span>
           </button>
@@ -124,7 +122,7 @@
 {row.title}"
           >
             <span class="ag"><AgentIcon kind={a.agent.kind} label={a.agent.label} state={a.agent.state} size={26} /></span>
-            <b><span class="proj"><span class="pname">{row.project}</span>{#if hooks?.silent(a.agent, row.key, now)}<span class="nh" aria-hidden="true"></span>{/if}</span><small>{row.console}</small></b>
+            <b><span class="proj"><span class="pname">{row.project}</span>{#if hooks?.silent(a.agent, row.key, now)}<span class="nh" aria-hidden="true"></span>{/if}</span></b>
             <span class="state {row.state}"><span class="dot {row.state}"></span>{agentLook(row.state).label}</span>
             <span class="act">{row.activity}</span>
           </button>
@@ -180,7 +178,6 @@
   .nav-item:hover .pright, .nav-item.active .pright { color: var(--on-surface-variant); }
   /* "Needs you" in the project row: the amber number only (artboard comment 93crqfdb tightens it to 16 px). */
   .wbadge { flex: none; display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: var(--r-full); background: var(--waiting); color: var(--on-waiting); font: 700 10.5px/16px var(--mono); }
-  .chg { flex: none; font-weight: 600; color: var(--waiting); }
   .spaces .del { position: absolute; right: 4px; top: 50%; translate: 0 -50%; width: 20px; height: 20px; opacity: 0; }
   .spaces .del :global(svg) { width: 14px; height: 14px; }
   .spaces li:hover .del, .spaces .del:focus-visible { opacity: 1; }
@@ -206,16 +203,15 @@
      the console shrinks first, and a very long project name keeps its own ellipsis. */
   /* The project keeps its box (flex-shrink 0), so sub-pixel rounding never draws an ellipsis over it; only a name wider
      than the whole row (max-width 100 %) truncates, and the console label gives way first. */
-  .alist b .proj { display: flex; align-items: center; flex: 0 0 auto; max-width: 100%; min-width: 0; }
+  .alist b .proj { display: flex; align-items: center; flex: 1 1 auto; max-width: 100%; min-width: 0; }
   .alist b .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .alist b small { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 4px; font: var(--t-meta); color: var(--outline); font-weight: 400; }
   .alist .state { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/16px var(--font); white-space: nowrap; }
   .alist .state.working { color: var(--working); }
   .alist .state.waiting { color: var(--waiting); }
   .alist .state.idle, .alist .state.starting { color: var(--on-surface-variant); }
   .alist .act { grid-column: 2 / 4; font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .nav-item:hover .act, .nav-item.active .act { color: var(--on-surface-variant); }
-  .alist .nav-item.waiting .act, .alist .nav-item.waiting b small { color: var(--on-waiting-container); }
+  .alist .nav-item.waiting .act { color: var(--on-waiting-container); }
   /* Not reporting through hooks: a muted dot after the project name; the row's tooltip says why. It sits outside the
      name's own ellipsis box, so the dot never cuts the last letter of the project (S10). */
   .alist b .nh { flex: none; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--outline); }

@@ -415,7 +415,7 @@
   /* The dialog recipe (design/hydro-sidebar 03): --surface-container, --r-md, --shadow-dialog, 48 px header with ×. */
   .scrim { position: fixed; inset: 0; z-index: 40; padding: 0; border-radius: 0; background: var(--scrim); }
   .scrim:hover, .scrim:active { box-shadow: none; }
-  .dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 41; width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: var(--hair); border-radius: var(--r-md); background: var(--surface-container); box-shadow: var(--shadow-dialog); display: flex; flex-direction: column; }
+  .dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 41; width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: 1px solid var(--panel-line); border-radius: var(--r-md); background: var(--surface-container); box-shadow: var(--shadow-dialog); display: flex; flex-direction: column; }
   .dhead { position: sticky; top: 0; z-index: 1; flex: none; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 8px 0 20px; border-bottom: var(--hair); background: var(--surface-container); }
   .dhead h3 { flex: 1; min-width: 0; margin: 0; font: var(--t-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dbody { display: grid; grid-template-columns: 220px 1fr; gap: 16px 24px; padding: 20px 24px 24px; }

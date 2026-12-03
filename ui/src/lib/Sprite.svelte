@@ -12,44 +12,44 @@
   <!-- The Hydro mark (brand 14, apps/desktop/icons-src/hydro-24.svg): the 24 px master, filled; TitleBar inlines the 16 px one. -->
   <symbol id="i-hydro" viewBox="0 0 24 24"><path d="M8 2.5h1a.5.5 0 0 1 .5.5v1.5a.5.5 0 0 1-.5.5h-1a.5.5 0 0 1-.5-.5v-1.5a.5.5 0 0 1 .5-.5zm-3 6.5v-1a3.5 3.5 0 0 1 7 0v1h-7zm0-1.5h7a1 1 0 0 1 1 1v.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-.5a1 1 0 0 1 1-1zm1 2h5a.5.5 0 0 1 .5.5v9a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5zm-3.5 2.5h3a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-2a.5.5 0 0 1 .5-.5zm9 0h2a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1-.5-.5v-2a.5.5 0 0 1 .5-.5zm-6.5 7h7a1 1 0 0 1 1 1v.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-.5a1 1 0 0 1 1-1zm1.85-6.11l.98.61l-.98.61a.75.75 0 0 0 .8 1.28l2-1.25a.75.75 0 0 0 0-1.28l-2-1.25a.75.75 0 0 0-.8 1.28zm9.15-1.89a1 1 0 0 1 0-2h4a1 1 0 0 1 0 2zm0 3.5a1 1 0 0 1 0-2h6a1 1 0 0 1 0 2zm0 3.5a1 1 0 0 1 0-2h2a1 1 0 0 1 0 2z" fill="currentColor"/></symbol>
 
-  <symbol id="i-agent" viewBox="0 0 24 24"><path d="M8 9h8a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3zM12 5v4M12 5a1 1 0 1 0 0-.01M9.5 14h.01M14.5 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-agent" viewBox="0 0 24 24"><path d="M8 9h8a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3zM12 5v4M12 5a1 1 0 1 0 0-.01M9.5 14h.01M14.5 14h.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
-  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
-  <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
-  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
-  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 6h.01M12 12h.01M12 18h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-
-  <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM7 10h.01M11 10h.01M15 10h.01M7 14h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-
-  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 6h.01M12 12h.01M12 18h.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
 
-  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM7 10h.01M11 10h.01M15 10h.01M7 14h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
-  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
 
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
 
 
 
-  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
-  <symbol id="a-pi" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#7C4DFF"/><path d="M6.5 8.5h11M9.6 8.5v8.2M14.4 8.5v6.6c0 .9.5 1.5 1.6 1.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
 
-  <symbol id="a-claude" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#D97757"/><g stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13M7.4 7.4l9.2 9.2M16.6 7.4l-9.2 9.2"/></g></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+
+  <symbol id="a-pi" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#7C4DFF"/><path d="M6.5 8.5h11M9.6 8.5v8.2M14.4 8.5v6.6c0 .9.5 1.5 1.6 1.5" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></symbol>
+
+  <symbol id="a-claude" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#D97757"/><g stroke="#fff" stroke-width="1.6" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13M7.4 7.4l9.2 9.2M16.6 7.4l-9.2 9.2"/></g></symbol>
 
   <symbol id="a-codex" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#10A37F"/><path d="M12 5.5l5.7 3.3v6.4L12 18.5l-5.7-3.3V8.8z" stroke="#fff" fill="none" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2" fill="#fff"/></symbol>
 
-  <symbol id="a-opencode" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#262626" stroke="#5c5c5c"/><path d="M9.5 7.5L5.5 12l4 4.5M14.5 7.5l4 4.5-4 4.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="a-opencode" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#262626" stroke="#5c5c5c"/><path d="M9.5 7.5L5.5 12l4 4.5M14.5 7.5l4 4.5-4 4.5" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
   <symbol id="a-gemini" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="url(#hy-gem)"/><path d="M12 4.5c.6 4 3.5 6.9 7.5 7.5-4 .6-6.9 3.5-7.5 7.5-.6-4-3.5-6.9-7.5-7.5 4-.6 6.9-3.5 7.5-7.5z" fill="#fff"/></symbol>
 
-  <symbol id="a-aider" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#0E9F8E"/><path d="M7 17l5-10 5 10M9 13.5h6" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="a-aider" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="6" fill="#0E9F8E"/><path d="M7 17l5-10 5 10M9 13.5h6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 
   <symbol id="f-folder" viewBox="0 0 24 24"><path d="M2.5 6.5A1.5 1.5 0 0 1 4 5h5.2l2 2H20a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5z" fill="#E8B84B"/><path d="M2.5 9.5h19" stroke="#B88A23" stroke-width="1"/></symbol>
 

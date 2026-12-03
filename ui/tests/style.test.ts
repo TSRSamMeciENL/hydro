@@ -44,8 +44,8 @@ test("the palette did not change with the type scale", () => {
     "--surface-highest": "#32353a",
     "--on-surface": "#e1e2e8",
     "--outline": "#8d9199",
-    "--waiting": "#ffb951",
-    "--waiting-container": "#4a3400",
+    "--waiting": "#c9b6ff",
+    "--waiting-container": "#352a5a",
     "--error": "#ffb4ab",
     "--done": "#7ddb9a",
   };

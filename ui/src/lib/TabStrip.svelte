@@ -651,7 +651,8 @@
 <style>
   /* One 32 px strip (artboard 06): hairlines between tabs, the open one on --surface with a 2 px accent on top; files
      after a 6 px gap. It scrolls sideways and fades at the cut; ⌄ lists every tab. */
-  .strip { display: flex; align-items: stretch; height: var(--strip); min-width: 0; background: var(--surface-low); border-bottom: var(--hair); flex: none; }
+  /* As tall as the floating title bar (--title-h), so its hairline meets the panels below. */
+  .strip { display: flex; align-items: stretch; height: var(--title-h); min-width: 0; background: var(--surface-low); border-bottom: var(--hair); flex: none; }
   .scroll { position: relative; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .scroll.fade { -webkit-mask-image: linear-gradient(to left, transparent, var(--surface-low) 36px); mask-image: linear-gradient(to left, transparent, var(--surface-low) 36px); }
   .tabs { display: flex; align-items: stretch; height: 100%; width: max-content; padding-left: 4px; }
@@ -698,15 +699,15 @@
   .ovf .n { position: absolute; top: 3px; right: 1px; font: 600 9.5px/12px var(--mono); color: var(--on-surface-variant); }
   /* Go to file (artboard 06): a 22 px search box at the right end; a 28 px icon when the strip is narrow. */
   .strip { container-type: inline-size; }
-  /* Wide enough for the project, "Ir a un archivo…" and the shortcut at 1920 and 1440 (S10); the strip folds it into
-     its icon under 600 px, which a window at 999 px or narrower already is with the panel open. */
+  /* Wide enough for the project, "Ir a un archivo…" and the shortcut at 1920 and 1440 (S10); a narrow desktop window
+     (761-999 px, hydro-floating S8) folds it into its icon. */
   .goto { display: flex; align-items: center; gap: 8px; flex: none; align-self: center; width: 288px; height: 22px; padding: 0 6px 0 8px; margin: 0 8px 0 auto; border: var(--hair); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); font-size: 12px; font-weight: 400; white-space: nowrap; }
   .goto :global(svg) { width: 14px; height: 14px; flex: none; }
   .goto .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   .goto b { font-weight: 600; color: var(--on-surface); }
   .goto kbd { flex: none; padding: 0 3px; border: var(--hair); border-radius: var(--r-xs); font: 10.5px/14px var(--mono); color: var(--on-surface-variant); }
   .goto[aria-expanded="true"] { border-color: var(--primary); }
-  @container (max-width: 600px) {
+  @container (max-width: 760px) {
     .goto { width: 28px; padding: 0; justify-content: center; }
     .goto .grow, .goto kbd { display: none; }
   }

@@ -6,7 +6,7 @@
   import { bounds, clampWidth, DEFAULTS, desktopClass, dragWidth, keyResize, LEFT_RAIL, loadCollapsed, loadLeftCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveLeftCollapsed, saveWidth, tabClick, titleBarLeft, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { orderConsoles, moveBy } from "./lib/consoleTabs";
-  import { changesTab, escapeReview, openReview, prTab, type CenterReview } from "./lib/centerTabs";
+  import { escapeReview, openReview, type CenterReview } from "./lib/centerTabs";
   import { viewedMessages } from "./lib/viewed";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
@@ -520,14 +520,6 @@
     const tab = openReview(current, next);
     if (tab === current) return;
     reviews = { ...reviews, [id]: tab };
-  }
-
-  function openChanges() {
-    openReviewTab(changesTab());
-  }
-
-  function openPr(number: number) {
-    openReviewTab(prTab(number));
   }
 
   /** Back to the console: the tab's × or Esc. */
@@ -1188,7 +1180,6 @@
               narrow
               tight={!leftRail}
               {mode}
-              review={centerReview?.view ?? null}
               onmode={switchMode}
               oncontext={setContext}
             />
@@ -1221,9 +1212,6 @@
                 machine={machines[0]?.name}
                 {now}
                 {hooks}
-                review={centerReview?.view ?? null}
-                onchanges={openChanges}
-                onpr={openPr}
                 oncontext={setContext}
               />
             {:catch e}{@render chunkFail(e)}{/await}
@@ -1266,10 +1254,19 @@
     </section>
 
     {#if wide}
-      {#if !collapsed}{@render handle("right", "Redimensionar el panel de revisión")}{/if}
-      <aside class="panel" class:collapsed aria-label="Revisión" style:width="{collapsed ? RAIL : rightWidth}px">
+      <!-- The panel opens to the left of the always-visible 44 px Revisión rail (hydro-floating S1); folded, only the
+           rail is drawn. -->
+      {#if !collapsed}
+        {@render handle("right", "Redimensionar el panel de revisión")}
+        <aside class="panel" aria-label="Revisión" style:width="{rightWidth}px">
+          {#await loadReview() then view}
+            <view.default {views} {panel} {collapsed} rail={false} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
+          {:catch e}{@render chunkFail(e)}{/await}
+        </aside>
+      {/if}
+      <aside class="rrail" style:--rail="{RAIL}px">
         {#await loadReview() then view}
-          <view.default {views} {panel} {collapsed} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
+          <view.default {views} {panel} {collapsed} rail={true} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
         {:catch e}{@render chunkFail(e)}{/await}
       </aside>
     {/if}
@@ -1382,27 +1379,34 @@
 {/snippet}
 
 <style>
-  .shell { display: flex; height: calc(100dvh - var(--bar, 0px)); background: var(--surface); }
+  /* A floating shell (hydro-floating S1): rounded panels on a glowing backdrop, an 8 px gutter between them and at the
+     bottom; the left panel runs to the window's top edge (S14). */
+  .shell { display: flex; height: calc(100dvh - var(--bar, 0px)); padding: 0 var(--gutter) var(--gutter) 0; background:
+    radial-gradient(900px 600px at 12% 108%, color-mix(in srgb, var(--primary-container) 38%, transparent), transparent 70%),
+    radial-gradient(800px 520px at 92% -8%, color-mix(in srgb, var(--secondary-container) 42%, transparent), transparent 70%),
+    radial-gradient(700px 500px at 55% 55%, color-mix(in srgb, var(--on-primary) 18%, transparent), transparent 70%),
+    var(--surface-lowest); }
   .shell.dragging { cursor: col-resize; user-select: none; }
   .logo { width: 28px; height: 28px; border-radius: 7px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
 
-  /* The left column (Sidebar.svelte, lazy): a flat panel or its 52 px rail; on wide windows the resize handle draws the
-     edge, so the panel itself has none there. */
-  .drawer { flex-shrink: 0; background: var(--surface-low); border-right: var(--hair); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  .shell.wide .drawer:not(.rail) { border-right: 0; }
+  /* Every column is a floating panel with the thin panel edge; each leaves the gutter to its right, and the rail closes
+     the row. */
+  .drawer, .main, .panel, .rrail { background: var(--panel-bg); border: 1px solid var(--panel-line); border-radius: var(--r-sm); overflow: hidden; }
+  .drawer, .main, .panel { margin-right: var(--gutter); }
+  .main, .panel, .rrail { height: 100%; }
+  /* The left column (Sidebar.svelte, lazy): the open panel or its 52 px rail. */
+  .drawer { flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; }
   /* The desktop app's window is frameless: its title bar floats above the page (app.css pads #app for it) and the panel
      climbs over that row, so the brand row IS the bar's left end and no empty row is left at the top of the panel
-     (sidebar-redesign S10). The panel's own hairline is then the bar's left divider, at any width. */
-  :global(.chrome) .drawer { margin-top: calc(-1 * var(--bar)); border-right: var(--hair); }
-  :global(.chrome) .drawer + .handle::before { display: none; }
+     (sidebar-redesign S10, hydro-floating S14). */
+  :global(.chrome) .drawer { margin-top: calc(-1 * var(--bar)); }
 
-  /* Resize handles: a hairline against their panel; the grip shows on hover, focus and drag. */
-  .handle { position: relative; width: 6px; flex-shrink: 0; cursor: col-resize; display: grid; place-items: center; touch-action: none; }
-  .drawer + .handle { justify-items: start; }
-  .handle:has(+ .panel) { justify-items: end; }
-  .handle::before { content: ""; width: 1px; height: 100%; background: var(--outline-variant); }
-  .handle::after { content: ""; position: absolute; top: 50%; left: 1px; width: 4px; height: 32px; margin-top: -16px; border-radius: 2px; background: var(--primary); opacity: 0; }
-  .handle:hover::before, .handle.hot::before, .handle:focus-visible::before { width: 2px; background: var(--primary); }
+  /* Resize handles live inside the gutter: a 0 px flex item whose 8 px hit area covers the gap, so the panels stay a
+     clean 8 px apart. The grip shows on hover, focus and drag. */
+  .handle { position: relative; width: 0; flex: none; cursor: col-resize; touch-action: none; }
+  .handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; width: var(--gutter); }
+  .handle::after { content: ""; position: absolute; top: 50%; left: -1px; width: 2px; height: 32px; margin-top: -16px; border-radius: 2px; background: var(--primary); opacity: 0; }
+  .handle:hover::before, .handle.hot::before, .handle:focus-visible::before { background: color-mix(in srgb, var(--primary) 22%, transparent); }
   .handle:hover::after, .handle.hot::after, .handle:focus-visible::after { opacity: 1; }
   .handle:focus-visible { outline: none; }
   .tip { position: absolute; top: 50%; left: 12px; margin-top: -14px; white-space: nowrap; padding: 4px 8px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface); font: 11.5px/18px var(--mono); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); z-index: 5; pointer-events: none; }
@@ -1413,7 +1417,7 @@
   /* The narrow window's context bar over the centre; the console frame below it has no status line of its own. */
   .ctxbar { flex: none; }
   /* The tab strip (lazy TabStrip.svelte) and the file tab's breadcrumbs keep their height while they load. */
-  .strip-wait { height: var(--strip); flex: none; background: var(--surface-low); border-bottom: var(--hair); }
+  .strip-wait { height: var(--title-h); flex: none; background: var(--surface-low); border-bottom: var(--hair); }
   :global(.titlebar) .strip-wait { flex: 1; height: 100%; background: transparent; border-bottom: 0; }
   .phone .strip-wait { height: 44px; }
   div.error { background: var(--closed-bg); color: var(--error); padding: 4px 10px; margin: 6px 6px 0; border-radius: var(--r-xs); font-size: 12px; }
@@ -1436,9 +1440,8 @@
   .keys button:disabled { opacity: 0.5; }
   .keys .attach-note { flex: none; align-self: center; font-size: 12px; color: var(--error); white-space: nowrap; }
 
-  /* Review panel: the handle's hairline is its edge, or its own when collapsed to the rail. */
-  .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); }
-  .panel.collapsed { border-left: var(--hair); }
+  /* The right column: the Revisión rail at the far right, its panel to the left. */
+  .rrail { width: var(--rail); flex: none; display: flex; flex-direction: column; min-height: 0; }
 
   /* Windows narrower than the three columns: same panel and rail, review views replace the console. */
   @media (pointer: coarse) { .keys { display: flex; } }
@@ -1446,12 +1449,15 @@
   /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03). */
   /* As tall as what the keyboard leaves visible (`--vh`, keyboard.ts); nothing in it scrolls the page. */
   .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); overflow: hidden; background: var(--surface); }
-  .ptop { display: flex; align-items: center; gap: 4px; min-height: calc(var(--p-top) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0; border-bottom: var(--hair); flex: none; min-width: 0; }
-  .ptop > .logo { margin: 0 4px 0 8px; }
+  /* The compact phone header (hydro-floating S13): 44 px, a 15 px one-line title with ellipsis, an 11.5 px subtitle
+     and 34 px back/menu buttons. */
+  .ptop { display: flex; align-items: center; gap: 2px; min-height: calc(var(--p-top-compact) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 6px 0 2px; border-bottom: var(--hair); flex: none; min-width: 0; }
+  .ptop > .logo { margin: 0 2px 0 4px; }
   .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; }
   .ptop .t.gap { margin-left: 4px; }
-  .ptop .t b { font-size: 14px; font-weight: 600; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .t b { font-size: 15px; font-weight: 600; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptop .t > span { font-size: 11.5px; line-height: 15px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .icon-btn { width: 34px; height: 34px; border-radius: var(--r-xs); }
   .dot.off { background: var(--outline); }
   .pbody { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
   .pbody > .viewport { flex: 1; }

@@ -209,7 +209,7 @@
 
 <style>
   /* The popover recipe (design/hydro-sidebar 03): --surface-high, --r-sm, --shadow-pop, 32 px items, hints at the right. */
-  .qo { position: absolute; z-index: 20; left: 50%; top: 4px; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); max-height: calc(100% - 8px); display: flex; flex-direction: column; padding: 6px; background: var(--surface-high); border: var(--hair); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); font: var(--t-body); }
+  .qo { position: absolute; z-index: 20; left: 50%; top: 4px; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); max-height: calc(100% - 8px); display: flex; flex-direction: column; padding: 6px; background: var(--surface-high); border: 1px solid var(--panel-line); border-radius: var(--r-sm); box-shadow: var(--shadow-pop); font: var(--t-body); }
   .qo:focus { outline: none; }
   .in { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; flex: none; border: 1px solid var(--primary); border-radius: var(--r-xs); background: var(--surface-lowest); color: var(--on-surface-variant); }
   .in :global(svg) { width: 16px; height: 16px; flex: none; }

@@ -47,7 +47,7 @@
   .scrim { position: fixed; inset: 0; z-index: 30; padding: 0; border-radius: 0; background: var(--scrim); }
   .scrim:hover, .scrim:active { box-shadow: none; }
   /* Phones: a bottom sheet (--r-xl top, 48 px title row) on the dialog's own surface, elevation and scrim. */
-  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-height: 80dvh; overflow: auto; background: var(--surface-container); border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: var(--shadow-dialog); padding: 6px 0 calc(8px + env(safe-area-inset-bottom)); outline: none; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-height: 80dvh; overflow: auto; background: var(--surface-container); border: 1px solid var(--panel-line); border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: var(--shadow-dialog); padding: 6px 0 calc(8px + env(safe-area-inset-bottom)); outline: none; }
   .grip { width: 32px; height: 4px; border-radius: 2px; background: var(--outline); margin: 4px auto 0; }
   .title { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 8px 0 20px; font: var(--t-title); }
   .title span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

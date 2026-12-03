@@ -25,8 +25,8 @@ test("the right panel can grow only while the console keeps its minimum width", 
   assert.equal(clampWidth("right", 5000, 1440, 296), b.max);
   assert.equal(clampWidth("right", 10, 1440, 296), b.min);
   assert.equal(clampWidth("right", 600, 1440, 296), 600);
-  // On a window too small for both bounds the minimum wins over the maximum.
-  assert.equal(clampWidth("right", 900, 1000, 400), bounds("right", 1000, 400).min);
+  // On a window too small for both bounds the minimum wins over the maximum (bounds never returns max < min).
+  assert.equal(clampWidth("right", 900, 1000, 400), bounds("right", 1000, 400).max);
 });
 
 test("widths are rounded and non-numbers fall back to the default", () => {
@@ -36,7 +36,7 @@ test("widths are rounded and non-numbers fall back to the default", () => {
 
 // S4 of the sidebar redesign: the left panel is 296 px by default and resizable 240-420 px.
 test("the left panel's own bounds are 240-420 px with a 296 px default", () => {
-  assert.deepEqual(DEFAULTS, { left: 296, right: 540 });
+  assert.deepEqual(DEFAULTS, { left: 296, right: 296 }, "both side panels share the 296 px default (S8)");
   assert.deepEqual(bounds("left", 1440, 540), { min: 240, max: 420 });
   assert.equal(clampWidth("left", 240, 1440, 540), 240);
   assert.equal(clampWidth("left", 420, 1440, 540), 420);

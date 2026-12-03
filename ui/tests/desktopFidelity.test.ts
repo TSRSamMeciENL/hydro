@@ -32,9 +32,9 @@ test("the panel spans the window's full height: it climbs over the title-bar row
   const app = style("App.svelte");
   const drawer = rule(app, ":global(.chrome) .drawer");
   assert.match(drawer, /margin-top: calc\(-1 \* var\(--bar\)\)/, "the drawer starts at the window's top edge");
-  assert.match(drawer, /border-right: var\(--hair\)/, "its edge is a hairline beside the title bar");
+  assert.match(style("App.svelte"), /\.drawer, \.main, \.panel, \.rrail \{[^}]*border: 1px solid var\(--panel-line\)/, "its edge is the floating panel's");
   // The panel is a flex column of brand row + body; without a height the negative margin would collapse the body.
-  assert.match(style("lib/Sidebar.svelte"), /\.brand \{[^}]*height: var\(--strip\)/);
+  assert.match(style("lib/Sidebar.svelte"), /\.brand \{[^}]*height: var\(--title-h\)/);
 });
 
 test("the desktop app draws the tabs, +, search and window buttons from the panel's edge, never over it", () => {
@@ -79,21 +79,23 @@ test("a console tab reads at 14 px with an 18 px agent icon and the project's na
 
 // ── the title-bar search keeps its label ─────────────────────────────────────────────────────────────────────────
 
-test("'Ir a un archivo' fits at 1920 and 1440; only a strip narrower than 600 px folds the box into its icon", () => {
+test("'Ir a un archivo' fits at 1920 and 1440; a narrow 761-999 px strip folds the box into its icon", () => {
   const css = style("lib/TabStrip.svelte");
   const goto = rule(css, ".goto");
   const width = Number(goto.match(/width: ([\d.]+)px/)?.[1] ?? 0);
   assert.ok(width >= 280, `the box is ${width} px wide, enough for the project, the label and the shortcut`);
-  assert.match(css, /@container \(max-width: 600px\) \{\s*\.goto \{ width: 28px;/, "it still folds at the narrow sizes");
+  assert.match(css, /@container \(max-width: 760px\) \{\s*\.goto \{ width: 28px;/, "it folds on a narrow desktop window");
 });
 
 // ── the right review rail's labels ───────────────────────────────────────────────────────────────────────────────
 
-test("the collapsed review rail is wide enough for 'Archivos', 'Cambios', 'Historial' and 'PRs'", () => {
-  assert.ok(RAIL >= 50, `rail ${RAIL} px`);
-  const rail = rule(style("lib/ReviewPanel.svelte"), ".ptabs.rail .ptab");
-  assert.match(rail, /white-space: nowrap/, "a label never wraps to two lines");
-  assert.ok(Number(rail.match(/font: 500 ([\d.]+)px/)?.[1] ?? 99) <= 10, "labels stay at 10 px");
+test("the Revisión rail is the floating design's 44 px column of 32 px icon buttons", () => {
+  assert.equal(RAIL, 44);
+  const rail = style("lib/ReviewPanel.svelte");
+  assert.match(rail, /\.rbtn \{[^}]*width: 32px; height: 32px/, "square 32 px buttons in a 44 px rail");
+  const panel = markup("lib/ReviewPanel.svelte");
+  assert.match(panel, /aria-orientation="vertical"/, "the rail stacks its tabs");
+  for (const label of ["Archivos", "Cambios", "Historial", "PRs"]) assert.ok(panel.includes("title={label}") || panel.includes("aria-label={label}"), label);
 });
 
 // ── the agent row's two lines ────────────────────────────────────────────────────────────────────────────────────
@@ -120,12 +122,11 @@ test("an agent row's second line is never empty: its last activity, else its sta
   assert.deepEqual(rows.map((r) => [r.project, r.console]), [["proyect-hydro", "consola 1"], ["web", "api"], ["web", "docs"]]);
 });
 
-test("the project name comes before the console name: only the console's label truncates, never the project's", () => {
+test("the agent row's first line is the project alone, without the console suffix (S2)", () => {
   const drawer = style("lib/Drawer.svelte");
   const markupDrawer = markup("lib/Drawer.svelte");
-  assert.match(markupDrawer, /<b><span class="proj"><span class="pname">\{row\.project\}<\/span>(?=\{#if hooks)/, "the project and the console are two boxes");
+  assert.match(markupDrawer, /<b><span class="proj"><span class="pname">\{row\.project\}<\/span>(?=\{#if hooks)/, "the project keeps its own box");
+  assert.doesNotMatch(markupDrawer, /<small>\{row\.console\}<\/small>/, "no console label after the project");
+  assert.doesNotMatch(drawer, /\.alist b small/, "and no style for it");
   assert.match(rule(drawer, ".alist b .pname"), /text-overflow: ellipsis/, "a long project name keeps its own ellipsis");
-  const small = rule(drawer, ".alist b small");
-  assert.match(small, /flex: 0 1000 auto/, "the console label gives way first");
-  assert.match(small, /text-overflow: ellipsis/);
 });

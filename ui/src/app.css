@@ -19,11 +19,15 @@
   --outline: #8d9199;
   --outline-variant: #43474e;
   --working: #9ecaff;
-  --waiting: #ffb951;
-  --on-waiting: #2a1800;
-  --waiting-container: #4a3400;
-  --on-waiting-container: #ffddb3;
-  --waiting-tint: rgba(255, 185, 81, 0.08);
+  /* "Te necesita" is violet (hydro-floating S5): tonal shapes, never the old orange. Git's modified file keeps the
+     amber through --git-mod. */
+  --waiting: #c9b6ff;
+  --on-waiting: #2a1659;
+  --waiting-container: #352a5a;
+  --on-waiting-container: #e9ddff;
+  --waiting-tint: rgba(201, 182, 255, 0.07);
+  --waiting-line: rgba(201, 182, 255, 0.32);
+  --git-mod: #e2c08d;
   --done: #7ddb9a;
   --done-container: #00391c;
   --error: #ffb4ab;
@@ -61,8 +65,17 @@
   /* The desktop drawer's compact rows (projects and the one-line agent rows, S3): 22 px, still a mouse-sized target. */
   --row-tight: 22px;
   --strip: 36px;
+  /* Floating desktop shell (hydro-floating S1, S8, S14): an 8 px gutter between rounded panels, 26 px tree rows and a
+     40 px title bar that starts at the left panel's edge. */
+  --gutter: 8px;
+  --tree-row: 26px;
+  --title-h: 40px;
+  --panel-bg: rgba(17, 20, 24, 0.78);
+  --panel-line: rgba(67, 71, 78, 0.6);
   --status: 24px;
   --p-top: 48px;
+  /* The compact phone header of hydro-floating S13: 44 px, 15 px title, 11.5 px subtitle, 34 px buttons. */
+  --p-top-compact: 44px;
   --p-nav: 56px;
   --p-row: 52px;
   --p-row-dense: 36px;
@@ -103,7 +116,7 @@ html, body, #app { margin: 0; height: 100%; background: var(--surface); color: v
 /* An app, not a page: only its panels scroll, and no pull-to-refresh or bounce on phones. */
 html, body { overflow: hidden; overscroll-behavior: none; }
 /* The desktop app's frameless window: the page's own title bar (TitleBar.svelte) on top, the app below it. */
-.chrome { --bar: var(--strip); }
+.chrome { --bar: var(--title-h); }
 .chrome #app { padding-top: var(--bar); }
 /* Inset, so a dense row or a clipped strip never cuts it; focus is never drawn like selection (fill + accent). */
 :focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
@@ -145,7 +158,7 @@ a.button { background: var(--surface-high); color: var(--on-surface); border-rad
 /* State = colour + text (agentLook) + shape: only Working pulses, idle is a hollow ring. */
 .chip.status { border: 0; height: 22px; padding: 0 8px; border-radius: var(--r-full); font-size: 11px; line-height: 14px; }
 .chip.working { background: rgba(158, 202, 255, 0.14); color: var(--working); }
-.chip.waiting { background: var(--waiting-container); color: var(--on-waiting-container); }
+.chip.waiting { background: var(--waiting-container); color: var(--on-waiting-container); box-shadow: inset 0 0 0 1px var(--waiting-line); }
 .chip.done { background: var(--done-container); color: var(--done); }
 .chip.starting, .chip.idle { background: var(--surface-highest); color: var(--on-surface-variant); }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; }
@@ -194,7 +207,7 @@ select:focus { border-color: var(--primary); outline: none; }
 .switch[aria-checked="true"]::after { left: 18px; background: var(--on-primary); }
 .list-card { border: var(--hair); border-radius: var(--r-sm); background: var(--surface); }
 .st { font: 600 12px var(--mono); width: 14px; text-align: center; flex: none; }
-.st.mod { color: var(--waiting); }
+.st.mod { color: var(--git-mod); }
 .st.new { color: var(--done); }
 .st.del, .st.conflict { color: var(--error); }
 .plus { color: var(--add-fg); font-family: var(--mono); font-size: 12px; }

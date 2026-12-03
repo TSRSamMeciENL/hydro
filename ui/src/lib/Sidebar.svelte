@@ -90,8 +90,8 @@
 {/if}
 
 <style>
-  /* The brand row is --strip tall: the mark, the name and the machine, then the collapse button at the far right. */
-  .brand { display: flex; align-items: center; gap: 10px; height: var(--strip); padding: 0 6px 0 12px; border-bottom: var(--hair); flex: none; min-width: 0; }
+  /* The brand row is --title-h tall (hydro-floating S8): the mark, the name and the machine, then the collapse button. */
+  .brand { display: flex; align-items: center; gap: 10px; height: var(--title-h); padding: 0 6px 0 12px; border-bottom: var(--hair); flex: none; min-width: 0; }
   .brand.rail { padding: 0; justify-content: center; }
   .logo { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
   .logo :global(svg) { width: 14px; height: 14px; }

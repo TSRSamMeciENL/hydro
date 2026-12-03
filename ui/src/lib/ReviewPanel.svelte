@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The wide desktop's review panel body: the Files/Changes/History/PRs tabs (a rail when collapsed) and the open
-  // view. Loaded right after the shell paints; the panel itself (its width and border) stays in App.svelte.
+  // The wide desktop's review panel (hydro-floating S1): the Revisión rail is always visible at the far right — the 44 px
+  // column of Archivos/Cambios/Historial/PRs icons — and the panel body opens to its left. Loaded right after the shell
+  // paints; the panel itself (its width and border) stays in App.svelte.
   import type { Component } from "svelte";
   import { errorMessage, type Space } from "./api";
   import { changesTab, commitTab, prTab, type CenterReview } from "./centerTabs";
@@ -12,6 +13,7 @@
     views,
     panel,
     collapsed,
+    rail = false,
     space,
     token,
     width,
@@ -24,6 +26,8 @@
     views: [View, string, string][];
     panel: View;
     collapsed: boolean;
+    /** The far-right rail: the four tab icons only. The body draws when this is false. */
+    rail?: boolean;
     space: Space | null;
     token: string;
     width: number;
@@ -37,23 +41,25 @@
   } = $props();
 </script>
 
-<div class="ptabs" class:rail={collapsed} role="tablist" aria-label="Revisión" aria-orientation={collapsed ? "vertical" : "horizontal"}>
-  {#each views as [v, label, icon]}
-    {@const open = panel === v && !collapsed}
-    <button
-      class="ptab"
-      class:on={open}
-      role="tab"
-      aria-selected={panel === v}
-      aria-expanded={panel === v ? !collapsed : undefined}
-      title={open ? `Contraer el panel (${label})` : collapsed ? `Mostrar ${label}` : label}
-      onclick={() => onpick(v)}
-    >
-      <span class="pill"><Icon name={icon} size={collapsed ? RAIL_ICON : 20} /></span>{label}
-    </button>
-  {/each}
-</div>
-{#if !collapsed}
+{#if rail}
+  <!-- The rail is always drawn, even while the panel is folded: one icon per review tab, its label in aria-label/title. -->
+  <div class="rrail" role="tablist" aria-label="Revisión" aria-orientation="vertical">
+    {#each views as [v, label, icon]}
+      <button
+        class="rbtn"
+        class:on={panel === v && !collapsed}
+        role="tab"
+        aria-selected={panel === v}
+        aria-expanded={panel === v ? !collapsed : undefined}
+        title={label}
+        aria-label={label}
+        onclick={() => onpick(v)}
+      >
+        <Icon name={icon} size={RAIL_ICON} />
+      </button>
+    {/each}
+  </div>
+{:else}
   <div class="panel-body">
     {#if space}
       {#key panel}
@@ -80,18 +86,10 @@
 {/if}
 
 <style>
-  /* Expanded: a strip of icon + label tabs over a hairline, the open one with a 2 px accent below it (artboard 06);
-     as tall as the centre's tab strip so their hairlines meet. */
-  .ptabs { display: flex; align-items: stretch; height: var(--strip); padding: 0 2px 0 4px; border-bottom: var(--hair); flex: none; }
-  .ptab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 9px; border-radius: 0; background: transparent; color: var(--on-surface-variant); font: 500 12px/16px var(--font); }
-  .ptab .pill { display: grid; place-items: center; }
-  .ptab .pill :global(svg) { width: 14px; height: 14px; }
-  .ptab.on { color: var(--on-surface); }
-  .ptab.on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--primary); }
-  /* Collapsed: a rail of tabs; the panel's border is the divider, so no handle and no gap. */
-  .ptabs.rail { flex-direction: column; align-items: stretch; height: auto; padding: 4px 2px; gap: 2px; border-bottom: 0; }
-  /* 10 px labels on one line inside the 52 px rail, so "Archivos", "Cambios", "Historial" and "PRs" are never clipped (S10). */
-  .ptabs.rail .ptab { flex-direction: column; gap: 2px; width: 100%; padding: 6px 0; border-radius: var(--r-xs); font: 500 10px/12px var(--font); white-space: nowrap; overflow: hidden; }
-  .ptabs.rail .ptab .pill :global(svg) { width: 18px; height: 18px; }
+  /* The far-right rail (hydro-floating S1): 32 px square buttons on 16 px line icons, the open one on --surface-high. */
+  .rrail { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; padding: 6px 0; overflow: auto; }
+  .rbtn { width: 32px; height: 32px; flex: none; display: grid; place-items: center; padding: 0; border-radius: var(--r-xs); background: transparent; color: var(--on-surface-variant); }
+  .rbtn:hover { background: var(--hover); color: var(--on-surface); }
+  .rbtn.on { background: var(--surface-high); color: var(--primary); }
   .panel-body { flex: 1; min-height: 0; position: relative; container-type: inline-size; }
 </style>
