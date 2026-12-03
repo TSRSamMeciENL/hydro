@@ -4,10 +4,9 @@ import {
   CURRENT,
   currentMachine,
   homeSubtitle,
+  keyForMachine,
   loadPaired,
   machineAgents,
-  machineDetail,
-  machineIcon,
   machineList,
   machineState,
   machineStatus,
@@ -17,6 +16,7 @@ import {
   type PairedEntry,
 } from "../src/lib/machines.ts";
 import { addPaired, probeMachine, removePaired } from "../src/lib/probe.ts";
+import { machineDetail, machineIcon, switchRows } from "../src/lib/devices.ts";
 import type { AgentState, Console, Space } from "../src/lib/api.ts";
 
 const loc = { hostname: "100.125.66.87", origin: "http://100.125.66.87:7420" };
@@ -162,4 +162,31 @@ test("the OS hydrod reports reads as a product name", () => {
   assert.equal(me("macos"), "macOS");
   assert.equal(me("linux"), "Linux");
   assert.equal(me("Windows 11"), "Windows 11");
+});
+
+// ── the desktop machine switcher (hydro-floating S7, artboards 12-13) ────────────────────────────────────────────
+
+test("each machine's key is the one its pairing kept; this machine has none of its own here", () => {
+  const entries = [entry("laptop", "http://100.84.12.7:7420")];
+  assert.equal(keyForMachine(entries, "laptop"), "key-laptop");
+  assert.equal(keyForMachine(entries, CURRENT), null, "the serving machine's token is kept apart");
+  assert.equal(keyForMachine(entries, "gone"), null);
+});
+
+test("the switcher lists this machine and the linked ones with their state and waiting agents", () => {
+  const me = currentMachine({ name: "estudio-pc", os: "windows", version: "0.9.0", url: loc.origin }, loc);
+  const list = machineList(me, [paired("laptop", "http://100.84.12.7:7420"), paired("server", "http://100.77.30.9:7420")]);
+  const rows = switchRows(list, { server: { state: "revoked", spaces: null } }, CURRENT, true, [space("a", con("1", "waiting"), con("2", "working"))]);
+  assert.deepEqual(rows.map((r) => [r.machine.id, r.state, r.waiting, r.active]), [
+    [CURRENT, "online", 1, true],
+    ["laptop", "checking", 0, false],
+    ["server", "revoked", 0, false],
+  ]);
+  assert.equal(machineDetail(rows[0].machine), "Windows · 100.125.66.87", "the row reads its machine");
+  assert.equal(machineIcon(rows[1].machine), "i-cpu");
+
+  const offline = switchRows(list, {}, CURRENT, false, []);
+  assert.equal(offline[0].state, "offline", "this machine says so when its last request did not arrive");
+  const linked = switchRows(list, { laptop: { state: "online", spaces: [space("b", con("3", "waiting")), space("c", con("4", "waiting"))] } }, "laptop", true, []);
+  assert.deepEqual([linked[1].state, linked[1].waiting, linked[1].active], ["online", 2, true]);
 });

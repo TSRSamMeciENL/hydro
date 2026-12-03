@@ -13,6 +13,7 @@
     CURRENT,
     currentMachine,
     homeSubtitle,
+    keyForMachine,
     loadPaired,
     machineAgents,
     machineList,
@@ -20,7 +21,6 @@
     pairedMachine,
     savePaired,
     type AgentRef,
-    type Machine,
     type MachineInfo,
     type MachineState,
     type PairedEntry,
@@ -105,8 +105,9 @@
   let mode = $state<"terminal" | View>("terminal");
   /** What the center shows instead of the console. */
   let page = $state<"console" | "processes">("console");
-  /** Desktop: Settings is a large modal over whatever is on screen. */
+  /** Desktop: Settings is a large modal over whatever is on screen, on the section it was opened at. */
   let settingsOpen = $state(false);
+  let settingsTab = $state<"general" | "updates" | "devices">("general");
   /** Desktop: quick open (the Go to file shortcut) over the centre. */
   let quick = $state(false);
   /** Desktop: the review tab open in each space's centre (the changed files or a pull request), if any. */
@@ -194,17 +195,17 @@
   /** Whether the token is the owner's: only the owner sees the Devices page. */
   let owner = $state(false);
   let machines = $derived(machineList(app ? null : currentMachine(machineInfo, location), paired.map((e) => pairedMachine(e, probes[e.device_id]?.info ?? null))));
+  /** The machine this page works in (hydro-floating S7): the phone's screen, or the desktop's pick, this one by default. */
+  let picked = $state(CURRENT);
+  let activeId = $derived(phone ? (nav.screen === "home" ? CURRENT : nav.machine) : machines.some((m) => m.id === picked) ? picked : CURRENT);
+  /** The name of the machine the page works in, for the status line and the file breadcrumbs. */
+  let machineName = $derived(machines.find((m) => m.id === activeId)?.name ?? location.hostname);
   let navMachine = $derived.by(() => {
     const n = nav;
     return n.screen === "home" ? null : (machines.find((m) => m.id === n.machine) ?? null);
   });
-  /** On a paired machine's screens the phone talks to that machine with its key; everywhere else, to this one. */
-  let remoteKey = $derived.by(() => {
-    const n = nav;
-    if (!phone || n.screen === "home") return null;
-    for (const e of paired) if (e.device_id === n.machine) return e.key;
-    return null;
-  });
+  /** A linked machine is reached with its own pairing key; the serving machine with the token. */
+  let remoteKey = $derived(keyForMachine(paired, activeId));
   let session = $derived(remoteKey ?? token);
   /** The key of the last machine the phone was in: its Settings screen sits at the home level, where `session` is the
    * serving daemon's token (absent in the Android app, which no machine serves). */
@@ -351,10 +352,10 @@
     probes = { ...probes, ...Object.fromEntries(found) };
   }
 
-  // Paired machines are asked how they are while the machines screen shows, every 10 s.
+  // Paired machines are asked how they are every 10 s: the machines screen, the switcher and every "Te necesita".
   let pairedIds = $derived(paired.map((e) => e.device_id).join("\n"));
   $effect(() => {
-    if (!phone || nav.screen !== "home" || !pairedIds) return;
+    if (!pairedIds) return;
     untrack(() => probeAll(paired));
     const timer = setInterval(() => probeAll(paired), 10_000);
     return () => clearInterval(timer);
@@ -371,10 +372,10 @@
     native?.register();
   }
 
-  async function forget(m: Machine) {
-    const entry = paired.find((e) => e.device_id === m.id);
+  async function forget(id: string) {
+    const entry = paired.find((e) => e.device_id === id);
     if (!entry) return;
-    if (!(await ask((d) => d.forgetMachine(m.name)))) return;
+    if (!(await ask((d) => d.forgetMachine(entry.name)))) return;
     await native?.forget(entry);
     forgetOrigin(entry.key);
     paired = (await import("./lib/probe")).removePaired(paired, entry.device_id);
@@ -382,7 +383,7 @@
     const { [entry.device_id]: _, ...rest } = probes;
     probes = rest;
     menu = null;
-    goBack();
+    if (phone) goBack();
   }
 
   /** Widths as the user left them; what is shown is clamped to the current window. */
@@ -603,16 +604,16 @@
   /** Every agent in every space, the ones waiting for you first. */
   let allAgents = $derived(machineAgents(spaces));
   let waitingCount = $derived(spaces.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0));
-  /** Agents waiting on the paired machines, as their last answer said. */
+  /** Agents waiting on the linked machines, as their last answer said: the one on screen is counted by `waitingCount`. */
   let pairedWaiting = $derived(
-    Object.values(probes).reduce((n, p) => n + (p.spaces ? machineAgents(p.spaces).filter((a) => a.agent.state === "waiting").length : 0), 0),
+    paired.reduce((n, e) => (e.device_id === activeId ? n : n + (probes[e.device_id]?.spaces ? machineAgents(probes[e.device_id].spaces!).filter((a) => a.agent.state === "waiting").length : 0)), 0),
   );
-  /** Waiting on every machine; on a linked machine's screens its spaces are already among the probes'. */
-  let everyWaiting = $derived((remoteKey ? 0 : waitingCount) + pairedWaiting);
+  /** Waiting on every machine: a linked PC that needs you says so even while this page shows another one (S7). */
+  let everyWaiting = $derived(waitingCount + pairedWaiting);
 
-  // Agents waiting for you show up in the browser tab title.
+  // Agents waiting for you, on any machine, show up in the browser tab title.
   $effect(() => {
-    document.title = waitingCount ? `(${waitingCount}) Hydro` : "Hydro";
+    document.title = everyWaiting ? `(${everyWaiting}) Hydro` : "Hydro";
   });
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T | undefined> {
@@ -626,7 +627,7 @@
         clearToken();
         token = null;
       } else if (e instanceof Unauthorized) {
-        const m = navMachine;
+        const m = machines.find((x) => x.id === (phone ? navMachine?.id : activeId));
         if (m) probes = { ...probes, [m.id]: { state: "revoked", info: probes[m.id]?.info ?? null, spaces: null } };
         error = (await import("./lib/probe")).revokedText(m?.name);
       } else {
@@ -726,7 +727,7 @@
     }
     if (e.type === "notify") {
       import("./lib/alerts").then((a) => (alerts = a.recordAlert(localStorage, { ...e, machine, at: Date.now() })));
-      if (showsToast({ desktop: client.desktop, visible: document.visibilityState === "visible", phone, current: machine === CURRENT })) showToast({ ...e, id: ++toastId, machine });
+      if (showsToast({ desktop: client.desktop, visible: document.visibilityState === "visible", phone, current: machine === activeId })) showToast({ ...e, id: ++toastId, machine });
       return;
     }
     const probe = probes[machine];
@@ -786,7 +787,8 @@
     creating = false;
   }
 
-  function openSettings() {
+  function openSettings(tab: "general" | "updates" | "devices" = "general") {
+    settingsTab = tab;
     settingsOpen = true;
     creating = false;
   }
@@ -1077,7 +1079,7 @@
             onsettings={() => go(home("settings"))}
             ondisconnect={disconnect}
             onlink={() => { menu = null; linking = { url: m.url }; }}
-            onforget={() => forget(m)}
+            onforget={() => forget(m.id)}
             onopen={(s: string, c: string) => { go(project(m.id, s)); openConsole(s, c); }}
             onchange={refresh}
           />
@@ -1142,6 +1144,13 @@
           onopen={(s: string, c: string) => openConsole(s, c)}
           onprocesses={() => openPage("processes")}
           onsettings={openSettings}
+          {machines}
+          {probes}
+          {activeId}
+          {reachable}
+          onpick={(id: string) => (picked = id)}
+          onlinked={linked}
+          onlink={() => openSettings("devices")}
         />
       {:catch e}{@render chunkFail(e)}{/await}
     </nav>
@@ -1157,10 +1166,10 @@
         <div class="ctxbar">
           {#await loadStatus() then view}
             <view.default
-              token={token!}
+              token={session!}
               space={activeSpace}
               consoleId={activeConsoleId}
-              machine={machines[0]?.name}
+              machine={machineName}
               {now}
               {hooks}
               narrow
@@ -1177,13 +1186,13 @@
       <div class="viewport" id="center-panel" role="tabpanel" aria-labelledby={fileOn ? `tab-f${strip.files.indexOf(fileOn)}` : `tab-c${activeConsoleId}`}>
         {#if page === "processes"}
           {#await loadProcesses() then view}
-            <view.default token={token!} onopen={openConsole} onchange={refresh} {spaces} live={!!token && !!live[token]} />
+            <view.default token={session!} onopen={openConsole} onchange={refresh} {spaces} live={!!session && !!live[session]} />
           {/await}
         {:else if activeSpace && !wide && mode !== "terminal"}
           {#await loaders[mode]()}
             <div class="placeholder">Cargando…</div>
           {:then view}
-            <view.default token={token!} space={activeSpace} compact={narrowScreen} onopen={openFile} opened={strip} />
+            <view.default token={session!} space={activeSpace} compact={narrowScreen} onopen={openFile} opened={strip} />
           {:catch e}
             <div class="alert">{errorMessage(e)}</div>
           {/await}
@@ -1192,10 +1201,10 @@
           <div class="cstatus">
             {#await loadStatus() then view}
               <view.default
-                token={token!}
+                token={session!}
                 space={activeSpace}
                 consoleId={activeConsoleId}
-                machine={machines[0]?.name}
+                machine={machineName}
                 {now}
                 {hooks}
                 oncontext={setContext}
@@ -1213,12 +1222,12 @@
           <div class="layer fileon">
             <div class="crumbs">
               {#await loadCrumbs() then view}
-                <view.default machine={machines[0]?.name} space={activeSpace} path={fileOn} onconsole={() => pickConsole(activeConsoleId)} onreveal={() => openView("files")} />
+                <view.default machine={machineName} space={activeSpace} path={fileOn} onconsole={() => pickConsole(activeConsoleId)} onreveal={() => openView("files")} />
               {:catch e}{@render chunkFail(e)}{/await}
             </div>
             <div class="fbody">
               {#await loadFileTab() then view}
-                <view.default token={token!} spaceId={activeSpace.id} path={fileOn} onopen={openFile} onback={() => pickConsole(activeConsoleId)} ondirty={setDirty} />
+                <view.default token={session!} spaceId={activeSpace.id} path={fileOn} onopen={openFile} onback={() => pickConsole(activeConsoleId)} ondirty={setDirty} />
               {/await}
             </div>
           </div>
@@ -1226,13 +1235,13 @@
         {#if activeSpace && centerReview}
           <div class="layer reviewon">
             {#await loadCenterReview(centerReview) then view}
-              <view.default token={token!} space={activeSpace} review={centerReview} onclose={() => closeReview()} />
+              <view.default token={session!} space={activeSpace} review={centerReview} onclose={() => closeReview()} />
             {:catch e}{@render chunkFail(e)}{/await}
           </div>
         {/if}
         {#if quick && activeSpace}
           {#await loadQuick() then view}
-            <view.default token={token!} space={activeSpace} {strip} onopen={openFile} onclose={() => (quick = false)} />
+            <view.default token={session!} space={activeSpace} {strip} onopen={openFile} onclose={() => (quick = false)} />
           {:catch e}{@render chunkFail(e)}{/await}
         {/if}
       </div>
@@ -1246,13 +1255,13 @@
         {@render handle("right", "Redimensionar el panel de revisión")}
         <aside class="panel" aria-label="Revisión" style:width="{rightWidth}px">
           {#await loadReview() then view}
-            <view.default {views} {panel} {collapsed} rail={false} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
+            <view.default {views} {panel} {collapsed} rail={false} space={activeSpace} token={session!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
           {:catch e}{@render chunkFail(e)}{/await}
         </aside>
       {/if}
       <aside class="rrail" style:--rail="{RAIL}px">
         {#await loadReview() then view}
-          <view.default {views} {panel} {collapsed} rail={true} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
+          <view.default {views} {panel} {collapsed} rail={true} space={activeSpace} token={session!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
         {:catch e}{@render chunkFail(e)}{/await}
       </aside>
     {/if}
@@ -1329,7 +1338,7 @@
 
 {#snippet settings()}
   {#await loadSettings() then view}
-    <view.default token={settingsToken!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Proyectos {leftWidth} px · revisión {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
+    <view.default token={settingsToken!} owner={owner && !remoteKey} {phone} {app} {push} {spaces} machine={machineInfo} linked={paired} linkStates={probes} initialTab={settingsTab} onforget={forget} panels="Proyectos {leftWidth} px · revisión {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
   {/await}
 {/snippet}
 

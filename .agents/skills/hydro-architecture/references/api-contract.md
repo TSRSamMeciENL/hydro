@@ -28,6 +28,17 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 - **Device** = key from pairing, stored only as SHA-256 in `devices.json`; revocation cancels its WebSockets
   (close 1008 `device revoked`, `api.rs:629-632`).
 - **Pairing**: `HYD-XXXX-XXXX`, 5 min, single use, one open code (`pairing.rs:8`, `pairing.rs:51`).
+- **Paired PC = a device, never the owner** (hydro-floating S7): a desktop that links another Hydro pairs with the same
+  code and the same `POST /api/pair` a phone uses, and keeps the returned device key like the phone does
+  (`ui/src/lib/machines.ts` `PairedEntry`, `ui/src/lib/pairing.ts` `pcLabel`). Its `platform` is self-reported and says
+  it is a desktop (`<os> · Hydro PC`), so no phone-only rule catches it — the Explorer route accepts it
+  (`reveal.rs`) — and **nothing else changes**: the role model stays owner token vs device key, so a paired PC gets
+  403 on every owner route (`solo el propietario`; `solo el propietario del PC puede hacer esto` for the five update
+  actions): no device list, rename or revoke, no pairing code for others, no network settings, no audit, no shutdown.
+  It can use every "any" route (spaces, consoles and their WebSocket, files, git, GitHub, processes, preferences,
+  `/api/machine`, `GET /api/updates` read-only), which is what it needs to open that machine's projects, agents, tabs
+  and Revisión. The `platform` is self-reported at pairing, so this draws the ordinary client, not a device that lies
+  about it. Pinned by `crates/hydrod/tests/pc_link.rs`.
 - **Lockout**: 10 failures/IP in 5 min → 429 for 5 min (`limit.rs:8-10`); the exact owner token bypasses it
   (`auth.rs:75-78`).
 - **CORS**: `*`, no credentials, `GET, POST, PUT, PATCH, DELETE` (`cors.rs:14`).

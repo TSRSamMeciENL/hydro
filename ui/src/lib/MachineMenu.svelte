@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { machineDetail, type Machine } from "./machines";
+  import type { Machine } from "./machines";
+  import { machineDetail } from "./devices";
   import type { Space } from "./api";
   import Sheet from "./Sheet.svelte";
   import Icon from "./Icon.svelte";

@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activeCount, deviceIcon, deviceRows, formatWhen, lastSeen, type Device } from "../src/lib/devices.ts";
+import { activeCount, deviceIcon, deviceRows, formatWhen, lastSeen, linkedRows, type Device } from "../src/lib/devices.ts";
+import type { PairedEntry } from "../src/lib/machines.ts";
 
 // Local times, so the expected text does not depend on the machine's time zone.
 const at = (month: number, day: number, h: number, m: number) => new Date(2026, month - 1, day, h, m).toISOString();
 const now = Date.parse(at(11, 21, 14, 0));
+const paired = (device_id: string, url: string, name = device_id): PairedEntry => ({ url, device_id, key: `key-${device_id}`, name });
 const device = (over: Partial<Device>): Device => ({
   id: "d",
   name: "Pixel 8",
@@ -71,4 +73,22 @@ test("a device's icon follows its platform", () => {
   assert.equal(deviceIcon("iPadOS · browser"), "tablet");
   assert.equal(deviceIcon("Windows · browser"), "browser");
   assert.equal(deviceIcon(""), "browser");
+});
+
+// ── the PC's "Equipos y dispositivos" (hydro-floating S7, artboard 13) ──────────────────────────────────────────
+
+test("a paired PC is drawn as a monitor, never as the browser it once linked from", () => {
+  assert.equal(deviceIcon("Windows · Hydro PC"), "pc");
+  assert.equal(deviceIcon("macOS · Hydro PC"), "pc");
+  assert.equal(deviceIcon("Windows · navegador"), "browser", "a plain browser session keeps its globe");
+  assert.equal(deviceIcon("Ubuntu 24.04 · Hydro PC"), "pc");
+  assert.equal(deviceIcon("Android 15 · app"), "phone", "a phone stays a phone");
+});
+
+test("the devices this PC opens from here are its linked machines, each with what it answered last", () => {
+  const rows = linkedRows([paired("laptop", "http://100.84.12.7:7420", "Laptop Perseo")], { laptop: { state: "online" } });
+  assert.deepEqual(rows, [{ id: "laptop", name: "Laptop Perseo", detail: "PC · 100.84.12.7", state: "online" }]);
+  assert.deepEqual(linkedRows([], {}), []);
+  assert.equal(linkedRows([paired("server", "http://100.77.30.9:7420")], {})[0].state, "checking");
+  assert.equal(linkedRows([paired("server", "http://100.77.30.9:7420")], { server: { state: "revoked" } })[0].state, "revoked");
 });

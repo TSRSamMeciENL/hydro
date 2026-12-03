@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { MachineInfo } from "./machines";
+  import type { MachineInfo, MachineState, PairedEntry } from "./machines";
   import { api, errorMessage, getPreferences, onPreferences, setPreferences, type Space } from "./api";
   import { hookHealth, hookTip, hookWords } from "./hooks";
   import { loadAutosave, saveAutosave } from "./autosave";
@@ -18,6 +18,10 @@
     panels,
     app = false,
     push = null,
+    linked = [],
+    linkStates = {},
+    initialTab = "general",
+    onforget,
     onreset,
     ondisconnect,
   }: {
@@ -33,6 +37,12 @@
     app?: boolean;
     /** Whether Android lets the app notify; null until it answers. */
     push?: boolean | null;
+    /** The machines this PC opens from here, and what each answered last (hydro-floating S7). */
+    linked?: PairedEntry[];
+    linkStates?: Record<string, { state: MachineState }>;
+    /** The page opened on this section (the left panel's "Vincular un teléfono o PC…"). */
+    initialTab?: "general" | "updates" | "devices";
+    onforget?: (id: string) => void;
     onreset: () => void;
     ondisconnect: () => void;
   } = $props();
@@ -42,9 +52,10 @@
   const loadCommands = () => import("./ConsolesSettings.svelte");
   // The updates UI is its own lazy chunk: Settings opens it only when the user asks for it (or on a phone, below).
   const loadUpdates = () => import("./UpdatesSection.svelte");
-  let tab = $state<"general" | "updates" | "devices">("general");
-  let devices = $derived(owner && !phone && tab === "devices");
-  let updates = $derived(owner && !phone && tab === "updates");
+  // svelte-ignore state_referenced_locally
+  let tab = $state<"general" | "updates" | "devices">(initialTab);
+  let devices = $derived(!phone && tab === "devices");
+  let updates = $derived(!phone && tab === "updates");
   /** Only the PC's owner signs in, asks for access or installs; a device key (the phone) sees that PC's state read-only. */
   let role = $derived<"owner" | "device">(owner ? "owner" : "device");
   let agents = $derived(spaces.flatMap((s) => s.consoles.filter((c) => c.agent && !c.exited).map((c) => ({ space: s, console: c, agent: c.agent! }))));
@@ -99,12 +110,13 @@
 </script>
 
 <div class="settings" class:full={devices || updates} class:phone>
-  <!-- Devices is the owner's page; a device key never sees it (it would only get 403 "owner only"). -->
-  {#if owner && !phone}
+  <!-- General and the updates always; Equipos y dispositivos too, where the linked machines can be removed even when
+       this page holds a device key (the owner's own machine lists its devices as well). -->
+  {#if !phone}
     <nav class="subtabs" aria-label="Secciones de Ajustes">
       <button class:on={tab === "general"} aria-current={tab === "general" ? "page" : undefined} onclick={() => (tab = "general")}>General</button>
       <button class:on={updates} aria-current={updates ? "page" : undefined} onclick={() => (tab = "updates")}>Actualizaciones</button>
-      <button class:on={devices} aria-current={devices ? "page" : undefined} onclick={() => (tab = "devices")}>Dispositivos</button>
+      <button class:on={devices} aria-current={devices ? "page" : undefined} onclick={() => (tab = "devices")}>Equipos y dispositivos</button>
     </nav>
   {/if}
   {#if updates}
@@ -113,7 +125,7 @@
     {:catch e}<div class="alert" role="alert">{errorMessage(e)}</div>{/await}
   {:else if devices}
     {#await loadDevices() then view}
-      <view.default {token} {machine} />
+      <view.default {token} {machine} machines={linked} states={linkStates} manage={owner} {onforget} />
     {/await}
   {:else}
     {#if phone}

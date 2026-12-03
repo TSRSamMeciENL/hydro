@@ -3,7 +3,8 @@
   // "Needs you" card first, then a floating card per machine with its state in words, then "Link a machine".
   // Loaded right after the phone shell paints; its top bar and bottom navigation stay in App.svelte.
   import type { Space } from "./api";
-  import { machineAgents, machineDetail, machineIcon, machineState, machineStatus, type AgentRef, type Machine, type MachineState } from "./machines";
+  import { machineAgents, machineState, machineStatus, type AgentRef, type Machine, type MachineState } from "./machines";
+  import { machineDetail, machineIcon } from "./devices";
   import { waitingAcross } from "./agents";
   import NeedsYouCard from "./NeedsYouCard.svelte";
   import Icon from "./Icon.svelte";
