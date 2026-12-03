@@ -3,8 +3,11 @@
   import { api, errorMessage, type Branches, type Diff, type FileDiff, type Space } from "./api";
   import DiffView from "./DiffView.svelte";
   import Icon from "./Icon.svelte";
+  import LoadBar from "./LoadBar.svelte";
+  import Skeleton from "./Skeleton.svelte";
   import { gitMark } from "./explorer";
   import { fileIcon } from "./fileIcons";
+  import { beginLoad, finishLoad, loadView, newLoad, resetLoad } from "./loading";
   import { splitPath } from "./review";
 
   let {
@@ -34,11 +37,17 @@
   let lastFile = $state<string | null>(untrack(() => file));
   /** The row to draw as selected: the panel's highlight follows the centre's tab, never its own state. */
   let selected = $derived(onselect ? file : picked);
-  let error = $state<string | null>(null);
   let branchError = $state<string | null>(null);
-  let loading = $state(false);
+  /** What the list and the diff show while they load (S9): a first-load skeleton, or the bar over data. */
+  let busy = $state(newLoad());
+  let view = $derived(loadView(busy));
   let split = $state(localStorage.getItem("hydro.split") === "1");
   let narrow = $derived(compact);
+
+  /** Skeleton row widths, matching the shape of a changed file (icon, name, +, −). */
+  const SKELETON_ROWS = [99, 77, 114, 88, 128, 70, 106, 93, 118, 80];
+  /** Skeleton diff lines: a line number and its code, some of them blank. */
+  const SKELETON_DIFF = [60, 97, 134, 0, 208, 245, 282, 319, 356, 93, 0, 167, 204, 241];
 
   let spaceId = $derived(space.id);
   let current = $derived(diff?.files.find((f) => f.path === selected) ?? null);
@@ -57,19 +66,17 @@
       q.set("base", base);
       q.set("head", head);
     }
-    loading = true;
+    beginLoad(busy);
     try {
       const d = await api<Diff>(token, "GET", `/spaces/${spaceId}/git/diff?${q}`);
       if (mine !== requestSeq) return;
       diff = d;
-      error = null;
       if (!onselect && !d.files.some((f) => f.path === picked)) picked = narrow ? null : (d.files[0]?.path ?? null);
+      finishLoad(busy);
     } catch (e) {
       if (mine !== requestSeq) return;
-      diff = null;
-      error = errorMessage(e);
-    } finally {
-      if (mine === requestSeq) loading = false;
+      // A failure keeps whatever was already on screen; the reason and "Reintentar" replace it only when it was empty.
+      finishLoad(busy, errorMessage(e));
     }
   }
 
@@ -90,6 +97,7 @@
   $effect(() => {
     void spaceId;
     untrack(() => {
+      resetLoad(busy);
       diff = null;
       // The centre's tab keeps the file it was opened on; the directory listing picks again on reload.
       picked = onselect ? null : lastFile;
@@ -147,6 +155,7 @@
 
 <div class="changes" class:viewing={!onselect && selected !== null} class:only-list={!!onselect}>
   <div class="list">
+    {#if view.bar}<LoadBar label="Cargando cambios" />{/if}
     <div class="toolbar">
       <div class="segmented" role="group" aria-label="Cambios que mostrar">
         {#each sources as [s, label]}
@@ -154,7 +163,7 @@
         {/each}
       </div>
       <span class="grow"></span>
-      <button class="icon-btn sm" onclick={load} disabled={loading} title="Actualizar" aria-label="Actualizar">{loading ? "…" : "↻"}</button>
+      <button class="icon-btn sm" onclick={load} disabled={busy.loading} title="Actualizar" aria-label="Actualizar">{busy.loading ? "…" : "↻"}</button>
     </div>
     {#if source === "refs"}
       <div class="refs">
@@ -169,8 +178,19 @@
       </div>
       {#if branchError}<div class="alert">No se pueden listar las ramas: {branchError}</div>{/if}
     {/if}
-    {#if error}
-      <div class="alert">{error}</div>
+    {#if view.reason}
+      <div class="loaderror" role="alert">
+        <Icon name="i-close" size={20} />
+        <div class="what">No se pudieron cargar los cambios</div>
+        <p class="why">{view.reason}</p>
+        <button class="btn tonal sm" onclick={load}>↻ Reintentar</button>
+      </div>
+    {:else if view.skeleton}
+      <div class="files" aria-busy="true">
+        {#each SKELETON_ROWS as w, i (i)}
+          <div class="skrow"><Skeleton width={15} height={15} /><Skeleton width={w} height={10} /><span class="grow"></span><Skeleton width={26} height={8} /><Skeleton width={12} height={8} /></div>
+        {/each}
+      </div>
     {:else if diff}
       <dl class="summary" aria-label="Resumen de la rama">
         {#if branches?.current}<dt>Rama</dt><dd title={branches.current}><b>{branches.current}</b></dd>{/if}
@@ -191,7 +211,14 @@
   </div>
   {#if !onselect}
     <div class="view">
-      {#if current}
+      {#if view.bar}<LoadBar label="Cargando diff" />{/if}
+      {#if view.skeleton}
+        <div class="diffskeleton" aria-busy="true">
+          {#each SKELETON_DIFF as w, i (i)}
+            <div class="skline"><span class="skn">{i + 1}</span>{#if w}<Skeleton width={w} height={9} />{/if}</div>
+          {/each}
+        </div>
+      {:else if current}
         <header class="diffhead">
           <button class="icon-btn sm back" onclick={() => (picked = null)} aria-label="Volver a los archivos modificados"><Icon name="i-back" size={18} /></button>
           <Icon name={fileIcon(current.path)} size={18} />
@@ -249,6 +276,18 @@
   .row:hover .dir, .row.active .dir { color: var(--on-surface-variant); }
   .row .plus, .row .minus { min-width: 30px; text-align: right; flex: none; }
   .empty { color: var(--on-surface-variant); padding: 10px 12px; font: var(--t-body); }
+  /* First load: rows shaped like the list, then diff lines with their numbers (artboard 14). */
+  .skrow { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 14px; }
+  .skrow .grow { flex: 1; }
+  .diffskeleton { padding: 10px 0; overflow: hidden; }
+  .skline { display: flex; align-items: center; gap: 14px; height: 20px; padding: 0 14px; }
+  .skn { width: 32px; flex: none; text-align: right; color: var(--outline-variant); font: 12px var(--mono); }
+  /* Failure: the reason and "Reintentar", centred like the empty states of the review views. */
+  .loaderror { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 20px; text-align: center; }
+  .loaderror :global(svg) { color: var(--error); }
+  .loaderror .what { font: var(--t-body); }
+  .loaderror .why { margin: 0; color: var(--on-surface-variant); font: var(--t-meta); overflow-wrap: anywhere; }
+  .loaderror .btn { margin-top: 2px; }
   .view { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .diffhead { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 6px 3px 10px; min-width: 0; flex: none; }
   .diffhead .path { flex: 1; min-width: 0; font: 500 12px/20px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

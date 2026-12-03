@@ -4,9 +4,12 @@
   import { api, errorMessage, type Branches, type CommitDetail, type CommitInfo, type CommitLog, type FileDiff, type Space } from "./api";
   import DiffView from "./DiffView.svelte";
   import Icon from "./Icon.svelte";
+  import LoadBar from "./LoadBar.svelte";
+  import Skeleton from "./Skeleton.svelte";
   import { gitMark } from "./explorer";
   import { agentIcon } from "./icons";
   import { fileIcon } from "./fileIcons";
+  import { beginLoad, finishLoad, loadView, newLoad, resetLoad } from "./loading";
   import { commitAgent, splitPath } from "./review";
 
   let {
@@ -22,14 +25,19 @@
   let branches = $state<Branches | null>(null);
   let onlyBranch = $state(false);
   let base = $state("");
-  let error = $state<string | null>(null);
-  let loading = $state(false);
   let selected = $state<string | null>(null);
   let detail = $state<CommitDetail | null>(null);
-  let detailError = $state<string | null>(null);
   let file = $state<string | null>(null);
   let spaceId = $derived(space.id);
   let seq = 0;
+  /** The commit list and the open commit's detail load independently (S9). */
+  let busy = $state(newLoad());
+  let view = $derived(loadView(busy));
+  let detailBusy = $state(newLoad());
+  let detailView = $derived(loadView(detailBusy));
+
+  /** Skeleton commit rows: the graph node and the subject over its meta line. */
+  const SKELETON_COMMITS = [186, 144, 213, 165, 240, 132, 198];
 
   let bases = $derived(
     [...(branches?.local ?? []), ...(branches?.remote ?? [])].filter((b) => b !== branches?.current),
@@ -38,7 +46,7 @@
 
   async function load(append: boolean) {
     const mine = ++seq;
-    loading = true;
+    beginLoad(busy);
     const q = new URLSearchParams({ limit: String(PAGE), skip: String(append ? commits.length : 0) });
     if (onlyBranch && base) q.set("base", base);
     try {
@@ -46,32 +54,40 @@
       if (mine !== seq) return;
       commits = append ? [...commits, ...l.commits] : l.commits;
       hasMore = l.has_more;
-      error = null;
+      finishLoad(busy);
     } catch (e) {
-      if (mine === seq) error = errorMessage(e);
-    } finally {
-      if (mine === seq) loading = false;
+      if (mine === seq) finishLoad(busy, errorMessage(e));
     }
   }
 
   async function open(c: CommitInfo) {
     selected = c.sha;
     detail = null;
-    detailError = null;
     file = null;
+    resetLoad(detailBusy);
+    beginLoad(detailBusy);
     try {
       const d = await api<CommitDetail>(token, "GET", `/spaces/${spaceId}/git/commit?${new URLSearchParams({ rev: c.sha })}`);
       if (selected !== c.sha) return;
       detail = d;
       if (!compact) file = d.diff.files[0]?.path ?? null;
+      finishLoad(detailBusy);
     } catch (e) {
-      if (selected === c.sha) detailError = errorMessage(e);
+      if (selected === c.sha) finishLoad(detailBusy, errorMessage(e));
     }
+  }
+
+  /** "Reintentar" on the open commit: the same commit again. */
+  function retryDetail() {
+    const c = commits.find((x) => x.sha === selected);
+    if (c) void open(c);
   }
 
   $effect(() => {
     void spaceId;
     untrack(async () => {
+      resetLoad(busy);
+      resetLoad(detailBusy);
       commits = [];
       selected = null;
       detail = null;
@@ -96,7 +112,7 @@
     else {
       selected = null;
       detail = null;
-      detailError = null;
+      resetLoad(detailBusy);
     }
   }
 
@@ -115,6 +131,7 @@
 
 <div class="history" class:compact class:open={selected !== null && !onopencommit} class:file-open={file !== null} class:list-only={!!onopencommit}>
   <div class="list">
+    {#if view.bar}<LoadBar label="Cargando historial" />{/if}
     <div class="colhead">
       <span class="chip" title="Rama actual"><Icon name="i-branch" size={16} />{branches?.current ?? "separada (detached)"}</span>
       {#if bases.length}
@@ -126,7 +143,20 @@
         <button class="switch" role="switch" aria-checked={onlyBranch} aria-label="Solo esta rama" onclick={toggleOnly}></button>
       {/if}
     </div>
-    {#if error}<div class="alert">{error}</div>{/if}
+    {#if view.reason}
+      <div class="loaderror" role="alert">
+        <Icon name="i-close" size={20} />
+        <div class="what">No se pudo cargar el historial</div>
+        <p class="why">{view.reason}</p>
+        <button class="btn tonal sm" onclick={() => load(false)}>↻ Reintentar</button>
+      </div>
+    {:else if view.skeleton}
+      <div class="commits" aria-busy="true">
+        {#each SKELETON_COMMITS as w, i (i)}
+          <div class="skcommit"><Skeleton width={18} height={18} /><div class="skcol"><Skeleton width={w} height={10} /><Skeleton width={110} height={8} /></div></div>
+        {/each}
+      </div>
+    {:else}
     <div class="commits">
       {#each commits as c, i (c.sha)}
         {@const agent = commitAgent(c)}
@@ -138,15 +168,22 @@
           <span class="meta"><span class="sha">{c.short}</span>{#if agent}<Icon name={agentIcon(agent)} size={16} />{/if}<span class="author">{c.author}</span></span>
         </button>
       {:else}
-        <div class="empty">{loading ? "Cargando…" : onlyBranch ? `No hay commits más allá de ${base}.` : "Aún no hay commits."}</div>
+        <div class="empty">{onlyBranch ? `No hay commits más allá de ${base}.` : "Aún no hay commits."}</div>
       {/each}
-      {#if hasMore}<button class="btn text sm more" onclick={() => load(true)} disabled={loading}>{loading ? "Cargando…" : "Cargar más"}</button>{/if}
+      {#if hasMore}<button class="btn text sm more" onclick={() => load(true)} disabled={busy.loading}>{busy.loading ? "Cargando…" : "Cargar más"}</button>{/if}
     </div>
+    {/if}
   </div>
 
   <div class="detail">
     {#if !onopencommit}
-    {#if detail}
+    {#if detailView.bar}<LoadBar label="Cargando commit" />{/if}
+    {#if detailView.skeleton}
+      <div class="detskeleton" aria-busy="true">
+        <div class="dethead"><Skeleton width={300} height={14} /><Skeleton width={220} height={9} /></div>
+        <DiffView file={null} loading split={false} />
+      </div>
+    {:else if detail}
       <header class="dhead">
         <button class="icon-btn sm back" onclick={back} aria-label="Volver"><Icon name="i-back" size={18} /></button>
         <div class="head">
@@ -180,9 +217,14 @@
           {/if}
         </div>
       </div>
-    {:else if detailError}
+    {:else if detailView.reason}
       <header class="dhead"><button class="icon-btn sm back" onclick={back} aria-label="Volver"><Icon name="i-back" size={18} /></button></header>
-      <div class="alert">{detailError}</div>
+      <div class="loaderror" role="alert">
+        <Icon name="i-close" size={20} />
+        <div class="what">No se pudo cargar el commit</div>
+        <p class="why">{detailView.reason}</p>
+        <button class="btn tonal sm" onclick={retryDetail}>↻ Reintentar</button>
+      </div>
     {:else if selected}
       <div class="empty">Cargando…</div>
     {:else}
@@ -246,6 +288,17 @@
   .diffhead .path { font: 500 12px/20px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .body-diff { flex: 1; min-height: 0; margin: 0 6px 6px; border: var(--hair); border-radius: var(--r-sm); background: var(--surface-lowest); overflow: hidden; }
   .empty { color: var(--on-surface-variant); padding: 10px 12px; font: var(--t-body); }
+  /* First-load skeletons, shaped like a commit row and like the open commit's header (S9). */
+  .skcommit { display: flex; gap: 10px; padding: 9px 14px; }
+  .skcol { flex: 1; display: flex; flex-direction: column; gap: 7px; padding-top: 2px; }
+  .detskeleton { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .dethead { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-bottom: var(--hair); }
+  /* Failure: the reason and "Reintentar", centred. */
+  .loaderror { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 20px; text-align: center; }
+  .loaderror :global(svg) { color: var(--error); }
+  .loaderror .what { font: var(--t-body); }
+  .loaderror .why { margin: 0; color: var(--on-surface-variant); font: var(--t-meta); overflow-wrap: anywhere; }
+  .loaderror .btn { margin-top: 2px; }
   .center { display: grid; place-items: center; height: 100%; }
   /* Narrow (phone, or a narrow right panel): one level at a time — commits, a commit's files, a file's diff. */
   .compact { grid-template-columns: 1fr; }
