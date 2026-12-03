@@ -43,15 +43,16 @@ S15. User: "Cuando termines de hacer los cambios sube a github y envia release".
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1-S5, S8, S14 desktop shell restyle | writer | |
-| T2 | S1, S5, S13 phone screens restyle | writer | |
-| T3 | S9 loading states (review lists, centre views, phone) | writer | |
-| T4 | S10 open folder in Explorer (daemon + Files menu) | writer | |
-| T5 | S12 phone update through GitHub | writer | |
-| T6 | S6 "+" menu and Ajustes Consolas y agentes | writer, after T1 | |
-| T7 | S11 phone download progress + open | writer, after T4 | |
-| T8 | S7 desktop machine switcher + PC linking (Risk: item 2) | writer, after T1 | |
-| T9 | verify all, budget, browser checks | verify | |
+| T1 | S1-S5, S8, S14 desktop shell restyle | writer | 4df069c |
+| T2 | S1, S5, S13 phone screens restyle | writer | 2e637b7 |
+| T3 | S9 loading states (review lists, centre views, phone) | writer | 1f467a9 |
+| T4 | S10 open folder in Explorer (daemon + Files menu) (Risk: item 2) | writer | 980f79b |
+| T5 | S12 phone update through GitHub | writer | 597e9fd |
+| T6 | S6 "+" menu and Ajustes Consolas y agentes | writer, after T1 | da71853 |
+| T7 | S11 phone download progress + open | writer, after T4 | cdc950c |
+| T8 | S7 desktop machine switcher + PC linking (Risk: item 2) | writer, after T1 | 282c426, b13ccb1 |
+| T9 | verify all, budget, browser checks | verify | 409a339 (fixes) |
+| T11 | S1, S5, S8, S13 icon and style fidelity to the artboards (L6) | verify audit + writer | |
 | T10 | S15 merge, push, release | parent | |
 
 ## Log
@@ -61,3 +62,13 @@ L1. User: "[Image#1] rediseña la interfaz de hydro, quiero que sea de esta form
 L2. Mockup `design/hydro-floating/` built and iterated through the user's feedback (S2-S13 quote each round).
 
 L3. User: "Listo apruebo el diseño de toda la maqueta. Algo importante recuerda que en el exe de windows debe el diseño verse bien en toda la pantalla [Image#12] te mando imagen de como se ve ahora para que veas el aprovechamiento del panel izquierdo que va hazta el tope de la parte superior. Cuando termines de hacer los cambios sube a github y envia release". All 17 artboards approved; the right rail always visible and the violet waiting colour are therefore approved.
+
+L4. T4 (Risk item 2) independent verify: S10 met; advisories fixed in 03f4e95 (hand-quoted Explorer argv, revoked device refused). Real `explorer.exe /select,"…"` check left to T9.
+
+L5. T8 (Risk item 2) independent verify on 282c426: security met, S7 unmet (toast "Abrir" and per-machine waiting counts while a remote is shown). Fixed in b13ccb1; re-verify on b13ccb1: S7 met, low advisories only (race on machine switch mid-request, this PC's online flag, one extra /spaces request). First-load after b13ccb1: 120.994 of 121.00 KiB.
+
+L6. User: "Revisa la maqueta vs lo que esta ahora, poruqe me parece que los iconos y cierta parte del estilo no esta como la maqueta. Asegurate de eso". Spot check: the app's sprite keeps its old glyph shapes (only the stroke changed to 1.6), e.g. `i-tune` horizontal sliders and `i-files` a document, while the mockup uses its own outline set (vertical sliders, stacked rectangles, folder/file with chevrons, monitor/bot/bell/tune in the phone nav). Added T11: fidelity audit (screenshots app vs artboards) then a fix pass for icons and style.
+
+L7. T9 verify on 282c426: S8 and S9 unmet (B1 `//` lines rendered as text in LoadBar/Skeleton, B2 History empty state before the skeleton, B3 left rows 40 px vs right 26 px and filter only from 9 projects, B4 Changes overflow at 296 px) plus narrow/phone advisories. Fixed in 409a339; npm test 714/714; first-load 120.985 KiB. Needs device/Tauri: S11, S12, S14.
+
+L8. T11 audit (on b13ccb1): S1 unmet — every chrome icon kept its old shape, trees use coloured file badges and text chevrons, tabs/buttons/chips/segmented/inputs keep the old compact look; S8 headers 40 vs 44 px; S5 banner shape differs. Full list in odd/tasks/hydro-fidelity → `odd/tasks/hydro-floating-fidelity.md`. Fix in two parallel writers: A (icons + shell + shared components), B (right-panel views + phone project).
