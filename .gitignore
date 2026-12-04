@@ -12,3 +12,4 @@ keystore.properties
 
 # Firebase credentials the user keeps next to the repo: never commit.
 /firebase/
+__pycache__/

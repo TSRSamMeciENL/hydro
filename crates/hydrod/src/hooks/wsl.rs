@@ -126,6 +126,12 @@ pub fn covered_distros() -> Result<Vec<String>, String> {
 /// test does, and must never reach a distro the user runs. `Err` when the list of running distros cannot be read, which
 /// the caller reports rather than leaving WSL out in silence.
 pub fn covered_distros_with(wsl: &[String]) -> Result<Vec<String>, String> {
+    // A machine that is not Windows has no WSL at all: the honest answer is no distro, not a list that could not be
+    // read, and `wsl.exe` is never asked for. Reporting the missing command as a failure made every
+    // `hydrod hooks install|status|uninstall` exit 1 on Linux for a distro nobody has.
+    if !cfg!(windows) {
+        return Ok(Vec::new());
+    }
     if home_override().is_none() && std::env::var_os(install::HOME_OVERRIDE).is_some() {
         return Ok(Vec::new());
     }
@@ -460,6 +466,18 @@ pub fn valid_distro(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_machine_without_windows_has_no_distros_and_nothing_to_report() {
+        // Linux has no WSL: the answer is an empty list, not a failure. Asking `wsl.exe` there waits out a command
+        // that cannot exist and then reports it as an error, which turns `hydrod hooks install|status|uninstall` into
+        // a failure on every run for a distro nobody has.
+        let started = std::time::Instant::now();
+        let distros = covered_distros_with(&["wsl.exe".to_string()]).expect("no distro is not a failure");
+        assert!(distros.is_empty(), "{distros:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "waited for wsl.exe: {:?}", started.elapsed());
+    }
 
     #[test]
     fn overriding_only_the_windows_hook_home_keeps_hydro_out_of_the_distros() {

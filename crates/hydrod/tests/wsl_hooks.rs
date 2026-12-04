@@ -1325,6 +1325,9 @@ async fn a_daemon_leaves_no_wsl_exe_behind_when_it_stops_during_a_hung_install()
 
 // ---- third verification round (L22: R5, `hydrod hooks …` and a distro list that does not answer) ----
 
+// A machine that is not Windows has no WSL, so a hung `wsl.exe` is nothing this platform can produce: the list is
+// empty instead (`hooks/wsl.rs`, `covered_distros_with`).
+#[cfg(windows)]
 #[test]
 fn a_hung_distro_list_is_reported_instead_of_leaving_wsl_out() {
     // R5: `hydrod hooks status|install|uninstall` covers the running distros. A list that never answers is said so,
