@@ -1,6 +1,25 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { attachImage, promptPath } from "../src/lib/attach.ts";
+import { attachImage, dropText, promptPath } from "../src/lib/attach.ts";
+
+test("files dropped on a console become their full paths, one argument each, separated by spaces, never Enter", () => {
+  assert.equal(dropText(["C:\\proj\\README.md"]), "C:\\proj\\README.md ");
+  assert.equal(
+    dropText(["C:\\proj\\a.ts", "C:\\Users\\Ana López\\notas de hoy.md", "D:\\b"]),
+    'C:\\proj\\a.ts "C:\\Users\\Ana López\\notas de hoy.md" D:\\b ',
+  );
+  assert.equal(dropText([]), "", "nothing dropped types nothing");
+  assert.ok(!dropText(["C:\\x"]).includes("\r"));
+});
+
+test("in a WSL console dropped Windows paths are typed as the distro sees them", () => {
+  assert.equal(dropText(["C:\\proj\\src\\a.ts"], true), "/mnt/c/proj/src/a.ts ");
+  assert.equal(dropText(["D:\\Mis Cosas\\b.md"], true), '"/mnt/d/Mis Cosas/b.md" ');
+  assert.equal(dropText(["\\\\?\\E:\\x.txt"], true), "/mnt/e/x.txt ");
+  assert.equal(dropText(["\\\\wsl.localhost\\Ubuntu\\home\\ana\\a.py", "\\\\wsl$\\Ubuntu\\etc\\hosts"], true), "/home/ana/a.py /etc/hosts ");
+  assert.equal(dropText(["\\\\server\\share\\f.txt"], true), "\\\\server\\share\\f.txt ", "a path WSL has no name for is typed as it is");
+  assert.equal(dropText(["C:\\proj\\a.ts"], false), "C:\\proj\\a.ts ", "a Windows console keeps the Windows path");
+});
 
 test("an attached image's path is typed as one argument: quoted when it has spaces, then a space, never Enter", () => {
   assert.equal(promptPath("C:\\Users\\ana\\AppData\\Roaming\\hydro\\attachments\\c1\\a1b2-shot.png"), "C:\\Users\\ana\\AppData\\Roaming\\hydro\\attachments\\c1\\a1b2-shot.png ");

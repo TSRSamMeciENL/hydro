@@ -23,3 +23,21 @@ export async function attachImage(token: string, consoleId: string, file: File, 
 export function promptPath(path: string): string {
   return /\s/.test(path) ? `"${path}" ` : `${path} `;
 }
+
+/**
+ * Files dropped on a console (desktop app): their full paths typed as one argument each, like Windows Terminal does.
+ * A WSL console gets the path the distro sees (`/mnt/<drive>/…`, or the Linux path of a `\\wsl.localhost\<distro>\…`
+ * file); a path WSL has no name for (a network share) is typed as it is.
+ */
+export function dropText(paths: readonly string[], wsl = false): string {
+  return paths.map((p) => promptPath(wsl ? wslPath(p) : p)).join("");
+}
+
+function wslPath(path: string): string {
+  const p = path.replace(/^\\\\\?\\/, "");
+  const drive = /^([a-zA-Z]):(?:\\(.*))?$/.exec(p);
+  if (drive) return `/mnt/${drive[1].toLowerCase()}/${(drive[2] ?? "").replace(/\\/g, "/")}`.replace(/\/$/, "") || "/";
+  const share = /^\\\\(?:wsl\.localhost|wsl\$)\\[^\\]+(\\.*)?$/i.exec(p);
+  if (share) return (share[1] ?? "").replace(/\\/g, "/") || "/";
+  return path;
+}

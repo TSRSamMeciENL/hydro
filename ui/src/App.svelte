@@ -1034,6 +1034,19 @@
       // view (S7, L13). Nothing is installed anywhere else: a browser and the desktop app have no `hydroOpen` bridge.
       import("./lib/externalLinks").then((m) => m.watchExternalLinks(window), () => {});
     }
+    // Files dropped on the console (desktop app): the Tauri shell hands their paths here and they are typed into its
+    // input line, like Windows Terminal. A drop anywhere else, or over a file tab covering the console, does nothing.
+    const w = window as unknown as { __hydroDrop?: (paths: string[], x: number, y: number) => void };
+    if (chrome) {
+      w.__hydroDrop = (paths, x, y) => {
+        const id = activeConsoleId;
+        if (!id || !paths.length || !document.elementFromPoint(x, y)?.closest(".term")) return;
+        const wsl = !!(activeSpace?.consoles.find((c) => c.id === id)?.wsl ?? activeSpace?.wsl);
+        import("./lib/attach").then(({ dropText }) => {
+          if (activeConsoleId === id) terminal?.sendKey(dropText(paths, wsl));
+        }, () => {});
+      };
+    }
     const clock = setInterval(() => (now = Date.now()), 15_000);
     const onResize = () => (viewport = window.innerWidth);
     // A console is only viewed while the page is visible and focused; both changes are reported at once.
@@ -1047,6 +1060,7 @@
     window.addEventListener("focus", onFocus);
     window.addEventListener("blur", onBlur);
     return () => {
+      delete w.__hydroDrop;
       clearInterval(clock);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("popstate", onPopState);

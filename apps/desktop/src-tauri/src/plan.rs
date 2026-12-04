@@ -144,6 +144,18 @@ pub fn focus_console_script(console_id: &str) -> Option<String> {
     uuid_shaped(console_id).then(|| format!("location.hash='console={console_id}'"))
 }
 
+/// Script that hands files dropped on the window to the UI's `__hydroDrop(paths, x, y)`, which types them into the
+/// console under the point. The paths go as one JSON array literal, so no file name becomes code; the point arrives in
+/// physical pixels and leaves in CSS pixels. A page without the hook (the start page) ignores the drop.
+pub fn drop_script(paths: &[String], x: f64, y: f64, scale: f64) -> String {
+    let css = |v: f64| {
+        let v = v / scale;
+        if v.is_finite() { v.round() as i64 } else { 0 }
+    };
+    let paths = serde_json::to_string(paths).unwrap_or_else(|_| "[]".into());
+    format!("window.__hydroDrop?.({paths},{},{})", css(x), css(y))
+}
+
 /// Whether `id` is a console id as hydrod writes them: eight, four, four, four and twelve hexadecimal digits. Checked
 /// before any id reaches the UI, since a notification's payload is data, not code.
 pub fn uuid_shaped(id: &str) -> bool {
@@ -283,6 +295,21 @@ pub fn focus_script(message: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_files_reach_the_page_as_data_at_css_pixels() {
+        let paths = vec![r"C:\Users\Ana López\a.txt".to_string(), r#"D:\x"');alert(1);//</script>.md"#.to_string()];
+        let script = drop_script(&paths, 300.0, 150.0, 1.5);
+        assert_eq!(
+            script,
+            format!("window.__hydroDrop?.({},200,100)", serde_json::to_string(&paths).unwrap()),
+            "the paths travel as one JSON array literal and the point in CSS pixels"
+        );
+        assert!(script.starts_with("window.__hydroDrop?.([\"C:\\\\Users"), "backslashes are escaped: {script}");
+        assert!(!script.contains(r#"x"')"#), "a quote in a name never ends the string: {script}");
+        // A page without the hook (the start page, a browser tab) ignores the drop; odd numbers never become code.
+        assert_eq!(drop_script(&[], f64::NAN, f64::INFINITY, 0.0), "window.__hydroDrop?.([],0,0)");
+    }
 
     #[test]
     fn new_window_links_open_in_the_browser_only_when_https() {
