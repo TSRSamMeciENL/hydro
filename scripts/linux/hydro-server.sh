@@ -74,7 +74,8 @@ URL="${URL%/}"
 # One icon, however many times the window is opened: a second tray would just be a second icon.
 if ! pgrep -f "python3 $HERE/hydro-tray.py" >/dev/null 2>&1 && ! pgrep -f "$HERE/hydro-tray.py" >/dev/null 2>&1; then
   if command -v python3 >/dev/null 2>&1; then
-    setsid python3 "$HERE/hydro-tray.py" >/dev/null 2>&1 &
+    # Its log is what tells a click apart from a crash: never /dev/null.
+    setsid python3 "$HERE/hydro-tray.py" >>"$STATE/hydro-tray.log" 2>&1 &
   fi
 fi
 

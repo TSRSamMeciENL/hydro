@@ -94,6 +94,23 @@ chmod +x "$HERE/hydro-client.sh" "$HERE/hydro-server.sh"
 mkdir -p "$APPS" "$(dirname "$ICON")"
 install -m 0644 "$ROOT/apps/desktop/icons-src/hydro.svg" "$ICON"
 
+# Tray art: the hand-tuned 16 px master as an SVG plus one PNG per size, so the indicator never downscales the 1024 px
+# master (at 22 px its glyph reads as a blank page). Skipped silently when no renderer is installed.
+TRAY_SVG="$DATA/icons/hicolor/scalable/apps/hydro-tray.svg"
+install -m 0644 "$ROOT/apps/desktop/icons-src/hydro-16.svg" "$TRAY_SVG"
+if command -v rsvg-convert >/dev/null 2>&1; then
+  for size in 16 22 24; do
+    mkdir -p "$DATA/icons/hicolor/${size}x${size}/apps"
+    rsvg-convert -w "$size" -h "$size" "$ROOT/apps/desktop/icons-src/hydro-16.svg" \
+      -o "$DATA/icons/hicolor/${size}x${size}/apps/hydro-tray.png" || true
+  done
+  for size in 32 48; do
+    mkdir -p "$DATA/icons/hicolor/${size}x${size}/apps"
+    rsvg-convert -w "$size" -h "$size" "$ROOT/apps/desktop/icons-src/hydro.svg" \
+      -o "$DATA/icons/hicolor/${size}x${size}/apps/hydro-tray.png" || true
+  done
+fi
+
 if [ "$SERVER" = 1 ]; then
   LAUNCHER="$HERE/hydro-server.sh"
   ROLE="servidor"

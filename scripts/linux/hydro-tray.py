@@ -73,9 +73,16 @@ def token():
 
 
 def icon():
+    """The tray art, smallest master first: hydro.svg is the 1024 px app tile, made for 48 px and up, and at the tray's
+    22 px its glyph collapses into what reads as a blank page. hydro-16.svg is the hand-tuned master for exactly this."""
+    icons = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(os.environ.get("HOME", ""), ".local", "share"),
+                         "icons", "hicolor")
     for candidate in (
-        os.path.join(state_dir(), "..", "icons", "hicolor", "scalable", "apps", "hydro.svg"),
-        os.path.join(ROOT, "apps", "desktop", "icons-src", "hydro.svg"),
+        os.path.join(icons, "22x22", "apps", "hydro-tray.png"),
+        os.path.join(icons, "24x24", "apps", "hydro-tray.png"),
+        os.path.join(icons, "16x16", "apps", "hydro-tray.png"),
+        os.path.join(icons, "scalable", "apps", "hydro-tray.svg"),
+        os.path.join(ROOT, "apps", "desktop", "icons-src", "hydro-16.svg"),
     ):
         if os.path.isfile(candidate):
             return os.path.abspath(candidate)
@@ -105,6 +112,19 @@ def report_state(_item=None):
 
 
 def stop(_item=None):
+    """Stopping the server closes every console and kills the agents running in them: it is asked first."""
+    dialog = Gtk.MessageDialog(
+        modal=True,
+        message_type=Gtk.MessageType.WARNING,
+        buttons=Gtk.ButtonsType.OK_CANCEL,
+        text="¿Detener el servidor Hydro?",
+        secondary_text="Se cierran todas sus consolas y los agentes que corren en ellas.",
+    )
+    dialog.set_default_response(Gtk.ResponseType.CANCEL)
+    confirmed = dialog.run() == Gtk.ResponseType.OK
+    dialog.destroy()
+    if not confirmed:
+        return
     call("stop")
     Gtk.main_quit()
 
@@ -113,6 +133,7 @@ def gone():
     """The icon lives exactly as long as the daemon: a stop from anywhere makes it disappear."""
     if running():
         return True
+    print("hydro-tray: hydrod ya no responde; el icono se cierra", flush=True)
     Gtk.main_quit()
     return False
 
@@ -136,7 +157,7 @@ def main():
         ("Abrir ventana", open_window),
         ("Estado", report_state),
         (None, None),
-        ("Detener el servidor", stop),
+        ("Detener el servidor…", stop),
     ):
         if label is None:
             menu.append(Gtk.SeparatorMenuItem())
