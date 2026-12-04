@@ -36,7 +36,7 @@ test("it is a keyboard-accessible menu: role menu, Escape closes it and focus re
   assert.match(newMenu, /role="menu"/);
   assert.match(newMenu, /aria-label="Nueva consola o agente"/);
   // The shared top-layer rule: only the menu on top answers Escape, before the console sees it.
-  assert.match(newMenu, /import \{ isTopLayer \} from "\.\/Sheet\.svelte";/);
+  assert.match(newMenu, /import Sheet, \{ isTopLayer \} from "\.\/Sheet\.svelte";/);
   assert.match(newMenu, /isTopLayer\(box\)/);
   assert.match(newMenu, /<svelte:window onkeydowncapture=\{onKey\} \/>/);
   assert.match(newMenu, /data-layer/, "it marks its layer");
@@ -49,14 +49,14 @@ test("it is a keyboard-accessible menu: role menu, Escape closes it and focus re
 
 test("the + opens the menu, and a right click (Shift+F10, menu key) always asks", () => {
   // The "+" now says what it does and points at the menu.
-  assert.match(tabs, /title=\{phone \? "Nueva consola" : "Nueva consola o agente"\}/);
-  assert.match(tabs, /aria-label=\{phone \? "Nueva consola" : "Nueva consola o agente"\}/);
+  assert.match(tabs, /title=\{phone \? "Nueva consola o agente · mantener pulsado para elegir" : "Nueva consola o agente"\}/);
+  assert.match(tabs, /aria-label="Nueva consola o agente"/);
   assert.match(tabs, /aria-haspopup=\{phone \? undefined : "menu"\}/);
   // A plain click hands the button as the anchor, so the menu opens under it.
-  assert.match(tabs, /onclick=\{\(e\) => onnew\(e\.currentTarget\)\}/);
+  assert.match(tabs, /if \(!long\) onnew\(e\.currentTarget\);/);
   assert.match(tabs, /onnew: \(anchor\?: HTMLElement\) => void;/);
   // Right click and the menu key keep opening it: `plusAction` turns them into the menu whatever Ajustes says.
-  assert.match(tabs, /oncontextmenu=\{\(e\) => \{\s*if \(phone\) return;\s*e\.preventDefault\(\);\s*onnewmenu\?\.\(e\.currentTarget\);/);
+  assert.match(tabs, /oncontextmenu=\{\(e\) => \{\s*e\.preventDefault\(\);\s*if \(phone\) return;\s*onnewmenu\?\.\(e\.currentTarget\);/);
 });
 
 test("the new UI stays out of the first load: the menu is a lazy chunk, mounted on demand", () => {

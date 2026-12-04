@@ -834,18 +834,17 @@
   }
 
   /**
-   * The strip's "+" (phone too). On a desktop Ajustes → "Al hacer clic en +" decides (S6): the two-item menu — Consola
-   * or Agente — or that kind's default at once; a right click always asks. A phone keeps its Windows/WSL question, and
-   * a space inside WSL always gets a WSL console. The question and the command it starts live in the dialog's lazy
-   * chunk, so nothing of it is in the first load.
+   * The strip's "+" (phone too). Ajustes → "Al hacer clic en +" decides (S6): the two-item question — Consola or
+   * Agente — or that kind's default at once. A right click on the PC (Shift+F10, the menu key) and a long press on the
+   * phone ask the full "¿Qué consola abrir?" list instead. A space inside WSL always gets a WSL console. The questions
+   * and the command they start live in the dialog's lazy chunk, so nothing of them is in the first load.
    */
-  async function newConsole(anchor?: HTMLElement, rightClick = false) {
+  async function newConsole(anchor?: HTMLElement, rightClick = false, longPress = false) {
     const s = activeSpace;
     if (!s) return;
     if (s.wsl) return startConsole(s, {});
-    if (phone) return startConsole(s, await (await loadDialog()).consoleKind(session!, s));
     const at = anchor ?? (document.activeElement instanceof HTMLElement ? document.activeElement : document.body);
-    const started = await (await import("./lib/consoleKind")).newConsoleBody(at, rightClick, session!, api, machineKey(), localStorage);
+    const started = await (await import("./lib/consoleKind")).newConsoleBody(at, { rightClick, longPress, phone }, session!, api, machineKey(), localStorage);
     if (started && "error" in started) error = started.error;
     return startConsole(s, started && "body" in started ? started.body : null);
   }
@@ -1323,7 +1322,7 @@
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
-    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} review={centerReview} reviewCount={reviewContext?.changed ?? null} onclosereview={() => closeReview()} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={(a?: HTMLElement) => newConsole(a)} onnewmenu={(a: HTMLElement) => newConsole(a, true)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} review={centerReview} reviewCount={reviewContext?.changed ?? null} onclosereview={() => closeReview()} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={(a?: HTMLElement) => newConsole(a)} onnewmenu={(a: HTMLElement) => newConsole(a, true)} onnewlong={(a: HTMLElement) => newConsole(a, false, true)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
