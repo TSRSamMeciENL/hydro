@@ -1,0 +1,125 @@
+{
+  "title": "Hydro — paneles flotantes",
+  "brief": "Rediseño visual de Hydro inspirado en la captura de Gentle Shell: paneles redondeados flotantes, íconos de línea de 16 px, filas de árbol compactas y riel derecho, con los colores de Hydro y la distribución actual (panel izquierdo, pestañas en la barra de título, centro, Revisión a la derecha). Flujo completo de escritorio y teléfono.",
+  "artboards": [
+    {
+      "file": "01-desktop-workspace.html",
+      "title": "01 · Escritorio · consola con agente + Archivos",
+      "tradeoff": "Panel derecho abierto en Archivos; el riel de Revisión queda siempre visible (52→44 px)",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-desktop-changes.html",
+      "title": "02 · Escritorio · Cambios y diff",
+      "tradeoff": "La lista vive en Revisión; el diff abre como pestaña central, como hoy",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-desktop-history.html",
+      "title": "03 · Escritorio · Historial y commit",
+      "tradeoff": "Commit con lista de archivos + diff en el centro",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "04-desktop-pr.html",
+      "title": "04 · Escritorio · PRs y pull request",
+      "tradeoff": "PR con descripción, comprobaciones y Fusionar en una columna lateral",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "05-desktop-editor-collapsed.html",
+      "title": "05 · Escritorio · editor, paneles contraídos y aviso",
+      "tradeoff": "Rieles a ambos lados; banner ámbar de 'Te necesita' sobre el centro",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "06-desktop-narrow.html",
+      "title": "06 · Escritorio angosto (761–999 px)",
+      "tradeoff": "Sin panel derecho; 'Vista central' como segmentado en la barra de contexto",
+      "width": 960,
+      "height": 800
+    },
+    {
+      "file": "07-dialogs.html",
+      "title": "07 · Diálogos: Ajustes, Abrir proyecto, Ctrl+P, QR, Procesos, sesión",
+      "tradeoff": "Diálogos con borde fino y radio 12 sobre --surface-container",
+      "width": 1640,
+      "height": 1460
+    },
+    {
+      "file": "08-mobile-flow.html",
+      "title": "08 · Teléfono · flujo completo (7 pantallas)",
+      "tradeoff": "Tarjetas flotantes e íconos de línea; navegación inferior con píldora activa",
+      "width": 3030,
+      "height": 960
+    },
+    {
+      "file": "09-system.html",
+      "title": "09 · Sistema · colores, íconos, tipografía, componentes",
+      "tradeoff": "Agrega 3 valores nuevos (--gutter, --tree-row, --title-h); el resto son tokens actuales",
+      "width": 1440,
+      "height": 1500
+    },
+    {
+      "file": "10-new-console-or-agent.html",
+      "title": "10 · + pregunta: agente o consola",
+      "tradeoff": "El + solo pregunta Consola o Agente; la elección de cuál y los comandos viven en Ajustes",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "11-settings-consoles-agents.html",
+      "title": "11 · Ajustes: consolas y agentes + comando personalizado",
+      "tradeoff": "Los comandos son texto libre; los nativos traen hooks, los propios solo estado por actividad salvo que se detecten",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "file": "12-desktop-machines.html",
+      "title": "12 · Selector de equipo en el escritorio",
+      "tradeoff": "Un equipo a la vez en el panel; los avisos de todos siguen llegando",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "13-link-pc.html",
+      "title": "13 · Vincular otro PC",
+      "tradeoff": "Reusa el código de vinculación del teléfono; el PC descubre equipos por Tailscale",
+      "width": 1720,
+      "height": 640
+    },
+    {
+      "file": "14-desktop-loading.html",
+      "title": "14 · Escritorio cargando (diff + Cambios)",
+      "tradeoff": "Esqueleto con la forma real + barra de 2 px; nada de spinners que tapen el panel",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "15-loading-states.html",
+      "title": "15 · Estados de carga: paneles, centro, recarga, error y teléfono",
+      "tradeoff": "Un solo patrón para todo lo pesado; recargas no borran los datos visibles",
+      "width": 1760,
+      "height": 1420
+    },
+    {
+      "file": "16-desktop-open-folder.html",
+      "title": "16 · Archivos: Abrir en el Explorador",
+      "tradeoff": "Se suma al menú contextual existente; solo tiene sentido en el PC donde corre ese Hydro",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "17-mobile-download-update.html",
+      "title": "17 · Teléfono: descarga con porcentaje, Abrir y actualización por GitHub",
+      "tradeoff": "Progreso visible y abrir al terminar; la actualización delega en GitHub (app o navegador) en vez de bajar el APK dentro de Hydro",
+      "width": 2160,
+      "height": 1000
+    }
+  ]
+}

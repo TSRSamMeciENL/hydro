@@ -11,7 +11,7 @@ const style = (name: string) => (src(name).match(/<style>([\s\S]*?)<\/style>/) ?
 
 test("one type scale for the whole app, and the base text is body (design/hydro-sidebar 03, S4)", () => {
   assert.equal(tokens.get("--t-title"), "600 16px/22px var(--font)");
-  assert.equal(tokens.get("--t-body"), "14px/20px var(--font)");
+  assert.equal(tokens.get("--t-body"), "13px/18px var(--font)", "the mockup's base text (hydro-floating 01 body)");
   assert.equal(tokens.get("--t-meta"), "12px/16px var(--mono)");
   assert.equal(tokens.get("--t-label"), "600 11.5px/16px var(--mono)");
   assert.equal(tokens.get("--font"), '"Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif', "font C");
@@ -44,8 +44,8 @@ test("the palette did not change with the type scale", () => {
     "--surface-highest": "#32353a",
     "--on-surface": "#e1e2e8",
     "--outline": "#8d9199",
-    "--waiting": "#ffb951",
-    "--waiting-container": "#4a3400",
+    "--waiting": "#c9b6ff",
+    "--waiting-container": "#352a5a",
     "--error": "#ffb4ab",
     "--done": "#7ddb9a",
   };
@@ -87,9 +87,11 @@ test("floating notices float on --surface-highest, and the waiting banner is inl
     const s = style(name);
     for (const token of ["--surface-highest", "--shadow-pop", "--r-sm"]) assert.ok(s.includes(`var(${token})`), `${name} uses ${token}`);
   }
+  // The mockup's strip (hydro-floating 01 `.banner`): a gradient tone, the line under it and a 3 px accent bar inset at
+  // the left — an inline layer, never a floating card.
   const banner = style("WaitingBanner");
-  for (const token of ["--waiting-container", "--r-sm"]) assert.ok(banner.includes(`var(${token})`), `WaitingBanner uses ${token}`);
-  assert.doesNotMatch(banner, /box-shadow/, "an inline banner does not float");
+  for (const token of ["--waiting-line", "--waiting"]) assert.ok(banner.includes(`var(${token})`), `WaitingBanner uses ${token}`);
+  assert.match(banner, /box-shadow: inset 3px 0 0/, "only the accent bar's inset, no elevation");
 });
 
 test("no overlay invents its own scrim or shadow: both come from the tokens", () => {
@@ -112,7 +114,20 @@ test("the review views use the body, meta and label styles instead of the old co
 });
 
 test("right-panel lists keep their row height on the density token so 32 px reaches them", () => {
-  for (const name of ["Changes", "History", "Files", "PrView"]) {
+  for (const name of ["History", "PrView"]) {
     assert.match(style(name), /height: var\(--row\)/, `${name} rows follow --row`);
   }
+  // hydro-floating S8: the files tree and the changes list match the left drawer's 26 px rows.
+  for (const name of ["Changes", "Files"]) {
+    assert.match(style(name), /height: var\(--tree-row\)/, `${name} rows follow --tree-row`);
+  }
+});
+
+// T9 defect B4: at the 296 px default the Changes list measured 306 px inside a 294 px box (the rows added a 6 px
+// margin on each side of width: 100 %), so a horizontal scrollbar appeared and the −N column was clipped. The inset
+// belongs to the list, and the rows fill what is left.
+test("the Changes list fits its panel: the row's inset comes out of its width, so nothing scrolls sideways (B4)", () => {
+  const row = style("Changes").match(/(?:^|\s)\.row \{[^}]*\}/)?.[0] ?? "";
+  assert.match(row, /margin: 0 6px/, "the row keeps its 6 px inset");
+  assert.match(row, /width: calc\(100% - 12px\)/, "which is taken out of its width, never added to 100 %");
 });

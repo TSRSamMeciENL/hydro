@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { api, type ChangeKind, type GitStatus } from "./api";
+  import type { Snippet } from "svelte";
+  import { api, type ChangeKind, type GitStatus } from "./api";
   import Viewer from "./Viewer.svelte";
 
   /** A file tab of the center strip (desktop): the viewer, with changed-line marks when git reports the file changed. */
@@ -10,6 +11,7 @@
     onback,
     onopen,
     ondirty,
+    header,
   }: {
     token: string;
     spaceId: string;
@@ -19,6 +21,8 @@
     onopen?: (path: string) => void;
     /** The editor's text differs from disk (or no longer does), so the strip shows its dot and keeps the tab. */
     ondirty?: (path: string, dirty: boolean) => void;
+    /** The shell's breadcrumbs, drawn on the editor's own header row beside its actions (artboard 05). */
+    header?: Snippet;
   } = $props();
 
   let change = $state<ChangeKind | null>(null);
@@ -57,6 +61,6 @@
   }
 </script>
 
-<!-- The centre's Breadcrumbs row already shows the path, so the viewer leaves out its own. A centre tab switches
+<!-- The shell hands the breadcrumbs in, so they share the editor's header row with its actions (artboard 05). A centre tab switches
      without asking (phase 18 A1): the strip's unsaved dot and the draft keep the text, and only closing asks. -->
-<Viewer {token} spaceId={id} path={shown} {change} {onback} onopen={open} oneditdirty={editDirty} showCrumbs={false} guardSwitch={false} />
+<Viewer {token} spaceId={id} path={shown} {change} {onback} onopen={open} oneditdirty={editDirty} {header} showCrumbs={false} guardSwitch={false} />

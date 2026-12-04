@@ -166,6 +166,25 @@ export function treeKey({ key, shiftKey, ctrlKey, altKey, metaKey }: Keys): Tree
   return null;
 }
 
+/** Shift+Alt+R on a row: open its folder in the file manager of the PC running that hydrod (S10, artboard 16). */
+export function revealKey({ key, shiftKey, ctrlKey, altKey, metaKey }: Keys): boolean {
+  return shiftKey && altKey && !ctrlKey && !metaKey && key.toLowerCase() === "r";
+}
+
+/**
+ * The row's file-manager action: a folder opens itself, a file opens its folder with the file selected. `machine` is
+ * the PC running that hydrod when this client is not on it, so the menu says where it opens ("Abrir en laptop-perseo");
+ * null on that PC itself.
+ */
+export function revealItem(dir: boolean, machine: string | null): { label: string; hint: string } {
+  return { label: `${dir ? "Abrir" : "Mostrar"} en ${machine || "el Explorador"}`, hint: "Shift Alt R" };
+}
+
+/** The action never shows on a phone: there is no Explorer of another PC to open there (S10). */
+export function showsReveal(phone: boolean): boolean {
+  return !phone;
+}
+
 export interface RowStatus { tone: Tone | "ign" | null; letter: string | null; dot: boolean }
 
 export function rowStatus(row: Row, git: GitIndex): RowStatus {

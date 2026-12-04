@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { downloadClick, downloadUrl, formatSize } from "./transfer";
   import { api, type ChangeKind, type Diff, type FileDiff, type FileView } from "./api";
   import { baseName, unsavedMessage } from "./fileEdit";
@@ -21,6 +21,7 @@
     oneditdirty,
     showCrumbs = true,
     guardSwitch = true,
+    header,
   }: {
     token: string;
     spaceId: string;
@@ -39,6 +40,8 @@
      * keep it (their own tab row has no unsaved dot); a desktop centre tab turns it off: the strip's dot and the
      * draft in `sessionStorage` already keep the text, so a switch never asks and never loses anything. */
     guardSwitch?: boolean;
+    /** The shell's breadcrumbs, drawn on the editor's header row beside its actions (artboard 05). */
+    header?: Snippet;
   } = $props();
 
   const stored = (key: string, fallback: boolean) => {
@@ -291,7 +294,7 @@
           {marks}
           {git}
           markdown={isMarkdown(doc.path)}
-          crumbs={crumbbar}
+          crumbs={header ?? crumbbar}
           {tools}
           download={getIt}
           onsaved={savedEdit}

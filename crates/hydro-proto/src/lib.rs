@@ -279,6 +279,10 @@ pub struct FileList {
     /// when the list is whole.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+    /// The matches a `?q=&all=1` search found among the space's git-ignored files, so the client marks them as the tree
+    /// does; omitted when there are none (always, for a plain listing).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<String>,
 }
 
 /// A file prepared for the code viewer.
@@ -318,6 +322,22 @@ pub struct FileWritten {
     pub path: String,
     pub size: u64,
     pub modified: u64,
+}
+
+/// A space path to open in the file manager of the PC running that hydrod (`POST /api/spaces/{id}/reveal`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevealRequest {
+    /// Relative to the space, `/` separators; empty is the space's own folder.
+    pub path: String,
+}
+
+/// Where the daemon opened it, as that PC sees it: a folder opens itself, a file opens its folder with it selected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Revealed {
+    /// The absolute path handed to the file manager (a WSL space answers its `\\wsl.localhost\<distro>\…` path).
+    pub path: String,
+    /// True for a folder, false for a file that was selected inside its folder.
+    pub dir: bool,
 }
 
 /// One file-system change from the tree (`POST /api/spaces/{id}/fs`).
@@ -1055,7 +1075,13 @@ mod tests {
         let list: FileList = serde_json::from_str(r#"{"files":["a.txt"]}"#).unwrap();
         assert!(!list.truncated);
         assert_eq!(serde_json::to_value(&list).unwrap(), serde_json::json!({ "files": ["a.txt"] }));
-        let capped = FileList { truncated: true, ..list };
+        let capped = FileList { truncated: true, ..list.clone() };
         assert_eq!(serde_json::to_value(&capped).unwrap(), serde_json::json!({ "files": ["a.txt"], "truncated": true }));
+        // A name search marks the ignored matches it found; a plain listing never sends the field.
+        let searched = FileList { ignored: vec!["logs/app.log".into()], ..list };
+        assert_eq!(
+            serde_json::to_value(&searched).unwrap(),
+            serde_json::json!({ "files": ["a.txt"], "ignored": ["logs/app.log"] })
+        );
     }
 }

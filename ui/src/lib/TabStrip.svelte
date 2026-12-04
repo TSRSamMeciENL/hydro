@@ -70,8 +70,8 @@
     onremoved: (paths: string[]) => void;
     /** Ends a console. */
     onkill: (id: string) => void;
-    onnew: () => void;
-    /** Right click, Shift+F10 or the menu key on "+": the console kinds this machine can start (`GET /api/shells`). */
+    onnew: (anchor?: HTMLElement) => void;
+    /** Right click, Shift+F10 or the menu key on "+": the two answers, Consola or Agente (`NewMenu.svelte`). */
     onnewmenu?: (anchor: HTMLElement) => void;
     ondirty: (path: string, dirty: boolean) => void;
     /** Shows the Files view; the tree then gets the reveal request itself. */
@@ -465,7 +465,7 @@
         >
           {#if renameId === c.id && !phone}
             <div class="edit">
-              {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{:else}<Icon name="i-terminal" size={18} />{/if}
+              {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} flat />{:else}<Icon name="i-terminal" size={18} />{/if}
               <input
                 class="rt"
                 bind:this={renameEl}
@@ -500,12 +500,11 @@
             >
               {#if phone}
                 {@const chip = consoleChip(c, (st) => agentLook(st).label)}
-                {#if chip.kind}<AgentIcon kind={chip.kind} label={c.agent?.label ?? ""} size={16} />{:else}<Icon name="i-terminal" size={16} />{/if}<span class="t">{chip.label}</span>{#if chip.dot}<span class="dot {chip.dot}"></span>{/if}
+                {#if chip.kind}<AgentIcon kind={chip.kind} label={c.agent?.label ?? ""} size={16} flat />{:else}<Icon name="i-terminal" size={16} />{/if}<span class="t">{chip.label}</span>{#if chip.dot}<span class="dot {chip.dot}"></span>{/if}
               {:else}
-                {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} />{:else}<Icon name="i-terminal" size={18} />{/if}
-                <!-- The console's own label, not the agent's: the artboard's tab reads "console 1 proyect-hydro" (S10). -->
+                {#if c.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} flat />{:else}<Icon name="i-terminal" size={15} />{/if}
+                <!-- The console's own label, not the agent's, and nothing after it: the mockup's tab is one line. -->
                 <span class="t">{consoleLabel(c)}</span>
-                <span class="sub label-m">{space.name}</span>
               {/if}
             </button>
             {#if !phone}<button class="x" tabindex={keyOf(t) === stop ? 0 : -1} title="Cerrar consola" aria-label="Cerrar {consoleLabel(c)}" onclick={() => onkill(c.id)}><Icon name="i-close" size={16} /></button>{/if}
@@ -564,20 +563,20 @@
   {/if}
   <button
     class="icon-btn add"
-    title={phone || !onnewmenu ? "Nueva consola" : "Nueva consola (clic derecho para elegir el tipo)"}
-    aria-label="Nueva consola"
-    aria-haspopup={phone || !onnewmenu ? undefined : "menu"}
-    onclick={() => onnew()}
+    title={phone ? "Nueva consola" : "Nueva consola o agente"}
+    aria-label={phone ? "Nueva consola" : "Nueva consola o agente"}
+    aria-haspopup={phone ? undefined : "menu"}
+    onclick={(e) => onnew(e.currentTarget)}
     oncontextmenu={(e) => {
-      if (phone || !onnewmenu) return;
+      if (phone) return;
       e.preventDefault();
-      onnewmenu(e.currentTarget);
+      onnewmenu?.(e.currentTarget);
     }}
     onkeydown={(e) => {
-      if (phone || !onnewmenu) return;
+      if (phone) return;
       if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
       e.preventDefault();
-      onnewmenu(e.currentTarget);
+      onnewmenu?.(e.currentTarget);
     }}><Icon name="i-add" /></button>
   {#if !phone && ongoto}
     <button class="goto" aria-haspopup="dialog" aria-expanded={goto} aria-keyshortcuts={mac ? "Meta+P" : "Control+P"} aria-label="Ir a un archivo en {space.name}" title="Ir a un archivo en {space.name} ({mac ? '⌘P' : 'Ctrl+P'}; Ctrl+Shift+P en una consola) · {space.cwd}" onclick={ongoto}>
@@ -635,7 +634,7 @@
       {@const c = "console" in row.tab ? space.consoles.find((k) => "console" in row.tab && k.id === row.tab.console) : null}
       {#if i > 0 && !c && rows[i - 1] && "console" in rows[i - 1].tab}<div role="separator"></div>{/if}
       <button role="menuitem" tabindex="-1" class:on={row.active} aria-current={row.active ? "true" : undefined} onclick={() => { const t = row.tab; closeMenu(false); pick(t); }}>
-        {#if c?.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} size={16} />
+        {#if c?.agent}<AgentIcon kind={c.agent.kind} label={c.agent.label} state={c.agent.state} size={16} flat />
         {:else if c}<Icon name="i-terminal" size={16} />
         {:else if "file" in row.tab}<Icon name={fileIcon(row.tab.file)} size={16} />{/if}
         <span class="t">{row.label}</span>
@@ -649,27 +648,27 @@
 {/if}
 
 <style>
-  /* One 32 px strip (artboard 06): hairlines between tabs, the open one on --surface with a 2 px accent on top; files
-     after a 6 px gap. It scrolls sideways and fades at the cut; ⌄ lists every tab. */
-  .strip { display: flex; align-items: stretch; height: var(--strip); min-width: 0; background: var(--surface-low); border-bottom: var(--hair); flex: none; }
+  /* The mockup's tab strip (artboard 01 `.tbar`): a transparent row of 30 px pills on --r-sm, 13 px text, the open one
+     on --tab-on inside a 1 px --panel-line ring; its × waits for the hover or the active tab. It scrolls sideways and
+     fades at the cut; ⌄ lists every tab. */
+  /* As tall as the floating title bar (--title-h), so its hairline meets the panels below. */
+  .strip { display: flex; align-items: stretch; height: var(--title-h); min-width: 0; background: transparent; flex: none; }
   .scroll { position: relative; flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .scroll.fade { -webkit-mask-image: linear-gradient(to left, transparent, var(--surface-low) 36px); mask-image: linear-gradient(to left, transparent, var(--surface-low) 36px); }
-  .tabs { display: flex; align-items: stretch; height: 100%; width: max-content; padding-left: 4px; }
-  .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; border-right: var(--hair); }
-  /* The S4 body size with an 18 px agent icon and the project's name under the console's (artboard 01, S10). */
-  .tab > button[role="tab"] { display: flex; align-items: center; gap: 7px; height: 100%; max-width: 300px; padding: 0 4px 0 12px; background: transparent; color: var(--on-surface-variant); font-size: 14px; font-weight: 400; border-radius: 0; white-space: nowrap; }
-  .tab > button[role="tab"] > :global(svg) { width: 14px; height: 14px; flex: none; }
-  .tab :global(.agent-ring svg) { width: 18px; height: 18px; }
+  .scroll.fade { -webkit-mask-image: linear-gradient(to left, transparent, var(--panel-bg) 36px); mask-image: linear-gradient(to left, transparent, var(--panel-bg) 36px); }
+  .tabs { display: flex; align-items: center; gap: 2px; height: 100%; width: max-content; padding: 0 4px; }
+  .tab { display: flex; align-items: center; position: relative; flex-shrink: 0; height: 30px; border-radius: var(--r-sm); }
+  .tab > button[role="tab"] { display: flex; align-items: center; gap: 7px; height: 30px; max-width: 220px; padding: 0 4px 0 10px; background: transparent; color: var(--outline); font-size: 13px; font-weight: 400; border-radius: var(--r-sm); white-space: nowrap; }
+  .tab > button[role="tab"] > :global(svg) { width: 15px; height: 15px; flex: none; }
+  .tab :global(.agent-ring svg), .tab :global(.agent-flat svg) { width: 16px; height: 16px; }
   .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .file .t { max-width: 200px; }
   .tab.preview .t { font-style: italic; }
-  .tab .sub { font: var(--t-meta); color: var(--outline); overflow: hidden; text-overflow: ellipsis; }
-  .tab.active { background: var(--surface); }
+  .tab:hover { background: var(--hover); }
+  .tab:hover > button[role="tab"] { color: var(--on-surface-variant); }
+  .tab.active { background: var(--tab-on); box-shadow: inset 0 0 0 1px var(--panel-line); }
   .tab.active > button[role="tab"] { color: var(--on-surface); }
-  .tab.active .sub, .tab:hover .sub { color: var(--on-surface-variant); }
-  .tab.active::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--primary); pointer-events: none; }
   .tab.exited > button[role="tab"] { text-decoration: line-through; }
-  .tab.first { margin-left: 6px; border-left: var(--hair); }
+  .tab.first { margin-left: 6px; }
   /* A console being dragged drops its opacity; a 2 px accent marks the slot it would land in (before that tab, or
      after the last one). */
   .tab.held { opacity: 0.45; }
@@ -678,10 +677,11 @@
   /* Rename in place: the agent's icon stays beside the field, which is the tab's own label. */
   .edit { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px 0 10px; }
   .edit > :global(svg) { width: 14px; height: 14px; flex: none; }
-  .edit :global(.agent-ring svg) { width: 18px; height: 18px; }
+  .edit :global(.agent-ring svg), .edit :global(.agent-flat svg) { width: 18px; height: 18px; }
   .rt { width: 120px; height: 20px; padding: 0 4px; font-size: 14px; }
-  .tab .x { width: 18px; height: 18px; padding: 0; margin-right: 6px; display: grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--outline); }
-  .tab .x :global(svg) { width: 14px; height: 14px; }
+  .tab .x { width: 18px; height: 18px; padding: 0; margin-right: 4px; display: grid; place-items: center; border-radius: var(--r-xs); background: transparent; color: var(--outline); opacity: 0; }
+  .tab .x :global(svg) { width: 13px; height: 13px; }
+  .tab.active .x, .tab:hover .x, .tab .x:focus-visible { opacity: 1; }
   .tab .x:hover { color: var(--on-surface); }
   /* Unsaved: the ✕ is a dot until the tab is hovered or focused. */
   .dd { display: none; width: 8px; height: 8px; border-radius: 50%; background: var(--on-surface-variant); }
@@ -690,30 +690,29 @@
   .unsaved .x :global(svg) { display: none; }
   .unsaved:hover .dd, .unsaved:focus-within .dd { display: none; }
   .unsaved:hover .x :global(svg), .unsaved:focus-within .x :global(svg) { display: block; }
-  .strip > .icon-btn { width: 28px; height: auto; align-self: stretch; border-radius: 0; flex: none; }
-  .strip > .icon-btn :global(svg) { width: 16px; height: 16px; }
+  .strip > .icon-btn { width: 24px; height: 24px; align-self: center; margin: 0 4px; border-radius: var(--r-sm); flex: none; }
+  .strip > .icon-btn :global(svg) { width: 15px; height: 15px; }
   .ovf { position: relative; }
   .ovf.on { background: var(--pressed); }
   .ovf :global(svg) { transform: rotate(90deg); }
   .ovf .n { position: absolute; top: 3px; right: 1px; font: 600 9.5px/12px var(--mono); color: var(--on-surface-variant); }
   /* Go to file (artboard 06): a 22 px search box at the right end; a 28 px icon when the strip is narrow. */
   .strip { container-type: inline-size; }
-  /* Wide enough for the project, "Ir a un archivo…" and the shortcut at 1920 and 1440 (S10); the strip folds it into
-     its icon under 600 px, which a window at 999 px or narrower already is with the panel open. */
-  .goto { display: flex; align-items: center; gap: 8px; flex: none; align-self: center; width: 288px; height: 22px; padding: 0 6px 0 8px; margin: 0 8px 0 auto; border: var(--hair); border-radius: var(--r-xs); background: var(--surface); color: var(--on-surface-variant); font-size: 12px; font-weight: 400; white-space: nowrap; }
+  /* Wide enough for the project, "Ir a un archivo…" and the shortcut at 1920 and 1440 (S10); a narrow desktop window
+     (761-999 px, hydro-floating S8) folds it into its icon. */
+  .goto { display: flex; align-items: center; gap: 8px; flex: none; align-self: center; width: 260px; height: 28px; padding: 0 10px; margin: 0 6px 0 auto; border: 1px solid var(--panel-line); border-radius: var(--r-sm); background: var(--search-bg); color: var(--outline); font-size: 12.5px; font-weight: 400; white-space: nowrap; }
   .goto :global(svg) { width: 14px; height: 14px; flex: none; }
   .goto .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   .goto b { font-weight: 600; color: var(--on-surface); }
-  .goto kbd { flex: none; padding: 0 3px; border: var(--hair); border-radius: var(--r-xs); font: 10.5px/14px var(--mono); color: var(--on-surface-variant); }
+  .goto kbd { flex: none; padding: 0 4px; border: 1px solid var(--panel-line); border-radius: var(--r-xs); font: 11px/16px var(--mono); color: var(--outline); }
   .goto[aria-expanded="true"] { border-color: var(--primary); }
-  @container (max-width: 600px) {
+  @container (max-width: 760px) {
     .goto { width: 28px; padding: 0; justify-content: center; }
     .goto .grow, .goto kbd { display: none; }
   }
   /* Desktop app: the strip is the title bar's middle; its empty space drags the window. */
-  :global(.titlebar) .strip { flex: 1; height: 100%; background: transparent; border-bottom: 0; }
+  :global(.titlebar) .strip { flex: 1; height: 100%; background: transparent; }
   :global(.titlebar) .tabs { padding-left: 0; }
-  :global(.titlebar) .tab:first-child { border-left: var(--hair); }
 
   /* Menus (08 states 15 and 17): 24 px rows on --surface-high, the hint at the right in mono. */
   /* The menu recipe (design/hydro-sidebar 03): --surface-high, --r-sm, --shadow-pop, 32 px items, shortcut right. */
@@ -744,9 +743,8 @@
   .phone .tab.active { background: var(--surface-highest); border-color: var(--outline); }
   .phone .tab.active::after { display: none; }
   .phone .tab > button[role="tab"] { position: relative; gap: 6px; padding: 0 10px; font-size: 12.5px; }
-  .phone .tab > button[role="tab"] > :global(svg), .phone .tab :global(.agent-ring svg) { width: 16px; height: 16px; }
+  .phone .tab > button[role="tab"] > :global(svg), .phone .tab :global(.agent-ring svg), .phone .tab :global(.agent-flat svg) { width: 16px; height: 16px; }
   .phone .t { max-width: 160px; }
   .phone .tab > button[role="tab"]::before { content: ""; position: absolute; inset: -7px 0; }
-  .phone .tab .sub { display: none; }
   .phone > .icon-btn { width: 40px; height: 40px; align-self: center; border-radius: var(--r-full); }
 </style>

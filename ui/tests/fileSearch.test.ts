@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MAX_HITS, searchFiles } from "../src/lib/fileSearch.ts";
+import { mergeFiles } from "../src/lib/quickOpen.ts";
 
 const files = ["routes/web.php", "app/Http/Controllers/RouteController.php", "resources/views/welcome.blade.php"];
 
@@ -59,4 +60,16 @@ test("a long result is capped and says more matched", () => {
 
 test("nothing matching finds nothing, and no folder is invented", () => {
   assert.deepEqual(searchFiles(["a/b.ts"], "zz").rows, []);
+});
+
+test("a file the capped listing left out is found once the daemon's name search adds it", () => {
+  const listing = ["routes/web.php", "composer.json"];
+  const merged = mergeFiles(listing, ["storage/logs/laravel.log"]);
+  const found = searchFiles(merged, "laravel.log");
+  assert.deepEqual(found.rows.map((r) => [r.path, r.dir]), [["storage/logs/laravel.log", false]], "the ignored log is a row");
+  assert.equal(found.files, 1);
+  assert.deepEqual(searchFiles(listing, "laravel.log").rows, [], "without the daemon's matches it is not there");
+  // Its folders are rows too, so the panel can reveal the folder in the tree.
+  assert.deepEqual(searchFiles(merged, "storage").rows.map((r) => `${r.dir ? "d" : "f"}:${r.path}`), ["d:storage"]);
+  assert.deepEqual(searchFiles(merged, "logs").rows.map((r) => `${r.dir ? "d" : "f"}:${r.path}`), ["d:storage/logs"]);
 });

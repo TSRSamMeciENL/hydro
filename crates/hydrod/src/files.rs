@@ -26,6 +26,8 @@ const VIEW_LIMIT: u64 = 2 * 1024 * 1024;
 const BINARY_SNIFF: usize = 8000;
 /// Most files `GET …/files` lists; a larger space answers this many with `truncated`.
 const LIST_LIMIT: usize = 20_000;
+/// Most files a name search (`GET …/files?q=`) answers; a broader text says `truncated`.
+const SEARCH_LIMIT: usize = 500;
 /// How long the walk of `GET …/files` may take (a 9P/WSL tree is slow); past it the list so far is truncated.
 const LIST_BUDGET: Duration = Duration::from_secs(5);
 const TEMP_SUFFIX: &str = ".hydro-upload";
@@ -346,9 +348,13 @@ fn list_dir(sb: &Sandbox, rel: &str, all: bool) -> Result<Vec<TreeEntry>, FsErr>
 pub struct ListQuery {
     #[serde(default)]
     all: Option<String>,
+    /// Text typed in a file search: asks for the space's files whose path contains it, not for the whole listing.
+    #[serde(default)]
+    q: Option<String>,
 }
 
-/// `GET /api/spaces/{id}/files`: every file of the space for quick open, with the tree's ignore rules.
+/// `GET /api/spaces/{id}/files`: every file of the space for quick open, with the tree's ignore rules; `q=` searches
+/// the whole space by name instead, past the listing cap.
 pub async fn list(
     State(d): State<Daemon>,
     UrlPath(space): UrlPath<Uuid>,
@@ -356,7 +362,13 @@ pub async fn list(
 ) -> Result<Json<FileList>, ApiErr> {
     let sb = sandbox(&d, space).await?;
     let all = q.all.as_deref() == Some("1");
-    let list = tokio::task::spawn_blocking(move || list_files(&sb, all)).await.map_err(ApiErr::internal)?;
+    let search = q.q.map(|text| text.trim().to_lowercase()).filter(|text| !text.is_empty());
+    let list = tokio::task::spawn_blocking(move || match search {
+        Some(text) => search_files(&sb, &text, all),
+        None => list_files(&sb, all),
+    })
+    .await
+    .map_err(ApiErr::internal)?;
     Ok(Json(list))
 }
 
@@ -370,18 +382,49 @@ pub async fn list(
 fn list_files(sb: &Sandbox, all: bool) -> FileList {
     let deadline = Instant::now() + LIST_BUDGET;
     let mut files = Vec::new();
-    let mut truncated = !walk_files(sb, false, &deadline, &mut files, &HashSet::new());
+    let mut truncated = !walk_files(sb, false, &deadline, &mut files, &HashSet::new(), None, LIST_LIMIT);
     if all && !truncated {
         let own: HashSet<String> = files.iter().cloned().collect();
-        truncated = !walk_files(sb, true, &deadline, &mut files, &own);
+        truncated = !walk_files(sb, true, &deadline, &mut files, &own, None, LIST_LIMIT);
     }
     files.sort_by_cached_key(|f| (f.to_lowercase(), f.clone()));
-    FileList { files, truncated }
+    FileList { files, truncated, ignored: Vec::new() }
 }
 
-/// Adds the files one walk of the space reaches to `files`, leaving out the ones in `skip`; false when the cap or the
-/// deadline stopped it before the walk ended.
-fn walk_files(sb: &Sandbox, all: bool, deadline: &Instant, files: &mut Vec<String>, skip: &HashSet<String>) -> bool {
+/// `GET …/files?q=` over the whole space: the files whose path contains `text` (already lowercased), the project's own
+/// first and, while `all`, the ignored ones after them, whatever the listing cap says. A match the second walk found is
+/// an ignored one, which the client marks as the tree does.
+///
+/// The listing stops at `LIST_LIMIT` and is answered from what it could read; the search walks past that cap so a log
+/// under `storage/logs` is found even when `node_modules` alone would fill the list, and stops at `SEARCH_LIMIT`
+/// matches or after `LIST_BUDGET` instead.
+fn search_files(sb: &Sandbox, text: &str, all: bool) -> FileList {
+    let deadline = Instant::now() + LIST_BUDGET;
+    let mut files = Vec::new();
+    let mut truncated = !walk_files(sb, false, &deadline, &mut files, &HashSet::new(), Some(text), SEARCH_LIMIT);
+    let mut ignored = Vec::new();
+    if all && !truncated {
+        let own: HashSet<String> = files.iter().cloned().collect();
+        truncated = !walk_files(sb, true, &deadline, &mut ignored, &own, Some(text), SEARCH_LIMIT);
+    }
+    // The second walk only reaches git-ignored files, so what it matched is exactly the ones to mark.
+    files.extend(ignored.iter().cloned());
+    files.sort_by_cached_key(|f| (f.to_lowercase(), f.clone()));
+    ignored.sort_by_cached_key(|f| (f.to_lowercase(), f.clone()));
+    FileList { files, truncated, ignored }
+}
+
+/// Adds the files one walk of the space reaches to `files`, leaving out the ones in `skip` and, while `only` is set, the
+/// ones whose path does not contain it; false when the cap or the deadline stopped it before the walk ended.
+fn walk_files(
+    sb: &Sandbox,
+    all: bool,
+    deadline: &Instant,
+    files: &mut Vec<String>,
+    skip: &HashSet<String>,
+    only: Option<&str>,
+    limit: usize,
+) -> bool {
     let walker = ignore::WalkBuilder::new(&sb.root)
         .standard_filters(!all)
         .hidden(false)
@@ -405,7 +448,10 @@ fn walk_files(sb: &Sandbox, all: bool, deadline: &Instant, files: &mut Vec<Strin
         if skip.contains(&rel) {
             continue;
         }
-        if files.len() == LIST_LIMIT {
+        if only.is_some_and(|text| !rel.to_lowercase().contains(text)) {
+            continue;
+        }
+        if files.len() == limit {
             return false;
         }
         files.push(rel);

@@ -1,8 +1,10 @@
-// In-app updates (odd/tasks/updates.md S3, S6, S7): the status's x.y.z compare, which section state and action the UI
-// offers, the start notice and the phone app notice, the 3 s poll rule while signing in or installing, and the
-// dismissed version in localStorage.
+// In-app updates (odd/tasks/updates.md S3, S6, S7, and odd/tasks/hydro-floating.md S12 for the phone): the status's
+// x.y.z compare, which section state and action the UI offers, the start notice and the phone app notice, the 3 s poll
+// rule while signing in or installing, and the dismissed version in localStorage.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { externalUrl } from "../src/lib/externalLinks.ts";
 import {
   appVersion,
   compareVersions,
@@ -307,16 +309,37 @@ test("a sign-in the section started keeps asking until the account or the error 
   assert.equal(shouldPoll(status({ access: "granted", account: { login: "octo" }, install: { state: "downloading" } }), null, until - 1), true, "an install still polls");
 });
 
-test("the phone downloads the APK asset directly, and falls back to the release notes when the release has none", () => {
+test("the phone opens the GitHub release page, and never the APK asset itself (S12)", () => {
   const apk = "https://github.com/Hydro-APP/hydro/releases/download/v0.1.3/hydro-0.1.3.apk";
   const notes = "https://github.com/Hydro-APP/hydro/releases/tag/v0.1.3";
-  assert.deepEqual(phoneDownload({ apk_url: apk, notes_url: notes }), { label: "Descargar APK", url: apk }, "the APK asset wins over the notes page");
-  assert.deepEqual(phoneDownload({ notes_url: notes }), { label: "Notas de la versión", url: notes }, "no asset in that release: the notes page");
-  assert.deepEqual(phoneDownload({ apk_url: "", notes_url: notes }), { label: "Notas de la versión", url: notes }, "an empty URL is no URL");
-  assert.equal(phoneDownload({ notes_url: "" }), null, "nothing to open");
+  assert.deepEqual(phoneDownload({ apk_url: apk, notes_url: notes }), { label: "Descargar desde GitHub", url: notes }, "the release page, not its asset");
+  assert.deepEqual(phoneDownload({ notes_url: notes }), { label: "Descargar desde GitHub", url: notes });
+  assert.equal(phoneDownload({ apk_url: apk, notes_url: "" }), null, "without a release page there is nothing to open");
+  assert.equal(phoneDownload({ apk_url: apk }), null, "the asset alone is not the way in");
+  assert.equal(phoneDownload({ notes_url: "" }), null, "an empty URL is no URL");
   assert.equal(phoneDownload({}), null);
   assert.equal(phoneDownload(null), null);
   assert.equal(phoneDownload(undefined), null);
+});
+
+test("the release page leaves the app through the external opener, whatever page it is opened from (S12)", () => {
+  const notes = "https://github.com/Hydro-APP/hydro/releases/tag/v0.1.3";
+  const link = phoneDownload({ notes_url: notes });
+  assert.ok(link, "the release page is offered");
+  // The Android app bundles the UI on tauri.localhost; a phone browser is served by a paired hydrod.
+  assert.equal(externalUrl(link.url, "http://tauri.localhost/"), notes, "the app's own origin is left, so no in-app webview");
+  assert.equal(externalUrl(link.url, "http://100.64.0.5:7420/"), notes, "and the paired machine's page too");
+});
+
+test("no phone update card downloads the APK inside Hydro: one button, the release page, no ask (S12)", () => {
+  for (const file of ["UpdateNotice.svelte", "UpdatesSection.svelte"]) {
+    const src = readFileSync(new URL(`../src/lib/${file}`, import.meta.url), "utf8");
+    assert.doesNotMatch(src, /download=/, `${file} carries no download attribute`);
+    assert.doesNotMatch(src, /href=\{?[^}"]*\.apk/, `${file} links no APK file`);
+    assert.match(src, /tienes \{/, `${file} shows the version the phone has`);
+    assert.match(src, /Notas de la versión/, `${file} links the release notes`);
+    assert.match(src, /Se abre en la app de GitHub; si no está, en el navegador\./, `${file} says where the release page opens`);
+  }
 });
 
 test("the app's own version comes from Tauri's app module, and null where there is no IPC", async () => {

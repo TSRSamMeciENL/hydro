@@ -1,10 +1,13 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, type DiffLine, type PrComment, type PullDetail, type Side, type Space } from "./api";
+  import { api, errorMessage, type DiffLine, type PrComment, type PullDetail, type Side, type Space } from "./api";
   import DiffView from "./DiffView.svelte";
   import Icon from "./Icon.svelte";
+  import LoadBar from "./LoadBar.svelte";
+  import Skeleton from "./Skeleton.svelte";
   import { gitMark } from "./explorer";
   import { fileIcon } from "./fileIcons";
+  import { beginLoad, finishLoad, loadView, newLoad, resetLoad } from "./loading";
   import { splitPath } from "./review";
 
   let {
@@ -33,30 +36,41 @@
   const CONVERSATION = "\u0000conversation";
   let detail = $state<PullDetail | null>(null);
   let comments = $state<PrComment[]>([]);
-  let error = $state<string | null>(null);
   let selected = $state<string | null>(null);
   let compose = $state<Compose | null>(null);
   let text = $state("");
   let posting = $state(false);
+  /** A rejected comment: shown in the form, so the text is never lost. */
+  let postError = $state<string | null>(null);
   let split = $state(localStorage.getItem("hydro.split") === "1");
   let narrow = $derived(compact);
+  let seq = 0;
+  /** S9: the pull request's first load draws a skeleton; a reload keeps it and shows only the bar. */
+  let busy = $state(newLoad());
+  let view = $derived(loadView(busy));
+
+  /** Skeleton body blocks of a first-loading PR view (artboard 15): a title, prose, then the diff cards. */
+  const SKELETON_PROSE = ["92%", "85%", "60%"];
 
   let base = $derived(`/spaces/${space.id}/github/prs/${number}`);
   let shown = $derived(detail?.diff.files.find((f) => f.path === selected) ?? null);
 
   async function load() {
+    const mine = ++seq;
+    beginLoad(busy);
     try {
       const [d, c] = await Promise.all([
         api<PullDetail>(token, "GET", base),
         api<PrComment[]>(token, "GET", `${base}/comments`),
       ]);
+      if (mine !== seq) return;
       detail = d;
       comments = c;
-      error = null;
       const first = pickedFile && d.diff.files.some((f) => f.path === pickedFile) ? pickedFile : (d.diff.files[0]?.path ?? CONVERSATION);
       if (selected === null && !narrow) selected = first;
+      finishLoad(busy);
     } catch (e) {
-      error = (e as Error).message;
+      if (mine === seq) finishLoad(busy, errorMessage(e));
     }
   }
 
@@ -67,6 +81,7 @@
       comments = [];
       selected = null;
       compose = null;
+      resetLoad(busy);
       load();
     });
   });
@@ -156,11 +171,11 @@
       await api(token, "POST", `${base}/comments`, body);
       text = "";
       compose = null;
+      postError = null;
       comments = await api<PrComment[]>(token, "GET", `${base}/comments`);
-      error = null;
     } catch (e) {
       // Keep the form and its text so a rejected comment is not lost.
-      error = (e as Error).message;
+      postError = errorMessage(e);
     } finally {
       posting = false;
     }
@@ -195,6 +210,7 @@
   <form class="compose" onsubmit={submit}>
     <!-- svelte-ignore a11y_autofocus -->
     <textarea bind:value={text} {placeholder} rows="3" autofocus></textarea>
+    {#if postError}<p class="formerror" role="alert">{postError}</p>{/if}
     <div class="actions">
       <button type="button" class="btn text sm" onclick={() => (compose = null)}>Cancelar</button>
       <button type="submit" class="btn filled sm" disabled={posting || !text.trim()}>{posting ? "Enviando…" : "Comentar"}</button>
@@ -226,7 +242,26 @@
       <span class="title">#{number}</span>
     {/if}
   </header>
-  {#if error}<div class="alert">{error}</div>{/if}
+  {#if view.bar}<LoadBar label="Cargando pull request" />{/if}
+  {#if view.reason}
+    <div class="loaderror" role="alert">
+      <Icon name="i-close" size={20} />
+      <div class="what">No se pudo cargar el PR</div>
+      <p class="why">{view.reason}</p>
+      <button class="btn tonal sm" onclick={load}><Icon name="i-refresh" size={15} /> Reintentar</button>
+    </div>
+  {:else if view.skeleton}
+    <div class="prskeleton" aria-busy="true">
+      <div class="skhead"><Skeleton width={300} height={14} /><div class="skrow"><Skeleton width={56} height={18} /><Skeleton width={220} height={9} /></div></div>
+      <div class="skbody">
+        <Skeleton width={90} height={11} />
+        {#each SKELETON_PROSE as w, i (i)}<Skeleton width={w} height={10} />{/each}
+        <Skeleton width={110} height={11} />
+        <Skeleton width="100%" height={48} />
+        <Skeleton width="100%" height={70} />
+      </div>
+    </div>
+  {/if}
   {#if detail}
     <div class="cols">
       <div class="files">
@@ -279,7 +314,7 @@
         {/if}
       </div>
     </div>
-  {:else if !error}
+  {:else if !view.bar && !view.reason}
     <div class="placeholder">Cargando…</div>
   {/if}
 </div>
@@ -327,6 +362,18 @@
   .compose textarea:focus { border-color: var(--primary); outline: none; }
   .actions { display: flex; justify-content: flex-end; gap: 6px; }
   .placeholder { display: grid; place-items: center; height: 100%; color: var(--on-surface-variant); }
+  /* First-load skeleton of the whole view (artboard 15): the title head, then the prose and the diff cards. */
+  .prskeleton { display: flex; flex-direction: column; min-height: 0; }
+  .skhead { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-bottom: var(--hair); }
+  .skrow { display: flex; gap: 8px; }
+  .skbody { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+  .formerror { margin: 0; color: var(--error); font: var(--t-meta); }
+  /* Failure: the reason and "Reintentar", centred. */
+  .loaderror { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 24px 20px; text-align: center; }
+  .loaderror :global(svg) { color: var(--error); }
+  .loaderror .what { font: var(--t-body); }
+  .loaderror .why { margin: 0; color: var(--on-surface-variant); font: var(--t-meta); overflow-wrap: anywhere; }
+  .loaderror .btn { margin-top: 2px; }
   @media (max-width: 760px), (pointer: coarse) {
     .top { min-height: 48px; }
     .row { height: 44px; }

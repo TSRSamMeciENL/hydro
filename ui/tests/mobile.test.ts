@@ -43,7 +43,7 @@ test("a machine opens its projects and a project opens on its consoles", () => {
   assert.deepEqual(project("local", "s1", "files"), { screen: "project", machine: "local", space: "s1", tab: "files" });
 });
 
-test("the project's bottom navigation switches tabs and keeps the machine and project", () => {
+test("the project's tabs switch and keep the machine and project", () => {
   assert.deepEqual(withTab(project("local", "s1"), "review"), { screen: "project", machine: "local", space: "s1", tab: "review" });
   const projects = machineProjects("local");
   assert.equal(withTab(projects, "files"), projects, "outside a project a tab changes nothing");

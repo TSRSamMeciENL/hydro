@@ -1,59 +1,59 @@
 <script lang="ts">
-  // "Claude Code needs you" over the console (tabs.ts `waitingBanner`): Reply when it is the console on screen, else
-  // Open. Loaded on mount, so it is ready by the time an agent waits.
+  // "Claude Code necesita una decisión" over the console (tabs.ts `waitingBanner`): the agent's own question on the 12 px
+  // second line, the project and console after the violet headline, and "Descartar" as a ghost button (artboard 01).
   import type { AgentInfo } from "./api";
   import type { Banner } from "./tabs";
-  import { waitingText } from "./agentState";
-  import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
 
   let {
     b,
-    wide,
+    project,
     now,
     tip,
-    ondiff,
-    onreply,
     onpick,
     ondismiss,
   }: {
     b: Banner;
-    wide: boolean;
+    /** The space the banner's console belongs to, named after the headline. */
+    project: string;
     now: number;
     tip: (a: AgentInfo, now: number, id: string) => string;
-    ondiff: () => void;
-    onreply: () => void;
     onpick: (id: string) => void;
     ondismiss: (id: string) => void;
   } = $props();
+
+  let consoleName = $derived(b.console.name?.trim() || b.console.title);
+  /** The daemon's question when it reached us, else where the answer waits. */
+  let detail = $derived(b.agent.activity?.text || (b.active ? "Espera tu respuesta en la consola" : "Abre su consola para responderla"));
+  const dismiss = () => ondismiss(b.console.id);
 </script>
 
 <div class="banner" role="status">
-  <AgentIcon kind={b.agent.kind} label={b.agent.label} size={24} />
-  <span class="msg" title={tip(b.agent, now, b.console.id)}><b>{waitingText(b.agent)}</b> · {b.active ? "espera tu respuesta" : b.console.name?.trim() || b.console.title}</span>
-  {#if b.active}
-    {#if wide}<button class="btn text sm" onclick={ondiff}>Ver el diff</button>{/if}
-    <button class="btn filled sm reply" onclick={onreply}>Responder</button>
-  {:else}
-    <button class="btn filled sm reply" onclick={() => onpick(b.console.id)}>Abrir</button>
-  {/if}
-  <button class="icon-btn sm" title="Descartar" aria-label="Descartar" onclick={() => ondismiss(b.console.id)}><Icon name="i-close" size={16} /></button>
+  <AgentIcon kind={b.agent.kind} label={b.agent.label} size={20} />
+  <span class="msg" title={tip(b.agent, now, b.console.id)}>
+    <span class="q"><b>{b.agent.label} necesita una decisión</b><span class="rest">· {project} · {consoleName}</span></span>
+    <span class="sub">{detail}</span>
+  </span>
+  <button class="btn ghost sm" onclick={dismiss}>Descartar</button>
+  <button class="btn warn sm reply" onclick={() => onpick(b.console.id)}>Responder</button>
 </div>
 
 <style>
-  /* The inline-banner recipe (design/hydro-sidebar 03, S5): --waiting-container, --r-sm, no shadow; phone: 52 px. */
-  .banner { display: flex; align-items: center; gap: 8px; min-height: 34px; margin: 6px 6px 0; padding: 4px 4px 4px 12px; border-radius: var(--r-sm); background: var(--waiting-container); color: var(--on-waiting-container); font: var(--t-meta); flex: none; }
+  /* The tonal violet "Te necesita" strip (hydro-floating S5, artboard 01 `.banner`): full width, the container's
+     gradient, a --waiting-line at the bottom, a 3 px accent bar inset at the left, the agent's name in violet at 13 px,
+     the project and console after it in the normal colour, a 12 px second line and a round Responder; no shadow, it is
+     inline. Phone: 52 px. */
+  .banner { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--waiting-line); box-shadow: inset 3px 0 0 var(--waiting); background: linear-gradient(90deg, rgba(201, 182, 255, 0.12), rgba(201, 182, 255, 0.03)); color: var(--on-surface); font: var(--t-body); flex: none; }
   .banner > :global(.agent-ring svg) { width: 18px; height: 18px; }
-  .banner .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .banner .msg b { font-weight: 600; }
-  .banner .btn.text { color: var(--waiting); }
-  .banner .btn.sm { height: 26px; border-radius: var(--r-xs); }
-  .banner .reply { background: var(--waiting); color: var(--on-waiting); font-weight: 600; }
-  .banner .icon-btn { width: 26px; height: 26px; color: var(--on-waiting-container); }
-  .banner .icon-btn :global(svg) { width: 14px; height: 14px; }
-  :global(.phone) .banner { margin: 0; min-height: 52px; padding: 6px 4px 6px 12px; border-radius: 0; font-size: 13px; }
+  .banner .msg { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .banner .q { display: flex; align-items: baseline; min-width: 0; font: 13px/18px var(--font); overflow: hidden; white-space: nowrap; }
+  .banner .q b { flex: none; font-weight: 600; color: var(--waiting); }
+  .banner .q .rest { min-width: 0; margin-left: 0.3em; overflow: hidden; text-overflow: ellipsis; color: var(--on-surface); }
+  .banner .sub { font: 12px/16px var(--font); color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .banner .btn.ghost { color: var(--on-waiting-container); padding: 0 8px; }
+  .banner .btn.sm { height: 26px; }
+  .banner .reply { border-radius: var(--r-full); padding: 0 14px; }
+  :global(.phone) .banner { min-height: 52px; padding: 6px 4px 6px 12px; font-size: 13px; }
   :global(.phone) .banner > :global(.agent-ring svg) { width: 24px; height: 24px; }
-  :global(.phone) .banner .btn.sm { height: 40px; padding: 0 16px; border-radius: var(--r-full); }
-  :global(.phone) .banner .icon-btn { width: 40px; height: 40px; border-radius: var(--r-full); }
-  :global(.phone) .banner .icon-btn :global(svg) { width: 18px; height: 18px; }
+  :global(.phone) .banner .btn.sm { height: 40px; padding: 0 16px; }
 </style>

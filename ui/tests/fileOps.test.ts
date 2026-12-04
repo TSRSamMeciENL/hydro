@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HttpError } from "../src/lib/api.ts";
-import { countEntries, countTree, fsOp, writeFile, type Call } from "../src/lib/fileOps.ts";
+import { countEntries, countTree, fsOp, revealInExplorer, writeFile, type Call } from "../src/lib/fileOps.ts";
 import type { TreeEntry } from "../src/lib/api.ts";
 
 interface Sent {
@@ -111,4 +111,21 @@ test("the tree count asks the daemon for everything .gitignore would hide", asyn
     { method: "GET", path: "/spaces/s/tree?all=1&path=target", body: undefined },
     { method: "GET", path: "/spaces/s/tree?all=1&path=target", body: undefined },
   ]);
+});
+
+test("opening a path in the Explorer posts it and leaves the daemon's answer alone", async () => {
+  const { sent, call } = calls([{ path: "C:\proyectos\hydro\src", dir: true }]);
+  const opened = await revealInExplorer(call, "space-1", "src");
+  assert.deepEqual(opened, { path: "C:\proyectos\hydro\src", dir: true });
+  assert.deepEqual(sent, [{ method: "POST", path: "/spaces/space-1/reveal", body: { path: "src" } }]);
+});
+
+test("a path the daemon refuses keeps its own reason", async () => {
+  const { call } = calls([new HttpError(400, "la ruta se sale del espacio")]);
+  await assert.rejects(revealInExplorer(call, "s", "../outside.txt"), (e: Error) => {
+    assert.ok(e instanceof HttpError);
+    assert.equal((e as HttpError).status, 400);
+    assert.equal(e.message, "la ruta se sale del espacio");
+    return true;
+  });
 });

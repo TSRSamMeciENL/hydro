@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { footer, fresh, fuzzyMatch, listings, loadListing, MAX_AGE, MAX_ROWS, moveIndex, pieces, recentFiles, search, splitPath } from "../src/lib/quickOpen.ts";
+import { footer, fresh, fuzzyMatch, idleRemote, listings, loadListing, MAX_AGE, MAX_ROWS, mergeFiles, moveIndex, pieces, recentFiles, remoteSearch, search, SEARCH_MIN, SEARCH_WAIT, searchUrl, splitPath, type FileList, type Remote } from "../src/lib/quickOpen.ts";
 
 const order = (files: string[], query: string, recent: string[] = []) => search(files, query, recent).rows.map((r) => r.path);
 
@@ -144,4 +144,119 @@ test("arrows wrap, pages and Home/End stop at the ends", () => {
   assert.equal(moveIndex(7, "End", 30), 29);
   assert.equal(moveIndex(0, "ArrowDown", 0), null);
   assert.equal(moveIndex(0, "a", 5), null);
+});
+
+// The daemon's name search (`GET /spaces/{id}/files?q=`) that finds the files the capped listing left out.
+
+/** A `remoteSearch` whose debounce and requests the test drives itself. */
+function harness() {
+  const states: Remote[] = [];
+  const waits: { run: () => void; cancelled: boolean }[] = [];
+  const asked: string[] = [];
+  const pending: ((r: FileList) => void)[] = [];
+  const failed: ((e: unknown) => void)[] = [];
+  const ctl = remoteSearch({
+    ask: (text) => {
+      asked.push(text);
+      return new Promise((ok, no) => {
+        pending.push(ok);
+        failed.push(no);
+      });
+    },
+    onchange: (r) => states.push(r),
+    wait: (run) => {
+      const w = { run, cancelled: false };
+      waits.push(w);
+      return () => (w.cancelled = true);
+    },
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  return { ctl, states, waits, asked, pending, failed, settle };
+}
+
+test("the name search waits for typing to pause, asks once, and keeps the ignored marks", async () => {
+  assert.equal(SEARCH_MIN, 2);
+  assert.equal(SEARCH_WAIT, 150);
+  const h = harness();
+  h.ctl.update("lar");
+  assert.deepEqual(h.states.at(-1), { ...idleRemote(), q: "lar", loading: true }, "the answer is pending, nothing asked yet");
+  assert.deepEqual(h.asked, []);
+  h.waits[0].run();
+  assert.deepEqual(h.asked, ["lar"]);
+  h.pending[0]({ files: ["storage/logs/laravel.log"], ignored: ["storage/logs/laravel.log"], truncated: true });
+  await h.settle();
+  const r = h.states.at(-1)!;
+  assert.equal(r.loading, false);
+  assert.equal(r.q, "lar");
+  assert.deepEqual(r.files, ["storage/logs/laravel.log"]);
+  assert.deepEqual([...r.ignored], ["storage/logs/laravel.log"], "the client marks an ignored match as the tree does");
+  assert.equal(r.truncated, true);
+  assert.equal(r.error, null);
+});
+
+test("one letter asks nothing: the local listing answers it", () => {
+  const h = harness();
+  h.ctl.update(" a ");
+  assert.deepEqual(h.waits, [], "no request is scheduled");
+  assert.deepEqual(h.asked, []);
+  assert.deepEqual(h.states.at(-1), idleRemote(), "the daemon's last answer is dropped");
+});
+
+test("typing again cancels the wait, and a slow earlier answer never lands on later text", async () => {
+  const h = harness();
+  h.ctl.update("web");
+  assert.equal(h.waits[0].cancelled, false);
+  h.ctl.update("web.php");
+  assert.equal(h.waits[0].cancelled, true, "the pending wait is cancelled");
+  h.waits[1].run();
+  assert.deepEqual(h.asked, ["web.php"], "only the newest text is asked");
+  h.ctl.update("laravel");
+  h.waits[2].run();
+  assert.deepEqual(h.asked, ["web.php", "laravel"]);
+  // The newest answer first, then the older one: the older is stale and must not replace it.
+  h.pending[1]({ files: ["storage/logs/laravel.log"] });
+  await h.settle();
+  h.pending[0]({ files: ["routes/web.php"] });
+  await h.settle();
+  assert.deepEqual(h.states.at(-1)!.files, ["storage/logs/laravel.log"], "the stale answer was dropped");
+  assert.ok(!h.states.slice(-1).some((r) => r.files.includes("routes/web.php")));
+});
+
+test("a failed name search says why, and keeps nothing", async () => {
+  const h = harness();
+  h.ctl.update("laravel");
+  h.waits[0].run();
+  h.failed[0](new Error("No se puede llegar a hydrod: red caída"));
+  await h.settle();
+  const r = h.states.at(-1)!;
+  assert.equal(r.loading, false);
+  assert.deepEqual(r.files, []);
+  assert.deepEqual((r.error as Error).message, "No se puede llegar a hydrod: red caída");
+});
+
+test("stop drops a wait and an answer still on its way", async () => {
+  const h = harness();
+  h.ctl.update("web");
+  assert.equal(h.waits[0].cancelled, false);
+  h.waits[0].run();
+  assert.deepEqual(h.asked, ["web"]);
+  h.ctl.stop();
+  h.pending[0]({ files: ["routes/web.php"] });
+  await h.settle();
+  assert.deepEqual(h.states.at(-1)!.files, [], "the answer of a stopped search is dropped");
+});
+
+test("the listing plus the daemon's matches is one file list, each path once", () => {
+  assert.deepEqual(mergeFiles(["a.ts"], []), ["a.ts"]);
+  assert.deepEqual(mergeFiles(["a.ts"], ["a.ts"]), ["a.ts"], "a file the listing already holds is not added twice");
+  assert.deepEqual(mergeFiles(["routes/web.php"], ["storage/logs/laravel.log"]), ["routes/web.php", "storage/logs/laravel.log"]);
+  // With the merged list the local filter finds the ignored log the capped listing never held.
+  const merged = mergeFiles(["routes/web.php"], ["storage/logs/laravel.log"]);
+  assert.deepEqual(search(merged, "laravel.log", []).rows.map((r) => r.path), ["storage/logs/laravel.log"]);
+});
+
+test("the name search asks the same route as the listing, under the same ignored-files switch", () => {
+  assert.equal(searchUrl("s1", "laravel.log", false), "/spaces/s1/files?q=laravel.log");
+  assert.equal(searchUrl("s1", "laravel.log", true), "/spaces/s1/files?q=laravel.log&all=1");
+  assert.equal(searchUrl("s1", "a b&c.log", false), "/spaces/s1/files?q=a%20b%26c.log");
 });

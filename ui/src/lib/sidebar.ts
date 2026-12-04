@@ -71,12 +71,7 @@ export function changedLabel(n: number | undefined): { text: string; title: stri
 }
 
 // The left panel's rows (sidebar-redesign S1, artboard design/hydro-sidebar/01): one flat agents list read top to
-// bottom, the project filter that appears once the list gets long, and the Agents header's counter.
-
-/** The agents list's filter: the artboard draws it from 9 projects on, and not with the 3 of its first case. */
-export function showsProjectFilter(projects: number): boolean {
-  return projects > 8;
-}
+// bottom, the project filter the drawer always draws (hydro-floating S8), and the Agents header's counter.
 
 /** Whether a project matches the filter box: its name or its path, ignoring case; an empty box shows everything. */
 export function matchesProject(space: Space, query: string): boolean {

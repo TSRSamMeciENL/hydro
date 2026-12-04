@@ -28,6 +28,17 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 - **Device** = key from pairing, stored only as SHA-256 in `devices.json`; revocation cancels its WebSockets
   (close 1008 `device revoked`, `api.rs:629-632`).
 - **Pairing**: `HYD-XXXX-XXXX`, 5 min, single use, one open code (`pairing.rs:8`, `pairing.rs:51`).
+- **Paired PC = a device, never the owner** (hydro-floating S7): a desktop that links another Hydro pairs with the same
+  code and the same `POST /api/pair` a phone uses, and keeps the returned device key like the phone does
+  (`ui/src/lib/machines.ts` `PairedEntry`, `ui/src/lib/pairing.ts` `pcLabel`). Its `platform` is self-reported and says
+  it is a desktop (`<os> · Hydro PC`), so no phone-only rule catches it — the Explorer route accepts it
+  (`reveal.rs`) — and **nothing else changes**: the role model stays owner token vs device key, so a paired PC gets
+  403 on every owner route (`solo el propietario`; `solo el propietario del PC puede hacer esto` for the five update
+  actions): no device list, rename or revoke, no pairing code for others, no network settings, no audit, no shutdown.
+  It can use every "any" route (spaces, consoles and their WebSocket, files, git, GitHub, processes, preferences,
+  `/api/machine`, `GET /api/updates` read-only), which is what it needs to open that machine's projects, agents, tabs
+  and Revisión. The `platform` is self-reported at pairing, so this draws the ordinary client, not a device that lies
+  about it. Pinned by `crates/hydrod/tests/pc_link.rs`.
 - **Lockout**: 10 failures/IP in 5 min → 429 for 5 min (`limit.rs:8-10`); the exact owner token bypasses it
   (`auth.rs:75-78`).
 - **CORS**: `*`, no credentials, `GET, POST, PUT, PATCH, DELETE` (`cors.rs:14`).
@@ -161,13 +172,37 @@ are refused.
 | Method path | Request → response | Errors | Code |
 |---|---|---|---|
 | `GET /api/spaces/{id}/tree?path=&all=1` | → `TreeEntry[]` `{name, path, dir, size}`, dirs first, `.git` hidden, ignored files hidden unless `all=1` (the client's default comes from `show_ignored`, `GET/PUT /api/preferences`; the route itself is unchanged) | 404 `path not found`; 400 `not a directory` | `files.rs:299` (`tree`) |
-| `GET /api/spaces/{id}/files?all=1` | → `{files, truncated?}` for quick open: every file (no folders) as a sorted (case-insensitive) relative `/` path, the tree's ignore rules (`.gitignore` hidden unless `all=1`, which the client sends from `show_ignored`; the route never reads the preference), `.git` never entered, links never walked (a link to a file is kept only while it points inside the space); stops at `LIST_LIMIT` 20 000 files or `LIST_BUDGET` 5 s with `truncated: true` (omitted when whole); not audited, like `tree` | 404 `space not found`, `path not found` (cwd gone) | `files.rs:351` (`list`), `files.rs:365` (`list_files`) |
+| `GET /api/spaces/{id}/files?all=1&q=` | → `{files, truncated?, ignored?}` for quick open: every file (no folders) as a sorted (case-insensitive) relative `/` path, the tree's ignore rules (`.gitignore` hidden unless `all=1`, which the client sends from `show_ignored`; the route never reads the preference), `.git` never entered, links never walked (a link to a file is kept only while it points inside the space); stops at `LIST_LIMIT` 20 000 files or `LIST_BUDGET` 5 s with `truncated: true` (omitted when whole). `q=<text>` (additive; no `q` is the listing above) asks for a name search of the whole space instead: the files whose relative path contains the text, any case, trimmed, over the whole tree past `LIST_LIMIT` — the project's own files first, the ignored ones after them only while `all=1` (so the search follows the same `show_ignored` setting as the tree and the listing) — stopping at `SEARCH_LIMIT` 500 matches or the same 5 s budget with `truncated: true`; `ignored` lists the matches that came from the ignored walk so the client marks them like the tree does (omitted when empty, always for a plain listing). Not audited, like `tree` | 404 `space not found`, `path not found` (cwd gone) | `files.rs:358` (`list`), `files.rs:382` (`list_files`), `files.rs:401` (`search_files`), `files.rs:421` (`walk_files`) |
 | `GET /api/spaces/{id}/file/view?path=&head=1` | → `{path, size, content, modified?, editable?, truncated?}` with `content.kind` `text` (+`text`) \| `binary` \| `too_large` (> 2 MiB); `modified` is the mtime in ms (`files.rs` `mtime_ms`) the editor sends back — additive, old clients ignore it; `editable: false` when the bytes are not valid UTF-8, so the viewer shows the lossy text as read-only (absent means editable; older daemons never send it). `head=1` (phase 18): a text file over 2 MiB answers `content.kind` `text` with its first 2 MiB, cut before a character the limit splits, plus `truncated: true` and `editable: false` (saving it would cut the file; `PUT` still answers 413), `size` the real size; a binary or non-UTF-8 large file, a small file and any other `head` value answer exactly as without it (at most 2 MiB is read); `truncated` is omitted for a whole file | 400 `not a file` | `files.rs:408` (`view`), `:417` (`read_view`), `:467` (`read_head`) |
 | `GET /api/spaces/{id}/file?path=` | → raw bytes, always `application/octet-stream` attachment, `nosniff`; audited `file.downloaded` | 400 `not a file` | `files.rs:500` (`download`) |
 | `PUT /api/spaces/{id}/file` | JSON `{path, content, modified?}` → `{path, size, modified}`; writes UTF-8 text (≤ 2 MiB, request body ≤ 8 MiB) to an existing or new file through a temp file in the same directory + rename, newlines exactly as sent; with `modified`, a file whose mtime differs is a conflict and nothing is written; an existing file over 2 MiB or not valid UTF-8 is never replaced; audited `file.written` `{space_id, path, size}` | 400 `invalid file name`, `invalid path`, `cannot write binary content`, `cannot edit a binary file`, `cannot edit a file that is not UTF-8`, `not a file`, `body must be {…}`; 403 `refusing to write inside .git`, `refusing to write Hydro's own state`; 404 `path not found`; 409 `file changed on disk`, `the file is in use by another program`; 413 `file too large to edit`; 400 `path escapes the space` | `files.rs:704` (`write`) |
 | `POST /api/spaces/{id}/fs` | JSON `{op, path, to?, recursive?}`: `create` (empty file) \| `mkdir` → 201 `TreeEntry`; `rename` (`to`, within the space, never over an existing target) → 200 `TreeEntry`; `delete` → 204 (a symlink or junction is removed itself, never what it points to; a directory only empty, unless `recursive`) | 400 `unknown op`, `body must be {…}`, `invalid file name`, `not a directory`, `path must not be the space root`, `cannot move a folder into itself`; 403 `refusing to write inside .git`, `refusing to write Hydro's own state`; 404 `path not found`; 409 `target already exists: <n>`, `directory not empty: <n>`, `the file is in use by another program` | `files.rs:787` (`fs_change`) |
 | `POST /api/consoles/{id}/attachments` | one multipart part `file`, png/jpg/jpeg/gif/webp (≤ 20 MiB) → 201 `{path, name, size, wsl_path?}` (`wsl_path` = `/mnt/<drive lower>/…` when the console was started as WSL or `wsl.exe` is in its process tree, `attachments.rs:155-168`); stored in `<state>/attachments/<console>/`, never the project; files > 7 days pruned on each attach; console/space delete clears its folder | 400 `only images can be attached (png, jpg, gif, webp)`, `attach one image in a part named "file"`, `attach one image at a time`; 404 `console not found`; 413 `image too large (max 20 MiB)` | `attachments.rs` |
 | `POST /api/spaces/{id}/upload?path=&overwrite=1` | multipart files (≤ 1 GiB request, `api.rs:29`) → 201 `TreeEntry[]`; all-or-nothing | 400 `not a directory`, `invalid file name`, `duplicate file name: <n>`, multipart text; 409 `file exists: <n>` (without `overwrite=1`), `cannot replace: <n>` | `files.rs:572` (`upload`), `:40-69` (`FsErr`) |
+
+### Open in Explorer (owner or a paired desktop) — `crates/hydrod/src/reveal.rs`
+
+`POST /api/spaces/{id}/reveal` (phase 19 S10, artboard 16) opens a space path in the file manager of the PC running
+that hydrod, so a client never has to mirror a folder by hand. The UI shows it as a row action in Archivos ("Abrir en
+el Explorador" for a folder, "Mostrar en el Explorador" for a file, `Shift+Alt+R`); on another machine the label names
+it ("Abrir en <machine>") and on a phone the action is hidden.
+
+- Auth: the owner token, or a paired **desktop** device key. A device whose `platform` names a phone or tablet
+  (`android`, `ios`, `iphone`, `ipad`, `tablet`, the same test that draws a phone icon in `ui/src/lib/devices.ts`)
+  gets 403 `a phone cannot open this PC's Explorer` — never a launched process on the PC. The platform is
+  self-reported at pairing, so this guards the ordinary client and not a device that lies about it.
+- Request `{path}` — relative to the space with `/`, empty for the space's own folder. It is resolved with
+  `files::Sandbox`, so every read-route path rule applies: escapes, drives and `..` → 400 `path escapes the space`,
+  a path that is not there → 404 `path not found`, an unknown space → 404 `space not found`.
+- Answer `200 {path, dir}`: `path` is the absolute path handed to Explorer as that PC sees it, `dir` says whether a
+  folder was opened (`true`) or a file's folder with the file selected (`false`). A folder runs `explorer.exe <path>`,
+  a file `explorer.exe /select,<path>` as one argument. A WSL space is mapped to
+  `\\wsl.localhost\<distro>\<linux path>\<relative path>` (the legacy `\\wsl$\` alias is not used); any other space
+  answers its canonical path without the `\\?\` (or `\\?\UNC\`) prefix, which Explorer does not accept.
+- Explorer exits non-zero even when it opened the folder, so only a failure to start it is an error: 500 `cannot open
+  Explorer: <reason>`. Nothing is started when a path is refused.
+- Audited `explorer.opened` `{space_id, path, dir}` with the space-relative path, never the absolute one.
+- Additive and backward compatible: an older daemon answers 404 and the UI simply has no such menu item.
 
 ## Git (any) — `crates/hydrod/src/git.rs`
 

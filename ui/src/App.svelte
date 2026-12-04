@@ -1,19 +1,21 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Shell, type Space } from "./lib/api";
+  import { api, clearToken, credentials, errorMessage, eventsSocketUrl, forgetOrigin, initToken, remote, saveToken, Unauthorized, useOrigin, type AgentInfo, type Console, type CreateConsole, type GitStatus, type Space } from "./lib/api";
   import type { UpdateStatus } from "./lib/updates";
   import type { RestoreTries } from "./lib/restoreConsoles";
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, refreshesSpaces, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, desktopClass, dragWidth, keyResize, LEFT_RAIL, loadCollapsed, loadLeftCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveLeftCollapsed, saveWidth, tabClick, titleBarLeft, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
   import { orderConsoles, moveBy } from "./lib/consoleTabs";
-  import { changesTab, escapeReview, openReview, prTab, type CenterReview } from "./lib/centerTabs";
+  import { escapeReview, openReview, type CenterReview } from "./lib/centerTabs";
   import { viewedMessages } from "./lib/viewed";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
   import {
     CURRENT,
     currentMachine,
     homeSubtitle,
+    keyForMachine,
+    landedSpace,
     loadPaired,
     machineAgents,
     machineList,
@@ -21,7 +23,6 @@
     pairedMachine,
     savePaired,
     type AgentRef,
-    type Machine,
     type MachineInfo,
     type MachineState,
     type PairedEntry,
@@ -111,13 +112,14 @@
   let mode = $state<"terminal" | View>("terminal");
   /** What the center shows instead of the console. */
   let page = $state<"console" | "processes">("console");
-  /** Desktop: Settings is a large modal over whatever is on screen. */
+  /** Desktop: Settings is a large modal over whatever is on screen, on the section it was opened at. */
   let settingsOpen = $state(false);
+  let settingsTab = $state<"general" | "updates" | "devices">("general");
   /** Desktop: quick open (the Go to file shortcut) over the centre. */
   let quick = $state(false);
   /** Desktop: the review tab open in each space's centre (the changed files or a pull request), if any. */
   let reviews = $state<Record<string, CenterReview>>({});
-  /** What the context bar knows per space (changed files, the branch's pull request): the review tabs' labels. */
+  /** What the context bar knows per space (changed files, open pull requests): the review tabs' labels and counts. */
   let contexts = $state<Record<string, { changed: number | null; pr: number | null }>>({});
   /** The desktop shortcuts: their own chunk, so the first load only holds the call below (`keydown`). */
   let shortcuts: typeof import("./lib/shortcuts") | null = null;
@@ -200,18 +202,23 @@
   /** Whether the token is the owner's: only the owner sees the Devices page. */
   let owner = $state(false);
   let machines = $derived(machineList(app ? null : currentMachine(machineInfo, location), paired.map((e) => pairedMachine(e, probes[e.device_id]?.info ?? null))));
+  /** The machine the phone's screen is in, when it is one of the listed ones. */
   let navMachine = $derived.by(() => {
     const n = nav;
     return n.screen === "home" ? null : (machines.find((m) => m.id === n.machine) ?? null);
   });
-  /** On a paired machine's screens the phone talks to that machine with its key; everywhere else, to this one. */
-  let remoteKey = $derived.by(() => {
-    const n = nav;
-    if (!phone || n.screen === "home") return null;
-    for (const e of paired) if (e.device_id === n.machine) return e.key;
-    return null;
-  });
+  /** The machine this page works in (hydro-floating S7): the phone's screen, or the desktop's pick, this one by default. */
+  let picked = $state(CURRENT);
+  let activeId = $derived(phone ? (navMachine?.id ?? CURRENT) : machines.some((m) => m.id === picked) ? picked : CURRENT);
+  /** The name of the machine the page works in, for the status line and the file breadcrumbs. */
+  let machineName = $derived(machines.find((m) => m.id === activeId)?.name ?? location.hostname);
+  /** A linked machine is reached with its own pairing key; the serving machine with the token. */
+  let remoteKey = $derived(keyForMachine(paired, activeId));
+  /** What that machine reports about itself: this PC's `/api/machine`, or a linked machine's last probe. */
+  let activeInfo = $derived(remoteKey ? (probes[activeId]?.info ?? null) : machineInfo);
   let session = $derived(remoteKey ?? token);
+  /** This page's own machine is the one its token reaches: its spaces stay at hand while a linked machine is shown. */
+  let homeSpaces = $state<Space[]>([]);
   /** The key of the last machine the phone was in: its Settings screen sits at the home level, where `session` is the
    * serving daemon's token (absent in the Android app, which no machine serves). */
   let lastKey = $state<string | null>(null);
@@ -265,15 +272,13 @@
   let branches = $state<Record<string, string | null>>({});
   /** Each space's repository (`GitStatus.repo`, null: unknown), so the drawer lists worktrees of one repo together. */
   let repos = $state<Record<string, string | null>>({});
-  /** How many files each space has changed, for the project rows' ±N (S1); absent until `git/status` answers. */
-  let changed = $state<Record<string, number>>({});
   let menu = $state<"machine" | "project" | null>(null);
   let review = $state<"changes" | "prs">("changes");
   /** The phone keyboard is up while the console's keyboard field has focus; the bottom navigation steps aside. */
   let typing = $state(false);
   const sections: [Section, string, string][] = [
-    ["machines", "Equipos", "i-home"],
-    ["agents", "Agentes", "i-agent"],
+    ["machines", "Equipos", "i-monitor"],
+    ["agents", "Agentes", "i-bot"],
     ["alerts", "Alertas", "i-bell"],
     ["settings", "Ajustes", "i-tune"],
   ];
@@ -319,11 +324,10 @@
     if (!session) return;
     const t = session;
     const found = await Promise.all(
-      ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => ({ branch: s.branch, changed: s.files.length, repo: s.repo ?? null }), () => null)),
+      ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => ({ branch: s.branch, repo: s.repo ?? null }), () => null)),
     );
     branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]?.branch ?? null])) };
     repos = { ...repos, ...Object.fromEntries(ids.map((id, i) => [id, found[i]?.repo ?? null])) };
-    changed = { ...changed, ...Object.fromEntries(ids.flatMap((id, i) => (found[i] ? [[id, found[i]!.changed]] : []))) };
   }
 
   /** Name, OS and address of this machine from `GET /api/machine`; until it answers the card shows the page's host. */
@@ -342,11 +346,12 @@
     const s = session;
     untrack(() => {
       if (s === shownSession) return;
+      // Leaving this machine's own list for a linked one keeps it: the switcher and the title still count its agents.
+      if (shownSession === token) homeSpaces = spaces;
       shownSession = s;
       spaces = [];
       branches = {};
       repos = {};
-      changed = {};
       activeSpaceId = null;
       activeConsoleId = null;
       consoleMemory = {};
@@ -361,10 +366,10 @@
     probes = { ...probes, ...Object.fromEntries(found) };
   }
 
-  // Paired machines are asked how they are while the machines screen shows, every 10 s.
+  // Paired machines are asked how they are every 10 s: the machines screen, the switcher and every "Te necesita".
   let pairedIds = $derived(paired.map((e) => e.device_id).join("\n"));
   $effect(() => {
-    if (!phone || nav.screen !== "home" || !pairedIds) return;
+    if (!pairedIds) return;
     untrack(() => probeAll(paired));
     const timer = setInterval(() => probeAll(paired), 10_000);
     return () => clearInterval(timer);
@@ -381,10 +386,10 @@
     native?.register();
   }
 
-  async function forget(m: Machine) {
-    const entry = paired.find((e) => e.device_id === m.id);
+  async function forget(id: string) {
+    const entry = paired.find((e) => e.device_id === id);
     if (!entry) return;
-    if (!(await ask((d) => d.forgetMachine(m.name)))) return;
+    if (!(await ask((d) => d.forgetMachine(entry.name)))) return;
     await native?.forget(entry);
     forgetOrigin(entry.key);
     paired = (await import("./lib/probe")).removePaired(paired, entry.device_id);
@@ -392,7 +397,7 @@
     const { [entry.device_id]: _, ...rest } = probes;
     probes = rest;
     menu = null;
-    goBack();
+    if (phone) goBack();
   }
 
   /** Widths as the user left them; what is shown is clamped to the current window. */
@@ -521,6 +526,8 @@
   /** The review tab of the space on screen — the changed files, a pull request or a commit — shown instead of the console. */
   let centerReview = $derived(activeSpaceId ? (reviews[activeSpaceId] ?? null) : null);
   let reviewContext = $derived(activeSpaceId ? contexts[activeSpaceId] : undefined);
+  /** The two numbers the Revisión rail badges (artboard 01): its changed files, and the open pull requests when known. */
+  let reviewCounts = $derived({ changes: reviewContext?.changed ?? null, prs: reviewContext?.pr ?? null });
 
   /** Opens Changes or a PR in the centre (the context bar's two buttons), replacing the review tab on screen. */
   function openReviewTab(next: CenterReview) {
@@ -530,14 +537,6 @@
     const tab = openReview(current, next);
     if (tab === current) return;
     reviews = { ...reviews, [id]: tab };
-  }
-
-  function openChanges() {
-    openReviewTab(changesTab());
-  }
-
-  function openPr(number: number) {
-    openReviewTab(prTab(number));
   }
 
   /** Back to the console: the tab's × or Esc. */
@@ -620,17 +619,17 @@
     [`${a.label}: ${agentLook(a.state).words}${a.source === "hook" ? " (reported by the agent)" : ""}`, activityLine(a.activity, now), hooks?.tip(a, id, now)].filter(Boolean).join("\n");
   /** Every agent in every space, the ones waiting for you first. */
   let allAgents = $derived(machineAgents(spaces));
-  let waitingCount = $derived(spaces.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0));
-  /** Agents waiting on the paired machines, as their last answer said. */
-  let pairedWaiting = $derived(
-    Object.values(probes).reduce((n, p) => n + (p.spaces ? machineAgents(p.spaces).filter((a) => a.agent.state === "waiting").length : 0), 0),
-  );
-  /** Waiting on every machine; on a linked machine's screens its spaces are already among the probes'. */
-  let everyWaiting = $derived((remoteKey ? 0 : waitingCount) + pairedWaiting);
+  /** How many agents wait for you in a list of spaces. */
+  const waitingIn = (list: Space[]) => list.reduce((n, s) => n + s.consoles.filter((c) => c.agent?.state === "waiting").length, 0);
+  let waitingCount = $derived(waitingIn(spaces));
+  /** Agents waiting on the linked machines, as their last answer said: the one on screen is counted by `waitingCount`. */
+  let pairedWaiting = $derived(paired.reduce((n, e) => (e.device_id === activeId ? n : n + waitingIn(probes[e.device_id]?.spaces ?? [])), 0));
+  /** Waiting on every machine: this PC's own agents and a linked PC's say so even while another one is on screen (S7). */
+  let everyWaiting = $derived((activeId === CURRENT ? 0 : waitingIn(homeSpaces)) + waitingCount + pairedWaiting);
 
-  // Agents waiting for you show up in the browser tab title.
+  // Agents waiting for you, on any machine, show up in the browser tab title.
   $effect(() => {
-    document.title = waitingCount ? `(${waitingCount}) Hydro` : "Hydro";
+    document.title = everyWaiting ? `(${everyWaiting}) Hydro` : "Hydro";
   });
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T | undefined> {
@@ -644,10 +643,12 @@
         clearToken();
         token = null;
       } else if (e instanceof Unauthorized) {
-        const m = navMachine;
+        const m = machines.find((x) => x.id === activeId);
         if (m) probes = { ...probes, [m.id]: { state: "revoked", info: probes[m.id]?.info ?? null, spaces: null } };
         error = (await import("./lib/probe")).revokedText(m?.name);
       } else {
+        // Reachability is per machine: a linked one that stops answering says so in its own row, never this one.
+        if (t !== token && probes[activeId]) probes = { ...probes, [activeId]: { ...probes[activeId], state: "offline" } };
         error = errorMessage(e);
       }
     }
@@ -659,7 +660,7 @@
     let list = await call<Space[]>("GET", "/spaces");
     if (s !== session) return;
     if (!list) {
-      if (token) reachable = false;
+      if (s === token) reachable = false;
       return;
     }
     for (const e of during) list = applyAgent(list, e);
@@ -740,15 +741,18 @@
     if (refreshesSpaces(e)) {
       if (k === session) refresh();
       else probeAll(paired.filter((p) => p.key === k));
+      // This machine's own list, while another machine is on screen: the switcher and the title count its agents.
+      if (k === token) api<Space[]>(token, "GET", "/spaces").then((list) => (homeSpaces = list), () => {});
       return;
     }
     if (e.type === "notify") {
       import("./lib/alerts").then((a) => (alerts = a.recordAlert(localStorage, { ...e, machine, at: Date.now() })));
-      if (showsToast({ desktop: client.desktop, visible: document.visibilityState === "visible", phone, current: machine === CURRENT })) showToast({ ...e, id: ++toastId, machine });
+      if (showsToast({ desktop: client.desktop, visible: document.visibilityState === "visible", phone, current: machine === activeId })) showToast({ ...e, id: ++toastId, machine });
       return;
     }
     const probe = probes[machine];
     if (probe?.spaces) probes = { ...probes, [machine]: { ...probe, spaces: applyAgent(probe.spaces, e) } };
+    if (k === token) homeSpaces = applyAgent(homeSpaces, e);
     if (k !== session) return;
     during.push(e);
     const next = applyAgent(spaces, e);
@@ -767,14 +771,15 @@
   function reveal(machine: string, id: string) {
     pending = { machine, id };
     if (phone && (nav.screen === "home" || nav.machine !== machine)) go(machineProjects(machine));
+    else if (!phone) picked = machine;
     land();
   }
 
   /** Opens the pending console once the spaces on screen belong to its machine and list it. */
   function land() {
+    const s = landedSpace(pending, activeId, spaces);
+    if (!pending || !s) return;
     const p = pending;
-    const s = p && spaces.find((s) => s.consoles.some((c) => c.id === p.id));
-    if (!p || !s || p.machine !== (remoteKey ? navMachine?.id : CURRENT)) return;
     pending = null;
     if (phone) go(project(p.machine, s.id));
     openConsole(s.id, p.id);
@@ -838,7 +843,8 @@
     creating = false;
   }
 
-  function openSettings() {
+  function openSettings(tab: "general" | "updates" | "devices" = "general") {
+    settingsTab = tab;
     settingsOpen = true;
     creating = false;
   }
@@ -865,16 +871,6 @@
   /** This device's key for a machine's settings: the paired machine this token reaches, or the one serving the UI. */
   const machineKey = () => remote(session!) || location.origin;
 
-  /** The console kinds this machine can start (`GET /api/shells`); a daemon without that route offers today's two. */
-  async function consoleKinds(): Promise<Shell[]> {
-    const m = await import("./lib/consoleMenu");
-    const kinds = await m.machineShells(session!, api);
-    if (kinds) return kinds;
-    const w = await import("./lib/wslConsole");
-    const list = await w.distros(session!, api);
-    return m.todayKinds(list.length ? (list.find((d) => d.default) ?? list[0]).name : null);
-  }
-
   /** Starts a console with `body` and shows it; null is a choice the user cancelled. */
   async function startConsole(space: Space, body: CreateConsole | null) {
     if (!body) return;
@@ -884,24 +880,20 @@
   }
 
   /**
-   * The strip's "+" (phone too). A plain click opens this device's default console kind, and with none chosen the
-   * machine's Windows default console at once (no Windows/WSL question, S6). `anchor` is a right click (Shift+F10, the
-   * menu key): it asks which kind to start instead, from the machine's own list.
+   * The strip's "+" (phone too). On a desktop Ajustes → "Al hacer clic en +" decides (S6): the two-item menu — Consola
+   * or Agente — or that kind's default at once; a right click always asks. A phone keeps its Windows/WSL question, and
+   * a space inside WSL always gets a WSL console. The question and the command it starts live in the dialog's lazy
+   * chunk, so nothing of it is in the first load.
    */
-  async function newConsole(anchor?: HTMLElement) {
+  async function newConsole(anchor?: HTMLElement, rightClick = false) {
     const s = activeSpace;
     if (!s) return;
-    // A space inside WSL always gets a WSL console, whatever the kind says: nothing to choose, as before.
     if (s.wsl) return startConsole(s, {});
     if (phone) return startConsole(s, await (await loadDialog()).consoleKind(session!, s));
-    const m = await import("./lib/consoleMenu");
-    if (anchor) {
-      const k = await import("./lib/consoleKind");
-      const pick = await k.pickConsoleKind(await consoleKinds(), machineKey(), anchor);
-      return pick ? startConsole(s, m.consoleBody(pick.shell)) : undefined;
-    }
-    const shells = await m.machineShells(session!, api);
-    return startConsole(s, m.consoleBody(m.clickShell(shells, m.savedDefault(localStorage, machineKey()))));
+    const at = anchor ?? (document.activeElement instanceof HTMLElement ? document.activeElement : document.body);
+    const started = await (await import("./lib/consoleKind")).newConsoleBody(at, rightClick, session!, api, machineKey(), localStorage);
+    if (started && "error" in started) error = started.error;
+    return startConsole(s, started && "body" in started ? started.body : null);
   }
 
   async function closeConsole(id: string) {
@@ -1090,6 +1082,7 @@
           {now}
           {error}
           {banner}
+          counts={reviewCounts}
           {activeConsoleId}
           {review}
           {menu}
@@ -1125,7 +1118,7 @@
       <header class="ptop">
         <button class="icon-btn" aria-label="Volver a equipos" onclick={goBack}><Icon name="i-back" /></button>
         <span class="t"><b>{m.name}</b><span><span class="dot {look.dot}"></span> {look.text}{m.os ? ` · ${m.os}` : ""}</span></span>
-        <button class="icon-btn" aria-label="Menú del equipo" onclick={() => (menu = "machine")}><Icon name="i-more" /></button>
+        <button class="icon-btn" aria-label="Menú del equipo" title="Menú del equipo" onclick={() => (menu = "machine")}><Icon name="i-more-v" size={20} /></button>
       </header>
       {#if error}<div class="error">{error}</div>{/if}
       <div class="pbody">
@@ -1145,7 +1138,7 @@
             onsettings={() => go(home("settings"))}
             ondisconnect={disconnect}
             onlink={() => { menu = null; linking = { url: m.url }; }}
-            onforget={() => forget(m)}
+            onforget={() => forget(m.id)}
             onopen={(s: string, c: string) => { go(project(m.id, s)); openConsole(s, c); }}
             onchange={refresh}
           />
@@ -1195,7 +1188,6 @@
           {spaces}
           {branches}
           {repos}
-          {changed}
           agents={allAgents}
           {activeSpaceId}
           {activeConsoleId}
@@ -1211,6 +1203,14 @@
           onopen={(s: string, c: string) => openConsole(s, c)}
           onprocesses={() => openPage("processes")}
           onsettings={openSettings}
+          {machines}
+          {probes}
+          {activeId}
+          {reachable}
+          homeSpaces={session === token ? spaces : homeSpaces}
+          onpick={(id: string) => (picked = id)}
+          onlinked={linked}
+          onlink={() => { picked = CURRENT; openSettings("devices"); }}
         />
       {:catch e}{@render chunkFail(e)}{/await}
     </nav>
@@ -1226,16 +1226,15 @@
         <div class="ctxbar">
           {#await loadStatus() then view}
             <view.default
-              token={token!}
+              token={session!}
               space={activeSpace}
               consoleId={activeConsoleId}
-              machine={machines[0]?.name}
+              machine={machineName}
               {now}
               {hooks}
               narrow
               tight={!leftRail}
               {mode}
-              review={centerReview?.view ?? null}
               onmode={switchMode}
               oncontext={setContext}
             />
@@ -1247,13 +1246,13 @@
       <div class="viewport" id="center-panel" role="tabpanel" aria-labelledby={fileOn ? `tab-f${strip.files.indexOf(fileOn)}` : `tab-c${activeConsoleId}`}>
         {#if page === "processes"}
           {#await loadProcesses() then view}
-            <view.default token={token!} onopen={openConsole} onchange={refresh} {spaces} live={!!token && !!live[token]} />
+            <view.default token={session!} onopen={openConsole} onchange={refresh} {spaces} live={!!session && !!live[session]} />
           {/await}
         {:else if activeSpace && !wide && mode !== "terminal"}
           {#await loaders[mode]()}
             <div class="placeholder">Cargando…</div>
           {:then view}
-            <view.default token={token!} space={activeSpace} compact={narrowScreen} onopen={openFile} opened={strip} />
+            <view.default token={session!} space={activeSpace} compact={narrowScreen} onopen={openFile} opened={strip} />
           {:catch e}
             <div class="alert">{errorMessage(e)}</div>
           {/await}
@@ -1262,15 +1261,12 @@
           <div class="cstatus">
             {#await loadStatus() then view}
               <view.default
-                token={token!}
+                token={session!}
                 space={activeSpace}
                 consoleId={activeConsoleId}
-                machine={machines[0]?.name}
+                machine={machineName}
                 {now}
                 {hooks}
-                review={centerReview?.view ?? null}
-                onchanges={openChanges}
-                onpr={openPr}
                 oncontext={setContext}
                 onredraw={() => terminal?.redraw()}
               />
@@ -1285,14 +1281,9 @@
         {/if}
         {#if fileOn && activeSpace}
           <div class="layer fileon">
-            <div class="crumbs">
-              {#await loadCrumbs() then view}
-                <view.default machine={machines[0]?.name} space={activeSpace} path={fileOn} onconsole={() => pickConsole(activeConsoleId)} onreveal={() => openView("files")} />
-              {:catch e}{@render chunkFail(e)}{/await}
-            </div>
             <div class="fbody">
               {#await loadFileTab() then view}
-                <view.default token={token!} spaceId={activeSpace.id} path={fileOn} onopen={openFile} onback={() => pickConsole(activeConsoleId)} ondirty={setDirty} />
+                <view.default token={session!} spaceId={activeSpace.id} path={fileOn} header={fileCrumbs} onopen={openFile} onback={() => pickConsole(activeConsoleId)} ondirty={setDirty} />
               {/await}
             </div>
           </div>
@@ -1300,31 +1291,36 @@
         {#if activeSpace && centerReview}
           <div class="layer reviewon">
             {#await loadCenterReview(centerReview) then view}
-              <view.default token={token!} space={activeSpace} review={centerReview} onclose={() => closeReview()} />
+              <view.default token={session!} space={activeSpace} review={centerReview} onlyDiff={wide && !collapsed && panel === "changes"} onopen={openFile} onclose={() => closeReview()} />
             {:catch e}{@render chunkFail(e)}{/await}
           </div>
         {/if}
         {#if quick && activeSpace}
           {#await loadQuick() then view}
-            <view.default token={token!} space={activeSpace} {strip} onopen={openFile} onclose={() => (quick = false)} />
+            <view.default token={session!} space={activeSpace} {strip} onopen={openFile} onclose={() => (quick = false)} />
           {:catch e}{@render chunkFail(e)}{/await}
         {/if}
       </div>
-      {#if activeConsoleId && consoleShown && !fileOn}{@render keyBar()}{/if}
+      {#if activeConsoleId && consoleShown && !fileOn}{@render keyBar(false)}{/if}
     </section>
 
     {#if wide}
-      {#if !collapsed}{@render handle("right", "Redimensionar el panel de revisión")}{/if}
-      <aside class="panel" class:collapsed aria-label="Revisión" style:width="{collapsed ? RAIL : rightWidth}px">
-        {#await loadReview() then view}
-          <view.default {views} {panel} {collapsed} space={activeSpace} token={token!} width={rightWidth} opened={strip} {loaders} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
-        {:catch e}{@render chunkFail(e)}{/await}
+      <!-- The panel opens to the left of the always-visible 44 px Revisión rail (hydro-floating S1); folded, only the
+           rail is drawn. -->
+      {#if !collapsed}
+        {@render handle("right", "Redimensionar el panel de revisión")}
+        <aside class="panel" aria-label="Revisión" style:width="{rightWidth}px">
+          {@render reviewPanel(false)}
+        </aside>
+      {/if}
+      <aside class="rrail" style:--rail="{RAIL}px">
+        {@render reviewPanel(true)}
       </aside>
     {/if}
-    {#if creating}{@render openProject(location.hostname)}{/if}
+    {#if creating}{@render openProject(machineName)}{/if}
     {#if settingsOpen}
       {#await loadSheet() then view}
-        <view.default title="Ajustes" dialog large onclose={closeSettings}>{@render settings()}</view.default>
+        <view.default title="Ajustes" icon="i-tune" dialog large onclose={closeSettings}>{@render settings()}</view.default>
       {:catch e}{@render chunkFail(e)}{/await}
     {/if}
   </div>
@@ -1352,7 +1348,7 @@
 
 {#snippet openProject(machine: string)}
   {#await loadSheet() then sheet}
-    <sheet.default title="Abrir proyecto" dialog onclose={closeCreating}>
+    <sheet.default title="Abrir proyecto" icon="i-folder-add" dialog onclose={closeCreating}>
       {#await loadNewSpace() then view}
         <view.default token={session!} {machine} oncreated={spaceCreated} oncancel={closeCreating} />
       {/await}
@@ -1360,16 +1356,30 @@
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
+{#snippet reviewPanel(rail: boolean)}
+  {#await loadReview() then view}
+    <view.default {views} {panel} {collapsed} {rail} space={activeSpace} token={session!} width={rightWidth} opened={strip} {loaders} counts={reviewCounts} onrailtoggle={() => setCollapsed(!collapsed)} onpick={pickTab} onopen={openFile} onreview={openReviewTab} />
+  {:catch e}{@render chunkFail(e)}{/await}
+{/snippet}
+
+{#snippet fileCrumbs()}
+  {#if activeSpace && fileOn}
+    {#await loadCrumbs() then view}
+      <view.default machine={machineName} space={activeSpace} path={fileOn} onconsole={() => pickConsole(activeConsoleId)} onreveal={() => openView("files")} />
+    {:catch e}{@render chunkFail(e)}{/await}
+  {/if}
+{/snippet}
+
 {#snippet consoleTabs(space: Space)}
   <!-- The strip keeps its height while it loads, so the console below never moves. -->
   {#await loadTabs()}<div class="strip-wait"></div>{:then view}
-    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} review={centerReview} reviewCount={reviewContext?.changed ?? null} onclosereview={() => closeReview()} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={() => newConsole()} onnewmenu={(a: HTMLElement) => newConsole(a)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
+    <view.default {space} {phone} {now} {strip} {dirty} {activeConsoleId} review={centerReview} reviewCount={reviewContext?.changed ?? null} onclosereview={() => closeReview()} tip={agentTip} onpick={pickConsole} onfile={(c: CenterFiles) => setCenter(activeSpaceId, c)} onclose={closeTab} onrenamed={moveDirtyKeys} onremoved={removeTabs} onkill={closeConsole} onnew={(a?: HTMLElement) => newConsole(a)} onnewmenu={(a: HTMLElement) => newConsole(a, true)} ondirty={setDirty} onreveal={() => openView("files")} onrename={renameConsole} onorder={reorderConsoles} onerror={(t: string) => (error = t)} goto={quick} ongoto={() => (quick = !quick)} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
 {#snippet bannerBar(b: Banner)}
   {#await loadBanner() then view}
-    <view.default {b} {wide} {now} tip={agentTip} ondiff={() => openView("changes")} onreply={() => terminal?.focus()} onpick={pickConsole} ondismiss={dismissBanner} />
+    <view.default {b} project={activeSpace?.name ?? ""} {now} tip={agentTip} onpick={pickConsole} ondismiss={dismissBanner} />
   {:catch e}{@render chunkFail(e)}{/await}
 {/snippet}
 
@@ -1379,8 +1389,8 @@
   {/key}
 {/snippet}
 
-{#snippet keyBar()}
-  <div class="keys">
+{#snippet keyBar(aboveNav: boolean)}
+  <div class="keys" class:above-nav={aboveNav}>
     <!-- pointerdown default would move focus off the keyboard field and close the keyboard. -->
     {#if touch}<button class="kbd" class:on={typing} aria-pressed={typing} onpointerdown={(e) => e.preventDefault()} onclick={() => terminal?.toggleKeyboard()} title="Teclado" aria-label="Teclado"><Icon name="i-keyboard" size={18} /></button>{/if}
     {#each keys as [label, seq]}
@@ -1394,7 +1404,7 @@
 
 {#snippet settings()}
   {#await loadSettings() then view}
-    <view.default token={settingsToken!} {owner} {phone} {app} {push} {spaces} machine={machineInfo} panels="Proyectos {leftWidth} px · revisión {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
+    <view.default token={settingsToken!} owner={owner && !remoteKey} {phone} {app} {push} {spaces} machine={activeInfo} linked={paired} linkStates={probes} initialTab={settingsTab} onforget={forget} panels="Proyectos {leftWidth} px · revisión {rightWidth} px" onreset={resetWidths} ondisconnect={disconnect} />
   {/await}
 {/snippet}
 
@@ -1402,7 +1412,7 @@
   <nav class="pnav" aria-label="Principal">
     {#each sections as [s, label, icon]}
       <button class:on={on === s} aria-current={on === s ? "page" : undefined} onclick={() => go(home(s))}>
-        <span class="pill"><Icon name={icon} />{#if s === "agents" && everyWaiting}<span class="app-badge waiting">{everyWaiting}</span>{/if}</span>{label}
+        <span class="pill"><Icon name={icon} size={20} />{#if s === "agents" && everyWaiting}<span class="app-badge waiting">{everyWaiting}</span>{/if}</span>{label}
       </button>
     {/each}
   </nav>
@@ -1430,27 +1440,40 @@
 {/snippet}
 
 <style>
-  .shell { display: flex; height: calc(100dvh - var(--bar, 0px)); background: var(--surface); }
+  /* A floating shell (hydro-floating S1): rounded panels on a glowing backdrop, an 8 px gutter between them, at the
+     window's left and bottom edges, and under the left panel's top row (artboard 01); in the desktop app the panel
+     climbs to the top edge instead (S14). */
+  .shell { display: flex; height: calc(100dvh - var(--bar, 0px)); padding: 0 var(--gutter) var(--gutter) var(--gutter); background:
+    radial-gradient(900px 600px at 12% 108%, color-mix(in srgb, var(--primary-container) 38%, transparent), transparent 70%),
+    radial-gradient(800px 520px at 92% -8%, color-mix(in srgb, var(--secondary-container) 42%, transparent), transparent 70%),
+    radial-gradient(700px 500px at 55% 55%, color-mix(in srgb, var(--on-primary) 18%, transparent), transparent 70%),
+    var(--surface-lowest); }
   .shell.dragging { cursor: col-resize; user-select: none; }
-  .logo { width: 28px; height: 28px; border-radius: 7px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  /* The brand tile (artboard 01 `.logo`): an 18 px gradient square with the mark on it, here and in the drawer. */
+  .logo { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  .logo :global(svg) { width: 12px; height: 12px; }
 
-  /* The left column (Sidebar.svelte, lazy): a flat panel or its 52 px rail; on wide windows the resize handle draws the
-     edge, so the panel itself has none there. */
-  .drawer { flex-shrink: 0; background: var(--surface-low); border-right: var(--hair); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  .shell.wide .drawer:not(.rail) { border-right: 0; }
+  /* Every column is a floating panel with the thin panel edge; each leaves the gutter to its right, and the rail closes
+     the row. */
+  .drawer, .main, .panel, .rrail { background: var(--panel-bg); border: 1px solid var(--panel-line); border-radius: var(--r-sm); overflow: hidden; }
+  .drawer, .main, .panel { margin-right: var(--gutter); }
+  .main, .panel, .rrail { height: 100%; }
+  /* The review panel is a column: its header, its scrolling list and its footer (Files) meet the panel's edges. */
+  .panel { display: flex; flex-direction: column; min-height: 0; }
+  /* The left column (Sidebar.svelte, lazy): the open panel or its 52 px rail, one gutter below the window's top edge
+     as artboard 01 draws it; the panels to its right start at the top of their own row. */
+  .drawer { flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; margin-top: var(--gutter); }
   /* The desktop app's window is frameless: its title bar floats above the page (app.css pads #app for it) and the panel
      climbs over that row, so the brand row IS the bar's left end and no empty row is left at the top of the panel
-     (sidebar-redesign S10). The panel's own hairline is then the bar's left divider, at any width. */
-  :global(.chrome) .drawer { margin-top: calc(-1 * var(--bar)); border-right: var(--hair); }
-  :global(.chrome) .drawer + .handle::before { display: none; }
+     (sidebar-redesign S10, hydro-floating S14). */
+  :global(.chrome) .drawer { margin-top: calc(-1 * var(--bar)); }
 
-  /* Resize handles: a hairline against their panel; the grip shows on hover, focus and drag. */
-  .handle { position: relative; width: 6px; flex-shrink: 0; cursor: col-resize; display: grid; place-items: center; touch-action: none; }
-  .drawer + .handle { justify-items: start; }
-  .handle:has(+ .panel) { justify-items: end; }
-  .handle::before { content: ""; width: 1px; height: 100%; background: var(--outline-variant); }
-  .handle::after { content: ""; position: absolute; top: 50%; left: 1px; width: 4px; height: 32px; margin-top: -16px; border-radius: 2px; background: var(--primary); opacity: 0; }
-  .handle:hover::before, .handle.hot::before, .handle:focus-visible::before { width: 2px; background: var(--primary); }
+  /* Resize handles live inside the gutter: a 0 px flex item whose 8 px hit area covers the gap, so the panels stay a
+     clean 8 px apart. The grip shows on hover, focus and drag. */
+  .handle { position: relative; width: 0; flex: none; cursor: col-resize; touch-action: none; }
+  .handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; width: var(--gutter); }
+  .handle::after { content: ""; position: absolute; top: 50%; left: -1px; width: 2px; height: 32px; margin-top: -16px; border-radius: 2px; background: var(--primary); opacity: 0; }
+  .handle:hover::before, .handle.hot::before, .handle:focus-visible::before { background: color-mix(in srgb, var(--primary) 22%, transparent); }
   .handle:hover::after, .handle.hot::after, .handle:focus-visible::after { opacity: 1; }
   .handle:focus-visible { outline: none; }
   .tip { position: absolute; top: 50%; left: 12px; margin-top: -14px; white-space: nowrap; padding: 4px 8px; border-radius: var(--r-xs); background: var(--surface-highest); color: var(--on-surface); font: 11.5px/18px var(--mono); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); z-index: 5; pointer-events: none; }
@@ -1461,14 +1484,13 @@
   /* The narrow window's context bar over the centre; the console frame below it has no status line of its own. */
   .ctxbar { flex: none; }
   /* The tab strip (lazy TabStrip.svelte) and the file tab's breadcrumbs keep their height while they load. */
-  .strip-wait { height: var(--strip); flex: none; background: var(--surface-low); border-bottom: var(--hair); }
+  .strip-wait { height: var(--title-h); flex: none; background: transparent; }
   :global(.titlebar) .strip-wait { flex: 1; height: 100%; background: transparent; border-bottom: 0; }
   .phone .strip-wait { height: 44px; }
   div.error { background: var(--closed-bg); color: var(--error); padding: 4px 10px; margin: 6px 6px 0; border-radius: var(--r-xs); font-size: 12px; }
   .viewport { position: relative; flex: 1; min-height: 0; container-type: inline-size; }
   .layer { position: absolute; inset: 0; }
   .fileon { display: flex; flex-direction: column; }
-  .crumbs { height: var(--status); flex: none; }
   .fbody { position: relative; flex: 1; min-height: 0; }
   .cstatus { position: absolute; inset: 0 0 auto; height: var(--row); }
   /* The 32 px context bar sits inside the console frame on a wide window only; under it is the terminal, then a file
@@ -1478,38 +1500,48 @@
   .shell.wide .layer.reviewon { top: var(--row); }
   /* Key bar (artboard 03): 40×36 keys, 4 px gaps, essential keys first. */
   .keys { display: none; align-items: center; gap: 4px; min-height: var(--p-keys); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-container); border-top: var(--hair); overflow-x: auto; scrollbar-width: none; flex: none; }
+  /* Over the project's bottom navigation the nav owns the safe area, so the key bar does not pad it a second time. */
+  .keys.above-nav { padding-bottom: 4px; }
   .keys button { flex: none; height: 36px; min-width: 40px; padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-highest); display: grid; place-items: center; font: 500 13px var(--mono); }
   .keys .kbd { background: var(--primary-container); color: var(--on-primary-container); }
   .keys .kbd.on { background: var(--primary); color: var(--on-primary); }
   .keys button:disabled { opacity: 0.5; }
   .keys .attach-note { flex: none; align-self: center; font-size: 12px; color: var(--error); white-space: nowrap; }
 
-  /* Review panel: the handle's hairline is its edge, or its own when collapsed to the rail. */
-  .panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex-shrink: 0; background: var(--surface-low); }
-  .panel.collapsed { border-left: var(--hair); }
+  /* The right column: the Revisión rail at the far right, its panel to the left. */
+  .rrail { width: var(--rail); flex: none; display: flex; flex-direction: column; min-height: 0; }
 
   /* Windows narrower than the three columns: same panel and rail, review views replace the console. */
   @media (pointer: coarse) { .keys { display: flex; } }
 
   /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03). */
   /* As tall as what the keyboard leaves visible (`--vh`, keyboard.ts); nothing in it scrolls the page. */
-  .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); overflow: hidden; background: var(--surface); }
-  .ptop { display: flex; align-items: center; gap: 4px; min-height: calc(var(--p-top) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0; border-bottom: var(--hair); flex: none; min-width: 0; }
-  .ptop > .logo { margin: 0 4px 0 8px; }
+  /* The phone screens sit on the same glowing backdrop as the desktop shell (artboard 08), never on a flat tone. */
+  .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); overflow: hidden; background:
+    radial-gradient(600px 420px at 12% 108%, color-mix(in srgb, var(--primary-container) 38%, transparent), transparent 70%),
+    radial-gradient(520px 380px at 92% -8%, color-mix(in srgb, var(--secondary-container) 42%, transparent), transparent 70%),
+    var(--surface-lowest); }
+  /* The compact phone header (hydro-floating S13): 44 px, a 15 px one-line title with ellipsis, an 11.5 px subtitle
+     and 34 px back/menu buttons. */
+  .ptop { display: flex; align-items: center; gap: 2px; min-height: calc(var(--p-top-compact) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 6px 0 2px; border-bottom: var(--hair); flex: none; min-width: 0; }
+  .ptop > .logo { margin: 0 2px 0 4px; }
   .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; }
   .ptop .t.gap { margin-left: 4px; }
-  .ptop .t b { font-size: 14px; font-weight: 600; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .t b { font-size: 15px; font-weight: 600; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptop .t > span { font-size: 11.5px; line-height: 15px; color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .icon-btn { width: 34px; height: 34px; border-radius: var(--r-xs); }
   .dot.off { background: var(--outline); }
   .pbody { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
   .pbody > .viewport { flex: 1; }
   .viewport.scroll { overflow: auto; }
-  .pnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: calc(var(--p-nav) + env(safe-area-inset-bottom)); padding: 0 0 env(safe-area-inset-bottom); background: var(--surface-low); border-top: var(--hair); flex: none; }
-  .pnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; background: transparent; border-radius: 0; font-size: 11px; line-height: 14px; font-weight: 500; color: var(--on-surface-variant); }
+  /* The floating phone bar (artboard 08 `.pnav`): 64 px of a translucent tone, an 11.5 px label under the icon and a
+     52x28 pill behind the section on screen. */
+  .pnav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: calc(var(--p-nav-h) + env(safe-area-inset-bottom)); padding: 0 0 env(safe-area-inset-bottom); background: var(--p-nav-bg); border-top: var(--hair); flex: none; }
+  .pnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0; background: transparent; border-radius: 0; font-size: 11.5px; line-height: 15px; font-weight: 400; color: var(--outline); }
   .pnav button:hover, .pnav button:active { box-shadow: none; }
-  .pnav .pill { position: relative; width: 48px; height: 26px; border-radius: 13px; display: grid; place-items: center; }
+  .pnav .pill { position: relative; width: 52px; height: 28px; border-radius: var(--r-full); display: grid; place-items: center; }
   .pnav .app-badge { top: -4px; right: 2px; }
   .pnav .on { color: var(--on-surface); }
-  .pnav .on .pill { background: var(--secondary-container); color: var(--on-secondary-container); }
+  .pnav .on .pill { background: var(--row-on); color: var(--primary); }
   .phone .keys { display: flex; }
 </style>

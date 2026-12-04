@@ -48,3 +48,12 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   client attaching at the console's size now nudges a trimmed, running console (rows-1, then back,
   `Console::repaint`) and the replay waits for the answer (`api.rs` `collect_before_replay`). Filling a test console
   on Windows needs VT repaints (`ESC[H ESC[2K`): ConPTY coalesces plain lines and the scrollback never fills.
+- **Open, not fixed: Ctrl+C does not interrupt a console's running program on Windows** (user report 2026-12-03,
+  `php artisan serve`). The UI sends `\x03` (xterm `onData`; nothing binds plain Ctrl+letter) and the ConPTY host
+  processes it (a typed line is cancelled), but no `CTRL_C_EVENT` reaches the console's processes on Windows 11
+  10.0.26300.9974, with the vendored ConPTY and with the OS one, default shell or explicit argv; portable-pty spawns
+  without `CREATE_NEW_PROCESS_GROUP`, and `AttachConsole` + `GenerateConsoleCtrlEvent` from a helper delivers nothing
+  either. Reproduce with a throwaway daemon: console + `ping -t 127.0.0.1`, WS `{"type":"input","data":"\u0003"}`, the
+  ping keeps running. The user chose to leave it as is for now (stop it by closing the tab or Procesos → Terminar).
+  Candidate fix if reopened: on `\x03`, when the console's input mode keeps `ENABLE_PROCESSED_INPUT` and the root is a
+  shell with a live child, terminate that child's tree (never the shell, never an agent TUI running as the root).

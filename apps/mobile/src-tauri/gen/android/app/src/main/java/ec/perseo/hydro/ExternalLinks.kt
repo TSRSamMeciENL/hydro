@@ -9,10 +9,12 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 
-// A link that leaves Hydro (odd/tasks/updates.md S7, L13). Android's WebView has no multiple windows and this app has
-// no new-window handler, so a `target="_blank"` link — the new APK — navigated Hydro's own view to GitHub's login page
-// or its 404 and never reached the browser. The UI (ui/src/lib/externalLinks.ts) posts the URL here instead, one URL
-// string per message, and it opens in the system browser; nothing is downloaded or installed by the app.
+// A link that leaves Hydro (odd/tasks/updates.md S7, L13; odd/tasks/hydro-floating.md S12). Android's WebView has no
+// multiple windows and this app has no new-window handler, so a `target="_blank"` link — a release page, the new APK —
+// navigated Hydro's own view to GitHub's login page or its 404 and never left the app. The UI
+// (ui/src/lib/externalLinks.ts) posts the URL here instead, one URL string per message, and it opens as a plain
+// ACTION_VIEW https page: Android hands it to the app that handles github.com (the GitHub app, when installed and
+// verified) and to the default browser otherwise, without asking. Nothing is downloaded or opened inside Hydro.
 // Like hydroFiles, the listener is only injected into pages from the app's own origin, never into a paired hydrod's.
 class ExternalLinks(private val activity: Activity) : WebViewCompat.WebMessageListener {
   override fun onPostMessage(view: WebView, message: WebMessageCompat, sourceOrigin: Uri, isMainFrame: Boolean, replyProxy: JavaScriptReplyProxy) {

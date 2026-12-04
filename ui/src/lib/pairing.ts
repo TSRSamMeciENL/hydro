@@ -5,6 +5,8 @@ import type { PairedEntry } from "./machines";
 const CODE = /^HYD([A-Z0-9]{4})([A-Z0-9]{4})$/;
 /** The daemon's limit for a device's name and platform. */
 const MAX = 64;
+/** An address that answers but has no Hydro behind it (a plain server, a router page, an empty 404). */
+const NO_HYDRO = "En esa dirección no hay ningún Hydro. Comprueba la dirección del otro equipo y que tenga Hydro abierto.";
 
 /** `http(s)://host[:port]` of a typed address; a missing scheme means http. Anything else is null. */
 export function normalizeUrl(input: string): string | null {
@@ -82,6 +84,12 @@ export function pairError(message: string): string {
     case "too many attempts, try again later":
     case "demasiados intentos, inténtalo más tarde":
       return "Demasiados intentos; vuelve a probar más tarde (en 5 minutos).";
+    case "Not Found":
+    case "Bad Gateway":
+    case "service unavailable":
+    case "404":
+    case "no encontrado":
+      return NO_HYDRO;
     case "owner only":
     case "solo el propietario":
       return "Solo el propietario del ordenador puede hacer esto.";
@@ -101,11 +109,17 @@ export async function pairWith(fetcher: typeof fetch, url: string, code: string,
       credentials: "omit",
     });
   } catch {
-    throw new Error(`No se puede llegar a ${url}. Revisa la dirección y que este teléfono esté en la misma red o tailnet.`);
+    throw new Error(`No se puede llegar a ${url}. Revisa la dirección y que este equipo esté en la misma red o tailnet.`);
   }
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(pairError(body.error ?? res.statusText));
-  return { url, device_id: body.device_id, key: body.key, name: body.machine?.name || new URL(url).hostname };
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  const error = body && typeof body.error === "string" ? body.error : "";
+  if (!res.ok) throw new Error(pairError(error || res.statusText));
+  const paired = body && typeof body.device_id === "string" && typeof body.key === "string" ? body : null;
+  // A page that answers 200 with no pairing answer is some other server, not Hydro: keeping its body as a key would
+  // leave a machine that never answers.
+  if (!paired) throw new Error(NO_HYDRO);
+  const machine = paired.machine as { name?: string } | undefined;
+  return { url, device_id: paired.device_id as string, key: paired.key as string, name: machine?.name || new URL(url).hostname };
 }
 
 /** "Chrome on Android" and "Android 14 · browser", from the browser's user agent. */
@@ -123,6 +137,23 @@ export function deviceLabel(ua: string): { name: string; platform: string } {
   const browser = /Edg(A|iOS)?\//.test(ua) ? "Edge" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "";
   const name = browser && device ? `${browser} en ${device}` : browser || device || "Navegador";
   return { name: name.slice(0, MAX), platform: (os ? `${os} · navegador` : "navegador").slice(0, MAX) };
+}
+
+/** A desktop linking to another PC (hydro-floating S7): "Hydro PC" on a desktop platform, so the other machine
+ *  draws a monitor and never takes it for a phone (the daemon reads a phone by that platform). */
+export function pcLabel(ua: string): { name: string; platform: string } {
+  const os = /Android|iPhone|iPad/.test(ua)
+    ? "PC"
+    : /Windows/.test(ua)
+      ? "Windows"
+      : /Mac OS X/.test(ua)
+        ? "macOS"
+        : /CrOS/.test(ua)
+          ? "ChromeOS"
+          : /Linux/.test(ua)
+            ? "Linux"
+            : "PC";
+  return { name: "Hydro PC", platform: `${os} · Hydro PC`.slice(0, MAX) };
 }
 
 /** The Android app links as "Hydro app" on "Android 14 · app". */
