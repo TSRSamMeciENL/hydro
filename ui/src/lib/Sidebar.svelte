@@ -16,6 +16,7 @@
     spaces,
     branches,
     repos = {},
+    changed,
     agents,
     activeSpaceId,
     activeConsoleId,
@@ -49,6 +50,8 @@
     branches: Record<string, string | null>;
     /** Each space's repository (`GitStatus.repo`; null or absent: unknown): worktrees of one repo list together. */
     repos?: Record<string, string | null>;
+    /** How many files each space has changed, absent until fetched. */
+    changed: Record<string, number>;
     agents: AgentRef[];
     activeSpaceId: string | null;
     activeConsoleId: string | null;
@@ -136,7 +139,7 @@
       {/await}
     {/if}
   </div>
-  <Drawer {spaces} {branches} {repos} {agents} {activeSpaceId} {activeConsoleId} {page} {settingsOpen} {now} {hooks} {tip} {oncreate} {onselect} {ondelete} {onopen} {onprocesses} {onsettings} />
+  <Drawer {spaces} {branches} {repos} {changed} {agents} {activeSpaceId} {activeConsoleId} {page} {settingsOpen} {now} {hooks} {tip} {oncreate} {onselect} {ondelete} {onopen} {onprocesses} {onsettings} />
 {/if}
 
 {#if connecting}

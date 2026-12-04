@@ -272,6 +272,8 @@
   let branches = $state<Record<string, string | null>>({});
   /** Each space's repository (`GitStatus.repo`, null: unknown), so the drawer lists worktrees of one repo together. */
   let repos = $state<Record<string, string | null>>({});
+  /** How many files each space has changed, for the project rows' ±N; absent until `git/status` answers. */
+  let changed = $state<Record<string, number>>({});
   let menu = $state<"machine" | "project" | null>(null);
   let review = $state<"changes" | "prs">("changes");
   /** The phone keyboard is up while the console's keyboard field has focus; the bottom navigation steps aside. */
@@ -324,10 +326,11 @@
     if (!session) return;
     const t = session;
     const found = await Promise.all(
-      ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => ({ branch: s.branch, repo: s.repo ?? null }), () => null)),
+      ids.map((id) => api<GitStatus>(t, "GET", `/spaces/${id}/git/status`).then((s) => ({ branch: s.branch, changed: s.files.length, repo: s.repo ?? null }), () => null)),
     );
     branches = { ...branches, ...Object.fromEntries(ids.map((id, i) => [id, found[i]?.branch ?? null])) };
     repos = { ...repos, ...Object.fromEntries(ids.map((id, i) => [id, found[i]?.repo ?? null])) };
+    changed = { ...changed, ...Object.fromEntries(ids.flatMap((id, i) => (found[i] ? [[id, found[i]!.changed]] : []))) };
   }
 
   /** Name, OS and address of this machine from `GET /api/machine`; until it answers the card shows the page's host. */
@@ -352,6 +355,7 @@
       spaces = [];
       branches = {};
       repos = {};
+      changed = {};
       activeSpaceId = null;
       activeConsoleId = null;
       consoleMemory = {};
@@ -1188,6 +1192,7 @@
           {spaces}
           {branches}
           {repos}
+          {changed}
           agents={allAgents}
           {activeSpaceId}
           {activeConsoleId}

@@ -85,10 +85,12 @@ test("the chrome icons are 16 px line glyphs with a 1.6 stroke, in both sprites 
 
 // ── left drawer: projects, free space, agents at the bottom (S2, S4) ───────────────────────────────────────────────
 
-test("project rows drop the ±N and agent rows drop the console suffix (S2)", () => {
+// Fork divergence (merge of v0.2.1 into SamDev): upstream's S2 dropped the ±N from the project row; this fork keeps
+// it, so the row still says how many files a project has changed. The console suffix stays out, as upstream wants.
+test("project rows keep the fork's ±N and agent rows drop the console suffix (S2)", () => {
   const drawer = markup("Drawer.svelte");
-  assert.doesNotMatch(drawer, /class="chg"/, "no changed-files count in a project row");
-  assert.doesNotMatch(drawer, /changedLabel/, "and no helper for it");
+  assert.match(drawer, /class="chg"/, "the fork's changed-files count stays in a project row");
+  assert.match(drawer, /changedLabel/, "and its helper does too");
   assert.doesNotMatch(drawer, /<small>\{row\.console\}<\/small>/, "no console label after the project");
   assert.doesNotMatch(style("Drawer.svelte"), /\.alist b small/, "no style for that suffix either");
 });

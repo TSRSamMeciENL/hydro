@@ -8,7 +8,7 @@
   import type { AgentInfo, Space } from "./api";
   import { machineStatus, type AgentRef } from "./machines";
   import { agentLook } from "./agentState";
-  import { agentRows, branchLabel, matchesProject, needYou, projectAvatar, spaceBadge } from "./sidebar";
+  import { agentRows, branchLabel, changedLabel, matchesProject, needYou, projectAvatar, spaceBadge } from "./sidebar";
   import { worktreeEntries } from "./worktrees";
   import Icon from "./Icon.svelte";
   import AgentIcon from "./AgentIcon.svelte";
@@ -17,6 +17,7 @@
     spaces,
     branches,
     repos = {},
+    changed,
     agents,
     activeSpaceId,
     activeConsoleId,
@@ -37,6 +38,8 @@
     branches: Record<string, string | null>;
     /** Each space's repository (`GitStatus.repo`; null or absent: unknown): worktrees of one repo list together. */
     repos?: Record<string, string | null>;
+    /** How many files each space has changed, absent until fetched. */
+    changed: Record<string, number>;
     agents: AgentRef[];
     activeSpaceId: string | null;
     activeConsoleId: string | null;
@@ -75,6 +78,7 @@
   {@const branch = branchLabel(branches[space.id])}
   <!-- A worktree shows its branch as its name, so nothing at the right. -->
   {@const br = wt ? { text: "", title: "" } : branch}
+  {@const ch = changedLabel(changed[space.id])}
   <li class:wt>
     <button
       class="nav-item"
@@ -96,6 +100,7 @@
           <span class="wbadge" title={badge.text}>{badge.count}</span>
         {:else if badge}<span class="dot {badge.tone}" title={badge.text}></span>{/if}
         {#if br.text}<span class="br" title={br.title}>{br.text}</span>{/if}
+        {#if ch}<span class="chg" title={ch.title}>{ch.text}</span>{/if}
       </span>
     </button>
     <button class="icon-btn sm del" title="Eliminar proyecto" aria-label="Eliminar el proyecto {space.name}" onclick={() => ondelete(space)}><Icon name="i-close" size={16} /></button>
@@ -222,6 +227,8 @@
   .nav-item:hover .pright, .nav-item.active .pright { color: var(--on-surface-variant); }
   /* "Needs you" in the project row: the amber number only (artboard comment 93crqfdb tightens it to 16 px). */
   .wbadge { flex: none; display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: var(--r-full); background: var(--waiting); color: var(--on-waiting); font: 700 10.5px/16px var(--mono); }
+  /* The fork keeps the changed-files count in the project row (upstream's floating design dropped it, S2). */
+  .chg { flex: none; font-weight: 600; color: var(--waiting); }
   .spaces .del { position: absolute; right: 4px; top: 50%; translate: 0 -50%; width: 20px; height: 20px; opacity: 0; }
   .spaces .del :global(svg) { width: 14px; height: 14px; }
   .spaces li:hover .del, .spaces .del:focus-visible { opacity: 1; }

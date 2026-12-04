@@ -111,6 +111,11 @@
   <!-- The floating design's context bar (hydro-floating S3): the branch, nothing else. The narrow desktop adds the
        Vista central selector on the same one line; the activity and the agent live in the tab and the banner. -->
   <div class="cs" class:tight class:narrow role="group" aria-label="Contexto de la consola" title={space ? `${machine ? `${machine} › ` : ""}${space.name}` : undefined}>
+    {#if space}
+      <!-- Where first, as "machine › project" with the project in the primary colour, then its branch: the fork keeps this
+           heading, which upstream's floating design left to the tooltip and the tab. -->
+      <span class="where" title={space.cwd}>{#if machine}<span class="mach">{machine} ›</span>{/if}<b class="proj">{space.name}</b></span>
+    {/if}
     {#if br.text}
       <span class="brseg" title={br.title}><Icon name="i-branch" size={16} /><span class="t br">{br.text}</span></span>
     {/if}
@@ -136,6 +141,9 @@
   .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .br { max-width: 24ch; color: var(--on-surface); font: 12px/16px var(--mono); }
   .brseg .t.br { max-width: 24ch; }
+  .where { flex: none; display: inline-flex; align-items: baseline; gap: 0.5ch; min-width: 0; white-space: nowrap; }
+  .mach { display: inline-block; flex: none; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; color: var(--on-surface-variant); }
+  .proj { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; color: var(--primary); font-weight: 600; }
   /* The narrow desktop's Vista central selector (cases 5-6): the app's segmented pill, its segments never shrinking (a
      761 px window cut "Historial" to "His…" and left PRs unreachable), so the strip scrolls instead. */
   .modes { max-width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; flex: 0 1 auto; }
@@ -153,7 +161,7 @@
   .pact { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--outline); }
   /* The console frame is a size container (App.svelte .viewport): narrow frames cap the branch. */
   @container (max-width: 860px) {
-    .br, .brseg .t.br { max-width: 16ch; }
+    .br, .brseg .t.br, .proj { max-width: 16ch; }
     .modes button { padding: 0 6px; }
   }
 </style>
