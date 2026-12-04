@@ -8,7 +8,7 @@ export function nextActive(ids: string[], closing: string, active: string | null
   return ids[i + 1] ?? ids[i - 1] ?? null;
 }
 
-/** The console each space was left on, so coming back to it restores that one instead of the last. */
+/** The console each space was left on, so coming back to it restores that one instead of the first. */
 export type ConsoleMemory = Record<string, string>;
 
 /** Remembers `consoleId` as the console `spaceId` comes back to; the same object when it already is. */
@@ -16,10 +16,13 @@ export function rememberConsole(memory: ConsoleMemory, spaceId: string, consoleI
   return memory[spaceId] === consoleId ? memory : { ...memory, [spaceId]: consoleId };
 }
 
-/** The console to show in a space: the remembered one while it is still there, else the last one, as before. */
+/**
+ * The console to show in a space: the remembered one while it is still there, else the first one. The memory lives
+ * only while the page does, so a space opened after Hydro restarts shows its first console.
+ */
 export function recallConsole(memory: ConsoleMemory, spaceId: string, consoleIds: string[]): string | null {
   const remembered = memory[spaceId];
-  return remembered !== undefined && consoleIds.includes(remembered) ? remembered : (consoleIds.at(-1) ?? null);
+  return remembered !== undefined && consoleIds.includes(remembered) ? remembered : (consoleIds[0] ?? null);
 }
 
 /**

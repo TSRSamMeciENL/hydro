@@ -9,10 +9,14 @@ test("the console remembered in a space comes back when you return to it", () =>
   assert.equal(recallConsole(memory, "main", five), "c2", "the second one, not the last");
 });
 
-test("a remembered console that is gone falls back to the last one of the space", () => {
+test("a remembered console that is gone falls back to the first one of the space", () => {
   const memory = rememberConsole({}, "main", "c2");
-  assert.equal(recallConsole(memory, "main", ["c1", "c3"]), "c3");
-  assert.equal(recallConsole({}, "main", five), "c5", "a space not visited yet still shows the last console");
+  assert.equal(recallConsole(memory, "main", ["c1", "c3"]), "c1");
+});
+
+test("a space not visited yet (or after Hydro restarts, the memory is not saved) shows its first console", () => {
+  assert.equal(recallConsole({}, "main", five), "c1", "the first one, not the last");
+  assert.equal(recallConsole(rememberConsole({}, "other", "x2"), "main", five), "c1");
 });
 
 test("an empty console list recalls nothing", () => {
