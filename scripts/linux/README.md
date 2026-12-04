@@ -63,6 +63,10 @@ scripts/linux/install-hydro-client.sh http://100.64.0.9:7420 --name "Hydro ofici
   The default file is `hydro.desktop` labelled `Hydro`; `--name` derives the file name from the label
   (`Hydro local` → `hydro-local.desktop`) and `--file` sets it exactly. Both windows keep the same window class,
   so a dock groups them under one icon.
+- The entry points at `hydro.png` (256 px) by absolute path, and the installer renders that family on the spot:
+  16/22/24 from `hydro-16.svg` (the hand-tuned small master) and 32 and up from `hydro.svg`. KDE then skips both the
+  icon theme and Qt's SVG renderer, which drew a blank sheet for the mark. The tray uses the same idea with
+  `hydro-tray`, whose glyph must survive a 22 px slot.
 
 - The window is a Chromium app window (`--app=`, no address bar, no tabs) with its own profile under
   `~/.local/share/hydro-client/profile`, so it never mixes with the everyday browser.

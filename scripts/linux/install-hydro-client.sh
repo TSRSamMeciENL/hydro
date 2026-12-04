@@ -89,26 +89,36 @@ case "$FILE" in
   *[!a-zA-Z0-9._-]*) echo "install-hydro-client: --file solo admite letras, numeros, punto, guion y guion bajo" >&2; exit 2 ;;
 esac
 ENTRY="$APPS/$FILE.desktop"
+ENTRY_ICON="$ICON"
 
 chmod +x "$HERE/hydro-client.sh" "$HERE/hydro-server.sh"
 mkdir -p "$APPS" "$(dirname "$ICON")"
 install -m 0644 "$ROOT/apps/desktop/icons-src/hydro.svg" "$ICON"
 
-# Tray art: the hand-tuned 16 px master as an SVG plus one PNG per size, so the indicator never downscales the 1024 px
-# master (at 22 px its glyph reads as a blank page). Skipped silently when no renderer is installed.
+# Icon art, two families from the two masters: 16/22/24 come from hydro-16.svg (the hand-tuned small master, the one the
+# tray draws) and 32 and up from hydro.svg. The entry points at the 256 PNG by absolute path: KDE then skips the icon
+# theme and Qt's SVG renderer, both of which showed a blank sheet instead of the mark. No renderer: the SVG is used.
 TRAY_SVG="$DATA/icons/hicolor/scalable/apps/hydro-tray.svg"
 install -m 0644 "$ROOT/apps/desktop/icons-src/hydro-16.svg" "$TRAY_SVG"
+ICON_PNG="$DATA/icons/hicolor/256x256/apps/hydro.png"
 if command -v rsvg-convert >/dev/null 2>&1; then
   for size in 16 22 24; do
     mkdir -p "$DATA/icons/hicolor/${size}x${size}/apps"
     rsvg-convert -w "$size" -h "$size" "$ROOT/apps/desktop/icons-src/hydro-16.svg" \
       -o "$DATA/icons/hicolor/${size}x${size}/apps/hydro-tray.png" || true
+    rsvg-convert -w "$size" -h "$size" "$ROOT/apps/desktop/icons-src/hydro-16.svg" \
+      -o "$DATA/icons/hicolor/${size}x${size}/apps/hydro.png" || true
   done
-  for size in 32 48; do
+  for size in 32 48 64 128 256 512; do
     mkdir -p "$DATA/icons/hicolor/${size}x${size}/apps"
     rsvg-convert -w "$size" -h "$size" "$ROOT/apps/desktop/icons-src/hydro.svg" \
       -o "$DATA/icons/hicolor/${size}x${size}/apps/hydro-tray.png" || true
+    rsvg-convert -w "$size" -h "$size" "$ROOT/apps/desktop/icons-src/hydro.svg" \
+      -o "$DATA/icons/hicolor/${size}x${size}/apps/hydro.png" || true
   done
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$DATA/icons/hicolor" >/dev/null 2>&1 || true
+  fi
 fi
 
 if [ "$SERVER" = 1 ]; then
@@ -130,13 +140,14 @@ Name=$NAME
 GenericName=Consolas y agentes
 Comment=$COMMENT
 Exec="$LAUNCHER" "$URL"
-Icon=$ICON
+Icon=$ENTRY_ICON
 Terminal=false
 Categories=Development;
 Keywords=hydro;consola;terminal;agentes;
 StartupWMClass=Hydro
 EOF
 chmod 0644 "$ENTRY"
+[ -f "$ICON_PNG" ] && sed -i "s|^Icon=.*|Icon=$ICON_PNG|" "$ENTRY"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$APPS" >/dev/null 2>&1 || true
