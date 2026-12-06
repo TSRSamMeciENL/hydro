@@ -16,3 +16,16 @@ export function clipboardKey(e: Key, hasSelection: boolean): "copy" | "paste" | 
   if (e.ctrlKey && k === "c" && (e.shiftKey || hasSelection)) return "copy";
   return null;
 }
+
+/**
+ * Copies the terminal's selection. The desktop app's WebView2 rejects `navigator.clipboard.writeText`, so the page's own
+ * copy command goes first: its copy event reaches xterm, which puts the selection on the clipboard without any
+ * permission. The async clipboard only covers a refused or missing command.
+ */
+export function copySelection(
+  text: string,
+  doc: { execCommand(command: string): boolean },
+  clipboard?: { writeText(text: string): Promise<void> },
+) {
+  if (text && !doc.execCommand("copy")) clipboard?.writeText(text).catch(() => {});
+}

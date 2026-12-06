@@ -42,3 +42,9 @@ Copy out of a console must also work on the phone. Branch `fix/remote-clipboard`
   machine, path typed) PASS in ego lite. Ctrl+C without a selection still sends ^C; the scratch console did not stop
   ping, the known open ConPTY issue (dbc4f67), not this change. The right-click Descargar starts the same blob download
   as the viewer's icon; ego lite later cancelled both alike, so the saved file is left to the user's .exe check.
+- L7 User, in the v0.2.3 .exe as a station: "aun no me deja copiar ni pegar texto de la consola, solo me deja las
+  imagenes"; asked, paste with Ctrl+V works ("Aparece lo que copie"), copy fails with "Selecciono + Ctrl+C" and
+  "Selecciono y ya". Cause: copy used only `navigator.clipboard.writeText`, which the desktop app's WebView2 refuses.
+  Fix: `copySelection` runs the copy command (xterm fills its copy event, no permission), writeText only as fallback;
+  a mouse selection copies on mouseup, as in Windows Terminal. ego lite with writeText forced to reject: select and
+  Ctrl+C both copied the selection, no ^C sent.
