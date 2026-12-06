@@ -5,7 +5,7 @@
   import "@xterm/xterm/css/xterm.css";
   import { consoleSocketUrl, credentials, remote } from "./api";
   import { applyEdit, keyToSequence, SENTINEL } from "./directInput";
-  import { clipboardKey } from "./terminalClipboard";
+  import { clipboardKey, copySelection } from "./terminalClipboard";
   import { fits, inUse, sizeToSend, usable, type Grid } from "./terminalSize";
 
   // `boundkey`: whether the app runs an action on this key. It is taken out of xterm's hands so the app's dispatcher
@@ -112,13 +112,13 @@
     term.open(host);
     // xterm labels its own field in English; the page's text is Spanish (sidebar-redesign S9).
     term.textarea?.setAttribute("aria-label", "Entrada de la terminal");
+    const copy = () => copySelection(term.getSelection(), document, navigator.clipboard);
     term.attachCustomKeyEventHandler((e) => {
       if (e.type === "keydown" && boundkey(e)) return false;
       const action = clipboardKey(e, term.hasSelection());
       if (action === "copy") {
         e.preventDefault();
-        const text = term.getSelection();
-        if (text) navigator.clipboard?.writeText(text).catch(() => {});
+        copy();
         term.clearSelection();
       }
       // A paste key is left to the browser, whose paste event xterm (text) or `onPaste` (images) then handles.
@@ -134,6 +134,10 @@
       void attach(Array.from(data.files));
     };
     host.addEventListener("paste", onPaste, true);
+    // Selecting with the mouse copies, as in Windows Terminal; xterm settles the selection on the same mouseup, so the
+    // copy runs right after it. Phones copy from the long press sheet instead.
+    const onMouseUp = () => setTimeout(copy);
+    if (!touch) host.addEventListener("mouseup", onMouseUp);
 
     let disposed = false;
     /** The last size sent to the daemon, so the same grid is not sent twice (see `sizeToSend`). */
@@ -274,6 +278,7 @@
       clearTimeout(retry);
       observer.disconnect();
       host.removeEventListener("paste", onPaste, true);
+      host.removeEventListener("mouseup", onMouseUp);
       document.removeEventListener("visibilitychange", onShown);
       input.dispose();
       ws?.close();

@@ -2,7 +2,7 @@
 // Ctrl+C always into ^C, so the console decides first which keys are the clipboard's, and what a paste carries.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clipboardKey } from "../src/lib/terminalClipboard.ts";
+import { clipboardKey, copySelection } from "../src/lib/terminalClipboard.ts";
 import { bufferText, pasted } from "../src/lib/clipboardContent.ts";
 
 const key = (k: string, mods: { ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean } = {}, type = "keydown") => ({
@@ -74,4 +74,26 @@ test("the console's text joins wrapped rows and drops the empty rows below the o
 test("the console's text keeps only its last lines", () => {
   const b = buffer([["one", false], ["two", false], ["three", false]]);
   assert.equal(bufferText(b, 2), "two\nthree");
+});
+
+// Copy in the desktop app (remote-clipboard L7): WebView2 rejects navigator.clipboard.writeText, so the copy goes through
+// the page's own copy command, whose copy event xterm fills with its selection; writeText is only the fallback.
+test("a selection is copied with the copy command, which needs no clipboard permission", () => {
+  const ran: string[] = [];
+  const written: string[] = [];
+  copySelection("copiame", { execCommand: (c) => (ran.push(c), true) }, { writeText: async (t) => void written.push(t) });
+  assert.deepEqual(ran, ["copy"]);
+  assert.deepEqual(written, []);
+});
+
+test("when the copy command is refused, the async clipboard writes the text", () => {
+  const written: string[] = [];
+  copySelection("copiame", { execCommand: () => false }, { writeText: async (t) => void written.push(t) });
+  assert.deepEqual(written, ["copiame"]);
+});
+
+test("nothing selected copies nothing", () => {
+  const ran: string[] = [];
+  copySelection("", { execCommand: (c) => (ran.push(c), true) }, { writeText: async () => assert.fail("no write") });
+  assert.deepEqual(ran, []);
 });
