@@ -19,9 +19,9 @@ Copy out of a console must also work on the phone. Branch `fix/remote-clipboard`
 
 ## Tasks
 
-- T1 S1a S1b S2a — terminal clipboard keys + image paste (`ui/src/lib/terminalClipboard.ts`, `Terminal.svelte`) — inline
-- T2 S1c — "Descargar" in the desktop's Archivos right-click menu (`Files.svelte`, `tests/filesMenu.test.ts`) — inline
-- T3 S2b — phone long press copy sheet — inline
+- T1 S1a S1b S2a — terminal clipboard keys + image paste (`ui/src/lib/terminalClipboard.ts`, `Terminal.svelte`) — inline — 8c5e3c0
+- T2 S1c — "Descargar" in the desktop's Archivos right-click menu (`Files.svelte`, `tests/filesMenu.test.ts`) — inline — 156762b
+- T3 S2b — phone long press copy sheet — inline — 8c5e3c0
 
 ## Log
 
@@ -38,3 +38,7 @@ Copy out of a console must also work on the phone. Branch `fix/remote-clipboard`
   Found `note()` writing bare `\n` instead of `\r\n` (fixed). Shift+Insert, S2a, S1b blocked by an ego clipboard prompt.
 - L5 User, asked what fails when downloading in the .exe: "No encuentro dónde descargar". The desktop's right-click
   menu on an Archivos row had no Descargar (only the phone's sheet and the open file's icon): T2 adds it there.
+- L6 Verify: Shift+Insert, Ctrl+Shift+V, Ctrl+C/Ctrl+Shift+C over a selection and image paste (uploaded to the paired
+  machine, path typed) PASS in ego lite. Ctrl+C without a selection still sends ^C; the scratch console did not stop
+  ping, the known open ConPTY issue (dbc4f67), not this change. The right-click Descargar starts the same blob download
+  as the viewer's icon; ego lite later cancelled both alike, so the saved file is left to the user's .exe check.
