@@ -1059,6 +1059,10 @@
     style:left="{Math.max(4, Math.min(menu.x, innerWidth - 244))}px"
     style:top="{Math.max(4, Math.min(menu.y, innerHeight - 260))}px"
   >
+    {#if !entry.dir}
+      <a role="menuitem" tabindex="-1" href={downloadUrl(token, space.id, entry.path)} onclick={(e) => download(e, entry.path)} download><Icon name="i-download" size={16} />Descargar</a>
+      <div role="separator"></div>
+    {/if}
     <button role="menuitem" tabindex="-1" onclick={() => startNew("create", folderOf(entry))}><Icon name="i-file-add" size={16} />Nuevo archivo<span class="r">/{folderOf(entry)}</span></button>
     <button role="menuitem" tabindex="-1" onclick={() => startNew("mkdir", folderOf(entry))}><Icon name="i-folder-add" size={16} />Nueva carpeta</button>
     {#if showsReveal(phone)}

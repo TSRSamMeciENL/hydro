@@ -3,8 +3,9 @@
   import { Terminal } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
   import "@xterm/xterm/css/xterm.css";
-  import { consoleSocketUrl } from "./api";
+  import { consoleSocketUrl, credentials, remote } from "./api";
   import { applyEdit, keyToSequence, SENTINEL } from "./directInput";
+  import { clipboardKey } from "./terminalClipboard";
   import { fits, inUse, sizeToSend, usable, type Grid } from "./terminalSize";
 
   // `boundkey`: whether the app runs an action on this key. It is taken out of xterm's hands so the app's dispatcher
@@ -81,6 +82,18 @@
     term?.scrollToBottom();
   }
 
+  /** Attaches the images among pasted files; the code loads only when a file is pasted. */
+  function attach(files: File[]) {
+    import("./consoleClipboard")
+      .then((c) => c.attachPasted(files, token, consoleId, remote(token), credentials(token), sendKey))
+      .catch((err) => note(`no se pudo adjuntar la imagen: ${(err as Error).message}`));
+  }
+
+  /** A grey line of Hydro's own in the terminal; the shell never sees it. */
+  function note(text: string) {
+    term?.write(`\r\n\x1b[90m[${text}]\x1b[0m\r\n`);
+  }
+
   function send(msg: unknown) {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }
@@ -99,7 +112,28 @@
     term.open(host);
     // xterm labels its own field in English; the page's text is Spanish (sidebar-redesign S9).
     term.textarea?.setAttribute("aria-label", "Entrada de la terminal");
-    term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && boundkey(e)));
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type === "keydown" && boundkey(e)) return false;
+      const action = clipboardKey(e, term.hasSelection());
+      if (action === "copy") {
+        e.preventDefault();
+        const text = term.getSelection();
+        if (text) navigator.clipboard?.writeText(text).catch(() => {});
+        term.clearSelection();
+      }
+      // A paste key is left to the browser, whose paste event xterm (text) or `onPaste` (images) then handles.
+      return action === null;
+    });
+    // A pasted screenshot goes to the console's machine and its path is typed, like the phone's attach button (S1b).
+    // Text wins (`pasted`): a paste with text stays xterm's; one with only files is ours, decided now, before xterm.
+    const onPaste = (e: ClipboardEvent) => {
+      const data = e.clipboardData;
+      if (!data || data.getData("text/plain") || !data.files.length) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void attach(Array.from(data.files));
+    };
+    host.addEventListener("paste", onPaste, true);
 
     let disposed = false;
     /** The last size sent to the daemon, so the same grid is not sent twice (see `sizeToSend`). */
@@ -181,7 +215,7 @@
             term.write("", () => (replaying = false));
           } else if (msg.type === "exit") {
             exited = true;
-            term.write(`\r\n\x1b[90m[proceso finalizado${msg.code == null ? "" : " con código " + msg.code}]\x1b[0m\r\n`);
+            note(`proceso finalizado${msg.code == null ? "" : " con código " + msg.code}`);
           }
         } else {
           term.write(new Uint8Array(ev.data));
@@ -204,7 +238,10 @@
       term.textarea.focus = () => {};
       // Loaded on touch devices only, like the keyboard watcher.
       import("./touch").then((t) => {
-        if (!disposed) unbindTouch = t.bindTouch(host, term);
+        if (!disposed) unbindTouch = t.bindTouch(host, term, () => {
+          // A long press opens the console's text to copy (S2b).
+          import("./consoleClipboard").then((c) => c.openCopySheet(term)).catch(() => note("no se pudo abrir el texto para copiar"));
+        });
       });
       // Android hiding the keyboard (back, its hide key) leaves the field focused: blur it so the button still opens it.
       import("./keyboard").then((k) => {
@@ -236,6 +273,7 @@
       stopKeyboard();
       clearTimeout(retry);
       observer.disconnect();
+      host.removeEventListener("paste", onPaste, true);
       document.removeEventListener("visibilitychange", onShown);
       input.dispose();
       ws?.close();

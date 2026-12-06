@@ -26,7 +26,8 @@ Android build: `references/android-app.md`; incidents: `references/pitfalls.md`.
 4. Push (app only, `native.ts`): token from `register_for_push_notifications`, `PUT /api/devices/self/push {token}` per machine not yet sent (`hydro.push`), re-sent on `push-token`, `DELETE` before forgetting. Foreground pushes become a system notification on channel `agents`, ignoring `source: "local"` echoes; `notificationClicked` opens machine by `device_id` + console by `console_id`, then `set_click_listener_active`.
 5. Terminal input on touch — never break: a hidden textarea diffed into DELs + new text (`directInput.ts`); xterm's own
    textarea is `inputmode="none"` with a no-op `focus`, so taps are mouse clicks and only ⌨ opens the keyboard; swipes
-   are wheel notches or `scrollLines` (`touch.ts`); `in_use` sizing with the 10×3 floor (`terminalSize.ts`); no xterm
+   are wheel notches or `scrollLines` (`touch.ts`); a 500 ms still press opens the copy sheet (`CopySheet.svelte`, native
+   selection + Copiar todo); `in_use` sizing with the 10×3 floor (`terminalSize.ts`); no xterm
    WebGL on touch. Detail: `references/phone.md` §Input.
 6. Layout: no page scroll — `html, body { overflow: hidden; overscroll-behavior: none }`; `.phone` height is
    `var(--vh, 100dvh)` set from `visualViewport` (`keyboard.ts`); top bars, key bar and bottom nav pad with

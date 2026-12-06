@@ -1,6 +1,6 @@
 // Touch on the phone console (phase 14, S1): a swipe scrolls back through the history of a plain shell, and taps and
 // swipes still reach a TUI that asked for the mouse.
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { bindTouch, type TouchTerminal } from "../src/lib/touch.ts";
 
@@ -15,7 +15,7 @@ class FakeMouse {
 }
 Object.assign(globalThis, { MouseEvent: FakeMouse, WheelEvent: class extends FakeMouse {}, window: globalThis });
 
-function setup(mouseTrackingMode: string, buffer: "normal" | "alternate") {
+function setup(mouseTrackingMode: string, buffer: "normal" | "alternate", onLongPress?: () => void) {
   const handlers = new Map<string, (e: unknown) => void>();
   const sent: { type: string; deltaY?: number }[] = [];
   const screen = { dispatchEvent: (e: FakeMouse) => sent.push({ type: e.type, deltaY: e.init.deltaY }) };
@@ -30,7 +30,7 @@ function setup(mouseTrackingMode: string, buffer: "normal" | "alternate") {
     buffer: { active: { type: buffer } },
     scrollLines: (n) => scrolled.push(n),
   };
-  const unbind = bindTouch(host, term);
+  const unbind = bindTouch(host, term, onLongPress);
   const touch = (type: string, y: number) => {
     const t = { clientX: 100, clientY: y };
     handlers.get(type)!({ touches: type === "touchend" ? [] : [t], changedTouches: [t], preventDefault() {} });
@@ -111,4 +111,41 @@ test("the mode is read at each swipe, so a TUI starting or leaving later is foll
   drag();
   assert.deepEqual(scrolled, [-1]);
   assert.deepEqual(sent, ["wheel"]);
+});
+
+// Copy on the phone (odd/tasks/remote-clipboard.md S2b): holding a finger still opens the console's text to copy.
+test("holding a finger still for half a second is a long press, not a click", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let pressed = 0;
+    const t = setup("any", "alternate", () => pressed++);
+    t.touch("touchstart", 300);
+    mock.timers.tick(499);
+    assert.equal(pressed, 0);
+    mock.timers.tick(1);
+    assert.equal(pressed, 1);
+    t.touch("touchend", 302);
+    assert.deepEqual(t.sent, [], "the TUI gets no click for it");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a tap, or a finger that moves, is never a long press", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let pressed = 0;
+    const t = setup("none", "normal", () => pressed++);
+    t.touch("touchstart", 300);
+    t.touch("touchend", 300);
+    mock.timers.tick(1000);
+    t.touch("touchstart", 300);
+    t.touch("touchmove", 330);
+    mock.timers.tick(1000);
+    t.touch("touchend", 330);
+    assert.equal(pressed, 0);
+    assert.deepEqual(t.sent.map((e) => e.type), ["mousedown", "mouseup"]);
+  } finally {
+    mock.timers.reset();
+  }
 });

@@ -53,7 +53,9 @@ tabs: `references/layout.md`; internals: `references/tauri-app.md`; incidents: `
 - Shortcuts: `shortcuts.ts` + Ajustes → Atajos (`Shortcuts.svelte`), overrides in `hydro.shortcuts`, one action per
   key. Defaults: Ctrl+Shift+` console, Ctrl+Alt+N file, Ctrl+P go to file, Ctrl+Shift+B left panel (works with a console
   focused), Ctrl+Shift+F Archivos search. A console and the editor keep their plain Ctrl+letter: only Ctrl+Shift,
-  Ctrl+Alt, Ctrl+Tab and F-keys act there (`actionFor`).
+  Ctrl+Alt, Ctrl+Tab and F-keys act there (`actionFor`). Console clipboard (`terminalClipboard.ts`): Ctrl+V,
+  Ctrl+Shift+V, Shift+Insert paste; Ctrl+C over a selection and Ctrl+Shift+C copy; a pasted image is attached
+  (`consoleClipboard.ts`, odd/tasks/remote-clipboard.md).
 - Nueva consola (`newConsole`, phone too): a Windows space on a WSL machine asks Windows or WSL (`ConsoleKind.svelte`,
   lazy), a WSL space never asks (`wslConsole.ts`), the phone asks (S4). On desktop "+" opens the device's default kind
   (`hydro.shellDefault.<origin>`); right click/Shift+F10 opens `ConsoleMenu.svelte` (kinds of `GET /api/shells`,
@@ -66,7 +68,7 @@ tabs: `references/layout.md`; internals: `references/tauri-app.md`; incidents: `
 - Never print environment variables or dump `HKCU\Environment`.
 - Keep the 6 window commands; a change updates `tests/capabilities.rs` too.
 - Inside the app show only native notifications (`showsToast`, `events.ts`).
-- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 120.94 KiB used: 0.06 KiB left.
+- New desktop UI pieces load lazily; first-load JS budget 121.00 KiB (phase 16 L26), 120.95 KiB used: 0.05 KiB left.
 - No new dependencies; only `master` is long-lived.
 
 ## Decision table
