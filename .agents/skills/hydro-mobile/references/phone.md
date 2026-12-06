@@ -93,6 +93,10 @@ T4).
 
 ## Input
 
+- Copy: a 500 ms still press on the console (`touch.ts` `onLongPress`) opens `CopySheet.svelte` (lazy, via
+  `consoleClipboard.ts`) with the console's text as plain text: Android's own selection, plus Copiar todo
+  (odd/tasks/remote-clipboard.md S2b).
+
 - Typing goes through a hidden textarea; each change is diffed into DELs + new text; the field starts with a space
   sentinel so Backspace on an empty line still reaches the shell (`directInput.ts`).
 - xterm's textarea gets `inputmode="none"` and a no-op `focus`: taps become mouse clicks for the TUI and never open the

@@ -218,6 +218,12 @@ paired PC's update state read-only instead.
 - Anything the daemon does not answer (an older hydrod's 404, an unreachable machine) leaves both pieces silent: no
   notice and no error.
 
+## Console clipboard (`terminalClipboard.ts`, odd/tasks/remote-clipboard.md)
+
+Ctrl+V, Ctrl+Shift+V and Shift+Insert paste (xterm 6 would send ^V); Ctrl+C over a selection and Ctrl+Shift+C copy,
+Ctrl+C without one still sends ^C. A paste with no text but image files uploads them to the console's machine and types
+the path (`consoleClipboard.ts`, lazy). The Archivos right-click menu has Descargar for files.
+
 ## Not done here (decisions and open items)
 
 The waiting banner still sits above the frame (01 draws it inside, under the status line). A `D` row opens nothing,
