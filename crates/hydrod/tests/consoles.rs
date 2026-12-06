@@ -588,23 +588,6 @@ async fn a_clients_first_size_reaches_the_console_before_its_replay() {
     assert!(replay.contains("size 160x45"), "the console answered the client's size before its replay; replay was {replay:?}");
 }
 
-/// [`size_on_resize_shell`] that first repaints more than the 512 KiB scrollback keeps, so its start is trimmed off.
-/// The repaints are VT sequences, which ConPTY passes through as written (plain lines it would coalesce).
-fn filled_size_on_resize_shell() -> Vec<String> {
-    let mut cmd = size_on_resize_shell();
-    let script = cmd.last_mut().unwrap();
-    let fill = if cfg!(windows) {
-        "$e=[char]27; $sb=New-Object Text.StringBuilder; for($f=0; $sb.Length -lt 786432; $f++){\
-         [void]$sb.Append($e+'[H'+$e+'[2Krepaint '+$f+' '+('#'*($f%50))+[char]13+[char]10) };\
-         [Console]::Out.Write($sb.ToString()); "
-    } else {
-        "i=0; while [ $i -lt 16000 ]; do printf '\\033[H\\033[2Krepaint %s ##################################\\r\\n' $i; \
-         i=$((i+1)); done; "
-    };
-    script.insert_str(0, fill);
-    cmd
-}
-
 /// Everything the socket brings for `wait`, as text.
 async fn read_for(ws: &mut Ws, wait: Duration) -> String {
     let mut out = Vec::new();
@@ -617,10 +600,10 @@ async fn read_for(ws: &mut Ws, wait: Duration) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The replay a client gets after sending `cols`x`rows` in use as it attaches, as text.
-async fn replay_at(srv: &common::TestServer, console: Uuid, cols: u16, rows: u16) -> String {
+/// A client that attaches sending `cols`x`rows` (`in_use`), with the replay it got, as text.
+async fn replay_at(srv: &common::TestServer, console: Uuid, cols: u16, rows: u16, in_use: bool) -> (Ws, String) {
     let mut ws = connect(srv, console).await;
-    resize_in_use(&mut ws, cols, rows, true).await;
+    resize_in_use(&mut ws, cols, rows, in_use).await;
     let mut replay = Vec::new();
     loop {
         let frame = tokio::time::timeout(Duration::from_secs(20), ws.next()).await.expect("replayed marker");
@@ -631,56 +614,70 @@ async fn replay_at(srv: &common::TestServer, console: Uuid, cols: u16, rows: u16
             other => panic!("socket ended early: {other:?}"),
         }
     }
-    String::from_utf8_lossy(&replay).into_owned()
+    (ws, String::from_utf8_lossy(&replay).into_owned())
 }
 
-/// A TUI repaints only what changed, so once its last full frame is trimmed off the scrollback, a replay is a mosaic of
-/// redraws on a blank screen; switching back to a busy Pi console showed line fragments until a resize (console-repaint
-/// S1). An attach at the size the console already has makes the program repaint -- one row less, then back -- and its
-/// answer goes out with the replay; the console ends at its own size.
-#[tokio::test]
-async fn attaching_at_the_same_size_repaints_a_console_whose_scrollback_was_trimmed() {
-    let (_d, dir) = common::tempdir();
-    let srv = common::start(&dir).await;
-    srv.daemon.set_repaint_grace(Duration::from_secs(15));
-    let space = srv.create_space("s", &dir).await;
-    let command = filled_size_on_resize_shell();
-    let c = create_console(&srv, space.id, json!({ "command": command, "cols": 80, "rows": 24 })).await;
-    let mut watcher = connect(&srv, c.id).await;
-    let (seen, _) = read_until(&mut watcher, "ready", false).await;
-    let seen = seen + &read_for(&mut watcher, Duration::from_secs(1)).await;
-    let before = seen.matches("size ").count();
-
-    // The replay goes out once the program answered; the rest of its repaint follows it.
-    let replay = replay_at(&srv, c.id, 80, 24).await;
-    assert!(
-        replay.matches("size ").count() > before,
-        "the program repainted before the replay went out; replay ends {:?}",
-        &replay[replay.len().saturating_sub(300)..]
-    );
-    // The program saw the console come back to its own size last.
-    let live = read_for(&mut watcher, Duration::from_secs(1)).await;
-    let last = live.lines().rev().find(|l| l.starts_with("size ")).map(str::trim);
-    assert_eq!(last, Some("size 80x24"), "the console ends at its size; live output {live:?}");
+/// The `size <cols>x<rows>` lines of `text`, in order.
+fn sizes(text: &str) -> Vec<&str> {
+    text.lines().filter_map(|l| l.find("size ").map(|i| l[i..].trim())).collect()
 }
 
-/// A console that never lost output keeps its whole frame: an attach at its own size changes nothing, as before.
-#[tokio::test]
-async fn attaching_at_the_same_size_leaves_an_untrimmed_console_alone() {
-    let (_d, dir) = common::tempdir();
-    let srv = common::start(&dir).await;
-    srv.daemon.set_repaint_grace(Duration::from_secs(15));
-    let space = srv.create_space("s", &dir).await;
-    let c = create_console(&srv, space.id, json!({ "command": size_on_resize_shell(), "cols": 80, "rows": 24 })).await;
-    let mut watcher = connect(&srv, c.id).await;
+/// A console started at 80x24 running [`size_on_resize_shell`], and a client watching it that never sent a size.
+async fn watched_size_console(srv: &common::TestServer, dir: &std::path::Path) -> (Uuid, Ws) {
+    let space = srv.create_space("s", dir).await;
+    let c = create_console(srv, space.id, json!({ "command": size_on_resize_shell(), "cols": 80, "rows": 24 })).await;
+    let mut watcher = connect(srv, c.id).await;
     read_until(&mut watcher, "ready", false).await;
     read_for(&mut watcher, Duration::from_secs(1)).await;
+    (c.id, watcher)
+}
+
+/// Switching back to a busy Pi console showed parts of the screen missing, whether or not its scrollback was trimmed
+/// (console-repaint S1, S4): a replay is not a frame. The client in use attaching at the size the console already has
+/// makes the program repaint after the replay, while the client answers what the repaint asks (ConPTY asks for the
+/// cursor position first): one row less, held until the program drew it, then back to the console's size.
+#[tokio::test]
+async fn attaching_at_the_same_size_makes_the_program_repaint_after_the_replay() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let (console, mut watcher) = watched_size_console(&srv, &dir).await;
 
     let started = std::time::Instant::now();
-    replay_at(&srv, c.id, 80, 24).await;
-    assert!(started.elapsed() < Duration::from_secs(5), "the replay waited {:?}", started.elapsed());
-    let live = read_for(&mut watcher, Duration::from_secs(1)).await;
-    assert!(!live.contains("size "), "no size reached the program: {live:?}");
+    let (mut ws, replay) = replay_at(&srv, console, 80, 24, true).await;
+    assert!(started.elapsed() < Duration::from_secs(1), "the replay waited {:?}", started.elapsed());
+    assert!(sizes(&replay).is_empty(), "the repaint follows the replay; replay had {:?}", sizes(&replay));
+    let live = read_for(&mut ws, Duration::from_secs(3)).await;
+    assert_eq!(sizes(&live), ["size 80x23", "size 80x24"], "the program drew one row less, then its size: {live:?}");
+    let seen = read_for(&mut watcher, Duration::from_millis(200)).await;
+    assert_eq!(sizes(&seen), ["size 80x23", "size 80x24"], "every client saw the same repaint");
+}
+
+/// A client attaching while another device is the one in use (the PC watching what the phone drives) repaints nothing.
+#[tokio::test]
+async fn a_client_not_in_use_attaching_makes_no_repaint() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let (console, mut watcher) = watched_size_console(&srv, &dir).await;
+    let (_phone, _) = replay_at(&srv, console, 80, 24, true).await;
+    read_for(&mut watcher, Duration::from_secs(3)).await;
+
+    let (_desktop, _) = replay_at(&srv, console, 80, 24, false).await;
+    let live = read_for(&mut watcher, Duration::from_secs(2)).await;
+    assert!(sizes(&live).is_empty(), "no size reached the program: {live:?}");
+}
+
+/// A client that leaves during the repaint (the user switches again at once) leaves the console at its size.
+#[tokio::test]
+async fn leaving_during_the_repaint_restores_the_consoles_size() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let (console, mut watcher) = watched_size_console(&srv, &dir).await;
+
+    let (mut ws, _) = replay_at(&srv, console, 80, 24, true).await;
+    ws.close(None).await.unwrap();
+    drop(ws);
+    let live = read_for(&mut watcher, Duration::from_secs(3)).await;
+    assert_eq!(sizes(&live).last(), Some(&"size 80x24"), "the console ends at its size: {live:?}");
 }
 
 /// A client that never sends a size (an older client, a phone) still gets its replay after a short grace, and asking
