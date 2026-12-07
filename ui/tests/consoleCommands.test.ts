@@ -11,15 +11,19 @@ import {
   agentDefault,
   agentEntries,
   commandOf,
+  consoleDefault,
   consoleEntries,
   customEntries,
   defaultEntry,
+  entryIcon,
   parseCommand,
+  pickerGroups,
   plusAction,
   plusMode,
   removeCustom,
   setAgentDefault,
   setCommand,
+  setConsoleDefault,
   setPlusMode,
   startBody,
   updateCustom,
@@ -214,4 +218,43 @@ test("a custom command is named, typed, edited and removed, and can be the defau
   assert.deepEqual(customEntries(local, "pc-2"), []);
   // Removing it also drops the default that pointed at it, so the "+" falls back to the first agent.
   assert.equal(defaultEntry(agentEntries(local, "pc-1"), agentDefault(local, "pc-1")).id, "agent:gentle-shell");
+});
+
+test("the ¿Qué consola abrir? list: Consolas first, then Agentes, every row with its icon and its default marked", () => {
+  const local = store();
+  setConsoleDefault(local, "pc-1", "shell:git-bash");
+  setAgentDefault(local, "pc-1", "agent:codex");
+  const consoles = consoleEntries(machine, distros, local, "pc-1");
+  const agents = agentEntries(local, "pc-1");
+  const groups = pickerGroups(consoles, agents, consoleDefault(local, "pc-1"), agentDefault(local, "pc-1"));
+  // The two groups, in that order, with every entry of Ajustes in its own order.
+  assert.deepEqual(groups.map((g) => g.title), ["Consolas", "Agentes"]);
+  assert.deepEqual(groups.map((g) => g.kind), ["console", "agent"]);
+  assert.deepEqual(groups[0].entries.map((e) => e.id), consoles.map((e) => e.id));
+  assert.deepEqual(groups[1].entries.map((e) => e.id), agents.map((e) => e.id));
+  // The default of each kind is marked, and it is the row the "+" would open.
+  assert.equal(groups[0].defaultId, "shell:git-bash");
+  assert.equal(groups[1].defaultId, "agent:codex");
+  // Without a choice, the fallbacks Ajustes shows.
+  const fallback = pickerGroups(consoles, agents, null, null);
+  assert.equal(fallback[0].defaultId, consoles[0].id);
+  assert.equal(fallback[1].defaultId, "agent:gentle-shell");
+  // Nothing in either list: no empty group, so no empty heading in the menu.
+  assert.deepEqual(pickerGroups([], [], null, null), []);
+  // Choosing a row starts exactly that entry.
+  const chosen = groups[0].entries[4];
+  assert.deepEqual(startBody(local, "pc-1", chosen), { wsl: true });
+  assert.deepEqual(startBody(local, "pc-1", groups[1].entries[2]), { command: ["codex"] });
+});
+
+test("the custom commands join the picker after their kind's own, and each row's icon is its own", () => {
+  const local = store();
+  const mine = addCustom(local, "pc-1", { name: "Revisor", command: "claude --plan", kind: "agent" });
+  const groups = pickerGroups(consoleEntries(machine, distros, local, "pc-1"), agentEntries(local, "pc-1"), null, mine);
+  assert.equal(groups[1].entries.at(-1)?.id, mine, "the user's agent is last");
+  assert.equal(groups[1].defaultId, mine, "and can be the marked default");
+  // A console row carries the terminal, a known agent its own glyph, an unknown one the generic agent.
+  assert.equal(entryIcon(groups[0].entries[0]), "i-terminal");
+  assert.equal(entryIcon(groups[1].entries[1]), "a-claude");
+  assert.equal(entryIcon(groups[1].entries.find((e) => e.id === mine)!), "i-agent");
 });

@@ -387,3 +387,38 @@ export function removeCustom(store: Store, machine: string, id: string): void {
 export function defaultId(entries: Entry[], saved: string | null): string {
   return defaultEntry(entries, saved).id;
 }
+
+/** One group of the "¿Qué consola abrir?" list: its Spanish heading, its rows and the id of its default. */
+export interface PickerGroup {
+  title: string;
+  kind: Kind;
+  entries: Entry[];
+  /** The row the kind's own default opens, so the list can mark it without rebuilding the rule. */
+  defaultId: string;
+}
+
+/**
+ * The full list behind a right click on "+" (and a long press on the phone): every entry Ajustes → "Consolas y
+ * agentes" lists, Consolas first and Agentes after, each group with its default marked. A group with no rows is left
+ * out, so the menu never draws an empty heading.
+ */
+export function pickerGroups(consoles: Entry[], agents: Entry[], consoleSaved: string | null, agentSaved: string | null): PickerGroup[] {
+  const groups: PickerGroup[] = [];
+  if (consoles.length) groups.push({ title: "Consolas", kind: "console", entries: consoles, defaultId: defaultId(consoles, consoleSaved) });
+  if (agents.length) groups.push({ title: "Agentes", kind: "agent", entries: agents, defaultId: defaultId(agents, agentSaved) });
+  return groups;
+}
+
+/** The agent slots Hydro knows a glyph for, by the row id Ajustes gives them (`icons.ts`' `agentIcon`, by name). */
+const AGENT_ICONS: Record<string, string> = {
+  "agent:gentle-shell": "a-pi",
+  "agent:claude": "a-claude",
+  "agent:codex": "a-codex",
+  "agent:opencode": "a-opencode",
+  "agent:gemini": "a-gemini",
+};
+
+/** A row's sprite symbol: the terminal for a console, its own glyph for a known agent, the generic one otherwise. */
+export function entryIcon(entry: Entry): string {
+  return entry.kind === "console" ? "i-terminal" : (AGENT_ICONS[entry.id] ?? "i-agent");
+}

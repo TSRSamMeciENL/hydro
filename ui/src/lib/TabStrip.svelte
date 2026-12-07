@@ -37,6 +37,7 @@
     onkill,
     onnew,
     onnewmenu,
+    onnewlong,
     ondirty,
     onreveal,
     onrename,
@@ -73,6 +74,8 @@
     onnew: (anchor?: HTMLElement) => void;
     /** Right click, Shift+F10 or the menu key on "+": the two answers, Consola or Agente (`NewMenu.svelte`). */
     onnewmenu?: (anchor: HTMLElement) => void;
+    /** A long press on the phone's "+" (500 ms): the full "¿Qué consola abrir?" list (`ConsolePicker.svelte`). */
+    onnewlong?: (anchor: HTMLElement) => void;
     ondirty: (path: string, dirty: boolean) => void;
     /** Shows the Files view; the tree then gets the reveal request itself. */
     onreveal: () => void;
@@ -428,6 +431,34 @@
     }
     e.preventDefault();
   }
+
+  /**
+   * A phone's long press on "+" (a press without a scroll, 500 ms): the full list of consoles and agents, the same one
+   * a right click opens on the PC. Touch only — a mouse keeps its left click and right click — and the click that
+   * follows the press never opens a second question. Nothing here focuses a field, so no keyboard pops up.
+   */
+  const LONG_PRESS_MS = 500;
+  let hold: { timer: ReturnType<typeof setTimeout> } | null = null;
+  let held = false;
+
+  function startPress(e: PointerEvent) {
+    if (!phone || e.pointerType === "mouse") return;
+    endPress();
+    held = false;
+    const el = e.currentTarget as HTMLElement;
+    hold = {
+      timer: setTimeout(() => {
+        hold = null;
+        held = true;
+        onnewlong?.(el);
+      }, LONG_PRESS_MS),
+    };
+  }
+
+  function endPress() {
+    if (hold) clearTimeout(hold.timer);
+    hold = null;
+  }
 </script>
 
 <div class="strip" class:phone>
@@ -563,13 +594,21 @@
   {/if}
   <button
     class="icon-btn add"
-    title={phone ? "Nueva consola" : "Nueva consola o agente"}
-    aria-label={phone ? "Nueva consola" : "Nueva consola o agente"}
+    title={phone ? "Nueva consola o agente · mantener pulsado para elegir" : "Nueva consola o agente"}
+    aria-label="Nueva consola o agente"
     aria-haspopup={phone ? undefined : "menu"}
-    onclick={(e) => onnew(e.currentTarget)}
+    onpointerdown={phone ? startPress : undefined}
+    onpointerup={phone ? endPress : undefined}
+    onpointercancel={phone ? endPress : undefined}
+    onpointerleave={phone ? endPress : undefined}
+    onclick={(e) => {
+      const long = held;
+      held = false;
+      if (!long) onnew(e.currentTarget);
+    }}
     oncontextmenu={(e) => {
-      if (phone) return;
       e.preventDefault();
+      if (phone) return;
       onnewmenu?.(e.currentTarget);
     }}
     onkeydown={(e) => {
@@ -747,4 +786,6 @@
   .phone .t { max-width: 160px; }
   .phone .tab > button[role="tab"]::before { content: ""; position: absolute; inset: -7px 0; }
   .phone > .icon-btn { width: 40px; height: 40px; align-self: center; border-radius: var(--r-full); }
+  /* A long press on the phone's "+" must not scroll or select the strip: touch-action keeps it a press (phase 13 L13). */
+  .phone > .icon-btn.add { touch-action: none; -webkit-touch-callout: none; user-select: none; }
 </style>

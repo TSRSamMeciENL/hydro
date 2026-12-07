@@ -104,15 +104,16 @@ impl Client {
         Ok(false)
     }
 
-    /// As it attaches at the size the console already has: when this client is the one in use and the console's oldest
-    /// output was trimmed off, makes the program repaint (see [`Console::repaint`]). Returns whether it did, so the
-    /// attach waits for the repaint before the replay.
-    pub fn repaint_trimmed(&self) -> anyhow::Result<bool> {
+    /// As it attaches at the size the console already has, after its replay: when this client is the one in use, makes
+    /// the running program repaint, since a replay is not a frame (console-repaint S4). The console is one row short
+    /// until the returned [`Repaint`] is dropped, which gives it back its size: hold it until the program drew that
+    /// grid, or it reads only the final size, which it already had, and repaints nothing.
+    pub fn repaint(&self) -> Option<Repaint> {
         let sizes = self.console.sizes.lock().unwrap();
         if sizes.active != Some(self.id) {
-            return Ok(false);
+            return None;
         }
-        self.console.repaint()
+        matches!(self.console.shrink(), Ok(true)).then(|| Repaint { console: Arc::clone(&self.console) })
     }
 
     /// Writes what the client sent. The user typing or clicking makes it the client in use, and its size is applied
@@ -138,6 +139,17 @@ impl Client {
 
 fn log_size(console: &Console, client: u64, cols: u16, rows: u16, applied: bool, reason: &str) {
     tracing::debug!(console = %console.id, client, cols, rows, applied, reason, "console size");
+}
+
+/// A console held one row short of its size so its program repaints; dropping it gives the console back its size.
+pub struct Repaint {
+    console: Arc<Console>,
+}
+
+impl Drop for Repaint {
+    fn drop(&mut self) {
+        self.console.restore_size();
+    }
 }
 
 impl Drop for Client {
@@ -393,16 +405,11 @@ impl Console {
         Ok(applied?)
     }
 
-    /// Makes a running program whose last full frame may be gone from the scrollback repaint, at the size it has: one
-    /// row less, then back. A TUI redraws only what changed, so a replay without that frame is a mosaic of redraws on
-    /// a blank screen (console-repaint S1). Returns whether it resized; a scrollback that never lost output changes
-    /// nothing.
-    fn repaint(&self) -> anyhow::Result<bool> {
-        {
-            let shared = self.shared.lock().unwrap();
-            if shared.exit.is_some() || !shared.scrollback.cut {
-                return Ok(false);
-            }
+    /// Resizes a running program's terminal one row short of the console's size, which stays the console's size, so the
+    /// program repaints for the grid it gets (see [`Client::repaint`]). Returns whether it resized.
+    fn shrink(&self) -> anyhow::Result<bool> {
+        if self.shared.lock().unwrap().exit.is_some() {
+            return Ok(false);
         }
         let size = self.size.lock().unwrap();
         let Some((cols, rows)) = *size else { return Ok(false) };
@@ -410,8 +417,16 @@ impl Console {
         let Some(pty) = master.as_ref() else { return Ok(false) };
         let other = if rows > MIN_ROWS { rows - 1 } else { rows + 1 };
         pty.resize(PtySize { rows: other, cols, pixel_width: 0, pixel_height: 0 })?;
-        pty.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })?;
         Ok(true)
+    }
+
+    /// Gives the program's terminal the console's size again after [`Console::shrink`].
+    fn restore_size(&self) {
+        let size = self.size.lock().unwrap();
+        let Some((cols, rows)) = *size else { return };
+        if let Some(pty) = self.master.lock().unwrap().as_ref() {
+            let _ = pty.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+        }
     }
 
     pub fn kill(&self) {
@@ -449,15 +464,12 @@ impl Console {
 struct Scrollback {
     bytes: VecDeque<u8>,
     trimmed: crate::modes::Modes,
-    /// Whether any output was trimmed off: the replay may then miss the program's last full frame.
-    cut: bool,
 }
 
 impl Scrollback {
     fn push(&mut self, data: &[u8]) {
         self.bytes.extend(data);
         let excess = self.bytes.len().saturating_sub(SCROLLBACK_BYTES);
-        self.cut |= excess > 0;
         let trimmed: Vec<u8> = self.bytes.drain(..excess).collect();
         self.trimmed.feed(&trimmed);
         // A sequence cut in two goes whole, so a replay neither misses it nor starts with its tail.
