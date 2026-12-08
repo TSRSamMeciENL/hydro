@@ -41,7 +41,7 @@ export interface Attachment {
 
 /** working: printing output; waiting: quiet, most likely waiting for you (the only state that alerts); starting:
  * just started and loading; idle: quiet and nothing says it waits for you. */
-export type AgentState = "working" | "waiting" | "starting" | "idle";
+export type AgentState = "working" | "waiting" | "starting" | "idle" | "error";
 
 /** What an agent reported doing through its hooks: a tool call, its question, or a summary of its answer. */
 export interface AgentActivity {
