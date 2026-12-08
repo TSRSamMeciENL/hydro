@@ -13,6 +13,7 @@ you rely on one.
 | Terminal state guess | `src/activity.rs:14-21,73` |
 | Agent detection, launcher chain, subagents | `src/agents.rs:62,89,116` |
 | Hook signals; installer; hooks in a distro; Pi extension | `src/hooks.rs:101`, `src/hooks/install.rs:264`, `src/hooks/wsl.rs:40`, `assets/pi-hooks.mjs` |
+| Subagents and background jobs of a console's Pi, and their cancel channel | `src/helpers.rs`, `api.rs` `list_helpers`/`cancel_helper`/`helpers_poll` |
 | Process tree, kill, ancestors | `src/procs.rs:45,145,177` |
 | Auth, devices, pairing, lockout | `src/auth.rs:63`, `src/devices.rs:163`, `src/pairing.rs:26`, `src/limit.rs:8-10` |
 | Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/tailscale.rs:22` |
@@ -73,6 +74,10 @@ you rely on one.
     it uses the terminal guess, which can never be `Waiting` for pi/claude/codex (`:226`). Subagents above 0
     force `Working` with "N subagent(s) running" unless the agent is waiting (`:232`). `hooks` is
     `reporting`/`silent` only for pi/claude/codex.
+  - `apply_hook` also parks a report a `SubagentWait` replaced (`parked`, pruned with the consoles) and gives it
+    back on `SubagentDone`; any other signal drops it. `notify` reads `hooks::Notice` for a title ("te espera",
+    "ha terminado", "se detuvo con error", "canceló su turno") and a body, and pushes an error or a question at
+    high priority and a cancelled turn at normal.
   - `apply_hook` drops a hook with one `info!` line when no agent has been found yet, the kind differs, or the
     sender is not in the main chain. Before dropping, it falls back to a fresh `tree_now` in case a launcher just
     started the real agent. An accepted hook marks the console `hooked`. A settling `Set{Idle, notify}` recounts
@@ -88,7 +93,7 @@ you rely on one.
 
 - `router` (`:68`). Routes inside the `auth::require_token` layer (`:103`): spaces, consoles, files, git, github,
   processes, `fs/dirs`, `wsl/distros`, shutdown, devices, `devices/self/push`, audit, orphans, machine, preferences,
-  updates, events. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` (`hooks::BODY_LIMIT`) and `/health`
+  updates, events, `consoles/{id}/helpers` and `consoles/{id}/helpers/cancel`. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` and `/hooks/{agent}/helpers` (`hooks::BODY_LIMIT`) and `/health`
   (header `x-hydrod-pid`). The fallback is a JSON 404 `not found`. `cors::cors` wraps all of `/api`. The UI is
   served from `ui_dir` with an SPA fallback.
 - Constants: `UPLOAD_LIMIT` 1 GiB, `PAIR_LIMIT` 4096, `DEVICE_FIELD_MAX` 64 characters.
@@ -104,6 +109,10 @@ you rely on one.
   `BODY_LIMIT` 64 KiB (413 `hook event too large`); a larger distro body is reduced by `hooks::shrink`. Then bad
   JSON → 400 `invalid JSON`, `x-hydro-distro` is validated (`hooks::wsl::valid_distro`), and the hook is queued and
   answered 204 within `HOOK_REPLY`.
+- `hook_console` shares the hook checks (local only, the console's own secret, lockout) between `agent_hook` and
+  `helpers_poll`. `list_helpers`/`cancel_helper` are ordinary authenticated routes (owner or a paired device):
+  `pi_main` names the console's Pi main agent (and its chain), `helpers::Registry` holds what it reported, and every
+  cancel is audited `helper.cancel` `{console_id, kind, result}` — never an id or a label.
 - `stream_console` (`:638`): `join` → trimmed modes + scrollback as one binary frame → `{"type":"replayed"}` →
   `{"type":"exit"}` if the console exited → live binary output. Text frames `ClientMsg::Input`/`Resize{cols, rows,
   in_use?}`.
@@ -190,19 +199,27 @@ you rely on one.
     characters and 64 array items; `CONSOLE_HEADER` `x-hydro-console` (`:29`); `PIDS_HEADER` `x-hydro-pids` (`:33`);
     `LINUX_HEADER` `x-hydro-linux` (`:37`, Linux ancestors as `pid:name`); `DISTRO_HEADER` `x-hydro-distro` (`:40`,
     `WSL_DISTRO_NAME`); `LINUX_BODY_LIMIT` 1 MiB (`:44`); `PIDS_MAX` 16.
-  - `Signal::{Ignore, Clear, Remind, Set{state,text,notify}}`, `Reported`, `Finish`, `signal(agent, event)`
-    (`:101`).
+  - `Signal::{Ignore, Clear, Remind, PromptEnd, SubagentWait, SubagentDone, Activity{text}, Jobs{running},
+    Set{state,text,notice}}`, `Notice::{Waiting, Finished, Failed, Cancelled}`, `Reported`, `Finish`,
+    `signal(agent, event)` (`:101`), and `SUBAGENT_ASKS` ("Un subagente necesita respuesta"), the only text a
+    subagent's question ever gets. `Notice` decides a notification's title, body and priority.
   - Claude and Codex: events with `agent_id` → Ignore. `SessionStart` → Remind. `UserPromptSubmit`,
     `PreToolUse` and `PostToolUse` → Working. `PermissionRequest` → Waiting + notify. `Notification`
     `idle_prompt` (or an untyped "waiting for your input") → Remind. `permission_prompt`, `elicitation_dialog`,
     `elicitation_url_dialog` and untyped → Waiting + notify. `Stop` → Idle + notify. `SessionEnd` → Clear.
   - Codex `notify` (`type`): `agent-turn-complete` → Idle + notify, `approval-requested` → Waiting + notify.
-  - Pi: `child` or a mode other than `tui` → Ignore. `session_start` → Remind. `agent_start` and
+  - Pi: `child` or a mode other than `tui` → Ignore. `session_start` → Remind. `session_shutdown` with
+    `reason: "quit"` → Clear (a reload, a new session, a resume or a fork → Ignore). `agent_start` and
     `tool_execution_start` → Working. `ui_prompt_start` → Waiting + notify, except an untitled `kind: "custom"`
     prompt (Pi never titles `ctx.ui.custom`; gentle-shell's Panel is one): Ignore unless `tool_asks`, that is a
-    tool in `tools` is named `ask_user…` or exactly `gentle_review`. `ui_prompt_end` → `PromptEnd`: Working
-    only when the last report was Waiting.
-    `agent_settled` → Idle + notify.
+    tool in `tools` is named `ask_user…` or exactly `gentle_review`. `blocked_start` (gentle-shell's
+    `herdr:blocked`, with the label it blocks on) → Waiting + notify; `blocked_end` and `ui_prompt_end` →
+    `PromptEnd`: Working only when the last report was Waiting. `agent_settled` says how the run ended in
+    `outcome`: `error` → Error + notify (failed), `aborted` → Idle + notify (cancelled), anything else (and an
+    older extension naming none) → Idle + notify (finished). `subagent_wait` → `SubagentWait` (Waiting with
+    `SUBAGENT_ASKS`, notify once, the report before it parked), `subagent_done` → `SubagentDone` (gives that
+    report back, or Clear when there was none). `compacting` → Working "Compactando contexto"; `activity` →
+    `Activity` (a failed compaction, a provider limit, `Todos d/t`) with no state change and no notification.
   - `text` makes one line of at most 200 characters ending in `…`. `shrink` (`:266`) reduces a payload to the
     forward caps, the same way `hydrod hook` does, so a hook from a distro may be up to `LINUX_BODY_LIMIT`.
   - `linux_pids` (`:219`) parses `x-hydro-linux` (at most `PIDS_MAX`, `pid:name`); `linux_rows` (`:234`) turns them
@@ -256,6 +273,19 @@ you rely on one.
     with a 2 s timeout, swallowing errors.
   - Events: `session_start`, `agent_start`, `tool_execution_start`, `ui_prompt_start` (with Pi's `kind` and
     `tools`, the tools running then, tracked by call id), `ui_prompt_end`, `agent_settled`. Tests: `assets/pi-hooks.test.mjs`.
+
+## helpers.rs — a console's subagents and background jobs (S11)
+
+- `helperList` of an agent's Pi extension is posted on `POST /api/hooks/{agent}/helpers`, which holds that request open
+  (the channel a cancel travels back on) — see `api-contract.md` §Hooks. This module owns only what hydrod keeps.
+- `Registry` (`:default`) per console: the reporting main agent `pid`, when it last reported, the `Vec<Helper>`, the
+  queued `Command`s and the `Notify` that wakes the console's open poll. `report`/`list`/`queue`/`take`/`nudge`/
+  `forget`; a list is served only for the pid that reported it and only within `TTL` 60 s, so an agent that exited or
+  restarted leaves nothing. `poll_timeout` is `POLL` 10 s, and `set_poll_timeout` lets tests never hold a request.
+- `parse_body` takes a report whole or not at all: ≤ `LIST_MAX` 50 entries, kind `subagent|job`, id ≤ 128, status ≤ 32,
+  label ≤ 120, no control characters (an escape in a label would be painted); `state_of` rolls gentle-pi's task and job
+  statuses into `HelperState` (`queued|running|waiting|done|failed|cancelled`), and an unknown word drops the report.
+  Wire types: `Helper`, `HelperKind`, `HelperState` (`hydro-proto`).
 
 ## auth.rs
 
@@ -325,8 +355,9 @@ you rely on one.
   expiry.
 - `Transport` trait (`:47`); `Google` uses reqwest with rustls. `ServiceAccount::parse` never quotes the file.
   JWTs are RS256 signed with ring.
-- The message carries `android.priority HIGH`, `ttl 3600s`, `channel_id agents` and `tag` = console id, plus
-  data `{console_id, space_id, device_id}` and, for a waiting permission request, `approval_id` (`approve.rs`).
+- The message carries `android.priority` `HIGH` for a question or an error and `NORMAL` for a cancelled turn
+  (`Notice.priority`), `ttl 3600s`, `channel_id agents` and `tag` = console id, plus data
+  `{console_id, space_id, device_id}` and, for a waiting permission request, `approval_id` (`approve.rs`).
 - 404 or `UNREGISTERED` → `Outcome::Unregistered`: the token is dropped and `push.removed` is audited. A 401
   clears the cached access token.
 - `setup` copies the file through a temp file and a rename (mode 0600 on Unix; plain write on Windows, inside the
@@ -581,4 +612,6 @@ you rely on one.
   `UpdateAccess` `unknown|none|requested|invited|granted`, `UpdateSignIn{user_code, verification_uri, expires_at}`,
   `UpdateLatest{version, published_at, notes_url, apk_url?}`, `UpdateInstall{state, error?}` with `UpdateInstallState`
   `downloading|verifying|launching|failed`.
+- Helpers (`:139`): `Helper{kind, id, state, label}` with `HelperKind` `subagent|job` and `HelperState`
+  `queued|running|waiting|done|failed|cancelled` (a closed roll-up, so no client derives a state from a raw word).
 - Add new fields with `#[serde(default)]` so older clients and daemons keep parsing.

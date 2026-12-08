@@ -67,6 +67,8 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 | `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:272-280` |
 | `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:527-547` |
 | `POST /api/consoles/{id}/focus` | → 204 (empty); audits `console.focused` `{console_id, space_id, title}` and broadcasts a `focus` event (the desktop app raises its window and opens that console); for outside apps (phase 19; public guide `docs/integrations.md`) | 404 `console not found`; 401 `unauthorized` | `api.rs` |
+| `GET /api/consoles/{id}/helpers` | → `Helper[]` `{kind: "subagent"\|"job", id, state, label}`; the subagents and background jobs the console's Pi reported, `state` ∈ `queued \| running \| waiting \| done \| failed \| cancelled`, `[]` when its main agent reports nothing (another agent, or none yet). Never a command, prompt, path or output. Reading wakes the agent's own poll, so the next read already holds the report it just asked for | 404 `consola no encontrada` | `api.rs` `list_helpers`, `helpers.rs` |
+| `POST /api/consoles/{id}/helpers/cancel` | `{kind: "subagent"\|"job", id: "<opaque>"}` → 200 `{queued: true}`: the command travels on the agent's own helper poll and stops it in its own registry; audits `helper.cancel` `{console_id, kind, result}` — never an id or a label | 404 `consola no encontrada`; 404 `esa tarea ya no está en marcha` (not listed right now, or a main agent restarted; nothing changes); 401 `no autorizado` | `api.rs` `cancel_helper`, `helpers.rs` |
 | `GET /api/consoles/viewed` | → `{console_ids: string[]}`: distinct consoles a UI client shows right now while visible and focused (UUID-sorted, may be `[]`) | 401 `unauthorized` | `api.rs` |
 
 `Console.agent` = `AgentInfo` `{kind, label, pid, state, activity?: {text, since}, source: "hook"|"terminal",
@@ -402,6 +404,12 @@ Sent by `hydrod hook <agent> [json]` (`main.rs:488-530`) or the Pi extension (`c
   kind?, tools?, last_message?, prompt?}` (`child` or `mode != "tui"` ignored). Mapping in `hooks.rs:97-162`: only
   PermissionRequest, permission/elicitation Notifications, Codex `approval-requested` and Pi `ui_prompt_start` make
   an agent **waiting**; `SessionStart`/`session_start`/`idle_prompt` are idle reminders, never waiting.
+- `POST /api/hooks/pi/helpers` (`api.rs` `helpers_poll`, `helpers.rs`): the Pi extension's helper channel, under the
+  same headers and checks as `POST /api/hooks/{agent}` (local only, the console's own secret, lockout), for `pi` only.
+  Body `{helpers: [{kind, id, status, label}]}` (≤ 50 entries; a report Hydro cannot read as a whole → 400 `lista de
+  tareas inválida`, previous list untouched). Answer `{command: {kind, id}}` or `{command: null}`: one queued cancel,
+  else the request is held up to `helpers::POLL` (10 s, `set_helpers_poll` in tests), or until a client reads the list.
+  Only the console's main agent chain is answered; anyone else gets 204 and nothing.
 - Console env set by hydrod: `HYDRO_URL` (listen address, loopback when bound to 0.0.0.0), `HYDRO_CONSOLE_ID`,
   `HYDRO_HOOK_SECRET` (`console.rs:204-206`, `lib.rs:1070-1074`), plus `WSLENV` listing the three so they reach an
   agent inside a distro (`console.rs:207-210`). Never print them. Detail:

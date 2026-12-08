@@ -65,6 +65,12 @@ test("Processes chip of an idle agent reads Idle, with no working dot", () => {
   assert.equal(consoleLabel(c), "Inactivo");
 });
 
+test("Processes chip of a failed turn reads Error, in its own red chip", () => {
+  const c = proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "error" }, idle_secs: 0 });
+  assert.equal(consoleStatus(c), "error");
+  assert.equal(consoleLabel(c), "Error");
+});
+
 test("Processes chip keeps Needs you for waiting agents and the idle wording for the rest", () => {
   assert.equal(consoleLabel(proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "waiting" } })), "Te necesita");
   assert.equal(consoleLabel(proc({ agent: { kind: "pi", label: "Pi", pid: 1, state: "working" }, idle_secs: 0 })), "activa ahora");

@@ -26,7 +26,7 @@ export function commitAgent(c: CommitInfo): string | null {
   return null;
 }
 
-export type ConsoleStatus = "working" | "waiting" | "starting" | "idle" | "exited";
+export type ConsoleStatus = "working" | "waiting" | "starting" | "idle" | "error" | "exited";
 
 /** The chip of a console: an agent's own state wins over output activity (output in the last 5 s). */
 export function consoleStatus(c: ConsoleProcess): ConsoleStatus {
@@ -39,6 +39,7 @@ export function consoleStatus(c: ConsoleProcess): ConsoleStatus {
 export function consoleLabel(c: ConsoleProcess): string {
   const status = consoleStatus(c);
   if (status === "waiting") return "Te necesita";
+  if (status === "error") return "Error";
   if (status === "starting") return "Iniciando";
   if (status === "idle" && c.agent) return "Inactivo";
   return idleLabel(c);

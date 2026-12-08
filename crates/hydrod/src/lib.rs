@@ -18,6 +18,7 @@ mod dpapi;
 mod files;
 mod git;
 mod github;
+mod helpers;
 pub mod hooks;
 mod limit;
 mod modes;
@@ -37,7 +38,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 
 use axum::Router;
-use hydro_proto::{AgentActivity, AgentInfo, AgentSource, AgentState, AuditActor, DaemonEvent, HookHealth, ProcInfo};
+use hydro_proto::{AgentActivity, AgentInfo, AgentSource, AgentState, AuditActor, DaemonEvent, HookHealth, NotifyPriority, ProcInfo};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -190,6 +191,8 @@ struct Inner {
     listeners: tokio_util::sync::CancellationToken,
     /// What each console's agent last reported through its hooks.
     reported: Mutex<HashMap<Uuid, hooks::Reported>>,
+    /// The report a waiting subagent's console had before it asked, to give back once no subagent waits.
+    parked: Mutex<HashMap<Uuid, Option<hooks::Reported>>>,
     /// The main agent process each console last accepted a hook from: its hooks are reporting.
     hooked: Mutex<HashMap<Uuid, u32>>,
     /// Each console's agent as last streamed to `/api/events`.
@@ -211,6 +214,9 @@ struct Inner {
     approvals: approve::Approvals,
     /// How long such a request waits: [`approve::WAIT`] in production, shortened by tests.
     approval_wait: Mutex<std::time::Duration>,
+    /// Each console's subagents and background jobs, as its main agent's helper poll last reported them, and the
+    /// cancels waiting for that poll ([`helpers`]).
+    helpers: helpers::Registry,
     /// Sends notifications to the devices' phones.
     push: push::Push,
     /// GitHub sign-in, access and update state for this machine.
@@ -311,6 +317,7 @@ impl Daemon {
                 tailscale_op: tokio::sync::Mutex::new(()),
                 listeners: tokio_util::sync::CancellationToken::new(),
                 reported: Mutex::new(HashMap::new()),
+                parked: Mutex::new(HashMap::new()),
                 hooked: Mutex::new(HashMap::new()),
                 streamed: Mutex::new(HashMap::new()),
                 exited: Mutex::new(HashSet::new()),
@@ -321,6 +328,7 @@ impl Daemon {
                 repaint_grace: Mutex::new(api::REPAINT_GRACE),
                 approvals: approve::Approvals::default(),
                 approval_wait: Mutex::new(approve::WAIT),
+                helpers: helpers::Registry::default(),
                 push,
                 updates,
                 reveal: Mutex::new(Arc::new(reveal::Explorer)),
@@ -367,12 +375,12 @@ impl Daemon {
         };
         let reporting = self.inner.hooked.lock().unwrap().get(&console.id) == Some(&found.pid);
         let hooks = has_hooks.then_some(if reporting { HookHealth::Reporting } else { HookHealth::Silent });
-        if found.subagents > 0 && state != AgentState::Waiting {
+        if found.subagents > 0 && !matches!(state, AgentState::Waiting | AgentState::Error) {
             state = AgentState::Working;
             let plural = if found.subagents == 1 { "" } else { "s" };
             let text = format!("{} subagente{plural} en marcha", found.subagents);
             activity = Some(AgentActivity { text, since: found.subagents_since });
-        } else if found.jobs > 0 && state != AgentState::Waiting {
+        } else if found.jobs > 0 && !matches!(state, AgentState::Waiting | AgentState::Error) {
             // Pi's own registry (`bash_background`, `monitor`) is background work of this agent, not a subagent.
             state = AgentState::Working;
             let plural = if found.jobs == 1 { "" } else { "s" };
@@ -546,7 +554,7 @@ impl Daemon {
             tracing::info!("{} hook for console {} dropped: {why}", kind.id, console.id);
             false
         };
-        let settles = matches!(signal, hooks::Signal::Set { state: AgentState::Idle, notify: true, .. });
+        let settles = matches!(signal, hooks::Signal::Set { notice: Some(hooks::Notice::Finished), .. });
         // A hook carrying Linux ancestors is judged by those alone: a Linux pid is never looked up in Windows'
         // process table.
         let checked = match linux {
@@ -574,6 +582,12 @@ impl Daemon {
         let subagents = counted.unwrap_or(accepted.subagents);
         let since = rfc3339(self.inner.clock.wall());
         let notify = {
+            // The report a waiting subagent replaced, given back when the last one is answered; a hook that reports a
+            // state of its own, or a cleared session, drops it.
+            let mut parked = self.inner.parked.lock().unwrap();
+            if !matches!(signal, hooks::Signal::SubagentWait | hooks::Signal::SubagentDone) {
+                parked.remove(&console.id);
+            }
             let mut reported = self.inner.reported.lock().unwrap();
             let previous = reported.get(&console.id).filter(|r| r.of(kind.id, pid)).cloned();
             let report = |state, text, finish| hooks::Reported { kind: kind.id, pid, state, text, since: since.clone(), finish };
@@ -602,26 +616,59 @@ impl Daemon {
                 }
                 // Only the count is kept: no job's command, label, path or output can be stored from it.
                 hooks::Signal::Jobs { .. } => None,
-                hooks::Signal::Set { state, text, notify } => {
+                // New text for the state it is in: no state change, no notification.
+                hooks::Signal::Activity { text } => {
+                    if let Some(r) = previous {
+                        reported.insert(console.id, hooks::Reported { text, since, ..r });
+                    }
+                    None
+                }
+                hooks::Signal::SubagentWait => {
+                    // Parked once, so a second subagent asking does not replace what the agent was doing.
+                    if previous.as_ref().map(|r| r.state) != Some(AgentState::Waiting) {
+                        parked.insert(console.id, previous.clone());
+                    }
+                    let text = Some(hooks::SUBAGENT_ASKS.to_string());
+                    let changed = previous.as_ref().map(|r| r.state) != Some(AgentState::Waiting);
+                    reported.insert(console.id, report(AgentState::Waiting, text.clone(), None));
+                    changed.then(|| (hooks::Notice::Waiting, text))
+                }
+                hooks::Signal::SubagentDone => {
+                    // Only the subagent's own wait is given back: a question of the main agent stays one.
+                    let waiting = previous.filter(|r| r.state == AgentState::Waiting && r.text.as_deref() == Some(hooks::SUBAGENT_ASKS));
+                    if waiting.is_some() {
+                        match parked.remove(&console.id).flatten() {
+                            Some(before) => {
+                                reported.insert(console.id, before);
+                            }
+                            None => {
+                                reported.remove(&console.id);
+                            }
+                        }
+                    }
+                    None
+                }
+                hooks::Signal::Set { state, text, notice } => {
                     let changed = previous.as_ref().map(|r| r.state) != Some(state);
-                    let (notice, finish) = match previous {
+                    let (said, finish) = match previous {
                         // Settled again while its subagents run: still held back.
                         Some(r) if !changed => (None, r.finish),
-                        _ if notify && state == AgentState::Idle && (subagents > 0 || jobs > 0 || unknown) => (None, Some(hooks::Finish { clear_since: None })),
-                        _ => (notify.then(|| (state, text.clone())), None),
+                        // Only a finished turn waits for the subagents and jobs that still run.
+                        _ if notice == Some(hooks::Notice::Finished) && (subagents > 0 || jobs > 0 || unknown) => (None, Some(hooks::Finish { clear_since: None })),
+                        _ => (notice.map(|n| (n, text.clone())), None),
                     };
                     reported.insert(console.id, report(state, text, finish));
-                    notice
+                    said
                 }
             }
         };
         self.publish_agent(console);
-        let Some((state, text)) = notify else { return true };
+        let Some((notice, text)) = notify else { return true };
         let space = {
             let store = self.inner.store.lock().await;
             store.spaces.iter().find(|s| s.id == console.space_id).map(|s| s.name.clone())
         };
-        self.notify(console, kind, state, text, space);
+        self.notify(console, kind, notice, text, space);
         true
     }
 
@@ -790,19 +837,26 @@ impl Daemon {
         }
     }
 
-    /// Notifies that the console's main agent `kind` waits for the user or finished, named by its detected kind.
-    fn notify(&self, console: &Console, kind: agents::Kind, state: AgentState, text: Option<String>, space: Option<String>) {
-        let (what, fallback) = if state == AgentState::Waiting {
-            ("te espera", "Esperando tu respuesta")
-        } else {
-            ("ha terminado", "Terminó su turno")
+    /// Notifies that the console's main agent `kind` waits for the user, finished, failed or was cancelled, named by
+    /// its detected kind. The notice decides the title, the text and how urgently it is pushed.
+    fn notify(&self, console: &Console, kind: agents::Kind, notice: hooks::Notice, text: Option<String>, space: Option<String>) {
+        use hooks::Notice;
+        let (what, fallback, priority) = match notice {
+            Notice::Waiting => ("te espera", "Esperando tu respuesta", NotifyPriority::High),
+            Notice::Finished => ("ha terminado", "Terminó su turno", NotifyPriority::High),
+            Notice::Failed => ("se detuvo con error", "Se detuvo con error", NotifyPriority::High),
+            Notice::Cancelled => ("canceló su turno", "Cancelado", NotifyPriority::Normal),
         };
         let title = match space {
             Some(name) => format!("{} {what} en {name}", kind.label),
             None => format!("{} {what}", kind.label),
         };
-        let body = text.unwrap_or_else(|| fallback.into());
-        let event = DaemonEvent::Notify { console_id: console.id, space_id: console.space_id, kind: kind.id.into(), title, body };
+        // An error or a cancelled turn says exactly that: what the agent had answered is not the news.
+        let body = match notice {
+            Notice::Failed | Notice::Cancelled => fallback.into(),
+            Notice::Waiting | Notice::Finished => text.unwrap_or_else(|| fallback.into()),
+        };
+        let event = DaemonEvent::Notify { console_id: console.id, space_id: console.space_id, kind: kind.id.into(), title, body, priority };
         let _ = self.inner.events.send(event);
     }
 
@@ -953,13 +1007,14 @@ impl Daemon {
         self.inner.linux_distros.lock().unwrap().retain(|id, _| linux_found.contains(id));
         let live: HashSet<Uuid> = consoles.iter().map(|c| c.id).collect();
         self.inner.reported.lock().unwrap().retain(|id, _| live.contains(id));
+        self.inner.parked.lock().unwrap().retain(|id, _| live.contains(id));
         self.inner.hooked.lock().unwrap().retain(|id, _| live.contains(id));
         // A closed console's worker ends once it applied what was queued.
         self.inner.hook_queues.lock().unwrap().retain(|id, _| live.contains(id));
         self.inner.streamed.lock().unwrap().retain(|id, _| live.contains(id));
         for (id, kind, text) in finished {
             if let Some(console) = consoles.iter().find(|c| c.id == id) {
-                self.notify(console, kind, AgentState::Idle, text, names.get(&console.space_id).cloned());
+                self.notify(console, kind, hooks::Notice::Finished, text, names.get(&console.space_id).cloned());
             }
         }
         // Agents found, gone, or changing state with time (the terminal guess, a hook going stale).
@@ -1193,6 +1248,13 @@ impl Daemon {
         *self.inner.approval_wait.lock().unwrap() = by;
     }
 
+    /// How long a console's helper poll is held before it is answered without a command; for tests, which set it to
+    /// zero so no request is held.
+    #[doc(hidden)]
+    pub fn set_helpers_poll(&self, wait: std::time::Duration) {
+        self.inner.helpers.set_poll_timeout(wait);
+    }
+
     /// Where the daemon listens, for its consoles' `HYDRO_URL` and for telling local hook clients apart. Replaces the
     /// address given before; listeners added for Tailscale stay.
     pub fn set_listen(&self, addr: SocketAddr) {
@@ -1411,6 +1473,8 @@ impl Daemon {
     fn remove_console(&self, id: Uuid) -> Option<Arc<Console>> {
         let mut consoles = self.inner.consoles.lock().unwrap();
         let idx = consoles.iter().position(|c| c.id == id)?;
+        // Its helpers went with its agent; a cancel queued for them is never delivered.
+        self.inner.helpers.forget(id);
         Some(consoles.remove(idx))
     }
 
@@ -1511,13 +1575,13 @@ async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Rec
             }
             Err(RecvError::Closed) => return,
         };
-        let DaemonEvent::Notify { console_id, space_id, title, body, .. } = event else { continue };
+        let DaemonEvent::Notify { console_id, space_id, title, body, priority, .. } = event else { continue };
         let Some(inner) = inner.upgrade() else { return };
         let daemon = Daemon { inner };
         // A console with a permission request waiting for the phone's answer offers it in the notification. The id is
         // looked up here, from the request the hook opened, so the event clients read carries nothing new.
         let approval = daemon.pending_approval(console_id);
-        daemon.push_notice(push::Notice { console_id, space_id, title, body, approval }, &limit).await;
+        daemon.push_notice(push::Notice { console_id, space_id, title, body, approval, priority }, &limit).await;
     }
 }
 

@@ -41,7 +41,7 @@ export interface Attachment {
 
 /** working: printing output; waiting: quiet, most likely waiting for you (the only state that alerts); starting:
  * just started and loading; idle: quiet and nothing says it waits for you. */
-export type AgentState = "working" | "waiting" | "starting" | "idle";
+export type AgentState = "working" | "waiting" | "starting" | "idle" | "error";
 
 /** What an agent reported doing through its hooks: a tool call, its question, or a summary of its answer. */
 export interface AgentActivity {
@@ -62,6 +62,20 @@ export interface AgentInfo {
   /** Pi, Claude Code and Codex only: whether its hooks reach the daemon; absent from older daemons (unknown). */
   hooks?: "reporting" | "silent";
 }
+
+/** A helper of a console's main Pi agent: one of its subagents or one of its background jobs
+ * (`GET /consoles/{id}/helpers`, agent-state-precision S11). Never a command, prompt, path or output. */
+export interface Helper {
+  kind: "subagent" | "job";
+  /** Opaque: only ever sent back with a stop (`POST /consoles/{id}/helpers/cancel`). */
+  id: string;
+  state: HelperState;
+  /** The label its owner set: a subagent's agent name, or a job's own; never derived from a command. */
+  label: string;
+}
+
+/** What a helper is doing, in the daemon's closed vocabulary; the UI never maps a raw status itself. */
+export type HelperState = "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
 
 export interface Space {
   id: string;

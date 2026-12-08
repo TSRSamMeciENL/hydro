@@ -84,7 +84,7 @@
     });
   }
 
-  const chip = { working: "working", waiting: "waiting", starting: "starting", idle: "", exited: "" };
+  const chip = { working: "working", waiting: "waiting", starting: "starting", error: "error", idle: "", exited: "" };
 </script>
 
 <div class="procs">
@@ -168,7 +168,7 @@
   .main { flex: 1; min-width: 160px; display: flex; flex-direction: column; }
   .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .muted { color: var(--on-surface-variant); font: var(--t-meta); }
-  .chip.status:not(.working):not(.waiting) { background: var(--surface-highest); }
+  .chip.status:not(.working):not(.waiting):not(.error) { background: var(--surface-highest); }
   .chip.hooks { background: var(--surface-highest); color: var(--on-surface-variant); }
   .chip.hooks.silent { color: var(--waiting); }
   .chev :global(svg) { transition: rotate 0.15s; }
