@@ -10,6 +10,12 @@ use uuid::Uuid;
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+/// How long a test waits for a console's output. The release runner first starts PowerShell (and, for `Add-Type`,
+/// compiles it) in several seconds, with the suite's heavier programs running beside it: the same four tests took
+/// 2.6-10.4 s of a 15 s budget there (release run 48142615682), so a couple of seconds of extra load timed them out.
+/// A console that never answers still fails, just later.
+const WAIT: Duration = Duration::from_secs(60);
+
 fn print_cmd(text: &str) -> Vec<String> {
     if cfg!(windows) {
         vec!["cmd.exe".into(), "/C".into(), format!("echo {text}")]
@@ -42,7 +48,7 @@ async fn connect(srv: &common::TestServer, console: Uuid) -> Ws {
 async fn read_until(ws: &mut Ws, needle: &str, want_exit: bool) -> (String, Option<ServerMsg>) {
     let mut out = Vec::new();
     let mut exit = None;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let done = String::from_utf8_lossy(&out).contains(needle) && (!want_exit || exit.is_some());
         if done {
@@ -404,7 +410,7 @@ async fn pty_size(ws: &mut Ws, n: u32) -> (u16, u16) {
     send(ws, json!({ "type": "input", "data": line })).await;
     let marker = format!("wh{n}:");
     let mut out = Vec::new();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let text = String::from_utf8_lossy(&out).into_owned();
         if let Some(at) = text.find(&marker).map(|i| i + marker.len()) {
@@ -568,7 +574,7 @@ async fn a_clients_first_size_reaches_the_console_before_its_replay() {
     let mut ws = connect(&srv, c.id).await;
     resize_in_use(&mut ws, 160, 45, true).await;
     let mut replay = Vec::new();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let frame = tokio::time::timeout_at(deadline, ws.next())
             .await
@@ -802,7 +808,7 @@ async fn replay(srv: &common::TestServer, console: Uuid) -> Vec<u8> {
     let mut ws = connect(srv, console).await;
     let mut out = Vec::new();
     loop {
-        let frame = tokio::time::timeout(Duration::from_secs(15), ws.next()).await.expect("replayed marker");
+        let frame = tokio::time::timeout(WAIT, ws.next()).await.expect("replayed marker");
         match frame {
             Some(Ok(Message::Binary(b))) => out.extend_from_slice(&b),
             Some(Ok(Message::Text(t))) if matches!(serde_json::from_str(&t).unwrap(), ServerMsg::Replayed) => return out,
