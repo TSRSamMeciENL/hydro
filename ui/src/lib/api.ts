@@ -323,43 +323,6 @@ export class HttpError extends Error {
   }
 }
 
-/** This daemon's preferences (`GET/PUT /api/preferences`). */
-export interface Preferences {
-  /** Show the entries `.gitignore` hides in a space's files tree. */
-  show_ignored: boolean;
-}
-
-/** Listeners of a saved preference: Settings and any Files panel, mounted or not. */
-const preferenceListeners = new Set<(prefs: Preferences) => void>();
-
-/** Calls `fn` with every saved preference until the returned function is called, so a panel that stays mounted under
- * the Settings sheet follows the switch instead of reading it once. */
-export function onPreferences(fn: (prefs: Preferences) => void): () => void {
-  preferenceListeners.add(fn);
-  return () => {
-    preferenceListeners.delete(fn);
-  };
-}
-
-const preferenceOf = (p: Preferences): Preferences => ({ show_ignored: p?.show_ignored === true });
-
-/** This machine's preferences; a daemon older than phase 17 answers 404 and hides the ignored files. */
-export async function getPreferences(token: string): Promise<Preferences> {
-  try {
-    return preferenceOf(await api<Preferences>(token, "GET", "/preferences"));
-  } catch (e) {
-    if (e instanceof HttpError && e.status === 404) return { show_ignored: false };
-    throw e;
-  }
-}
-
-/** Stores the preference on the machine `token` reaches and tells every listener; a rejected body reaches none. */
-export async function setPreferences(token: string, prefs: Preferences): Promise<Preferences> {
-  const saved = preferenceOf(await api<Preferences>(token, "PUT", "/preferences", prefs));
-  for (const fn of preferenceListeners) fn(saved);
-  return saved;
-}
-
 /** Where each paired machine's key is valid; the token of the machine serving the UI is not listed (same origin). */
 const origins = new Map<string, string>();
 

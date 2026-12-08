@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { api, errorMessage, getPreferences, isRemote, onPreferences, setPreferences, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
+  import { api, errorMessage, isRemote, type ChangeKind, type GitStatus, type Space, type TreeEntry } from "./api";
+  import { getPreferences, onPreferences, setPreferences } from "./prefs";
   import { Conflict, downloadClick, downloadStream, downloadToDevice, downloadUrl, failTransfer, finishTransfer, newTransfer, openSaved, showDownloads, upload, withProgress, type Transfer, type TransferCard } from "./transfer";
   import { filesBridge, saveBlob } from "./saveFile";
   import { beginLoad, finishLoad, loadView, newLoad, resetLoad } from "./loading";
@@ -9,7 +10,8 @@
   import { deleteMessage, dropDrafts, joinPath, moveDrafts, parentPath, unsavedMessage, validName, type DraftStorage } from "./fileEdit";
   import { countTree, fsOp, revealInExplorer } from "./fileOps";
   import { fileIcon } from "./fileIcons";
-  import { openFileRows, openFiles, type OpenFiles, type OpenFilesAction } from "./tabs";
+  import { nextActive } from "./tabs";
+  import { openFileRows, openFiles, type OpenFiles, type OpenFilesAction } from "./openFiles";
   import { absolutePath, announceMoved, onReveal, revealSteps, type Reveal } from "./tabStrip";
   import { footer, fresh, idleRemote, listings, loadListing, mergeFiles, remoteSearch, searchUrl, type FileList, type Listing, type Remote } from "./quickOpen";
   import { foldersOf, searchFiles, type Hit } from "./fileSearch";
@@ -180,7 +182,7 @@
     const t = token;
     let live = true;
     untrack(() => {
-      getPreferences(t).then((p) => live && (showIgnored = p.show_ignored), () => {});
+      getPreferences(api, t).then((p) => live && (showIgnored = p.show_ignored), () => {});
     });
     const off = onPreferences((p) => (showIgnored = p.show_ignored));
     return () => {
@@ -259,7 +261,7 @@
     const next = !showIgnored;
     showIgnored = next;
     try {
-      await setPreferences(token, { show_ignored: next });
+      await setPreferences(api, token, { show_ignored: next });
     } catch (e) {
       showIgnored = !next;
       error = (e as Error).message;
@@ -307,7 +309,7 @@
   }
 
   function apply(action: OpenFilesAction) {
-    ({ tabs, active, viewing, sheet } = openFiles({ tabs, active, viewing, sheet }, action));
+    ({ tabs, active, viewing, sheet } = openFiles({ tabs, active, viewing, sheet }, action, nextActive));
   }
 
   function open(entry: TreeEntry, keep = false) {
@@ -355,7 +357,7 @@
    */
   async function closeAnswered(paths: string[]) {
     let next: OpenFiles = { tabs, active, viewing, sheet };
-    for (const path of paths) next = openFiles(next, { type: "close", path });
+    for (const path of paths) next = openFiles(next, { type: "close", path }, nextActive);
     if (active !== null && paths.includes(active)) {
       viewer?.dropDraft();
       editDirty = false;

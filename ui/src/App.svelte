@@ -5,7 +5,9 @@
   import { activityLine, applyAgent, connectEvents, consoleFromHash, desktopChrome, desktopClient, mobileClient, pollEvery, pushToast, refreshesSpaces, showsToast, type AgentEvent, type DaemonEvent, type Toast } from "./lib/events";
   import { bounds, clampWidth, DEFAULTS, desktopClass, dragWidth, keyResize, LEFT_RAIL, loadCollapsed, loadLeftCollapsed, loadPanelTab, loadWidths, RAIL, saveCollapsed, saveLeftCollapsed, saveWidth, tabClick, titleBarLeft, type Side, type View } from "./lib/panels";
   import { closeCenterFiles, closeCenterTab, focusOnPick, loadCenter, moveDirty, NO_FILES, openCenterFile, pickCenterConsole, pinCenterFile, pruneCenter, pruneDismissed, recallConsole, rememberConsole, saveCenter, waitingBanner, type Banner, type CenterFiles, type CenterState, type ConsoleMemory } from "./lib/tabs";
-  import { orderConsoles, moveBy } from "./lib/consoleTabs";
+  // The console strip's names and order (consoleTabs.ts) arrive with the strip itself: the first load only holds the two
+  // calls below, and a drag or the phone's move menu is the first thing that needs the rules.
+  const loadConsoleTabs = () => import("./lib/consoleTabs");
   import { escapeReview, openReview, type CenterReview } from "./lib/centerTabs";
   import { viewedMessages } from "./lib/viewed";
   import { back, backTo, depth, home, loadNav, machineProjects, project, reconcile, saveNav, withTab, type Nav, type ProjectTab, type Section } from "./lib/mobile";
@@ -885,6 +887,7 @@
   async function reorderConsoles(ids: string[]) {
     const s = activeSpace;
     if (!s) return;
+    const { orderConsoles } = await loadConsoleTabs();
     const before = s.consoles.map((c) => c.id);
     patchSpace(s.id, (sp) => ({ ...sp, consoles: orderConsoles(sp.consoles, ids) }));
     const after = await call<Space>("PUT", `/spaces/${s.id}/consoles/order`, { order: ids });
@@ -893,9 +896,10 @@
   }
 
   /** The phone's "Move left"/"Move right": one step, through the same order route (S6). */
-  function moveConsole(id: string, delta: number) {
+  async function moveConsole(id: string, delta: number) {
     const s = activeSpace;
     if (!s) return;
+    const { moveBy } = await loadConsoleTabs();
     const ids = s.consoles.map((c) => c.id);
     const next = moveBy(ids, id, delta);
     if (next !== ids) void reorderConsoles(next);
