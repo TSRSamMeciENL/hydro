@@ -39,7 +39,7 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 6. **Icons from sprites.** `<Icon name="i-…">` only. First-load symbols live in `ui/src/lib/Sprite.svelte`; symbols
    used only by lazy views go in `ui/public/sprite-lazy.svg` (fetched on mount, `ui/src/App.svelte:678`); file-type
    icons in lazy `ui/src/lib/fileIcons.ts`. Without `label` an icon is decorative (`ui/src/lib/Icon.svelte:6`).
-7. **First-load JS ≤ 121.00 KiB gzip** (phase 16 L26); 118.68 used after phase 18 T4e. New UI goes in a lazy chunk:
+7. **First-load JS ≤ 121.00 KiB gzip** (phase 16 L26); 120.39 used after agent-state-precision. New UI goes in a lazy chunk:
    `const loadX = () => import("./lib/X.svelte")` + `{#await}` **with a `{:catch}`** (`ui/tests/lazyChunks.test.ts`,
    phase 18 L8).
 8. **Markdown is untrusted.** Render only through `renderMarkdown` (`ui/src/lib/markdown.ts`): all text escaped,
