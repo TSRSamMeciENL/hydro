@@ -31,22 +31,23 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - `hydrod start` inherited the caller's stdout pipe and hung the caller. Closing a console missed re-parented
   children (phase 5 L4-L5).
 - CORS lacked `PUT`, which broke push registration from the app (phase 13 L8).
-- gentle-shell sets its modes once; after 512 KiB of repaints the blind trim dropped them, so a console switch or
-  app reopen replayed into a normal-buffer terminal without mouse tracking: taps selected text and swipes never
-  reached the TUI. The fix replays the trimmed modes first (`modes.rs`); ConPTY passes TUI output through as
-  written and sets `?1004h` itself (phase 14 L4, T3).
+- gentle-shell sets its modes once; a replay of raw bytes dropped them once the trim passed them, so a console
+  switch or app reopen painted into a normal-buffer terminal without mouse tracking: taps selected text and swipes
+  never reached the TUI (phase 14 L4). The console's `vt100` screen now owns those modes and every replay carries
+  them; ConPTY passes TUI output through as written and sets `?1004h` itself.
 - **Open, not fixed** (phase 18 L6, independent verify of T2): the *read* side is not protected like the write side —
   `file/view` and `file` can read `.git` and Hydro's own state dir when either lies inside a space. Only writes,
   creates, renames and deletes refuse them. Do not describe the read routes as sandboxed against those two paths.
 - **Open, not fixed** (phase 18 L7): hydrod serves `index.html` with `last-modified` and no `cache-control`, so a
   browser (or a WebView) can keep running the previous UI until a hard reload. Candidate for a small static-UI fix;
   until then see `static_ui` tests and remember it when a browser check shows old code.
-- **A trimmed scrollback replays only diffs** (console-repaint L4): a TUI (Pi with live subagent widgets) repaints only
-  what changed, so once its last full frame fell out of the 512 KiB scrollback, switching back to the console (the UI
-  recreates xterm per switch) painted a mosaic of fragments; a same-size attach made no program repaint. An in-use
-  client attaching at the console's size now nudges a trimmed, running console (rows-1, then back,
-  `Console::repaint`) and the replay waits for the answer (`api.rs` `collect_before_replay`). Filling a test console
-  on Windows needs VT repaints (`ESC[H ESC[2K`): ConPTY coalesces plain lines and the scrollback never fills.
+- **A replay was raw bytes, so a differential repaint was cut** (console-repaint L4, solved by console-screen): a TUI
+  (Pi with live subagent widgets) repaints only what changed, so once its last full frame fell out of the 512 KiB
+  byte buffer, switching back to the console (the UI recreates xterm per switch) painted a mosaic of fragments, and
+  a size nudge (rows-1 then back) only worked when the program answered in time. Each console now keeps a `vt100`
+  virtual terminal and an attach replays its history rows plus the current screen (`Console::attach`), so nothing
+  depends on the program repainting. Filling a test console on Windows still needs VT repaints (`ESC[H ESC[2K`):
+  ConPTY coalesces plain lines. A program on the alternate screen has no history to replay.
 - **Open, not fixed: Ctrl+C does not interrupt a console's running program on Windows** (user report 2026-12-03,
   `php artisan serve`). The UI sends `\x03` (xterm `onData`; nothing binds plain Ctrl+letter) and the ConPTY host
   processes it (a typed line is cancelled), but no `CTRL_C_EVENT` reaches the console's processes on Windows 11

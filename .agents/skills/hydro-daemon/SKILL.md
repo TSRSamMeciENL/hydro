@@ -13,16 +13,17 @@ Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a h
 ## Hard rules
 
 1. Never print environment variables, not even in a console: consoles inherit hydrod's env plus the user's
-   `HKCU\Environment` (portable-pty), which holds a secret (leaked in phase 10 L15, phase 12 L10).
+   `HKCU\Environment` (portable-pty), which holds a secret (phase 10 L15, phase 12 L10).
 2. Never touch the user's hydrod (`127.0.0.1:7420`, state `%APPDATA%\hydro`). Every `hydrod` command takes
-   `--state-dir <scratch>` (plus a free port and `HYDRO_HOOKS_HOME=<scratch home>` for what serves or installs);
-   without it `serve` installs hooks into your real home (`main.rs:331-337`). Never run `hydrod autostart on|off`: it
-   writes the user's Run key (`service.rs:113`).
+   `--state-dir <scratch>` (plus a free port and `HYDRO_HOOKS_HOME=<scratch>` for what serves or installs); without
+   it `serve` installs hooks into your real home (`main.rs:331-337`). Never run `hydrod autostart on|off`: it writes
+   the user's Run key (`service.rs:113`).
 3. Git is read-only and hardened: every call goes through `git()`/`Repo::run` (`git.rs:73`); no write endpoints;
-   return git's own error text (`git.rs:124`). Hardening: `references/modules.md` (git.rs). A WSL space runs the
-   distro's git the same way: `wsl.exe -d <d> --cd <linux path> --exec env GIT_…=… git …` (`git.rs:87-91`).
-4. Consoles: the PTY takes the size of the client in use (`console.rs:45-145`); passive sizes are stored. A replay
-   starts with the TUI modes trimmed off the scrollback (`modes.rs`).
+   return git's own error text (`git.rs:124`). A WSL space runs the distro's git the same way:
+   `wsl.exe -d <d> --cd <linux path> --exec env GIT_…=… git …` (`git.rs:87-91`).
+4. Consoles: the PTY takes the size of the client in use, passive sizes stored (`console.rs:156-254`). Each keeps a
+   `vt100` grid and 2000 history lines; an attach replays those rows, then the screen — during a TUI, the main screen
+   saved first.
 5. Only the main agent counts. The monitor collapses same-kind launcher chains: the main agent is the innermost
    process (`agents.rs:89`). Accept a hook only when the nearest agent pid in `x-hydro-pids` belongs to the main
    chain (`lib.rs:287`). Subagents (`--mode` Pi) and model bridges (Claude `--input-format stream-json`) never
@@ -38,16 +39,16 @@ Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a h
 8. Keep hook order. `agent_hook` decides the status code synchronously, queues the hook on the console's worker,
    and answers 204 within `HOOK_REPLY` 1.5 s (`api.rs:553-586`, `lib.rs:265,938`). Never apply a hook inline or
    under the monitor tick's lock: use `Monitor::tree_now`/`lookup` (`procs.rs:99,134`).
-9. Only Claude's `PermissionRequest` may wait, and only with no client in use: it holds for the phone's answer
+9. Only Claude's `PermissionRequest` may wait, only with no client in use: it holds for the phone's answer
    (`approve.rs`); every other hook answers at once. Detail: `references/modules.md` (approve.rs).
 10. The owner token always passes the lockout: it is matched in constant time before the check (`auth.rs:75-77`), and
     a correct hook secret too (`api.rs:568`). Lockout still applies to device keys, wrong keys and `/api/pair`.
 11. Push never logs or prints tokens: not the FCM token, the access token or the key (`push.rs:1-3,279-311`).
     Audit `push.*` events without values (`lib.rs:588`).
-12. Tailscale: never install it or change its settings. Run only `status --json` and a bare `up`
+12. Tailscale: never install it or change its settings; run only `status --json` and a bare `up`
     (`tailscale.rs:1-2,58-60`). Never audit the login URL.
 13. Audit never stores keys, tokens, codes, file contents, the query string, or keystrokes (`audit.rs:1-2`,
-    `auth.rs:88`). Detail cap and write errors: `references/modules.md` (audit.rs).
+    `auth.rs:88`). Detail: `references/modules.md` (audit.rs).
 14. No new dependencies without approval.
 15. WSL (phase 16 A-C): a space is in WSL only by its cwd, `\\wsl.localhost\<d>\…` or `\\wsl$\<d>\…`
     (`wsl::locate`, `wsl.rs:21`); its consoles and git go through `wsl.exe -d <d> --cd <p> [--exec …]`, no Linux
@@ -67,7 +68,7 @@ Per-area file:line index: `references/modules.md` (Where things are).
 | Permission answered from the phone | `approve.rs`, `api.rs` `agent_hook`, `main.rs` `hook`, `push.rs`, `hooks/install.rs` | `tests/approvals.rs`, `tests/hooks_install.rs` |
 | Hooked events list | `hooks/install.rs` `CLAUDE_EVENTS`/`CODEX_EVENTS` | `tests/hooks_install.rs` (its upgrade test is the pattern) |
 | State, subagents, notify | `lib.rs` `agent_of`/`apply_hook`/`tick`, `activity.rs` | `activity.rs` unit, `tests/hooks.rs` (`subagents_keep…`, `the_events_socket…`) |
-| Console WS or size | `console.rs`, `modes.rs`, `api.rs` `stream_console`, proto `ClientMsg` (UI too) | `tests/consoles.rs` |
+| Console WS or size | `console.rs`, `api.rs` `stream_console`, proto `ClientMsg` (UI too) | `tests/consoles.rs` |
 | New endpoint | `api.rs` router inside `require_token`, proto types, `auth::Owner` if owner-only, `d.audit(...)` if security-relevant, `cors.rs:14` for a new verb | new or nearby `tests/*.rs`, `tests/machine.rs` CORS |
 | Git or files | `git.rs` via `Repo::run`; `files.rs` `Sandbox` | `tests/git.rs` (`repository_defined_filters_never_run`, `partial_clones…`, `bad_refs…`), `tests/files.rs` |
 | Devices, pairing, lockout | `devices.rs`, `pairing.rs`, `limit.rs`, `auth.rs` | `tests/{devices,pairing,audit}.rs` |

@@ -3,11 +3,11 @@
 ## Layout
 
 - Unit tests sit in `#[cfg(test)]` modules next to the code (25 files in `src/`): `activity.rs`, `agents.rs`,
-  `attachments.rs`, `audit.rs`, `auth.rs`, `bind.rs`, `browse.rs`, `console.rs` (`Scrollback`), `devices.rs`,
-  `files.rs`, `git.rs`, `github.rs`, `hooks.rs`, `hooks/install.rs`, `hooks/wsl.rs`, `lib.rs`, `main.rs`, `modes.rs`,
-  `pairing.rs`, `procs.rs`, `push.rs`, `service.rs`, `tailscale.rs`, `updates.rs` (version parsing, `SHA256SUMS.txt`
-  lines, the redirect rule, asset names), `wsl.rs` (path translation, `wsl.exe` output parsing). `dpapi.rs` has none:
-  it needs a real Windows user key.
+  `attachments.rs`, `audit.rs`, `auth.rs`, `bind.rs`, `browse.rs`, `console.rs` (the replay: history rows, the
+  screen, the alternate screen), `devices.rs`, `files.rs`, `git.rs`, `github.rs`, `hooks.rs`, `hooks/install.rs`,
+  `hooks/wsl.rs`, `lib.rs`, `main.rs`, `pairing.rs`, `procs.rs`, `push.rs`, `service.rs`, `tailscale.rs`,
+  `updates.rs` (version parsing, `SHA256SUMS.txt` lines, the redirect rule, asset names), `wsl.rs` (path
+  translation, `wsl.exe` output parsing). `dpapi.rs` has none: it needs a real Windows user key.
 - Integration tests use the public HTTP/WS API. There is one file per area in `crates/hydrod/tests/`: `agents`,
   `audit`, `browse`, `consoles`, `devices`, `files`, `files_list` (quick open), `files_write`, `git`, `github`, `hooks`, `hooks_install`,
   `machine` (CORS and `/api/machine`), `network`, `pairing`, `preferences`, `processes`, `push`, `service`, `spaces`,
@@ -56,9 +56,10 @@
   example `bin/claude.js`). A busy agent prints a dot every 300 ms; a quiet one prints `ready> ` and answers each
   line.
 - **Fake TUI** (`tests/consoles.rs` `FAKE_TUI_JS`): a node script driven by typed lines (`on` sets
-  `?1049h ?1000h ?1006h ?2004h`, `off`, `ris`, `fill` writes 768 KiB of repaints, `cut` makes the trim split a
-  sequence). ConPTY passes its bytes through as written, so the kept 512 KiB are exact; `replay()` reads what a new
-  attach gets before `replayed`.
+  `?1049h ?1000h ?1006h ?2004h`, `off`, `ris`, `fill` writes 768 KiB of repaints). ConPTY passes its bytes through as
+  written; `replay()` reads what a new attach gets before `replayed`, and `screen_after()` feeds it to a fresh
+  `vt100::Parser`, which is how a test checks the screen a client would show. `IN_PLACE_REDRAW_JS` (a frame redrawn
+  in place past 512 KiB) and `MANY_LINES_JS` (more lines than the history) pin the replay's two halves.
 - **Fake hook agent with a control file** (`tests/hooks.rs:23` `AGENT_JS`, `Control` at `:44`). The agent prints
   `@@HYDRO_URL|HYDRO_CONSOLE_ID|HYDRO_HOOK_SECRET|…@@` once. It then runs one JSON command per complete line
   appended to its control file and writes a result line to `<ctl>.out`:
