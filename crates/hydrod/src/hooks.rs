@@ -160,6 +160,13 @@ fn set(state: AgentState, text: Option<String>, notice: Option<Notice>) -> Signa
     Signal::Set { state, text, notice }
 }
 
+/// Whether `agent`'s event is Claude's `PermissionRequest`, the only hook Hydro may hold for the phone's answer: a
+/// `Notification` (a permission prompt, an elicitation, an older untyped one) only says the agent waits, and nothing
+/// about it can be decided from a phone.
+pub fn permission_request(agent: &str, event: &Value) -> bool {
+    agent == "claude" && str_of(event, "hook_event_name") == Some("PermissionRequest")
+}
+
 /// Claude Code and Codex command hooks share their event names and fields; `claude` tells the two `Stop`s apart.
 fn claude_or_codex(e: &Value, claude: bool) -> Signal {
     // Claude sets `agent_id` only inside a subagent.

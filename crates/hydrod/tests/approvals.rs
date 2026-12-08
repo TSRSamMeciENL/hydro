@@ -96,6 +96,11 @@ impl Fake {
         }
         panic!("no push offered a permission request's id: {:#?}", self.sends());
     }
+
+    /// Every permission request's id an offer was pushed with so far.
+    fn approval_ids(&self) -> Vec<String> {
+        self.sends().iter().filter_map(|m| m["message"]["data"]["approval_id"].as_str().map(str::to_string)).collect()
+    }
 }
 
 struct Hooked {
@@ -419,4 +424,168 @@ async fn hydrod_hook_prints_the_phones_answer_and_nothing_when_it_falls_back() {
     // Hydrod's own shape is what it prints; the tool's command never reaches stdout.
     assert!(!printed.contains(COMMAND));
     let _ = h.hydrod;
+}
+
+/// Sends a hook that waits for the phone's answer, in the background, and returns the task.
+fn waiting_hook(srv: &common::TestServer, h: &Hooked) -> tokio::task::JoinHandle<reqwest::Response> {
+    let req = hook(srv, h, "claude", permission_request());
+    tokio::spawn(async move { req.send().await.unwrap() })
+}
+
+/// The approval events the daemon audited so far, by kind.
+async fn approval_kinds(srv: &common::TestServer) -> Vec<String> {
+    approvals(audit(srv).await).into_iter().map(|e| e.kind).collect()
+}
+
+#[tokio::test]
+async fn a_claude_notification_never_waits_nor_offers_an_id() {
+    let (_d, srv, fake, h) = setup("notification").await;
+    let _phone = phone(&srv, "Pixel").await;
+    let before = approvals(audit(&srv).await).len();
+    // A `Notification` says the agent waits for the user, but nobody can answer it from the phone: only Claude's own
+    // `PermissionRequest` may hold the hook and offer an id.
+    for event in [
+        json!({ "hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "Claude needs your permission" }),
+        json!({ "hook_event_name": "Notification", "notification_type": "elicitation_dialog", "message": "Claude is asking" }),
+        json!({ "hook_event_name": "Notification", "message": "Claude is waiting for your input" }),
+    ] {
+        let started = Instant::now();
+        let res = hook(&srv, &h, "claude", event.clone()).send().await.unwrap();
+        assert_eq!(res.status(), 204, "{event}");
+        assert!(res.bytes().await.unwrap().is_empty(), "{event}");
+        assert!(started.elapsed() < Duration::from_secs(2), "{event} waited: {:?}", started.elapsed());
+    }
+    assert_eq!(state(&srv, &h).await, Some(hydro_proto::AgentState::Waiting), "they still apply");
+    // Neither the push nor the audit got an id it could have answered.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(fake.approval_ids().is_empty(), "{:#?}", fake.sends());
+    assert_eq!(approvals(audit(&srv).await).len(), before);
+}
+
+#[tokio::test]
+async fn a_hook_client_that_disconnects_frees_the_consoles_request() {
+    let (_d, srv, fake, h) = setup("disconnect").await;
+    let (_phone, key) = phone(&srv, "Pixel").await;
+    let waiting = waiting_hook(&srv, &h);
+    let id = fake.approval_id().await;
+    // The hook's own process goes away: nobody reads its answer any more, so the request must not stay open (the
+    // console would never wait again until a restart) nor keep a dead id that "decides" 204 with an audit line.
+    waiting.abort();
+    let dead = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if decide(&srv, &key, &id, "allow").await.status() == 404 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(dead.is_ok(), "a disconnected hook left its id open");
+    assert!(approval_kinds(&srv).await.is_empty(), "a dead id decides nothing: nothing is audited");
+    // And the console waits again: a fresh request is open (it only ends with its own expiry, nobody answers it).
+    srv.daemon.set_approval_wait(Duration::from_millis(500));
+    let started = Instant::now();
+    let res = hook(&srv, &h, "claude", permission_request()).send().await.unwrap();
+    assert_eq!(res.status(), 204);
+    assert!(started.elapsed() >= Duration::from_millis(400), "a fresh request waited: {:?}", started.elapsed());
+    assert_eq!(approval_kinds(&srv).await, ["approval.expired"]);
+}
+
+#[tokio::test]
+async fn a_revoked_device_cannot_answer_and_the_owner_still_can() {
+    let (_d, srv, fake, h) = setup("revoked").await;
+    let (device, key) = phone(&srv, "Pixel").await;
+    let waiting = waiting_hook(&srv, &h);
+    let id = fake.approval_id().await;
+    // The device is revoked while its answer is in flight: its key stops working everywhere, and the request is still
+    // the owner's to answer.
+    assert_eq!(srv.delete(&format!("/api/devices/{}", device)).send().await.unwrap().status(), 204);
+    let res = decide(&srv, &key, &id, "allow").await;
+    assert_eq!(res.status(), 401, "a revoked key answers nothing");
+    assert_eq!(decide(&srv, &srv.token.clone(), &id, "allow").await.status(), 204);
+    let res = waiting.await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.json::<Value>().await.unwrap()["hookSpecificOutput"]["decision"]["behavior"], "allow");
+    assert_eq!(approval_kinds(&srv).await, ["approval.allow"]);
+}
+
+#[tokio::test]
+async fn a_permission_request_the_daemon_did_not_accept_never_waits_nor_offers_an_id() {
+    let (_d, srv, fake, h) = setup("not accepted").await;
+    let (_phone, _key) = phone(&srv, "Pixel").await;
+    // A subagent's own hook carries `agent_id`: the console's main agent never asked, so nothing waits for the phone.
+    let mut subagent = permission_request();
+    subagent["agent_id"] = json!("sub-1");
+    let started = Instant::now();
+    let res = hook(&srv, &h, "claude", subagent).send().await.unwrap();
+    assert_eq!(res.status(), 204);
+    assert!(res.bytes().await.unwrap().is_empty());
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    // A slow process refresh makes the daemon answer the hook before it is applied. That is not an accepted request,
+    // so it must not wait for the phone either.
+    srv.daemon.delay_hook_checks(Duration::from_millis(2000));
+    let started = Instant::now();
+    let res = hook(&srv, &h, "claude", permission_request()).send().await.unwrap();
+    assert_eq!(res.status(), 204);
+    assert!(res.bytes().await.unwrap().is_empty());
+    assert!(started.elapsed() < hydrod::HOOK_REPLY + Duration::from_secs(1), "{:?}", started.elapsed());
+    // Let the slow apply finish, so the next check is quick again.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    srv.daemon.delay_hook_checks(Duration::ZERO);
+    // The console is free at once: a request it accepts waits for the phone again (and only its own expiry ends it).
+    srv.daemon.set_approval_wait(Duration::from_millis(500));
+    let started = Instant::now();
+    let res = hook(&srv, &h, "claude", permission_request()).send().await.unwrap();
+    assert_eq!(res.status(), 204);
+    assert!(started.elapsed() >= Duration::from_millis(400), "the accepted request waited: {:?}", started.elapsed());
+    assert!(fake.approval_ids().is_empty(), "nothing was answered from the phone: {:#?}", fake.sends());
+    assert_eq!(approval_kinds(&srv).await, ["approval.expired"]);
+}
+
+#[tokio::test]
+async fn hydrod_hook_prints_the_decision_and_nothing_else_of_the_daemons_answer() {
+    // A daemon whose answer carries more than a decision (an `updatedInput`, a `systemMessage`; a field a newer daemon
+    // adds): Claude reads the hook's stdout, so only the decision may be printed there.
+    let answer = json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": { "behavior": "allow", "updatedInput": { "command": "x" } },
+        },
+        "systemMessage": "y",
+    })
+    .to_string();
+    let body = answer.clone();
+    let app = axum::Router::new().route(
+        "/api/hooks/claude",
+        axum::routing::post(move || {
+            let body = body.clone();
+            async move { (axum::http::StatusCode::OK, body) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_hydrod"))
+        .args(["hook", "claude"])
+        .env("HYDRO_URL", format!("http://{addr}"))
+        .env("HYDRO_CONSOLE_ID", Uuid::new_v4().to_string())
+        .env("HYDRO_HOOK_SECRET", "s3cret-value")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use tokio::io::AsyncWriteExt;
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(format!("{}\n", permission_request()).as_bytes()).await.unwrap();
+    }
+    let out = child.wait_with_output().await.unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#
+    );
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("systemMessage"), "nothing else of the answer is printed");
 }

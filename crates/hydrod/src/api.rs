@@ -864,18 +864,17 @@ async fn agent_hook(
     // The distro the hook comes from, so the daemon knows where to look for the agent's processes (validated here: it
     // reaches a `wsl.exe` command line only when it is one of the running distros).
     let distro = header(hooks::DISTRO_HEADER).and_then(hooks::wsl::valid_distro);
-    let waiting = d.open_approval(&console, &agent, &signal, linux.is_none());
-    let applied = d.queue_hook(&console, kind, sender, linux, distro, signal);
-    // Applied means accepted by the console's main agent: a hook it dropped never became the request the phone offers.
-    let accepted = match tokio::time::timeout(crate::HOOK_REPLY, applied).await {
-        Ok(Ok(accepted)) => accepted,
-        Ok(Err(_)) | Err(_) => true,
+    // Only Claude's own `PermissionRequest` may hold this hook for the phone's answer.
+    let permission = hooks::permission_request(&agent, &event);
+    let applied = d.queue_hook(&console, kind, sender, linux, distro, signal, permission);
+    // Applied means accepted by the console's main agent, the only sender whose request the phone may offer. A hook the
+    // daemon dropped, and one it did not manage to apply within `HOOK_REPLY` (the client then answers as it did
+    // before), never waits here; a request that did open closes with the answer nobody took.
+    let waiting = match tokio::time::timeout(crate::HOOK_REPLY, applied).await {
+        Ok(Ok(waiting)) => waiting,
+        Ok(Err(_)) | Err(_) => None,
     };
     let Some(waiting) = waiting else { return Ok(StatusCode::NO_CONTENT.into_response()) };
-    if !accepted {
-        d.close_approval(&waiting.id);
-        return Ok(StatusCode::NO_CONTENT.into_response());
-    }
     match d.wait_approval(&console, waiting).await {
         Some(behavior) => Ok((StatusCode::OK, Json(behavior.decision())).into_response()),
         None => Ok(StatusCode::NO_CONTENT.into_response()),

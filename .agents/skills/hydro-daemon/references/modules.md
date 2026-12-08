@@ -199,6 +199,8 @@ you rely on one.
     characters and 64 array items; `CONSOLE_HEADER` `x-hydro-console` (`:29`); `PIDS_HEADER` `x-hydro-pids` (`:33`);
     `LINUX_HEADER` `x-hydro-linux` (`:37`, Linux ancestors as `pid:name`); `DISTRO_HEADER` `x-hydro-distro` (`:40`,
     `WSL_DISTRO_NAME`); `LINUX_BODY_LIMIT` 1 MiB (`:44`); `PIDS_MAX` 16.
+  - `permission_request(agent, event)` (`:166`) is true only for Claude's `PermissionRequest`: the single hook Hydro
+    may hold for the phone's answer (`main.rs` reads the same predicate for its own wait).
   - `Signal::{Ignore, Clear, Remind, PromptEnd, SubagentWait, SubagentDone, Activity{text}, Jobs{running},
     Set{state,text,notice}}`, `Notice::{Waiting, Finished, Failed, Cancelled}`, `Reported`, `Finish`,
     `signal(agent, event)` (`:101`), and `SUBAGENT_ASKS` ("Un subagente necesita respuesta"), the only text a
@@ -328,19 +330,28 @@ you rely on one.
 
 - `Behavior::{Allow, Deny}` with `parse("allow"|"deny")`, `audit()` → `approval.allow` / `approval.deny` and
   `decision()` → Claude's `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":…}}}`.
-- `Approvals`: at most one open request per console, keyed by a random `Uuid::new_v4().simple()` (32 hex). `open`,
-  `of(console_id)` (for the push), `decide(id, behavior)` — the id is removed before the answer is sent, so it is
-  single-use — and `close(id)`. A `watch` channel carries the answer to the hook; the hook's task waits on it.
+- `Approvals`: at most one open request per console, keyed by a random `Uuid::new_v4().simple()` (32 hex). `open`
+  (takes `Arc<Self>`, the `Waiting` keeps it), `of(console_id)` (for the push), `decide(id, behavior)` — the id is
+  removed before the answer is sent, so it is single-use — and `close(id)`, which returns whether it was still open. A
+  `watch` channel carries the answer to the hook; the hook's task waits on it. Dropping a `Waiting` closes its id, so a
+  handler that goes away (its hook's client disconnected) never leaves a dead one behind: a later answer finds nothing
+  (404) and the console waits again.
 - Timings: `WAIT` 90 s, `HOOK_TIMEOUT_SECS` 100 (what the installed `PermissionRequest` hook gets, leaving room for
   `hydrod hook`), `REPLY` = `WAIT` + 4 s (its read timeout), `POLL` 200 ms (how often the wait checks
   `Console::in_use`).
-- `lib.rs` `open_approval` (Claude, a waiting signal, `x-hydro-linux` absent, no client in use), `wait_approval`
-  (closes on expiry, auditing `approval.expired` with `{}`, and on a client taking the console, audited by nothing),
-  `pending_approval`, `decide_approval`, `close_approval`, plus `#[doc(hidden)] set_approval_wait` for tests.
+- The approval is opened inside `lib.rs` `apply_hook`, once the hook is accepted from the console's main agent and only
+  for a Claude `PermissionRequest` with no client in use, so a subagent's own request and a hook the daemon dropped
+  never hold the console's slot; the request is handed back over `queue_hook`'s reply. `api.rs` `agent_hook` waits
+  `HOOK_REPLY` for it and treats a timeout as “no request to wait for”. `wait_approval` releases on expiry (auditing
+  `approval.expired` with `{}`) or when a client takes the console (audited by nothing), and only when the close found
+  the request still open: one the phone already decided answers with that decision, so no expiry is audited over it.
+  `pending_approval`, `decide_approval` and `#[doc(hidden)] set_approval_wait` for tests complete it.
 - `api.rs` `decide_approval` (route `/approvals/{id}` inside `require_token`: owner token or a paired device key,
   lockout applies; audited with the actor), `main.rs` `hook`/`decision`: only these two lines of stdout are ever
-  printed, and only for a 200 that parses as a decision; a 204 prints nothing. `hooks/install.rs` `claude_handler`
-  gives `PermissionRequest` its own `timeout`; every other event keeps `TIMEOUT` 5.
+  printed, and only for a 200 that names `allow` or `deny`; `hydrod hook` rebuilds Claude's decision from that behavior
+  (`Behavior::parse(..)?.decision()`), so an `updatedInput`, a `systemMessage` or any field a newer daemon adds never
+  reaches Claude, and a 204 prints nothing. `hooks/install.rs` `claude_handler` gives `PermissionRequest` its own
+  `timeout`; every other event keeps `TIMEOUT` 5.
 - `push.rs` `Notice.approval`: the id goes in `data.approval_id`, looked up by `push_worker` for the console's
   notification (no wire change to `DaemonEvent`). Nothing of the tool, its input, a key or a token is added.
 

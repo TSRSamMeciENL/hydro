@@ -549,8 +549,8 @@ fn hook(agent: &str, json: Option<String>) {
         return;
     }
     let path = format!("/api/hooks/{agent}");
-    // Claude's permission request is the one event that may wait for the phone's answer.
-    let waits = agent == "claude" && event.get("hook_event_name").and_then(serde_json::Value::as_str) == Some("PermissionRequest");
+    // Claude's own permission request is the one event that may wait for the phone's answer.
+    let waits = hydrod::hooks::permission_request(agent, &event);
     let console = console.to_string();
     let pids = hydrod::hooks::sender_pids().iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let mut headers = vec![(hydrod::hooks::CONSOLE_HEADER, console.as_str())];
@@ -565,21 +565,24 @@ fn hook(agent: &str, json: Option<String>) {
         ..service::Call::new("POST", &path, Some(secret.trim()))
     };
     let Some((status, answer)) = service::send_with_body(url.trim(), &call) else { return };
-    if waits && status == 200 {
-        if let Some(decision) = decision(&answer) {
-            let mut out = std::io::stdout();
-            let _ = writeln!(out, "{decision}");
-            let _ = out.flush();
-        }
+    if !waits || status != 200 {
+        return;
+    }
+    // Claude reads a decision here, so only the behavior the daemon says it decided is printed: nothing else of its
+    // answer (an `updatedInput`, a `systemMessage`, a field a newer daemon adds) reaches Claude.
+    if let Some(behavior) = decision(&answer) {
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "{}", behavior.decision());
+        let _ = out.flush();
     }
 }
 
-/// The decision in the daemon's answer, when it is Claude's own shape (`allow` or `deny`); nothing else is ever printed
-/// where Claude reads a decision.
-fn decision(answer: &str) -> Option<serde_json::Value> {
+/// The answer the daemon's body names (`allow` or `deny` in Claude's own shape); nothing else is ever printed where
+/// Claude reads a decision.
+fn decision(answer: &str) -> Option<hydrod::approve::Behavior> {
     let value: serde_json::Value = serde_json::from_str(answer.trim()).ok()?;
     let behavior = value.get("hookSpecificOutput")?.get("decision")?.get("behavior")?.as_str()?;
-    matches!(behavior, "allow" | "deny").then_some(value)
+    hydrod::approve::Behavior::parse(behavior)
 }
 
 /// `hydrod hooks`: one line per file on stdout, why one failed on stderr.
@@ -694,6 +697,23 @@ mod tests {
         assert_eq!(again.shell, args.shell);
         assert_eq!(again.gh, args.gh);
         assert_eq!(again.port, Some(9));
+    }
+
+    #[test]
+    fn only_the_published_behavior_becomes_claudes_decision() {
+        // Whatever else the daemon's answer carries (an `updatedInput`, a `systemMessage`) never reaches Claude: the
+        // printed decision is rebuilt from the answer it names.
+        let answer = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"command":"x"}}},"systemMessage":"y"}"#;
+        let behavior = decision(answer).expect("allow");
+        assert_eq!(behavior, hydrod::approve::Behavior::Allow);
+        assert_eq!(
+            behavior.decision().to_string(),
+            r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#
+        );
+        assert_eq!(decision(r#"{"hookSpecificOutput":{"decision":{"behavior":"deny"}}}"#), Some(hydrod::approve::Behavior::Deny));
+        for nothing in ["", "{}", r#"{"hookSpecificOutput":{}}"#, r#"{"hookSpecificOutput":{"decision":{"behavior":"block"}}}"#] {
+            assert_eq!(decision(nothing), None, "{nothing}");
+        }
     }
 
     #[test]
