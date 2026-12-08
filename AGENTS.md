@@ -45,3 +45,6 @@ Each `SKILL.md` is short and points to `references/` for detail. History, decisi
     what to do; never discard it. Once its task is finished and its branch is merged into `master`, remove the
     worktree (`git worktree remove <path>`) and report it. Never remove one with pending work or unmerged commits.
     The same goes for a feature branch: once merged into `master` and unused, delete it (`git branch -d`).
+11. **Build directories are not kept**: every extra `CARGO_TARGET_DIR` a task creates (a worktree's `target/`, a
+    scratch target such as `hydro-wt/*-target`) is deleted at the end of the task, together with the worktrees of rule
+    10 (it is unused space; rebuilding costs minutes). The main repo's own `target/` stays.
