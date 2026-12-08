@@ -6,7 +6,7 @@
   // every read, so what is shown is the report this view just asked for.
   import { onMount } from "svelte";
   import { api, errorMessage, type Helper } from "./api";
-  import { canStop, helperKindLabel, helperStateDot, helperStateLabel, helpersSummary, stopQuestion } from "./helpers";
+  import { canStop, helperKindLabel, helperStateDot, helperStateLabel, helpersSummary, sortHelpers, stopQuestion } from "./helpers";
   import { ask } from "./dialog";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
@@ -59,12 +59,12 @@
 
 <Sheet title={helpersSummary(helpers)} icon="i-zap" {dialog} {onclose}>
   <div class="helpers">
-    {#if error}<div class="error" role="alert">{error}</div>{/if}
+    {#if error}<div class="load-error" role="alert">{error}</div>{/if}
     {#if helpers.length === 0}
       <p class="empty">Este agente no tiene subagentes ni tareas en marcha.</p>
     {/if}
     <ul>
-      {#each helpers as h (h.kind + h.id)}
+      {#each sortHelpers(helpers) as h (h.kind + h.id)}
         <li>
           <span class="dot {helperStateDot(h.state)}"></span>
           <span class="what">
@@ -92,5 +92,6 @@
   .label { font: var(--t-body); color: var(--on-surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { font: var(--t-label); color: var(--outline); text-transform: none; }
   .empty { margin: 0; padding: 14px 16px; font: var(--t-body); color: var(--on-surface-variant); }
-  .error { margin: 0 0 6px; padding: 8px 16px; font: var(--t-body); color: var(--error); }
+  /* Not `.error`: that is also a state dot's class (`dot error`), which it would stretch into a pill. */
+  .load-error { margin: 0 0 6px; padding: 8px 16px; font: var(--t-body); color: var(--error); }
 </style>
