@@ -190,6 +190,7 @@ async fn notify_events_still_reach_the_socket_byte_for_byte() {
         kind: "pi".into(),
         title: "Pi te espera en demo".into(),
         body: "Esperando tu respuesta".into(),
+        priority: hydro_proto::NotifyPriority::High,
     });
     assert_eq!(
         next_notify(&mut ws).await,

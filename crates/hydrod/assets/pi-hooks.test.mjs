@@ -20,20 +20,30 @@ function fakeProc(stats) {
 }
 
 /** A fake Pi: records handlers, then fires events at them. `services` answer each request for the jobs service in
- * turn (`undefined` leaves the request unanswered, as a Pi without the owner does). */
+ * turn (`undefined` leaves the request unanswered, as a Pi without the owner does). `bus` fires a gentle-shell
+ * event bus channel, and `subscribers` is how many handlers a channel still has. */
 function fakePi(services = []) {
 	const handlers = new Map();
 	const tasks = [];
+	const channels = new Map();
 	const events = {
 		emit: (name, request) => {
 			tasks.push({ name, request });
 			const service = services.shift();
 			if (service) request.respond(service);
 		},
+		on: (name, fn) => {
+			channels.set(name, [...(channels.get(name) ?? []), fn]);
+			return () => channels.set(name, (channels.get(name) ?? []).filter((f) => f !== fn));
+		},
 	};
 	return {
 		on: (name, fn) => handlers.set(name, fn),
 		fire: (name, event, ctx) => handlers.get(name)?.(event, ctx),
+		bus: (name, event) => {
+			for (const fn of [...(channels.get(name) ?? [])]) fn(event);
+		},
+		subscribers: (name) => (channels.get(name) ?? []).length,
 		handlers,
 		events,
 		tasks,
@@ -257,3 +267,173 @@ test("summaries are short", () => {
 	assert.equal(lastAssistantText([{ role: "assistant", content: "  " }]), undefined);
 	assert.equal(lastAssistantText([{ role: "assistant", content: "ok" }, { role: "user", content: "x" }]), "ok");
 });
+
+/** A body as it goes on the wire: `JSON.stringify` drops what the event did not name. */
+const wire = (sent) => JSON.parse(JSON.stringify(sent.body));
+
+/** A gentle-shell notification-source payload: only its content-free fields are ever read. */
+function notificationSource(source, event, extra = {}) {
+	return {
+		source,
+		event,
+		producerId: "p1",
+		sessionId: "s1",
+		parentSessionId: "s1",
+		runId: "r1",
+		sequence: 1,
+		occurredAt: 1,
+		prompt: "private-prompt",
+		label: "private-label",
+		...extra,
+	};
+}
+
+test("reports how the run ended, and says nothing for an older Pi", () => {
+	const { pi, sent } = loaded(HYDRO);
+	const tui = { mode: "tui" };
+	const settled = () => {
+		pi.fire("agent_settled", {}, tui);
+		return wire(sent.at(-1));
+	};
+	pi.fire("session_start", {}, tui);
+	pi.fire("agent_start", {}, tui);
+	// Observing the settle boundary never changes it.
+	assert.equal(pi.fire("agent_before_settle", { outcome: "error", entries: [], continue: false }, tui), undefined);
+	assert.deepEqual(settled(), { event: "agent_settled", outcome: "error", mode: "tui" });
+	// A cancelled run skips `agent_before_settle` and says so on `agent_settled`.
+	pi.fire("agent_start", {}, tui);
+	pi.fire("agent_before_settle", { outcome: "completed" }, tui);
+	pi.fire("agent_settled", { aborted: true }, tui);
+	assert.deepEqual(wire(sent.at(-1)), { event: "agent_settled", outcome: "aborted", mode: "tui" }, "aborted wins over what the boundary said");
+	// Completed, and an older Pi (or extension) that never names an outcome: the report is the one it always was.
+	pi.fire("agent_start", {}, tui);
+	pi.fire("agent_before_settle", { outcome: "completed" }, tui);
+	assert.deepEqual(settled(), { event: "agent_settled", outcome: "completed", mode: "tui" });
+	// A new turn never inherits the last one's outcome.
+	pi.fire("agent_before_settle", { outcome: "error" }, tui);
+	pi.fire("agent_start", {}, tui);
+	assert.deepEqual(settled(), { event: "agent_settled", mode: "tui" });
+	pi.fire("agent_before_settle", { outcome: "surprising" }, tui);
+	assert.deepEqual(settled(), { event: "agent_settled", mode: "tui" }, "an outcome hydrod does not know says nothing");
+});
+
+test("a quit says the session ended and any other shutdown says nothing", () => {
+	const { pi, sent } = loaded(HYDRO);
+	const tui = { mode: "tui" };
+	pi.fire("session_start", {}, tui);
+	const n = sent.length;
+	// A reload, a new session, a resume or a fork go on reporting: only quitting ends this agent.
+	for (const reason of ["reload", "new", "resume", "fork"]) pi.fire("session_shutdown", { reason }, tui);
+	assert.equal(sent.length, n);
+	pi.fire("session_shutdown", { reason: "quit" }, tui);
+	assert.deepEqual(wire(sent.at(-1)), { event: "session_shutdown", reason: "quit", mode: "tui" });
+	// The teardown took the subscriptions with it, so a later session's channels report nothing twice.
+	assert.equal(pi.subscribers("herdr:blocked"), 0);
+	assert.equal(pi.subscribers("gentle-pi:notification:source"), 0);
+});
+
+test("a blocked agent waits on what it blocks on, in Spanish", () => {
+	const { pi, sent } = loaded(HYDRO);
+	pi.fire("session_start", {}, { mode: "tui" });
+	assert.equal(pi.subscribers("herdr:blocked"), 1, "the blocked channel is the main waiting signal");
+	const blocked = (event) => pi.bus("herdr:blocked", event);
+	const n = sent.length;
+	blocked({ active: true, label: "Choice awaiting input" });
+	assert.deepEqual(wire(sent.at(-1)), { event: "blocked_start", message: "Esperando tu elección", mode: "tui" });
+	// gentle-ai counts active/inactive edges: a repeat is not a second question, and it says nothing.
+	blocked({ active: true, label: "Review authorization awaiting input" });
+	assert.equal(sent.length, n + 1);
+	blocked({ active: false });
+	assert.deepEqual(wire(sent.at(-1)), { event: "blocked_end", mode: "tui" });
+	for (const [label, message] of [
+		["Guarded command confirmation", "Confirmación de comando"],
+		["Questionnaire awaiting input", "Esperando tus respuestas"],
+		["Review authorization awaiting input", "Autorización de revisión"],
+		// A label this extension does not know, or none at all: never English in the console.
+		["Something the future added", "Esperando tu respuesta"],
+		[undefined, "Esperando tu respuesta"],
+	]) {
+		blocked({ active: true, ...(label === undefined ? {} : { label }) });
+		assert.deepEqual(wire(sent.at(-1)), { event: "blocked_start", message, mode: "tui" }, String(label));
+		blocked({ active: false });
+	}
+	// A payload that names no state is not an edge.
+	const m = sent.length;
+	blocked({});
+	blocked(undefined);
+	assert.equal(sent.length, m);
+});
+
+test("a subagent asking its parent waits for the user, and only content-free fields leave", () => {
+	const { pi, sent } = loaded(HYDRO);
+	pi.fire("session_start", {}, { mode: "tui" });
+	assert.equal(pi.subscribers("gentle-pi:notification:source"), 1);
+	const source = (event, taskId, status) => pi.bus("gentle-pi:notification:source", notificationSource("subagent", event, { taskId, status }));
+	source("subagent.waiting", "t1", "waiting");
+	assert.deepEqual(wire(sent.at(-1)), { event: "subagent_wait", mode: "tui" });
+	// A second subagent asking while the first one still waits is not a second question.
+	let n = sent.length;
+	source("subagent.waiting", "t2", "waiting");
+	assert.equal(sent.length, n, "one question, once");
+	// One of them ends and the other one still waits: nothing to say.
+	source("subagent.running", "t1", "running");
+	assert.equal(sent.length, n);
+	// The last one ends: the agent goes back to what it was doing.
+	source("subagent.completed", "t2", "completed");
+	assert.deepEqual(wire(sent.at(-1)), { event: "subagent_done", mode: "tui" });
+	// A status the extension already forgot, and the main agent's or the session's own events, say nothing.
+	n = sent.length;
+	source("subagent.failed", "gone", "failed");
+	source("subagent.failed", undefined, "failed");
+	pi.bus("gentle-pi:notification:source", notificationSource("main", "agent.completed"));
+	pi.bus("gentle-pi:notification:source", notificationSource("session", "session.shutdown"));
+	pi.bus("gentle-pi:notification:source", { source: "subagent" });
+	pi.bus("gentle-pi:notification:source", undefined);
+	assert.equal(sent.length, n, "only a subagent asking or being answered is worth a report");
+	// Never a prompt, a label, a task id or a status: the whole report is those two words.
+	const bodies = JSON.stringify(sent.map((s) => s.body));
+	for (const privateText of ["private-", "t1", "t2", "waiting", "completed"]) assert.equal(bodies.includes(privateText), false, privateText);
+});
+
+test("compaction and provider limits are activity text, never a state of their own", () => {
+	const { pi, sent } = loaded(HYDRO);
+	pi.fire("session_start", {}, { mode: "tui" });
+	// Observing a compaction never changes it: the boundary handler returns nothing at all.
+	assert.equal(pi.fire("session_before_compact", { reason: "threshold", willRetry: true }, { mode: "tui" }), undefined);
+	assert.equal(pi.fire("session_before_compact", { reason: "manual" }, { mode: "tui" }), undefined);
+	assert.deepEqual(wire(sent.at(-2)), { event: "compacting", mode: "tui" });
+	pi.fire("session_compact", { reason: "threshold" }, { mode: "tui" });
+	assert.deepEqual(wire(sent.at(-1)), { event: "compacting", mode: "tui" });
+	let n = sent.length;
+	// A compaction the user cancelled is not a failure.
+	pi.fire("session_compact_failed", { reason: "threshold", aborted: true }, { mode: "tui" });
+	assert.equal(sent.length, n);
+	pi.fire("session_compact_failed", { reason: "overflow", errorMessage: "boom" }, { mode: "tui" });
+	assert.deepEqual(wire(sent.at(-1)), { event: "activity", message: "Falló la compactación", mode: "tui" });
+	n = sent.length;
+	pi.fire("after_provider_response", { status: 200 }, { mode: "tui" });
+	pi.fire("after_provider_response", { status: 302 }, { mode: "tui" });
+	pi.fire("after_provider_response", {}, { mode: "tui" });
+	assert.equal(sent.length, n, "an answer that worked is not worth a report");
+	for (const status of [429, 500, 503, 529]) {
+		pi.fire("after_provider_response", { status }, { mode: "tui" });
+		assert.deepEqual(wire(sent.at(-1)), { event: "activity", message: "Límite del proveedor, reintentando", mode: "tui" }, String(status));
+	}
+});
+
+test("a todo update says how many tasks are done", () => {
+	const { pi, sent } = loaded(HYDRO);
+	pi.fire("session_start", {}, { mode: "tui" });
+	const end = (event) => pi.fire("tool_execution_end", { isError: false, result: {}, ...event }, { mode: "tui" });
+	end({ toolCallId: "a", toolName: "todo", result: { details: { gentleTodo: { tasks: [{ status: "done" }, { status: "done" }, { status: "pending" }] } } } });
+	assert.deepEqual(wire(sent.at(-1)), { event: "activity", message: "Todos 2/3", mode: "tui" });
+	const n = sent.length;
+	// Another tool, a failed todo, an empty list and a result without tasks say nothing.
+	end({ toolCallId: "b", toolName: "bash" });
+	end({ toolCallId: "c", toolName: "todo", isError: true, result: { details: { gentleTodo: { tasks: [{ status: "done" }] } } } });
+	end({ toolCallId: "d", toolName: "todo", result: { details: { gentleTodo: { tasks: [] } } } });
+	end({ toolCallId: "e", toolName: "todo", result: { details: {} } });
+	end({ toolCallId: "f", toolName: "todo" });
+	assert.equal(sent.length, n);
+});
+

@@ -21,6 +21,8 @@ use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use hydro_proto::NotifyPriority;
+
 use crate::clock::Clock;
 
 /// The plain service account key file: what `hydrod push setup` reads, and where it saves it off Windows.
@@ -156,16 +158,19 @@ pub struct Notice {
     pub space_id: Uuid,
     pub title: String,
     pub body: String,
+    /// A question or an error wakes the phone at once; a cancelled turn may wait for it to be awake.
+    pub priority: NotifyPriority,
 }
 
 /// The `messages:send` request for `token`: a system notification tagged with the console (a newer one replaces it)
 /// and the ids the app opens. Long texts are cut, marked with `…`, so the message fits FCM's limit.
 fn message(token: &str, device_id: Uuid, notice: &Notice) -> Value {
+    let priority = if notice.priority.is_high() { "HIGH" } else { "NORMAL" };
     let build = |title: &str, body: &str| {
         json!({ "message": {
             "token": token,
             "notification": { "title": title, "body": body },
-            "android": { "priority": "HIGH", "ttl": "3600s", "notification": { "channel_id": "agents", "tag": notice.console_id.to_string() } },
+            "android": { "priority": priority, "ttl": "3600s", "notification": { "channel_id": "agents", "tag": notice.console_id.to_string() } },
             "data": { "console_id": notice.console_id.to_string(), "space_id": notice.space_id.to_string(), "device_id": device_id.to_string() },
         } })
     };
@@ -643,7 +648,13 @@ mod tests {
     use super::*;
 
     fn notice(body: &str) -> Notice {
-        Notice { console_id: Uuid::nil(), space_id: Uuid::nil(), title: "Pi finished".into(), body: body.into() }
+        Notice {
+            console_id: Uuid::nil(),
+            space_id: Uuid::nil(),
+            title: "Pi finished".into(),
+            body: body.into(),
+            priority: NotifyPriority::High,
+        }
     }
 
     #[test]
@@ -656,6 +667,16 @@ mod tests {
             let size = serde_json::to_vec(&m).unwrap().len() - 1;
             assert!(size < MESSAGE_MAX && size > MESSAGE_MAX - 64, "{size}");
         }
+    }
+
+    /// A cancelled turn may wait for the phone to wake; a question or an error wakes it at once.
+    #[test]
+    fn a_normal_notice_is_pushed_at_normal_priority() {
+        let mut n = notice("Cancelado");
+        n.priority = NotifyPriority::Normal;
+        let m = message("t", Uuid::nil(), &n);
+        assert_eq!(m["message"]["android"]["priority"], "NORMAL");
+        assert_eq!(message("t", Uuid::nil(), &notice("done"))["message"]["android"]["priority"], "HIGH");
     }
 
     #[test]

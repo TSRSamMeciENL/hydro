@@ -153,7 +153,14 @@ fn token_of(state: &Path, id: Uuid) -> Option<String> {
 }
 
 fn notice(console_id: Uuid, space_id: Uuid, body: &str) -> DaemonEvent {
-    DaemonEvent::Notify { console_id, space_id, kind: "pi".into(), title: "Pi ha terminado en perseo_hoteles".into(), body: body.into() }
+    DaemonEvent::Notify {
+        console_id,
+        space_id,
+        kind: "pi".into(),
+        title: "Pi ha terminado en perseo_hoteles".into(),
+        body: body.into(),
+        priority: hydro_proto::NotifyPriority::High,
+    }
 }
 
 /// Waits until `n` messages were sent, then a little longer to see no more come.

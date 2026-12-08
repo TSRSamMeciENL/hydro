@@ -265,6 +265,7 @@
   .ptop .ps { display: flex; align-items: center; gap: 0; min-width: 0; font-size: 11.5px; line-height: 14px; color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptop .ps .state { display: inline-flex; align-items: center; gap: 5px; padding: 0; background: transparent; border-radius: var(--r-xs); color: var(--outline); font-size: 11.5px; font-weight: 600; }
   .ptop .ps .state.waiting { color: var(--waiting); }
+  .ptop .ps .state.error { color: var(--error); }
   .ptop .ps .state.working { color: var(--working); }
   .ptop .t > span .sep { flex: none; }
   /* The project's sections, back at the bottom as the app's phone bar (`.pnav` in App.svelte): 64 px of a translucent
