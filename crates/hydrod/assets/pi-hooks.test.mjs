@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import hydroHooks, { createHydroHooks, lastAssistantText, linuxAncestors, summarize, target } from "./pi-hooks.mjs";
+import hydroHooks, { createHydroHooks, helperList, lastAssistantText, linuxAncestors, pollHelpers, summarize, target } from "./pi-hooks.mjs";
 
 const HYDRO = { HYDRO_URL: "http://127.0.0.1:7420/", HYDRO_CONSOLE_ID: "c1", HYDRO_HOOK_SECRET: "s3" };
 
@@ -19,15 +19,15 @@ function fakeProc(stats) {
 	};
 }
 
-/** A fake Pi: records handlers, then fires events at them. `services` answer each request for the jobs service in
- * turn (`undefined` leaves the request unanswered, as a Pi without the owner does). */
-function fakePi(services = []) {
+/** A fake Pi: records handlers, then fires events at them. `services` answer each request on a channel in turn
+ * (`undefined` leaves the request unanswered, as a Pi without that owner does). */
+function fakePi(services = {}) {
 	const handlers = new Map();
 	const tasks = [];
 	const events = {
 		emit: (name, request) => {
 			tasks.push({ name, request });
-			const service = services.shift();
+			const service = (services[name] ?? []).shift();
 			if (service) request.respond(service);
 		},
 	};
@@ -40,11 +40,25 @@ function fakePi(services = []) {
 	};
 }
 
-function loaded(env, services = []) {
+/** A fake helper poll: `answers` (one per request, by call number) is what hydrod says, and asking past the last one
+ * ends the poll, the way a daemon that stopped holding the request would. */
+function fakeRequest(answers = []) {
+	const calls = [];
+	const fn = async (url, headers, body, signal) => {
+		calls.push({ url, headers, body, signal });
+		const answer = answers[calls.length - 1];
+		if (answer === undefined) throw new Error("no more answers");
+		return answer;
+	};
+	fn.calls = calls;
+	return fn;
+}
+
+function loaded(env, services = {}, request = fakeRequest()) {
 	const sent = [];
 	const pi = fakePi(services);
-	createHydroHooks({ env, send: (where, body) => sent.push({ where, body }) })(pi);
-	return { pi, sent };
+	createHydroHooks({ env, send: (where, body) => sent.push({ where, body }), request, pause: async () => {} })(pi);
+	return { pi, sent, request };
 }
 
 /** gentle-pi's jobs service, as its owner declares it: only `read` and `observe` are ever used. */
@@ -170,9 +184,161 @@ test("names the tools running when a custom prompt opens, so a tool's question i
 	]);
 });
 
+/** gentle-pi's agents service, as its owner declares it. */
+function fakeAgentsService(agents = []) {
+	const cancelled = [];
+	return {
+		schema: "gentle-pi.desktop-agents-service/v1",
+		read: () => ({ agents }),
+		cancel: (id) => {
+			cancelled.push(id);
+			return { kind: "not_found" };
+		},
+		observe: () => () => {},
+		dispose: () => {},
+		cancelled,
+	};
+}
+
+test("lists the subagents and jobs of the session, never what they run", () => {
+	const agents = fakeAgentsService([
+		{ id: "t1", agent: "reviewer", status: "running", model: "m", lastStep: "running", usage: { total: 0, cost: 0 }, prompt: "private-prompt", cwd: "private-path" },
+	]);
+	// A job the registry gave no label of its own: it falls back to its command, which is never shown.
+	const jobs = {
+		schema: "gentle-pi.desktop-jobs-service/v1",
+		read: () => ({ jobs: [{ id: "j1", label: "Background job", command: "private-command", output: "private-output", status: "running" }] }),
+		cancel: () => {
+			throw new Error("cancel must never be called");
+		},
+		observe: () => {},
+	};
+	const { pi, request } = loaded(HYDRO, { "gentle:desktop:jobs-service": [jobs], "gentle:desktop:agents-service": [agents] });
+	pi.fire("session_start", {}, { mode: "tui" });
+	assert.equal(request.calls.length, 1, "the session's first poll reports its helpers");
+	const body = request.calls[0].body;
+	assert.equal(request.calls[0].url, "http://127.0.0.1:7420/api/hooks/pi/helpers");
+	assert.deepEqual(body.helpers, [
+		{ kind: "subagent", id: "t1", status: "running", label: "reviewer", agent: "reviewer" },
+		{ kind: "job", id: "j1", status: "running", label: "Job en segundo plano" },
+	]);
+	assert.equal(JSON.stringify(body).includes("private-"), false, "never a prompt, path, command or output");
+});
+
+test("a job keeps the label its owner set itself", () => {
+	const list = helperList(undefined, { read: () => ({ jobs: [{ id: "j1", label: "Lint", command: "npm run lint", status: "running" }] }) });
+	assert.deepEqual(list, [{ kind: "job", id: "j1", status: "running", label: "Lint" }]);
+	// gentle-pi's own placeholder labels mean the job never got one of its own: never shown as they are.
+	for (const label of ["Background job", "Background monitor"]) {
+		const said = helperList(undefined, { read: () => ({ jobs: [{ id: "j1", label, command: "x", status: "running" }] }) });
+		assert.equal(said[0].label, "Job en segundo plano");
+	}
+	// A job with no id or no status cannot be shown or stopped: it is left out.
+	assert.deepEqual(helperList(undefined, { read: () => ({ jobs: [{ label: "x", status: "running" }, { id: "j1" }] }) }), []);
+});
+
+test("a cancel command stops the helper it names, in its own registry", async () => {
+	const agents = fakeAgentsService([{ id: "t1", agent: "reviewer", status: "running" }]);
+	const jobs = fakeJobsService(["running"]);
+	const request = fakeRequest([{ command: { kind: "subagent", id: "t1" } }, { command: null }]);
+	const { pi } = loaded(
+		HYDRO,
+		{ "gentle:desktop:jobs-service": [jobs], "gentle:desktop:agents-service": [agents] },
+		request,
+	);
+	pi.fire("session_start", {}, { mode: "tui" });
+	await tick();
+	assert.deepEqual(agents.cancelled, ["t1"], "a subagent is stopped in the agents registry");
+	assert.ok(request.calls.length >= 2, "and the list is reported again at once");
+	assert.deepEqual(request.calls[1].body.helpers[0].id, "t1");
+});
+
+test("a command naming no known helper is ignored", async () => {
+	for (const command of [{ kind: "other", id: "t1" }, { kind: "job" }, { kind: "job", id: "" }, null, "j1"]) {
+		const agents = fakeAgentsService();
+		const jobs = fakeJobsService(["running"]);
+		const request = fakeRequest([{ command }, { command: null }]);
+		const { pi } = loaded(HYDRO, { "gentle:desktop:jobs-service": [jobs], "gentle:desktop:agents-service": [agents] }, request);
+		pi.fire("session_start", {}, { mode: "tui" });
+		await tick();
+		assert.deepEqual(agents.cancelled, []);
+	}
+});
+
+test("only polls while a helper owner answered, and stops when the session shuts down", async () => {
+	// Nobody answered: nothing to list and nothing to cancel.
+	const quiet = loaded(HYDRO);
+	quiet.pi.fire("session_start", {}, { mode: "tui" });
+	assert.equal(quiet.request.calls.length, 0);
+	// An owner that is not gentle-pi's is no owner.
+	const impostor = { schema: "someone-elses/v1", read: () => ({ jobs: [] }), observe: () => {}, cancel: () => {} };
+	const foreign = loaded(HYDRO, { "gentle:desktop:jobs-service": [impostor] });
+	foreign.pi.fire("session_start", {}, { mode: "tui" });
+	assert.equal(foreign.request.calls.length, 0);
+	// A real one: one request at a time, aborted when the session ends.
+	const agents = fakeAgentsService([]);
+	const live = loaded(HYDRO, { "gentle:desktop:agents-service": [agents] }, fakeRequest([{ command: null }, { command: null }]));
+	live.pi.fire("session_start", {}, { mode: "tui" });
+	assert.equal(live.request.calls.length, 1);
+	const signal = live.request.calls[0].signal;
+	assert.equal(signal.aborted, false);
+	live.pi.fire("session_shutdown", {}, { mode: "tui" });
+	assert.equal(signal.aborted, true);
+	await tick();
+	assert.equal(live.request.calls.length, 1, "nothing is asked after the session ended");
+});
+
+test("a new session looks for the registries again", async () => {
+	const first = fakeAgentsService([{ id: "t1", agent: "reviewer", status: "running" }]);
+	const second = fakeAgentsService([{ id: "t2", agent: "tester", status: "running" }]);
+	const request = fakeRequest([{ command: null }, { command: null }, { command: null }]);
+	const { pi } = loaded(HYDRO, { "gentle:desktop:agents-service": [first, second] }, request);
+	pi.fire("session_start", {}, { mode: "tui" });
+	await tick();
+	assert.equal(request.calls[0].body.helpers[0].id, "t1");
+	// `/new`: the session before it is over, and the new one has its own registries.
+	pi.fire("session_shutdown", {}, { mode: "tui" });
+	pi.fire("session_start", {}, { mode: "tui" });
+	await tick();
+	assert.equal(request.calls.some((c) => c.body.helpers[0]?.id === "t2"), true, "the new session's subagent is listed");
+});
+
+test("a poll that fails stops quietly, and never reaches the agent", async () => {
+	const agents = fakeAgentsService([]);
+	const request = async () => {
+		throw new Error("down");
+	};
+	const { pi } = loaded(HYDRO, { "gentle:desktop:agents-service": [agents] }, request);
+	assert.doesNotThrow(() => pi.fire("session_start", {}, { mode: "tui" }));
+	await tick();
+	assert.doesNotThrow(() => pi.fire("agent_settled", {}, { mode: "tui" }));
+});
+
+test("a poll answers one command at a time from the daemon", async () => {
+	const controller = new AbortController();
+	const asked = [];
+	const answers = [{ command: { kind: "job", id: "j1" } }, { command: null }];
+	const stopped = [];
+	await pollHelpers({
+		url: "http://127.0.0.1:7420/api/hooks/pi/helpers",
+		headers: {},
+		list: () => [{ kind: "job", id: "j1", status: "running", label: "Job en segundo plano" }],
+		cancel: (command) => stopped.push(command),
+		stop: controller.signal,
+		request: async (url, headers, body) => {
+			asked.push({ url, body });
+			return answers[asked.length - 1];
+		},
+		pause: async () => controller.abort(),
+	});
+	assert.deepEqual(stopped, [{ kind: "job", id: "j1" }]);
+	assert.equal(asked.length, 2);
+	assert.deepEqual(asked[0].body.helpers[0].id, "j1");
+});
+
 test("reports only how many background jobs run, never what they are", () => {
 	const service = fakeJobsService([]);
-	const { pi, sent } = loaded(HYDRO, [service]);
+	const { pi, sent } = loaded(HYDRO, { "gentle:desktop:jobs-service": [service] });
 	const tui = { mode: "tui" };
 	pi.fire("session_start", {}, tui);
 	assert.equal(sent.length, 1, "the session reports itself, and nothing runs yet");
@@ -198,25 +364,26 @@ test("finds the jobs service late, and ignores one that is not it", () => {
 	const impostor = { schema: "someone-elses/v1", read: () => ({ jobs: [] }), observe: () => {} };
 	const incomplete = { schema: "gentle-pi.desktop-jobs-service/v1", read: () => ({ jobs: [] }) };
 	const service = fakeJobsService([]);
-	const { pi, sent } = loaded(HYDRO, [impostor, incomplete, service]);
+	const { pi, sent } = loaded(HYDRO, { "gentle:desktop:jobs-service": [impostor, incomplete, service] });
 	const tui = { mode: "tui" };
+	const jobsAsked = () => pi.tasks.filter((t) => t.name === "gentle:desktop:jobs-service").length;
 	pi.fire("session_start", {}, tui);
 	pi.fire("agent_start", {}, tui);
 	// The owner loads after this hook: asked again on every settle until it answers.
 	pi.fire("agent_settled", {}, tui);
 	pi.fire("agent_settled", {}, tui);
-	assert.equal(pi.tasks.length, 3);
+	assert.equal(jobsAsked(), 3);
 	service.change("running");
 	assert.deepEqual(sent.at(-1).body, { event: "jobs", running: 1, mode: "tui" });
 	assert.equal(sent.filter((s) => s.body.event === "jobs").length, 1);
 	// Found once: no more asking.
 	pi.fire("agent_settled", {}, tui);
-	assert.equal(pi.tasks.length, 3);
+	assert.equal(jobsAsked(), 3);
 });
 
 test("reports a job that is already running when the registry is found", () => {
 	const service = fakeJobsService(["running"]);
-	const { pi, sent } = loaded(HYDRO, [service]);
+	const { pi, sent } = loaded(HYDRO, { "gentle:desktop:jobs-service": [service] });
 	pi.fire("session_start", {}, { mode: "tui" });
 	assert.deepEqual(sent.at(-1).body, { event: "jobs", running: 1, mode: "tui" });
 	assert.equal(JSON.stringify(sent.map((s) => s.body)).includes("private-"), false);
@@ -250,6 +417,11 @@ test("a failing sender or odd events never throw", () => {
 	assert.doesNotThrow(() => pi.fire("tool_execution_start", null, undefined));
 	assert.doesNotThrow(() => hydroHooks(null));
 });
+
+/** Lets the poll's promises settle (no timers: the pause is the test's own). */
+const tick = async () => {
+	for (let i = 0; i < 8; i++) await Promise.resolve();
+};
 
 test("summaries are short", () => {
 	assert.deepEqual(summarize({ path: "a".repeat(3000), cmd: ["git", "status", 1] }), { cmd: "git status", path: "a".repeat(1024) });
