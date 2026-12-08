@@ -15,7 +15,8 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{middleware, Json, Router};
 use bytes::Bytes;
 use hydro_proto::{
-    ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Network, Orphan, PairRequest, Paired,
+    ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Helper, HelperKind, Machine, Network, Orphan,
+    PairRequest, Paired,
     PairingCode,
     Preferences,
     ProcInfo, ProcessReport, PushToken, RenameConsole, RenameDevice, RenameSpace, ReorderConsoles, ServerMsg, Space,
@@ -27,7 +28,7 @@ use uuid::Uuid;
 
 use crate::console::{Attach, Client, Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{agents, attachments, audit, auth, browse, files, git, github, hooks, pairing, push, reveal, updates, wsl, Daemon};
+use crate::{agents, attachments, audit, auth, browse, files, git, github, helpers, hooks, pairing, push, reveal, updates, wsl, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -109,6 +110,8 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/consoles/{id}", delete(delete_console).patch(rename_console))
         .route("/consoles/viewed", get(viewed_consoles))
         .route("/consoles/{id}/focus", post(focus_console))
+        .route("/consoles/{id}/helpers", get(list_helpers))
+        .route("/consoles/{id}/helpers/cancel", post(cancel_helper))
         .route("/consoles/{id}/ws", get(console_ws))
         .route("/consoles/{id}/attachments", post(attachments::attach).layer(DefaultBodyLimit::max(attachments::LIMIT)))
         .route("/processes", get(processes))
@@ -136,6 +139,7 @@ pub fn router(daemon: Daemon) -> Router {
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/pair", post(pair).layer(DefaultBodyLimit::max(PAIR_LIMIT)))
         .route("/hooks/{agent}", post(agent_hook))
+        .route("/hooks/{agent}/helpers", post(helpers_poll))
         .route("/health", get(|| async { ([(crate::service::PID_HEADER, std::process::id().to_string())], "ok") }))
         .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(middleware::from_fn(crate::cors::cors));
@@ -340,6 +344,58 @@ async fn focus_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<U
     d.audit("console.focused", who.actor, who.ip, console_detail(&console));
     d.publish_focus(console.id, console.space_id);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The helpers of a console's main agent: its subagents and Pi's background jobs, as its helper poll last reported
+/// them, and only while that same agent process runs. Reading also wakes the poll, so the answer a client gets is the
+/// one it just asked for: never a command, prompt, path or output, only kind, id, state and label.
+async fn list_helpers(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<Json<Vec<Helper>>> {
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
+    let pid = pi_main(&d, console.id).map(|(pid, _)| pid);
+    let helpers = d.inner.helpers.list(console.id, pid);
+    if pid.is_some() {
+        d.inner.helpers.nudge(console.id);
+    }
+    Ok(Json(helpers))
+}
+
+/// The one body `POST /api/consoles/{id}/helpers/cancel` accepts.
+#[derive(serde::Deserialize)]
+struct CancelHelper {
+    kind: HelperKind,
+    id: String,
+}
+
+/// Queues a stop for one helper of the console (`{"kind": "subagent"|"job", "id": "…"}`): its extension answers it on
+/// the poll it already holds, and stops it in its own registry. A helper the console does not list right now — never
+/// reported, already ended, or from a main agent that restarted — is refused and nothing changes. Audited by kind and
+/// result only, never with a label.
+async fn cancel_helper(
+    who: auth::Who,
+    State(d): State<Daemon>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<CancelHelper>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
+    let pid = pi_main(&d, console.id).map(|(pid, _)| pid);
+    let queued = d.inner.helpers.queue(console.id, pid, req.kind, &req.id).is_ok();
+    d.audit(
+        "helper.cancel",
+        who.actor,
+        who.ip,
+        json!({ "console_id": console.id, "kind": req.kind, "result": if queued { "queued" } else { "unknown" } }),
+    );
+    if !queued {
+        return Err(ApiErr::not_found("esa tarea ya no está en marcha"));
+    }
+    Ok(Json(json!({ "queued": true })))
+}
+
+/// The console's main agent when it is a Pi process on this machine, with the processes that count as it: the only one
+/// whose helpers are listed, and whose reports are believed. A console with another agent, or one inside a distro (its
+/// list would name Linux processes Hydro does not hold), has no helpers.
+fn pi_main(d: &Daemon, console: Uuid) -> Option<(u32, Vec<u32>)> {
+    d.inner.agents.lock().unwrap().get(&console).filter(|f| f.kind.id == "pi" && !f.linux).map(|f| (f.pid, f.chain.clone()))
 }
 
 async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
@@ -697,6 +753,78 @@ async fn console_ws(
     }))
 }
 
+/// The console a hook-style request comes from, after the checks every hook shares: this machine only, the console's
+/// own hook secret and the lockout. A wrong secret is audited (with `path` naming the request) and counts toward the
+/// address's lockout; a missing one does not.
+fn hook_console(d: &Daemon, extensions: &Extensions, headers: &HeaderMap, path: &str) -> ApiResult<Arc<Console>> {
+    let ip = auth::client_ip(extensions);
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if !d.local_client(ip) {
+        return Err(ApiErr::forbidden("los hooks solo valen desde esta máquina"));
+    }
+    let secret = header(AUTHORIZATION.as_str()).and_then(|v| v.strip_prefix("Bearer ")).filter(|s| !s.is_empty());
+    let console = header(hooks::CONSOLE_HEADER).and_then(|v| Uuid::parse_str(v.trim()).ok()).and_then(|id| d.console(id));
+    match (secret, console) {
+        (Some(s), Some(c)) if auth::constant_time_eq(s.as_bytes(), c.hook_secret.as_bytes()) => Ok(c),
+        _ if d.locked_out(ip) => Err(ApiErr::too_many_attempts()),
+        (None, _) => Err(ApiErr::unauthorized()),
+        _ => {
+            d.audit("auth.failed", AuditActor::Unknown, ip, json!({ "path": path }));
+            d.record_failure(ip);
+            Err(ApiErr::unauthorized())
+        }
+    }
+}
+
+/// A console's Pi helper poll (`POST /api/hooks/pi/helpers`), authenticated exactly like its hooks and answered from
+/// this machine only: it reports the session's subagents and background jobs and receives at most one cancel command
+/// for it. One request is held open until a client queues a cancel, a client reads the list, or
+/// [`helpers::POLL`] passes, so the extension needs no socket and hydrod needs no way to reach it. Only the console's
+/// main agent is answered, and only the list it reported is ever handed back: the report is the same reduced one.
+async fn helpers_poll(
+    State(d): State<Daemon>,
+    Path(agent): Path<String>,
+    extensions: Extensions,
+    headers: HeaderMap,
+    body: axum::body::Body,
+) -> ApiResult<Response> {
+    let path = extensions.get::<OriginalUri>().map_or_else(|| format!("/api/hooks/{agent}/helpers"), |u| u.0.path().to_string());
+    let console = hook_console(&d, &extensions, &headers, &path)?;
+    if agent != "pi" {
+        return Err(ApiErr(StatusCode::NOT_FOUND, "agente desconocido".into()));
+    }
+    // The sender, judged the way the console's hooks are: only its main agent's own processes report, and only they
+    // are answered a command. Anyone else is acknowledged and dropped, so a subagent inheriting the console's
+    // environment can never report, cancel or learn anything.
+    let sender = headers.get(hooks::PIDS_HEADER).and_then(|v| v.to_str().ok()).and_then(hooks::pids);
+    let main = pi_main(&d, console.id).filter(|(_, chain)| sender.as_deref().is_some_and(|pids| pids.iter().any(|p| chain.contains(p))));
+    let Some((pid, _)) = main else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let body = axum::body::to_bytes(body, hooks::BODY_LIMIT).await.map_err(|_| ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "evento de hook demasiado grande".into()))?;
+    let event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("JSON inválido"))?;
+    let Some(entries) = helpers::parse_body(&event) else {
+        return Err(ApiErr::bad_request("lista de tareas inválida"));
+    };
+    let wake = d.inner.helpers.report(console.id, pid, entries);
+    let command = match d.inner.helpers.take(console.id) {
+        Some(command) => Some(command),
+        None => {
+            let notified = wake.notified();
+            tokio::select! {
+                _ = tokio::time::sleep(d.inner.helpers.poll_timeout()) => {}
+                _ = notified => {}
+            }
+            d.inner.helpers.take(console.id)
+        }
+    };
+    let answer = match command {
+        Some(command) => json!({ "command": { "kind": command.kind, "id": command.id } }),
+        None => json!({ "command": null }),
+    };
+    Ok(Json(answer).into_response())
+}
+
 /// An agent's hook event (`hydrod hook`), authenticated by its console's hook secret, from this machine only. A
 /// wrong secret counts toward the address's lockout and is audited; accepted hooks are not. Hooks that do not come
 /// from the console's main agent are accepted (204) and dropped. An accepted hook is answered once applied, or after
@@ -708,29 +836,14 @@ async fn agent_hook(
     headers: HeaderMap,
     body: axum::body::Body,
 ) -> ApiResult<StatusCode> {
-    let ip = auth::client_ip(&extensions);
-    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     // A hook from inside a distro names its Linux ancestors, and is judged by them alone. Its script cannot reduce a
     // large event (the distro may have no node, jq or python), so a larger body is read from it and reduced here.
     // Nothing is read from a sender that has not passed the checks below: a refused request is refused for the reason
     // it is refused, whatever its size.
     let linux = header(hooks::LINUX_HEADER).and_then(hooks::linux_pids);
-    if !d.local_client(ip) {
-        return Err(ApiErr::forbidden("los hooks solo valen desde esta máquina"));
-    }
-    let secret = header(AUTHORIZATION.as_str()).and_then(|v| v.strip_prefix("Bearer ")).filter(|s| !s.is_empty());
-    let console = header(hooks::CONSOLE_HEADER).and_then(|v| Uuid::parse_str(v.trim()).ok()).and_then(|id| d.console(id));
-    let console = match (secret, console) {
-        (Some(s), Some(c)) if auth::constant_time_eq(s.as_bytes(), c.hook_secret.as_bytes()) => c,
-        _ if d.locked_out(ip) => return Err(ApiErr::too_many_attempts()),
-        (None, _) => return Err(ApiErr::unauthorized()),
-        _ => {
-            let path = extensions.get::<OriginalUri>().map_or_else(|| format!("/api/hooks/{agent}"), |u| u.0.path().to_string());
-            d.audit("auth.failed", AuditActor::Unknown, ip, json!({ "path": path }));
-            d.record_failure(ip);
-            return Err(ApiErr::unauthorized());
-        }
-    };
+    let path = extensions.get::<OriginalUri>().map_or_else(|| format!("/api/hooks/{agent}"), |u| u.0.path().to_string());
+    let console = hook_console(&d, &extensions, &headers, &path)?;
     let unknown = || ApiErr(StatusCode::NOT_FOUND, "agente desconocido".into());
     let kind = hooks::AGENTS.contains(&agent.as_str()).then(|| agents::by_id(&agent)).flatten().ok_or_else(unknown)?;
     // Only now, with the sender checked and the agent known, is the body read; a distro's hook may be up to

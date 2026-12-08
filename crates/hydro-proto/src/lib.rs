@@ -136,6 +136,48 @@ pub enum AgentSource {
     Terminal,
 }
 
+/// A helper of a console's main agent: one of its subagents or one of Pi's background jobs, the things Hydro can stop
+/// (`GET /api/consoles/{id}/helpers`). Only what the list shows and a cancel needs: never a command, prompt, path or
+/// output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Helper {
+    pub kind: HelperKind,
+    /// Opaque to Hydro: the owner's id for that subagent or job, only ever sent back to cancel it.
+    pub id: String,
+    pub state: HelperState,
+    /// The label its owner set: a subagent's agent name, or a job's own label. Never derived from a command.
+    pub label: String,
+}
+
+/// Which registry of the console's agent owns a helper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HelperKind {
+    /// One of gentle-pi's subagent tasks (`gentle:desktop:agents-service`).
+    Subagent,
+    /// One of Pi's background jobs: `bash_background` or `monitor` (`gentle:desktop:jobs-service`).
+    Job,
+}
+
+/// What a helper is doing, in the closed vocabulary hydrod maps its owner's status word into; a partial roll-up of that
+/// owner's own states, so the UI never derives one from a raw string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HelperState {
+    /// Accepted and not started yet.
+    Queued,
+    /// Working; the only state a cancel is for.
+    Running,
+    /// Blocked on an answer, to the user or to its parent agent.
+    Waiting,
+    /// Ended well.
+    Done,
+    /// Ended in failure (an error, or a timeout).
+    Failed,
+    /// Stopped on request, by the user or its agent.
+    Cancelled,
+}
+
 /// Text frames of `GET /api/events`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]

@@ -17,6 +17,7 @@ mod dpapi;
 mod files;
 mod git;
 mod github;
+mod helpers;
 pub mod hooks;
 mod limit;
 mod modes;
@@ -204,6 +205,9 @@ struct Inner {
     /// How long a console gets to print its answer to a client's first size before the replay goes out without it;
     /// [`api::REPAINT_GRACE`] in production, raised by tests that run a slow program under load.
     repaint_grace: Mutex<std::time::Duration>,
+    /// Each console's subagents and background jobs, as its main agent's helper poll last reported them, and the
+    /// cancels waiting for that poll ([`helpers`]).
+    helpers: helpers::Registry,
     /// Sends notifications to the devices' phones.
     push: push::Push,
     /// GitHub sign-in, access and update state for this machine.
@@ -312,6 +316,7 @@ impl Daemon {
                 hook_queues: Mutex::new(HashMap::new()),
                 hook_delay: Mutex::new(std::time::Duration::ZERO),
                 repaint_grace: Mutex::new(api::REPAINT_GRACE),
+                helpers: helpers::Registry::default(),
                 push,
                 updates,
                 reveal: Mutex::new(Arc::new(reveal::Explorer)),
@@ -1119,6 +1124,13 @@ impl Daemon {
         *self.inner.repaint_grace.lock().unwrap() = by;
     }
 
+    /// How long a console's helper poll is held before it is answered without a command; for tests, which set it to
+    /// zero so no request is held.
+    #[doc(hidden)]
+    pub fn set_helpers_poll(&self, wait: std::time::Duration) {
+        self.inner.helpers.set_poll_timeout(wait);
+    }
+
     /// Where the daemon listens, for its consoles' `HYDRO_URL` and for telling local hook clients apart. Replaces the
     /// address given before; listeners added for Tailscale stay.
     pub fn set_listen(&self, addr: SocketAddr) {
@@ -1337,6 +1349,8 @@ impl Daemon {
     fn remove_console(&self, id: Uuid) -> Option<Arc<Console>> {
         let mut consoles = self.inner.consoles.lock().unwrap();
         let idx = consoles.iter().position(|c| c.id == id)?;
+        // Its helpers went with its agent; a cancel queued for them is never delivered.
+        self.inner.helpers.forget(id);
         Some(consoles.remove(idx))
     }
 
