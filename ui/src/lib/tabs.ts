@@ -1,5 +1,4 @@
 import type { AgentInfo, Console, Space } from "./api";
-import type { GitIndex, Tone } from "./explorer";
 
 /** The console tab to show after closing `closing`: the active one stays, else its right neighbour, else its left. */
 export function nextActive(ids: string[], closing: string, active: string | null): string | null {
@@ -28,38 +27,6 @@ export function recallConsole(memory: ConsoleMemory, spaceId: string, consoleIds
  */
 export function focusOnPick(touch: boolean, phone: boolean): boolean {
   return !touch && !phone;
-}
-
-/** Open files as tabs: a new one goes to the end, an open one stays where it is. */
-export function openTab(tabs: string[], path: string): string[] {
-  return tabs.includes(path) ? tabs : [...tabs, path];
-}
-
-export function closeTab(tabs: string[], path: string, active: string | null): { tabs: string[]; active: string | null } {
-  return { tabs: tabs.filter((t) => t !== path), active: nextActive(tabs, path, active) };
-}
-
-/** Open files on a phone: chips above the file, a bottom sheet listing them, and whether the file is on screen. */
-export interface OpenFiles { tabs: string[]; active: string | null; viewing: boolean; sheet: boolean }
-export type OpenFilesAction =
-  | { type: "open"; path: string }
-  | { type: "close"; path: string }
-  | { type: "closeAll" }
-  | { type: "sheet"; open: boolean };
-
-export function openFiles(state: OpenFiles, action: OpenFilesAction): OpenFiles {
-  switch (action.type) {
-    case "open":
-      return { tabs: openTab(state.tabs, action.path), active: action.path, viewing: true, sheet: false };
-    case "close": {
-      const { tabs, active } = closeTab(state.tabs, action.path, state.active);
-      return active ? { tabs, active, viewing: state.viewing, sheet: state.sheet } : { tabs, active, viewing: false, sheet: false };
-    }
-    case "closeAll":
-      return { tabs: [], active: null, viewing: false, sheet: false };
-    case "sheet":
-      return { ...state, sheet: action.open && state.tabs.length > 0 };
-  }
 }
 
 /**
@@ -183,19 +150,6 @@ export function saveCenter(store: Pick<Storage, "setItem">, state: CenterState):
 export function pruneCenter(state: CenterState, spaceIds: string[]): CenterState {
   const keep = Object.entries(state).filter(([id]) => spaceIds.includes(id));
   return keep.length === Object.keys(state).length ? state : Object.fromEntries(keep);
-}
-
-export interface OpenFileRow { path: string; name: string; folder: string; status: string | null; active: boolean }
-
-const STATUS_WORDS: Record<Tone, string> = { mod: "modificado", new: "nuevo", del: "eliminado", conflict: "conflicto" };
-
-/** The open files sheet: name, folder ("project root" at the top), git state and the file on screen. */
-export function openFileRows(tabs: string[], active: string | null, git: GitIndex): OpenFileRow[] {
-  return tabs.map((path) => {
-    const i = path.lastIndexOf("/");
-    const tone = git.files.get(path)?.tone;
-    return { path, name: path.slice(i + 1), folder: i > 0 ? path.slice(0, i) : "raíz del proyecto", status: tone ? STATUS_WORDS[tone] : null, active: path === active };
-  });
 }
 
 export interface Banner {

@@ -27,7 +27,11 @@ function awaitBlocks(text: string): Map<string, string[]> {
 }
 
 /** First-screen lazy blocks inside the lazy phone screens (phase 18 T6): the project's status line over the key bar. */
-const NESTED: [string, string[]][] = [["PhoneProject.svelte", ["loadStatus"]]];
+const NESTED: [string, string[]][] = [
+  ["PhoneProject.svelte", ["loadStatus"]],
+  // The console's helpers panel (agent-state-precision S11), loaded from the status line on first use.
+  ["ConsoleStatus.svelte", ["loadHelpers"]],
+];
 
 test("every first-screen lazy block shows an error when its chunk fails to load", () => {
   check(src, FIRST_SCREEN);

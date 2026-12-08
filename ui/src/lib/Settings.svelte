@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { MachineInfo, MachineState, PairedEntry } from "./machines";
-  import { api, errorMessage, getPreferences, onPreferences, setPreferences, type Space } from "./api";
+  import { api, errorMessage, type Space } from "./api";
+  import { getPreferences, onPreferences, setPreferences } from "./prefs";
   import { hookHealth, hookTip, hookWords } from "./hooks";
   import { loadAutosave, saveAutosave } from "./autosave";
   import Shortcuts from "./Shortcuts.svelte";
@@ -80,7 +81,7 @@
     const t = token;
     if (!t) return;
     let live = true;
-    getPreferences(t).then((p) => live && (showIgnored = p.show_ignored), () => {});
+    getPreferences(api, t).then((p) => live && (showIgnored = p.show_ignored), () => {});
     const off = onPreferences((p) => (showIgnored = p.show_ignored));
     return () => {
       live = false;
@@ -101,7 +102,7 @@
     const next = !showIgnored;
     showIgnored = next;
     try {
-      await setPreferences(token, { show_ignored: next });
+      await setPreferences(api, token, { show_ignored: next });
       prefError = null;
     } catch (e) {
       showIgnored = !next;

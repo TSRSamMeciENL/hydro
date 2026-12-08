@@ -3,7 +3,8 @@
   // the project's files. Lazy: App mounts it while it is open. The list comes from `GET /spaces/{id}/files`, with
   // `?all=1` while the machine shows ignored files (the route does not read that preference itself, like the tree).
   import { onMount, tick, untrack } from "svelte";
-  import { api, errorMessage, getPreferences, onPreferences, type Space } from "./api";
+  import { api, errorMessage, type Space } from "./api";
+  import { getPreferences, onPreferences } from "./prefs";
   import { fileIcon } from "./fileIcons";
   import { footer, fresh, idleRemote, listings, loadListing, mergeFiles, moveIndex, pieces, recentFiles, remoteSearch, search, searchUrl, splitPath, type FileList, type Listing, type Remote } from "./quickOpen";
   import type { CenterFiles } from "./tabs";
@@ -43,7 +44,7 @@
   $effect(() => {
     const t = token;
     let live = true;
-    untrack(() => getPreferences(t).then((p) => live && (all = p.show_ignored), () => live && (all = false)));
+    untrack(() => getPreferences(api, t).then((p) => live && (all = p.show_ignored), () => live && (all = false)));
     const off = onPreferences((p) => (all = p.show_ignored));
     return () => {
       live = false;

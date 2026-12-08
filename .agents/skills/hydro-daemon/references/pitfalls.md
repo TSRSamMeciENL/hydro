@@ -12,6 +12,12 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - `session_start` hid an open first-launch dialog (phase 12 L10 F1).
 - "finished" got lost when the client gave up, or overtook an earlier hook. The fix is the queue and
   `HOOK_REPLY`. A half-written control line crashed the fake agent (phase 12 L11-L13).
+- A Claude `Stop` is not the end of a turn when another `Stop` hook blocks it: gentle-ai's review stop hook prints
+  `{"decision":"block",…}` when a review is due, Claude continues, and Hydro notified "finished" too early and again
+  later. Hydro now reads this machine's `~/.claude/settings.json` (`hooks/install.rs` `claude_stop_may_block`,
+  excluding `async` hooks, which cannot block) and holds the notice for `STOP_HOLD` 30 s, released by any working
+  hook or by the continuation's own `Stop` (`stop_hook_active`). A distro's or a project's Claude settings are not read
+  (odd/tasks/agent-state-precision.md L4, T4).
 - Last resize wins: a passive desktop refit gave the phone PC columns. An auto-open sent "opened"; a hidden pane
   sent 2x1 (phase 13 L18-L22, L35).
 - Lockout was checked before the owner token, so any web page could lock the desktop out. An unbounded

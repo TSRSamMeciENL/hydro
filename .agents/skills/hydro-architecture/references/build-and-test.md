@@ -25,13 +25,17 @@ node -e 'const fs=require("fs"),z=require("zlib"),p=require("path");const h=fs.r
 ```
 
 It gave 120.372 KiB in phase 13 L35, 120.397 KiB after phase 16 slice A (phase 16 L8-L9), 120.401 KiB after slice C
-(phase 16 L26), 120.896 KiB after phase 17, and **118.679 KiB after phase 18 T4e** (L18; L7, L10, L13, L15-L17
-between 117.8 and 118.5). Phase 18 T1 freed 3.17 KiB by moving the desktop drawer body (`Drawer.svelte`), the review
-panel's tabs (`ReviewPanel.svelte`), the phone's Machines, Projects and Project screens (`PhoneMachines`,
-`PhoneProjects`, `PhoneProject.svelte`) and the waiting banner (`WaitingBanner.svelte`) into lazy chunks: 120.896 →
-117.833 KiB. About 2.3 KiB of headroom is left. Over budget → move code to a lazy `import()` (pattern: those
-components, `fileIcons.ts`, `probe.ts`, `transfer.ts`, `hooks.ts`, `sprite-lazy.svg`); raising the budget is the
-parent's call.
+(phase 16 L26), 120.896 KiB after phase 17, **118.679 KiB after phase 18 T4e** (L18; L7, L10, L13, L15-L17
+between 117.8 and 118.5) and **120.389 KiB on `feat/agent-state-precision`** (the branch's error state, helpers panel and
+approvals took it to 121.034, 0.034 over; the fix moved only code no first screen needs: `consoleTabs.ts`'s names and
+order load with the strip that draws them (`loadConsoleTabs` in `App.svelte`), the phone's open-files model moved to
+`openFiles.ts` and the preferences API to `prefs.ts`, both imported only by lazy screens). Phase 18 T1 freed 3.17 KiB by
+moving the desktop drawer body (`Drawer.svelte`), the review panel's tabs (`ReviewPanel.svelte`), the phone's Machines,
+Projects and Project screens (`PhoneMachines`, `PhoneProjects`, `PhoneProject.svelte`) and the waiting banner
+(`WaitingBanner.svelte`) into lazy chunks: 120.896 → 117.833 KiB. About 0.6 KiB of headroom is left. Over budget → move
+code to a lazy `import()` whose only consumers are lazy screens (a module split earns nothing when rollup had already
+placed that code in the lazy chunk, and a module shared by several lazy chunks adds its own chunk plus its
+`__vite__mapDeps` entry, so measure it); raising the budget is the parent's call.
 
 A lazy piece of the first screen keeps its frame (width, background, header) in `App.svelte` so nothing jumps while
 it loads, and a piece that shows only after a tap or an event is fetched on mount (`App.svelte` `onMount`). A

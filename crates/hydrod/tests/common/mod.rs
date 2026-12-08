@@ -29,6 +29,7 @@ pub fn config(state_dir: &Path) -> Config {
         // Nothing is installed into a distro's home unless a test points Hydro at a scratch one: a test daemon must
         // never write into the distro user's real `~/.claude`, `~/.codex`, `~/.gentle-shell`, `~/.pi` or `~/.hydro`.
         wsl_hooks: hydrod::hooks::wsl::Target::Off,
+        hooks_dirs: Some(hydrod::hooks::install::Dirs::at(state_dir.join("home"))),
         tailscale: std::sync::Arc::new(NoTailscale),
         push: std::sync::Arc::new(NoGoogle),
         // Tests never reach GitHub either: a test that signs in points these at a local fake.

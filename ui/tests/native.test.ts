@@ -4,7 +4,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PairedEntry } from "../src/lib/machines.ts";
-import { bridgeClick, clickTarget, consoleActions, pushClicks, pushNotice, start, VIEW_CONSOLE, VIEW_CONSOLE_ACTION } from "../src/lib/native.ts";
+import {
+  APPROVAL,
+  APPROVAL_ALLOW,
+  APPROVAL_DENY,
+  approvalFrom,
+  bridgeClick,
+  clickTarget,
+  consoleActions,
+  pushClicks,
+  pushNotice,
+  start,
+  VIEW_CONSOLE,
+  VIEW_CONSOLE_ACTION,
+} from "../src/lib/native.ts";
 
 const entry = (id: string): PairedEntry => ({ url: `http://100.64.0.${id.length}:7420`, device_id: id, key: `key-${id}`, name: id });
 const paired = [entry("aa")];
@@ -81,7 +94,7 @@ test("the bridge's message is JSON and nothing else opens a console", () => {
 });
 
 test("the app's notification offers a View console action that names its own console", () => {
-  assert.deepEqual(consoleActions(), [{ id: VIEW_CONSOLE, actions: [{ id: VIEW_CONSOLE_ACTION, title: "Ver consola" }] }]);
+  assert.deepEqual(consoleActions()[0], { id: VIEW_CONSOLE, actions: [{ id: VIEW_CONSOLE_ACTION, title: "Ver consola" }] });
   const n = pushNotice({ source: "push", title: "Pi finished", body: "Done", extra: data });
   assert.deepEqual(n!.options.extra, data, "the tap and the action carry the same console");
   assert.equal(pushNotice({ source: "local", title: "x", extra: data }), null, "our own notification never loops");
@@ -134,4 +147,48 @@ test("the notifications plugin's own click still opens its console through start
   assert.deepEqual(t.calls.find(([c]) => c === "plugin:notifications|set_click_listener_active")![1], { active: true });
   fire({ message: { id: -1, data }, index: 0 });
   assert.deepEqual(opened, [["aa", data.console_id]]);
+});
+
+test("a notification that offers a permission request answers it with this phone's key and nothing else", async () => {
+  // hydrod offers Aprobar and Denegar in the push of a console whose Claude waits, carrying only the request's id.
+  const approval = { ...data, approval_id: "0123456789abcdef0123456789abcdef" };
+  assert.deepEqual(approvalFrom(approval, paired), { machine: "aa", id: approval.approval_id }, "a push's data");
+  assert.deepEqual(approvalFrom({ extra: approval }, paired), { machine: "aa", id: approval.approval_id }, "the plugin's notification");
+  assert.equal(approvalFrom({ ...approval, device_id: "zz" }, paired), null, "a machine no longer paired");
+  assert.equal(approvalFrom(data, paired), null, "a notification with no request");
+  for (const bad of ["", "0123456789ABCDEF0123456789ABCDEF", "../../x", "0123456789abcdef0123456789abcde"]) {
+    assert.equal(approvalFrom({ ...approval, approval_id: bad }, paired), null, bad);
+  }
+  assert.equal(pushNotice({ source: "push", title: "Claude te espera", body: "Permiso: Bash", extra: approval })!.options.actionTypeId, APPROVAL);
+  assert.equal(pushNotice({ source: "push", title: "Pi ha terminado", body: "Listo", extra: data })!.options.actionTypeId, VIEW_CONSOLE);
+  assert.deepEqual(consoleActions().find((t) => t.id === APPROVAL)!.actions.map((a) => a.title), [
+    "Ver consola",
+    "Aprobar",
+    "Denegar",
+  ]);
+
+  const t = fakeTauri((cmd) => (cmd === "plugin:notifications|register_for_push_notifications" ? "tok" : null));
+  const calls: [string, string, unknown][] = [];
+  const app = start(t.w, store(), {
+    paired: () => paired,
+    open: () => {},
+    push: () => {},
+    api: async (key, method, path, body) => void calls.push([key, `${method} ${path}`, body]),
+  });
+  await app.ready;
+  const reg = t.calls.find(([c, a]) => c === "plugin:notifications|register_listener" && (a as { event: string }).event === "actionPerformed");
+  const fire = t.callbacks.get(Number((reg![1] as { handler: string }).handler.slice("__CHANNEL__:".length)))!;
+  fire({ message: { actionId: APPROVAL_ALLOW, notification: { extra: approval } }, index: 0 });
+  fire({ message: { actionId: APPROVAL_DENY, notification: { extra: approval } }, index: 1 });
+  fire({ message: { actionId: VIEW_CONSOLE_ACTION, notification: { extra: approval } }, index: 2 });
+  fire({ message: { actionId: APPROVAL_ALLOW, notification: { extra: data } }, index: 3 });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(
+    calls.filter(([, path]) => path.startsWith("POST /approvals/")),
+    [
+      ["key-aa", `POST /approvals/${approval.approval_id}`, { behavior: "allow" }],
+      ["key-aa", `POST /approvals/${approval.approval_id}`, { behavior: "deny" }],
+    ],
+    "Aprobar and Denegar answer, the View console action and a notification with no request do not",
+  );
 });
