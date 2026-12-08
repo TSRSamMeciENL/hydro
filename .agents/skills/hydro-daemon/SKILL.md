@@ -33,9 +33,13 @@ Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a h
    reminders to `Signal::Remind`, which never overrides an open question (`hooks.rs:105,114,148`).
 7. Notify once per task. Repeating a state does not notify. When the agent settles while subagents or Pi
    background jobs still run, hold "finished" until neither has run for `SETTLE` 3 s (`lib.rs:46,362,491`). A job is
-   only a count (`event: "jobs"`); never a command. Never notify from terminal guesses. A Pi `error` is a state of its
-   own; a cancelled turn is idle, "Cancelado", at normal push priority (a question or an error is high), and shutdown
-   reason `quit` clears it.
+   only a count (`event: "jobs"`); never a command. A Claude `Stop` may not be the end of the turn: when the user's
+   `~/.claude/settings.json` holds another non-`async` command hook on `Stop` (gentle-ai's review stop hook can print
+   `decision: "block"`), hold "finished" for `STOP_HOLD` 30 s, released by any working hook or by the continuation's
+   own `Stop` (`stop_hook_active`); without such a hook it finishes at once. Only this machine's settings are read,
+   never a distro's or a project's. Never notify from terminal guesses. A Pi `error` is a state of its own; a cancelled
+   turn is idle, "Cancelado", at normal push priority (a question or an error is high), and shutdown reason `quit`
+   clears it.
 8. Keep hook order. `agent_hook` decides the status code synchronously, queues the hook on the console's worker,
    and answers 204 within `HOOK_REPLY` 1.5 s (`api.rs:553-586`, `lib.rs:265,938`). Never apply a hook inline or
    under the monitor tick's lock: use `Monitor::tree_now`/`lookup` (`procs.rs:99,134`).

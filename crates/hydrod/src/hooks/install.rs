@@ -374,6 +374,32 @@ fn is_claude_hook(via: Via<'_>, h: &Value) -> bool {
     }
 }
 
+/// Whether Claude Code's own settings hold a command hook on `Stop` besides Hydro's that may block the turn. Claude
+/// then continues it after Hydro already saw the `Stop`, so Hydro holds that turn's "finished" back. An `async` hook
+/// cannot block (Claude does not wait for it) and is ignored. Read from the file Hydro installs into
+/// (`<home>/.claude/settings.json`); a project's own `.claude/settings.json` is not read.
+pub fn claude_stop_may_block(dirs: &Dirs) -> bool {
+    let path = dirs.home.join(".claude").join("settings.json");
+    let Ok(Some(text)) = Local.read(&path) else { return false };
+    let Ok(doc) = serde_json::from_str::<Value>(&text) else { return false };
+    let ours = Via::Exe(Path::new("hydrod"));
+    doc.get("hooks")
+        .and_then(|hooks| hooks.get("Stop"))
+        .and_then(Value::as_array)
+        .is_some_and(|groups| {
+            groups
+                .iter()
+                .filter_map(|group| group.get("hooks"))
+                .filter_map(Value::as_array)
+                .flatten()
+                .any(|h| {
+                    h.get("type").and_then(Value::as_str) == Some("command")
+                        && h.get("async").and_then(Value::as_bool) != Some(true)
+                        && !is_claude_hook(ours, h)
+                })
+        })
+}
+
 /// `{ "type": "command", "command": "\"<…>/hydrod.exe\" hook codex" }`, or `"sh <…>/hook.sh codex"` in a distro.
 fn is_codex_hook(via: Via<'_>, h: &Value) -> bool {
     if h.get("type").and_then(Value::as_str) != Some("command") {
@@ -634,6 +660,32 @@ mod tests {
         assert_eq!(handler, claude);
         assert_eq!(codex_command(distro), "sh /home/u/.hydro/hook.sh codex");
         assert_eq!(codex_notify_parts(distro), ["sh", "/home/u/.hydro/hook.sh", "codex"]);
+    }
+
+    #[test]
+    fn a_claude_stop_hook_that_could_block_is_told_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::at(tmp.path().to_path_buf());
+        // No settings at all, and settings that cannot be parsed: no hook can block.
+        assert!(!claude_stop_may_block(&dirs));
+        let path = tmp.path().join(".claude").join("settings.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "not json").unwrap();
+        assert!(!claude_stop_may_block(&dirs));
+        // Hydro's own handler and an `async` telemetry hook: Claude never waits for either.
+        let ours = json!({ "type": "command", "command": "hydrod", "args": ["hook", "claude"], "timeout": 5 });
+        let telemetry = json!({ "type": "command", "command": "gentle-ai telemetry runtime claude --json", "timeout": 5, "async": true });
+        let write = |handlers: Vec<Value>| {
+            std::fs::write(&path, json!({ "hooks": { "Stop": [{ "hooks": handlers }] } }).to_string()).unwrap();
+            claude_stop_may_block(&dirs)
+        };
+        assert!(!write(vec![ours.clone(), telemetry]));
+        // Any other command hook can print `decision: "block"` and keep the turn going.
+        let review = json!({ "type": "command", "command": "gentle-ai review stop-hook --agent claude-code", "timeout": 60 });
+        assert!(write(vec![ours, review.clone()]));
+        assert!(write(vec![review]));
+        // A hook of some other type cannot block.
+        assert!(!write(vec![json!({ "type": "prompt", "prompt": "check" })]));
     }
 
     #[test]

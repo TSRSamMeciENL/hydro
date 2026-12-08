@@ -670,6 +670,96 @@ async fn typing_never_turns_a_hook_reporting_agent_into_working() {
     assert_eq!(seen(&srv, &h).await, (Idle, some("Fixed."), Hook));
 }
 
+/// How long a Claude turn's "finished" is held when another command hook on `Stop` may continue it (`lib::STOP_HOLD`).
+const STOP_HOLD: Duration = Duration::from_secs(30);
+
+/// Writes the Claude Code settings the test daemon reads: `<state>/home` is its hook home, and `stop` is what its
+/// `Stop` event holds.
+fn claude_settings(state: &Path, stop: Value) {
+    let dir = state.join("home").join(".claude");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("settings.json"), json!({ "hooks": { "Stop": stop } }).to_string()).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_stop_is_held_while_another_stop_hook_may_continue_the_turn() {
+    let (_d, dir) = common::tempdir();
+    let state = dir.join("state");
+    // Hydro's own hook, and gentle-ai's review stop hook: the latter prints `decision: "block"` when a review is due,
+    // so Claude goes on after the `Stop` Hydro already saw, and that `Stop` is not the end of the turn.
+    claude_settings(
+        &state,
+        json!([
+            { "hooks": [{ "type": "command", "command": "hydrod", "args": ["hook", "claude"], "timeout": 5 }] },
+            { "hooks": [{ "type": "command", "command": "gentle-ai review stop-hook --agent claude-code", "timeout": 60 }] }
+        ]),
+    );
+    let srv = common::start(&state).await;
+    let space = srv.create_space("web", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "claude").await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "review it" })).await;
+    // The turn stops, but another Stop hook could block it: the state is idle and no "finished" is sent yet.
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Done.", "stop_hook_active": false })).await;
+    assert_eq!(seen(&srv, &h).await, (Idle, some("Done."), Hook));
+    // It went on: a tool hook is work, and the held "finished" is dropped.
+    let tool = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "gentle-ai review status" } });
+    hook(&srv, &h, "claude", tool).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("Bash: gentle-ai review status"), Hook));
+    // The real end: `stop_hook_active` marks the continuation's own `Stop`, and only now is "finished" notified.
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Reviewed.", "stop_hook_active": true })).await;
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    assert_eq!(notifies(&got), vec![("Claude ha terminado en web".to_string(), "Reviewed.".to_string())]);
+    // The same Stop repeated never notifies twice.
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Reviewed.", "stop_hook_active": true })).await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "sentinel" } })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "Bash: sentinel")).await;
+    assert!(notifies(&got).is_empty(), "no second notification: {got:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_stop_with_no_other_stop_hook_finishes_at_once() {
+    let (_d, dir) = common::tempdir();
+    let state = dir.join("state");
+    // Hydro's own hook, and gentle-ai's async telemetry hook: Claude never waits for an `async` hook, so none can
+    // block the turn and the `Stop` is the end, as it always was.
+    claude_settings(
+        &state,
+        json!([
+            { "hooks": [{ "type": "command", "command": "hydrod", "args": ["hook", "claude"], "timeout": 5 }] },
+            { "hooks": [{ "type": "command", "command": "gentle-ai telemetry runtime claude --json", "timeout": 5, "async": true }] }
+        ]),
+    );
+    let srv = common::start(&state).await;
+    let space = srv.create_space("web", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "claude").await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "build it" })).await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Built." })).await;
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    assert_eq!(notifies(&got), vec![("Claude ha terminado en web".to_string(), "Built.".to_string())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_claude_stop_is_notified_once_its_grace_passes_without_a_continuation() {
+    let (_d, dir) = common::tempdir();
+    let state = dir.join("state");
+    claude_settings(
+        &state,
+        json!([{ "hooks": [{ "type": "command", "command": "gentle-ai review stop-hook --agent claude-code", "timeout": 60 }] }]),
+    );
+    let srv = common::start(&state).await;
+    let space = srv.create_space("web", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "claude").await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "UserPromptSubmit", "prompt": "build it" })).await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Built." })).await;
+    // The other hook stayed silent and the turn never reported again: the bounded grace ends the hold.
+    srv.daemon.advance_clock(STOP_HOLD + SETTLE);
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    assert_eq!(notifies(&got), vec![("Claude ha terminado en web".to_string(), "Built.".to_string())]);
+}
+
 #[tokio::test]
 async fn claudes_idle_reminder_is_idle_and_never_notifies() {
     let (_d, dir) = common::tempdir();

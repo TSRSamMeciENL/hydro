@@ -76,6 +76,16 @@ pub enum Signal {
     Activity {
         text: Option<String>,
     },
+    /// A Claude Code turn's `Stop`: it may still go on, since another command hook on `Stop` can block it and Claude
+    /// then continues the turn. The daemon decides whether that turn's "finished" is held back.
+    Stop {
+        text: Option<String>,
+    },
+    /// The `Stop` of a Claude turn that continued after another hook blocked it (`stop_hook_active`): this is the
+    /// continuation's own end, so a held "finished" is released now. Codex has no such field or second chance.
+    StopContinuation {
+        text: Option<String>,
+    },
     /// How many background jobs the console's Pi runs (its `bash_background` / `monitor`): only that count is ever
     /// reported, never a job's command, label, path or output. A count above zero keeps it working and holds a finished
     /// turn back, the way its subagents do.
@@ -117,11 +127,15 @@ pub struct Reported {
     pub finish: Option<Finish>,
 }
 
-/// A "finished" notification held back until the main agent's subagents have ended.
+/// A "finished" notification held back until the main agent's subagents have ended, or until a Claude `Stop` that may
+/// be continued by another hook really settles.
 #[derive(Debug, Clone)]
 pub struct Finish {
     /// When the monitor first saw no subagent left, while the agent stayed settled.
     pub clear_since: Option<Instant>,
+    /// Until when a Claude turn's `Stop` is held because another command hook on `Stop` may continue it; `None` for a
+    /// turn only waiting on its subagents or jobs.
+    pub stop_hold: Option<Instant>,
 }
 
 impl Reported {
@@ -134,9 +148,9 @@ impl Reported {
 /// The signal of `agent`'s event; `None` when `agent` is not one of [`AGENTS`].
 pub fn signal(agent: &str, event: &Value) -> Option<Signal> {
     Some(match agent {
-        "claude" => claude_or_codex(event),
+        "claude" => claude_or_codex(event, true),
         "codex" if event.get("hook_event_name").is_none() && event.get("type").is_some() => codex_notify(event),
-        "codex" => claude_or_codex(event),
+        "codex" => claude_or_codex(event, false),
         "pi" => pi(event),
         _ => return None,
     })
@@ -146,8 +160,8 @@ fn set(state: AgentState, text: Option<String>, notice: Option<Notice>) -> Signa
     Signal::Set { state, text, notice }
 }
 
-/// Claude Code and Codex command hooks share their event names and fields.
-fn claude_or_codex(e: &Value) -> Signal {
+/// Claude Code and Codex command hooks share their event names and fields; `claude` tells the two `Stop`s apart.
+fn claude_or_codex(e: &Value, claude: bool) -> Signal {
     // Claude sets `agent_id` only inside a subagent.
     if e.get("agent_id").is_some_and(|a| !a.is_null()) {
         return Signal::Ignore;
@@ -171,6 +185,15 @@ fn claude_or_codex(e: &Value) -> Signal {
             }
             Some(_) => Signal::Ignore,
         },
+        // A Claude turn that stops may go on: `stop_hook_active` is set on the continuation's own `Stop`, after
+        // another `Stop` hook blocked the earlier one. Codex has no such field nor a way to continue.
+        "Stop" if claude => {
+            let text = text(str_of(e, "last_assistant_message"));
+            match e.get("stop_hook_active").and_then(Value::as_bool) {
+                Some(true) => Signal::StopContinuation { text },
+                _ => Signal::Stop { text },
+            }
+        }
         "Stop" => set(AgentState::Idle, text(str_of(e, "last_assistant_message")), Some(Notice::Finished)),
         "SessionEnd" => Signal::Clear,
         _ => Signal::Ignore,
@@ -446,6 +469,21 @@ mod tests {
         assert_eq!((signal("claude", &typed), signal("claude", &untyped)), (Some(Signal::Remind), Some(Signal::Remind)));
         let asks = json!({ "hook_event_name": "Notification", "message": "Claude needs your permission to use Bash" });
         assert_eq!(signal("claude", &asks), Some(set(AgentState::Waiting, Some("Claude needs your permission to use Bash".into()), Some(Notice::Waiting))));
+    }
+
+    #[test]
+    fn a_claude_stop_that_may_continue_is_told_apart_from_its_continuation() {
+        let stop = json!({ "hook_event_name": "Stop", "last_assistant_message": "Done." });
+        let continued = json!({ "hook_event_name": "Stop", "last_assistant_message": "Done.", "stop_hook_active": true });
+        let first = Some(Signal::Stop { text: Some("Done.".into()) });
+        assert_eq!(signal("claude", &stop), first);
+        assert_eq!(signal("claude", &json!({ "hook_event_name": "Stop", "last_assistant_message": "Done.", "stop_hook_active": false })), first);
+        assert_eq!(signal("claude", &continued), Some(Signal::StopContinuation { text: Some("Done.".into()) }));
+        // Codex has no continuation and no hook that could block its `Stop`: it finishes at once, as before.
+        assert_eq!(
+            signal("codex", &stop),
+            Some(set(AgentState::Idle, Some("Done.".into()), Some(Notice::Finished)))
+        );
     }
 
     #[test]

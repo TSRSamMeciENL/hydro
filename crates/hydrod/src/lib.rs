@@ -50,6 +50,12 @@ pub use devices::rfc3339;
 /// wakes up on the subagent's result first, and works on.
 pub const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// How long a Claude turn's "finished" is held when the user's Claude settings hold another command hook on `Stop`:
+/// that hook may block the turn (gentle-ai's review stop hook does), and Claude then continues it. A working hook or
+/// the continuation's own `Stop` (`stop_hook_active`) releases the hold sooner; this grace bounds a turn that never
+/// reports again, and it is long enough for the model to run before its next hook arrives.
+pub const STOP_HOLD: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// How long a hook's request waits for the hook to be applied before it is answered anyway, well within the 2 s
 /// `hydrod hook` waits: the daemon applies it all the same.
 pub const HOOK_REPLY: std::time::Duration = std::time::Duration::from_millis(1500);
@@ -117,6 +123,9 @@ pub struct Config {
     /// Where a WSL console start installs Hydro's hooks (on this machine's side: the distro's home). Production uses
     /// [`hooks::wsl::Target::DistroHome`].
     pub wsl_hooks: hooks::wsl::Target,
+    /// The agents' per-user configuration, read at a Claude `Stop` to learn whether another hook there can keep the
+    /// turn going (production: [`hooks::install::Dirs::from_env`]).
+    pub hooks_dirs: Option<hooks::install::Dirs>,
     /// This machine's Tailscale client ([`tailscale::System`] outside tests).
     pub tailscale: Arc<dyn tailscale::Cli>,
     /// Firebase's endpoints for push notifications ([`push::Google`] outside tests).
@@ -141,6 +150,7 @@ struct Inner {
     gh_command: Vec<String>,
     wsl_command: Vec<String>,
     wsl_hooks: hooks::wsl::Target,
+    hooks_dirs: Option<hooks::install::Dirs>,
     tailscale: Arc<dyn tailscale::Cli>,
     store: tokio::sync::Mutex<Store>,
     devices: tokio::sync::Mutex<devices::Devices>,
@@ -284,6 +294,7 @@ impl Daemon {
                 gh_command: config.gh_command,
                 wsl_command: config.wsl_command,
                 wsl_hooks: config.wsl_hooks,
+                hooks_dirs: config.hooks_dirs,
                 tailscale: config.tailscale,
                 store: tokio::sync::Mutex::new(store),
                 devices: tokio::sync::Mutex::new(devices),
@@ -476,8 +487,9 @@ impl Daemon {
     /// from a process whose nearest agent is not one of the main agent's own (a subagent or a model bridge inheriting
     /// the console's environment), are dropped, with one log line saying why. An accepted hook marks the main agent's
     /// hooks as reporting. The change is streamed; becoming waiting or finishing also notifies, once: a repeat of the
-    /// same state does not, and a main agent that settles while its subagents or background jobs run notifies when they
-    /// have all ended (see [`Daemon::tick`]).
+    /// same state does not, a main agent that settles while its subagents or background jobs run notifies when they
+    /// have all ended, and a Claude `Stop` that another `Stop` hook may continue is held until the turn really ends
+    /// (see [`Daemon::tick`]).
     async fn apply_hook(
         &self,
         console: &Console,
@@ -488,9 +500,15 @@ impl Daemon {
         signal: hooks::Signal,
     ) {
         let dropped = |why: &str| tracing::info!("{} hook for console {} dropped: {why}", kind.id, console.id);
-        let settles = matches!(signal, hooks::Signal::Set { notice: Some(hooks::Notice::Finished), .. });
+        let settles = matches!(
+            signal,
+            hooks::Signal::Set { notice: Some(hooks::Notice::Finished), .. }
+                | hooks::Signal::Stop { .. }
+                | hooks::Signal::StopContinuation { .. }
+        );
         // A hook carrying Linux ancestors is judged by those alone: a Linux pid is never looked up in Windows'
         // process table.
+        let from_linux = linux.is_some();
         let checked = match linux {
             Some(pids) => self.linux_sender(console, kind, &pids, distro.as_deref(), settles).await,
             None => self.windows_sender(console, kind, sender, settles).await,
@@ -515,6 +533,11 @@ impl Daemon {
         }
         let subagents = counted.unwrap_or(accepted.subagents);
         let since = rfc3339(self.inner.clock.wall());
+        let now = self.inner.clock.now();
+        // Only a Claude `Stop` can be blocked by another hook. A hook from inside a distro is judged by the distro's
+        // own settings, which hydrod does not read here (it would need a `wsl.exe` call).
+        let stop_may_block =
+            matches!(signal, hooks::Signal::Stop { .. }) && kind.id == "claude" && !from_linux && self.claude_stop_may_block().await;
         let notify = {
             // The report a waiting subagent replaced, given back when the last one is answered; a hook that reports a
             // state of its own, or a cleared session, drops it.
@@ -582,13 +605,49 @@ impl Daemon {
                     }
                     None
                 }
+                hooks::Signal::Stop { text } => {
+                    // Another command hook on Claude's `Stop` may block the turn, and Claude then goes on: its
+                    // "finished" is held, for a bounded grace, until the turn really ends.
+                    let deadline = stop_may_block.then(|| now + STOP_HOLD);
+                    let (said, finish) = match previous {
+                        // The same Stop again says nothing new; what was held stays held.
+                        Some(r) if r.state == AgentState::Idle => (None, r.finish),
+                        // Only a turn that may go on, or that leaves subagents or jobs running, holds it back.
+                        _ if deadline.is_some() || subagents > 0 || jobs > 0 || unknown => {
+                            (None, Some(hooks::Finish { clear_since: None, stop_hold: deadline }))
+                        }
+                        _ => (Some((hooks::Notice::Finished, text.clone())), None),
+                    };
+                    reported.insert(console.id, report(AgentState::Idle, text, finish));
+                    said
+                }
+                hooks::Signal::StopContinuation { text } => {
+                    // Claude went on after another `Stop` hook blocked the turn: this is that continuation's own end,
+                    // so a held "finished" is released now. Without a hold, the earlier `Stop` already notified or
+                    // is still waiting on subagents, and this says nothing new.
+                    let text = text.or_else(|| previous.as_ref().and_then(|r| r.text.clone()));
+                    let (said, finish) = match previous.as_ref().and_then(|r| r.finish.clone()) {
+                        Some(held) if subagents > 0 || jobs > 0 || unknown => (None, Some(held)),
+                        Some(_) => (Some((hooks::Notice::Finished, text.clone())), None),
+                        // Nothing held: a turn that worked on and stops now really finished; a repeat of a `Stop`
+                        // that already notified says nothing.
+                        None if previous.as_ref().map(|r| r.state) != Some(AgentState::Idle) => {
+                            (Some((hooks::Notice::Finished, text.clone())), None)
+                        }
+                        None => (None, None),
+                    };
+                    reported.insert(console.id, report(AgentState::Idle, text, finish));
+                    said
+                }
                 hooks::Signal::Set { state, text, notice } => {
                     let changed = previous.as_ref().map(|r| r.state) != Some(state);
                     let (said, finish) = match previous {
                         // Settled again while its subagents run: still held back.
                         Some(r) if !changed => (None, r.finish),
                         // Only a finished turn waits for the subagents and jobs that still run.
-                        _ if notice == Some(hooks::Notice::Finished) && (subagents > 0 || jobs > 0 || unknown) => (None, Some(hooks::Finish { clear_since: None })),
+                        _ if notice == Some(hooks::Notice::Finished) && (subagents > 0 || jobs > 0 || unknown) => {
+                            (None, Some(hooks::Finish { clear_since: None, stop_hold: None }))
+                        }
                         _ => (notice.map(|n| (n, text.clone())), None),
                     };
                     reported.insert(console.id, report(state, text, finish));
@@ -770,6 +829,13 @@ impl Daemon {
         }
     }
 
+    /// Whether the user's Claude Code settings hold another command hook on `Stop` that may keep a turn going after
+    /// Hydro saw it finish. Read from the same file Hydro installs into; blocking.
+    async fn claude_stop_may_block(&self) -> bool {
+        let Some(dirs) = self.inner.hooks_dirs.clone() else { return false };
+        tokio::task::spawn_blocking(move || hooks::install::claude_stop_may_block(&dirs)).await.unwrap_or(false)
+    }
+
     /// Notifies that the console's main agent `kind` waits for the user, finished, failed or was cancelled, named by
     /// its detected kind. The notice decides the title, the text and how urgently it is pushed.
     fn notify(&self, console: &Console, kind: agents::Kind, notice: hooks::Notice, text: Option<String>, space: Option<String>) {
@@ -829,8 +895,9 @@ impl Daemon {
     }
 
     /// One monitor pass: refresh process trees, agents and their subagents, and orphans; notifies the main agents
-    /// that settled while subagents or background jobs ran once those have ended and [`SETTLE`] passed. Returns what
-    /// must be remembered. Blocking.
+    /// that settled while subagents or background jobs ran once those have ended and [`SETTLE`] passed, and a Claude
+    /// turn whose `Stop` another hook could continue once [`STOP_HOLD`] passed without one. Returns what must be
+    /// remembered. Blocking.
     fn tick(&self) -> Vec<procs::Tracked> {
         let table = self.inner.monitor.refresh();
         let names: HashMap<Uuid, String> = {
@@ -925,6 +992,11 @@ impl Daemon {
                 let Some(finish) = r.finish.as_mut() else { continue };
                 if agent.subagents > 0 || agent.jobs > 0 {
                     finish.clear_since = None;
+                    continue;
+                }
+                // A Claude `Stop` that another hook may have continued is held for a bounded grace: its
+                // continuation's own `Stop`, or a working hook, resolves it sooner.
+                if finish.stop_hold.is_some_and(|until| now < until) {
                     continue;
                 }
                 let clear_since = *finish.clear_since.get_or_insert(now);
