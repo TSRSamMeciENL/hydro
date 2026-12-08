@@ -41,11 +41,21 @@ export function helperKindLabel(helper: Helper): string {
   return helper.kind === "subagent" ? "Subagente" : "Tarea";
 }
 
-/** The panel's title row: how many are still going, out of how many it lists. */
+/** The panel's title: what it lists, and how many of them are still going. */
 export function helpersSummary(helpers: Helper[]): string {
   const going = helpers.filter(canStop).length;
-  if (helpers.length === 0) return "Sin tareas";
-  return going === 0 ? "Ninguna en marcha" : `${going} en marcha`;
+  if (helpers.length === 0) return "Subagentes y tareas";
+  return `Subagentes y tareas · ${going === 0 ? "nada" : going} en marcha`;
+}
+
+/** Rows that need the user or still run first, then failures, then what ended; the daemon's order within each. */
+const STATE_ORDER: Record<HelperState, number> = { waiting: 0, running: 1, queued: 2, failed: 3, cancelled: 4, done: 5 };
+
+export function sortHelpers(helpers: Helper[]): Helper[] {
+  return helpers
+    .map((h, i) => [h, i] as const)
+    .sort(([a, i], [b, j]) => (STATE_ORDER[a.state] ?? 6) - (STATE_ORDER[b.state] ?? 6) || i - j)
+    .map(([h]) => h);
 }
 
 /** What a stop asks before it is sent. */
