@@ -170,7 +170,9 @@ test("a notification click opens its machine and console, only for a paired mach
 test("a push that arrives while the app is open becomes a system notification on the agents channel; local ones do not", () => {
   const data = { console_id: "c-1", space_id: "s1", device_id: "aa" };
   const n = pushNotice({ source: "push", id: 5, title: "Pi finished in hydro", body: "Done", extra: data });
-  assert.deepEqual(n, { options: { id: n!.options.id, title: "Pi finished in hydro", body: "Done", channelId: "agents", autoCancel: true, extra: data } });
+  assert.deepEqual(n, {
+    options: { id: n!.options.id, title: "Pi finished in hydro", body: "Done", channelId: "agents", autoCancel: true, extra: data, actionTypeId: "hydro-console" },
+  });
   assert.equal(n!.options.id, pushNotice({ source: "push", title: "Again", extra: data })!.options.id, "one per console: the next replaces it");
   assert.ok(Number.isInteger(n!.options.id) && n!.options.id > 0 && n!.options.id < 2 ** 31);
   assert.equal(pushNotice({ source: "local", title: "x", extra: data }), null, "our own notification must not loop");
