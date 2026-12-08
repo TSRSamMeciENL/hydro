@@ -155,8 +155,9 @@ you rely on one.
   screen there, the last moment the parser holds it; the copy is dropped once the parser is off the alternate screen
   again. `Modes` follows the two modes the screen state cannot carry, focus reporting `?1004` and ConPTY's Windows
   input mode `?9001`, sets and resets in order, `ESC c` clearing them. The `pump` holds back (at most 7 bytes) the
-  tail of a read that may start a `SCANNED` sequence (`held_len`), so a sequence split across two reads is still
-  seen whole, and flushes it at the end.
+  tail of a read that may start a `SCANNED` sequence or, while it is unanswered, a `STARTUP_QUERIES` query
+  (`held_len`), so a sequence or query split across two reads is still seen whole, and flushes it at the end: a
+  cursor query split before its last byte would otherwise reach the client and ConPTY would wait for its reply.
 - `replay` (bottom of the file) is what `attach` sends, rendered under the lock: the history rows oldest first with
   their attributes (`vt100`'s basic formatted capture, every line feed paired with a carriage return so a client
   stacks the rows, each row ending in `ESC[m` and the row that continues it setting the attributes again, so a

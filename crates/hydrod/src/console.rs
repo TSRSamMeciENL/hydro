@@ -409,7 +409,7 @@ impl Console {
                             data.drain(pos..pos + query.len());
                         }
                     }
-                    let keep = held_len(&data);
+                    let keep = held_len(&data, &pending);
                     held = data.split_off(data.len() - keep);
                     self.output(&data);
                 }
@@ -714,13 +714,26 @@ fn alt_on(data: &[u8]) -> Option<usize> {
     ALTERNATE_ON.iter().filter_map(|seq| find(data, seq)).min()
 }
 
-/// How many bytes at the end of `data` may start a sequence this module reads itself (a whole one is fed at once), and
-/// which the next read completes.
-fn held_len(data: &[u8]) -> usize {
-    let longest = SCANNED.iter().map(|seq| seq.len()).max().unwrap_or(1);
+/// How many bytes at the end of `data` may start a sequence this module reads itself or, while it is still unanswered,
+/// a startup query: a whole one is fed at once, and the next read completes it. A query split in two must still be found
+/// and answered: ConPTY waits for its startup cursor query's reply before it paints.
+fn held_len(data: &[u8], pending: &[bool]) -> usize {
+    let longest = SCANNED
+        .iter()
+        .map(|seq| seq.len())
+        .chain(STARTUP_QUERIES.iter().map(|(query, _)| query.len()))
+        .max()
+        .unwrap_or(1);
     (1..longest.min(data.len() + 1))
         .rev()
-        .find(|&len| SCANNED.iter().any(|seq| seq.len() > len && seq.starts_with(&data[data.len() - len..])))
+        .find(|&len| {
+            let tail = &data[data.len() - len..];
+            SCANNED.iter().any(|seq| seq.len() > len && seq.starts_with(tail))
+                || STARTUP_QUERIES
+                    .iter()
+                    .zip(pending)
+                    .any(|((query, _), pending)| *pending && query.len() > len && query.starts_with(tail))
+        })
         .unwrap_or(0)
 }
 
@@ -834,15 +847,27 @@ mod tests {
     #[test]
     fn a_sequence_straddling_two_reads_is_held_for_the_next_one() {
         // The read loop hands the end of a read back, so the sequence is never seen in halves by `Shared::feed`.
-        assert_eq!(held_len(b"shell\x1b[?104"), 6, "the alternate screen switch, half read");
-        assert_eq!(held_len(b"hi\x1b[?10"), 5, "the focus mode, half read");
-        assert_eq!(held_len(b"bye\x1b["), 2, "an escape sequence of a kind it reads");
-        assert_eq!(held_len(b"ready"), 0, "nothing held");
+        let pending = [true; STARTUP_QUERIES.len()];
+        assert_eq!(held_len(b"shell\x1b[?104", &pending), 6, "the alternate screen switch, half read");
+        assert_eq!(held_len(b"hi\x1b[?10", &pending), 5, "the focus mode, half read");
+        assert_eq!(held_len(b"bye\x1b[", &pending), 2, "an escape sequence of a kind it reads");
+        assert_eq!(held_len(b"ready", &pending), 0, "nothing held");
         // A whole sequence is fed at once, however long or short it is.
-        assert_eq!(held_len(b"shell\x1b[?1049h"), 0, "a complete switch is not held");
-        assert_eq!(held_len(b"shell\x1b[?47h"), 0, "the short switch either");
-        assert_eq!(held_len(b"hi\x1b[?1004hmore"), 0, "a complete mode is not held");
-        assert_eq!(held_len(b"bye\x1bc"), 0, "a complete reset is not held");
+        assert_eq!(held_len(b"shell\x1b[?1049h", &pending), 0, "a complete switch is not held");
+        assert_eq!(held_len(b"shell\x1b[?47h", &pending), 0, "the short switch either");
+        assert_eq!(held_len(b"hi\x1b[?1004hmore", &pending), 0, "a complete mode is not held");
+        assert_eq!(held_len(b"bye\x1bc", &pending), 0, "a complete reset is not held");
+    }
+
+    #[test]
+    fn a_startup_query_straddling_two_reads_is_held_until_answered() {
+        // ConPTY blocks its startup on the cursor-position query's reply, so a query split across two reads must still
+        // be found and answered: the part before its last byte is held for the next read while it is unanswered.
+        let pending = [true; STARTUP_QUERIES.len()];
+        assert_eq!(held_len(b"shell\x1b[6", &pending), 3, "the cursor query, split before its last byte");
+        assert_eq!(held_len(b"shell\x1b[", &pending), 2, "the cursor query, split after the bracket");
+        assert_eq!(held_len(b"shell\x1b[6n", &pending), 0, "a whole query is found, not held");
+        assert_eq!(held_len(b"shell\x1b[6", &[false; 2]), 0, "nothing waits for it once it is answered");
     }
 
     #[test]
