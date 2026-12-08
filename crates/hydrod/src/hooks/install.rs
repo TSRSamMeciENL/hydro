@@ -271,8 +271,7 @@ pub fn run_via(files: &dyn Files, dirs: &Dirs, via: Via<'_>, op: Op) -> Vec<Outc
 
     let claude = dirs.home.join(".claude");
     if files.is_dir(&claude) {
-        let handler = claude_handler(via);
-        let wanted: Vec<(&str, Value)> = CLAUDE_EVENTS.iter().map(|e| (*e, handler.clone())).collect();
+        let wanted: Vec<(&str, Value)> = CLAUDE_EVENTS.iter().map(|e| (*e, claude_handler(via, e))).collect();
         out.push(json_hooks(files, "claude", &claude.join("settings.json"), &wanted, &|h| is_claude_hook(via, h), op));
     } else {
         out.push(Outcome::new("claude", &claude, State::Absent));
@@ -304,11 +303,16 @@ pub fn run_via(files: &dyn Files, dirs: &Dirs, via: Via<'_>, op: Op) -> Vec<Outc
     out
 }
 
-/// Hydro's Claude Code handler: `hydrod hook claude`, or `sh <…>/hook.sh claude` in a distro.
-fn claude_handler(via: Via<'_>) -> Value {
+/// Hydro's Claude Code handler for `event`: `hydrod hook claude`, or `sh <…>/hook.sh claude` in a distro.
+///
+/// `PermissionRequest` waits for the phone's answer while nobody is at the PC ([`crate::approve`]), so it gets a
+/// `timeout` above that wait; an install that had the old one is updated in place. Every other event answers at once,
+/// inside [`TIMEOUT`].
+fn claude_handler(via: Via<'_>, event: &str) -> Value {
+    let timeout = if event == "PermissionRequest" { crate::approve::HOOK_TIMEOUT_SECS } else { TIMEOUT };
     match via {
-        Via::Exe(exe) => json!({ "type": "command", "command": exe, "args": ["hook", "claude"], "timeout": TIMEOUT }),
-        Via::Script(script) => json!({ "type": "command", "command": "sh", "args": [linux_display(script), "claude"], "timeout": TIMEOUT }),
+        Via::Exe(exe) => json!({ "type": "command", "command": exe, "args": ["hook", "claude"], "timeout": timeout }),
+        Via::Script(script) => json!({ "type": "command", "command": "sh", "args": [linux_display(script), "claude"], "timeout": timeout }),
     }
 }
 
@@ -630,8 +634,12 @@ mod tests {
             assert!(!is_codex_hook(via, &json!({ "type": "command", "command": "sh /home/u/.hydro/hook.sh pi" })));
         }
         // What a distro install writes is what it recognizes.
-        let handler = claude_handler(distro);
+        let handler = claude_handler(distro, "PreToolUse");
         assert_eq!(handler, claude);
+        // Only Claude's permission request waits for the phone: its timeout is above that wait, every other event keeps
+        // the short one.
+        assert_eq!(claude_handler(distro, "PermissionRequest")["timeout"], crate::approve::HOOK_TIMEOUT_SECS);
+        assert_eq!(claude_handler(distro, "Stop")["timeout"], TIMEOUT);
         assert_eq!(codex_command(distro), "sh /home/u/.hydro/hook.sh codex");
         assert_eq!(codex_notify_parts(distro), ["sh", "/home/u/.hydro/hook.sh", "codex"]);
     }

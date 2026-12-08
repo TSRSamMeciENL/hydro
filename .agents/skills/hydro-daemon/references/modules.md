@@ -294,6 +294,26 @@ you rely on one.
   is lossy UTF-8 and skips bad lines.
 - `Filter::page/export`: `invalid limit` and `invalid before` errors. `to_csv` writes RFC 4180 with CRLF.
 
+## approve.rs — Claude's permission request answered from the phone
+
+- `Behavior::{Allow, Deny}` with `parse("allow"|"deny")`, `audit()` → `approval.allow` / `approval.deny` and
+  `decision()` → Claude's `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":…}}}`.
+- `Approvals`: at most one open request per console, keyed by a random `Uuid::new_v4().simple()` (32 hex). `open`,
+  `of(console_id)` (for the push), `decide(id, behavior)` — the id is removed before the answer is sent, so it is
+  single-use — and `close(id)`. A `watch` channel carries the answer to the hook; the hook's task waits on it.
+- Timings: `WAIT` 90 s, `HOOK_TIMEOUT_SECS` 100 (what the installed `PermissionRequest` hook gets, leaving room for
+  `hydrod hook`), `REPLY` = `WAIT` + 4 s (its read timeout), `POLL` 200 ms (how often the wait checks
+  `Console::in_use`).
+- `lib.rs` `open_approval` (Claude, a waiting signal, `x-hydro-linux` absent, no client in use), `wait_approval`
+  (closes on expiry, auditing `approval.expired` with `{}`, and on a client taking the console, audited by nothing),
+  `pending_approval`, `decide_approval`, `close_approval`, plus `#[doc(hidden)] set_approval_wait` for tests.
+- `api.rs` `decide_approval` (route `/approvals/{id}` inside `require_token`: owner token or a paired device key,
+  lockout applies; audited with the actor), `main.rs` `hook`/`decision`: only these two lines of stdout are ever
+  printed, and only for a 200 that parses as a decision; a 204 prints nothing. `hooks/install.rs` `claude_handler`
+  gives `PermissionRequest` its own `timeout`; every other event keeps `TIMEOUT` 5.
+- `push.rs` `Notice.approval`: the id goes in `data.approval_id`, looked up by `push_worker` for the console's
+  notification (no wire change to `DaemonEvent`). Nothing of the tool, its input, a key or a token is added.
+
 ## push.rs
 
 - Credential order: `PROTECTED_FILE` `fcm-service-account.dpapi` (Windows DPAPI, CurrentUser), else the legacy plain
@@ -306,7 +326,7 @@ you rely on one.
 - `Transport` trait (`:47`); `Google` uses reqwest with rustls. `ServiceAccount::parse` never quotes the file.
   JWTs are RS256 signed with ring.
 - The message carries `android.priority HIGH`, `ttl 3600s`, `channel_id agents` and `tag` = console id, plus
-  data `{console_id, space_id, device_id}`.
+  data `{console_id, space_id, device_id}` and, for a waiting permission request, `approval_id` (`approve.rs`).
 - 404 or `UNREGISTERED` → `Outcome::Unregistered`: the token is dropped and `push.removed` is audited. A 401
   clears the cached access token.
 - `setup` copies the file through a temp file and a rename (mode 0600 on Unix; plain write on Windows, inside the

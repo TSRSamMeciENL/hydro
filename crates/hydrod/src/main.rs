@@ -1,4 +1,4 @@
-use std::io::{IsTerminal, Read};
+use std::io::{IsTerminal, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -516,6 +516,10 @@ const HOOK_INPUT_MAX: u64 = 16 * 1024 * 1024;
 
 /// `hydrod hook`: posts the event to `$HYDRO_URL/api/hooks/<agent>` with its ancestors' pids. Never fails and never
 /// waits long, so it cannot hold up or break the agent that runs it.
+///
+/// Claude's `PermissionRequest` is the one event it waits on: when nobody is at the PC the daemon keeps it open for
+/// the phone's answer, and that answer is printed here, on stdout, as the decision Claude applies. When it falls back to
+/// the console's own dialog nothing is printed, exactly as every other hook does.
 fn hook(agent: &str, json: Option<String>) {
     let var = |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
     let (Some(url), Some(console), Some(secret)) = (var("HYDRO_URL"), var("HYDRO_CONSOLE_ID"), var("HYDRO_HOOK_SECRET")) else {
@@ -544,6 +548,8 @@ fn hook(agent: &str, json: Option<String>) {
         return;
     }
     let path = format!("/api/hooks/{agent}");
+    // Claude's permission request is the one event that may wait for the phone's answer.
+    let waits = agent == "claude" && event.get("hook_event_name").and_then(serde_json::Value::as_str) == Some("PermissionRequest");
     let console = console.to_string();
     let pids = hydrod::hooks::sender_pids().iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let mut headers = vec![(hydrod::hooks::CONSOLE_HEADER, console.as_str())];
@@ -554,10 +560,25 @@ fn hook(agent: &str, json: Option<String>) {
         headers: &headers,
         body: &body,
         connect_timeout: Duration::from_millis(500),
-        read_timeout: Duration::from_secs(2),
+        read_timeout: if waits { hydrod::approve::REPLY } else { Duration::from_secs(2) },
         ..service::Call::new("POST", &path, Some(secret.trim()))
     };
-    let _ = service::send(url.trim(), &call);
+    let Some((status, answer)) = service::send_with_body(url.trim(), &call) else { return };
+    if waits && status == 200 {
+        if let Some(decision) = decision(&answer) {
+            let mut out = std::io::stdout();
+            let _ = writeln!(out, "{decision}");
+            let _ = out.flush();
+        }
+    }
+}
+
+/// The decision in the daemon's answer, when it is Claude's own shape (`allow` or `deny`); nothing else is ever printed
+/// where Claude reads a decision.
+fn decision(answer: &str) -> Option<serde_json::Value> {
+    let value: serde_json::Value = serde_json::from_str(answer.trim()).ok()?;
+    let behavior = value.get("hookSpecificOutput")?.get("decision")?.get("behavior")?.as_str()?;
+    matches!(behavior, "allow" | "deny").then_some(value)
 }
 
 /// `hydrod hooks`: one line per file on stdout, why one failed on stderr.
