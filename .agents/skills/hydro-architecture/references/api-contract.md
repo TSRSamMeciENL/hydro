@@ -333,6 +333,20 @@ tokens, codes, comment text or file contents.
 | `PUT /api/devices/self/push` | `{token}` (FCM) → 204 | 403 `owner cannot register a push token`; 400 `invalid push token` / JSON text; 401 if the device is gone | `api.rs:337-351` |
 | `DELETE /api/devices/self/push` | → 204 | 403 for owner | `api.rs:354-359` |
 
+## Permission requests — `POST /api/approvals/{id}` (any: owner token or a paired device key)
+
+Claude's `PermissionRequest` answered from a phone (`agent-state-precision.md` S10, `approve.rs`). The route sits inside
+`require_token`, so the lockout applies exactly as everywhere else.
+
+| Method path | Request → response | Errors | Code |
+|---|---|---|---|
+| `POST /api/approvals/{id}` | `{"behavior":"allow"\|"deny"}` → 204; the hook waiting on `id` gets the decision and `hydrod hook` prints it on stdout | 400 `behavior debe ser allow o deny`; 404 `solicitud de permiso no encontrada o ya resuelta` (a late, reused or foreign id; nothing changes); 401/429 as any route | `api.rs:decide_approval` |
+
+- The id is random (32 hex characters), single use, bound to one console and one request, and lives only while the hook
+  waits (`approve::WAIT`, 90 s). It is only ever sent in that console's push (`data.approval_id`).
+- Audited as `approval.allow` / `approval.deny` with `{}` (the result only: never the tool, its input, a key or a
+  token) and `approval.expired` when the wait ends unanswered. A release (a client takes the console) is not audited.
+
 ## Events WebSocket — `GET /api/events` (any; `?token=`)
 
 Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:142-164`, `api.rs:589-626`); revoked device → close 1008. No
@@ -376,6 +390,12 @@ Sent by `hydrod hook <agent> [json]` (`main.rs:488-530`) or the Pi extension (`c
   + audited `auth.failed`);
   agent not `claude|codex|pi` → 404 `unknown agent`; invalid JSON → 400 `invalid JSON`; else 204 after the hook is
   applied or after 1.5 s (`HOOK_REPLY`, `lib.rs:50`) while it is still applied in arrival order.
+- One exception, and only one: Claude's `PermissionRequest` from `hydrod hook claude` on this machine, when no client
+  is in use on the console, waits for a phone's answer (see Permission requests). It then answers 200 with
+  `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"|"deny"}}}`, or 204 with no
+  body when the request expires, a client takes the console, or another process sent the hook. The installed hook
+  carries `"timeout": 100` for it (`approve::HOOK_TIMEOUT_SECS`) and 5 for every other event; an older install is
+  updated in place. A hook from inside a distro never waits: its `sh` script cannot print a decision.
 - Hooks not from the console's main agent chain, or of another agent kind, are accepted (204) and dropped with a log
   line.
 - Bodies: Claude/Codex hook JSON (`hook_event_name`, `tool_name`, `tool_input`, `notification_type`, `message`,

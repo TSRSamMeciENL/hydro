@@ -5,6 +5,7 @@ mod agents;
 mod api;
 mod attachments;
 mod audit;
+pub mod approve;
 mod auth;
 pub mod bind;
 mod browse;
@@ -84,7 +85,9 @@ struct HookJob {
     signal: hooks::Signal,
     /// Where its log lines go: the request's.
     log: tracing::Dispatch,
-    applied: tokio::sync::oneshot::Sender<()>,
+    /// Answered once the hook is applied: whether it was accepted from the console's main agent (a hook another
+    /// process sent is dropped, and its request must not keep waiting).
+    applied: tokio::sync::oneshot::Sender<bool>,
 }
 
 /// The main agent found in a console: the innermost process of the agent closest to its shell.
@@ -217,6 +220,10 @@ struct Inner {
     /// How long a console gets to print its answer to a client's first size before the replay goes out without it;
     /// [`api::REPAINT_GRACE`] in production, raised by tests that run a slow program under load.
     repaint_grace: Mutex<std::time::Duration>,
+    /// The requests waiting for a phone's answer to Claude's `PermissionRequest` (see [`approve`]).
+    approvals: approve::Approvals,
+    /// How long such a request waits: [`approve::WAIT`] in production, shortened by tests.
+    approval_wait: Mutex<std::time::Duration>,
     /// Each console's subagents and background jobs, as its main agent's helper poll last reported them, and the
     /// cancels waiting for that poll ([`helpers`]).
     helpers: helpers::Registry,
@@ -330,6 +337,8 @@ impl Daemon {
                 hook_queues: Mutex::new(HashMap::new()),
                 hook_delay: Mutex::new(std::time::Duration::ZERO),
                 repaint_grace: Mutex::new(api::REPAINT_GRACE),
+                approvals: approve::Approvals::default(),
+                approval_wait: Mutex::new(approve::WAIT),
                 helpers: helpers::Registry::default(),
                 push,
                 updates,
@@ -466,7 +475,7 @@ impl Daemon {
         linux: Option<Vec<hooks::LinuxPid>>,
         distro: Option<String>,
         signal: hooks::Signal,
-    ) -> tokio::sync::oneshot::Receiver<()> {
+    ) -> tokio::sync::oneshot::Receiver<bool> {
         let (applied, done) = tokio::sync::oneshot::channel();
         let log = tracing::dispatcher::get_default(Clone::clone);
         let job = HookJob { kind, sender, linux, distro, signal, log, applied };
@@ -479,6 +488,60 @@ impl Daemon {
         // The worker only ends once its queue is dropped.
         let _ = queue.send(job);
         done
+    }
+
+    /// Opens Claude's `PermissionRequest` for an answer from the phone, when this request can be answered there: it is
+    /// Claude asking for permission, `hydrod hook` on this machine sends it (a hook from a distro's script cannot print
+    /// a decision back), and no client is in use on the console, so nobody is at the PC. `None` keeps today's answer at
+    /// once, with Claude's own dialog on the console.
+    fn open_approval(&self, console: &Console, agent: &str, signal: &hooks::Signal, local: bool) -> Option<approve::Waiting> {
+        let asking = matches!(signal, hooks::Signal::Set { state: AgentState::Waiting, .. });
+        if agent != "claude" || !asking || !local || console.in_use() {
+            return None;
+        }
+        self.inner.approvals.open(console.id)
+    }
+
+    /// Waits for the phone's answer to `waiting` for up to the configured wait, and releases it at once when a client
+    /// takes the console: the user is at the PC again and Claude's own dialog must show there. `None` on expiry or
+    /// release, when the hook answers as it did before and Claude asks on the console.
+    async fn wait_approval(&self, console: &Console, mut waiting: approve::Waiting) -> Option<approve::Behavior> {
+        let wait = *self.inner.approval_wait.lock().unwrap();
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let step = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if step.is_zero() {
+                self.inner.approvals.close(&waiting.id);
+                self.audit("approval.expired", AuditActor::Unknown, None, json!({}));
+                return None;
+            }
+            if console.in_use() {
+                self.inner.approvals.close(&waiting.id);
+                return None;
+            }
+            match tokio::time::timeout(step.min(approve::POLL), waiting.answer()).await {
+                Ok(answer) => return answer,
+                // This step passed with no answer: look again at the console and at the deadline.
+                Err(_) => continue,
+            }
+        }
+    }
+
+    /// The id of the request waiting for a phone's answer in `console_id`, for the push that offers it; `None` when
+    /// nothing waits there.
+    fn pending_approval(&self, console_id: Uuid) -> Option<String> {
+        self.inner.approvals.of(console_id)
+    }
+
+    /// Answers the request `id` with `behavior`; `false` when no such request is open (a late, reused or foreign id),
+    /// which changes nothing.
+    fn decide_approval(&self, id: &str, behavior: approve::Behavior) -> bool {
+        self.inner.approvals.decide(id, behavior)
+    }
+
+    /// Forgets a request nobody will answer: its hook was dropped, so no console waits on it.
+    fn close_approval(&self, id: &str) {
+        self.inner.approvals.close(id);
     }
 
     /// Applies what `kind`'s agent in `console` reported through a hook sent by the process with the ancestors
@@ -498,8 +561,11 @@ impl Daemon {
         linux: Option<Vec<hooks::LinuxPid>>,
         distro: Option<String>,
         signal: hooks::Signal,
-    ) {
-        let dropped = |why: &str| tracing::info!("{} hook for console {} dropped: {why}", kind.id, console.id);
+    ) -> bool {
+        let dropped = |why: &str| {
+            tracing::info!("{} hook for console {} dropped: {why}", kind.id, console.id);
+            false
+        };
         let settles = matches!(
             signal,
             hooks::Signal::Set { notice: Some(hooks::Notice::Finished), .. }
@@ -516,13 +582,13 @@ impl Daemon {
         let accepted = match checked {
             Ok(accepted) => accepted,
             Err(Some(why)) => return dropped(&why),
-            Err(None) => return,
+            Err(None) => return false,
         };
         let (pid, counted, unknown, jobs) = (accepted.pid, accepted.counted, accepted.unknown, accepted.jobs);
         self.inner.hooked.lock().unwrap().insert(console.id, pid);
         if signal == hooks::Signal::Ignore {
             self.publish_agent(console);
-            return;
+            return true;
         }
         if let Some(count) = counted {
             self.set_subagents(console.id, pid, count);
@@ -656,12 +722,13 @@ impl Daemon {
             }
         };
         self.publish_agent(console);
-        let Some((notice, text)) = notify else { return };
+        let Some((notice, text)) = notify else { return true };
         let space = {
             let store = self.inner.store.lock().await;
             store.spaces.iter().find(|s| s.id == console.space_id).map(|s| s.name.clone())
         };
         self.notify(console, kind, notice, text, space);
+        true
     }
 
     /// Judges a hook that names Windows process ids: accepted only from the console's main agent or one of its
@@ -1246,6 +1313,13 @@ impl Daemon {
         *self.inner.repaint_grace.lock().unwrap() = by;
     }
 
+    /// Makes a `PermissionRequest` wait at most `by` for a phone's answer; for tests (production waits
+    /// [`approve::WAIT`]).
+    #[doc(hidden)]
+    pub fn set_approval_wait(&self, by: std::time::Duration) {
+        *self.inner.approval_wait.lock().unwrap() = by;
+    }
+
     /// How long a console's helper poll is held before it is answered without a command; for tests, which set it to
     /// zero so no request is held.
     #[doc(hidden)]
@@ -1576,7 +1650,10 @@ async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Rec
         let DaemonEvent::Notify { console_id, space_id, title, body, priority, .. } = event else { continue };
         let Some(inner) = inner.upgrade() else { return };
         let daemon = Daemon { inner };
-        daemon.push_notice(push::Notice { console_id, space_id, title, body, priority }, &limit).await;
+        // A console with a permission request waiting for the phone's answer offers it in the notification. The id is
+        // looked up here, from the request the hook opened, so the event clients read carries nothing new.
+        let approval = daemon.pending_approval(console_id);
+        daemon.push_notice(push::Notice { console_id, space_id, title, body, approval, priority }, &limit).await;
     }
 }
 
@@ -1734,8 +1811,8 @@ async fn hook_worker(inner: Weak<Inner>, console: Arc<Console>, mut jobs: tokio:
     while let Some(job) = jobs.recv().await {
         let Some(inner) = inner.upgrade() else { return };
         let daemon = Daemon { inner };
-        daemon.apply_hook(&console, job.kind, job.sender, job.linux, job.distro, job.signal).with_subscriber(job.log).await;
-        let _ = job.applied.send(());
+        let accepted = daemon.apply_hook(&console, job.kind, job.sender, job.linux, job.distro, job.signal).with_subscriber(job.log).await;
+        let _ = job.applied.send(accepted);
     }
 }
 

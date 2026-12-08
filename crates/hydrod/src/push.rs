@@ -158,6 +158,9 @@ pub struct Notice {
     pub space_id: Uuid,
     pub title: String,
     pub body: String,
+    /// The id of a permission request waiting for this phone's answer (see [`crate::approve`]): the notification it
+    /// makes offers Aprobar and Denegar, and only this id travels with it. `None` for every other notification.
+    pub approval: Option<String>,
     /// A question or an error wakes the phone at once; a cancelled turn may wait for it to be awake.
     pub priority: NotifyPriority,
 }
@@ -167,11 +170,16 @@ pub struct Notice {
 fn message(token: &str, device_id: Uuid, notice: &Notice) -> Value {
     let priority = if notice.priority.is_high() { "HIGH" } else { "NORMAL" };
     let build = |title: &str, body: &str| {
+        let mut data = json!({ "console_id": notice.console_id.to_string(), "space_id": notice.space_id.to_string(), "device_id": device_id.to_string() });
+        // Never the tool or its input: only the id the phone answers with.
+        if let Some(approval) = &notice.approval {
+            data["approval_id"] = json!(approval);
+        }
         json!({ "message": {
             "token": token,
             "notification": { "title": title, "body": body },
             "android": { "priority": priority, "ttl": "3600s", "notification": { "channel_id": "agents", "tag": notice.console_id.to_string() } },
-            "data": { "console_id": notice.console_id.to_string(), "space_id": notice.space_id.to_string(), "device_id": device_id.to_string() },
+            "data": data,
         } })
     };
     let title = cut(&notice.title, TITLE_MAX);
@@ -653,8 +661,29 @@ mod tests {
             space_id: Uuid::nil(),
             title: "Pi finished".into(),
             body: body.into(),
+            approval: None,
             priority: NotifyPriority::High,
         }
+    }
+
+    #[test]
+    fn an_approval_push_carries_its_id_and_nothing_of_the_request() {
+        let waiting = Notice {
+            console_id: Uuid::nil(),
+            space_id: Uuid::nil(),
+            title: "Claude te espera".into(),
+            body: "Permiso: Bash: rm -rf /tmp/x".into(),
+            approval: Some("0123456789abcdef0123456789abcdef".into()),
+            priority: NotifyPriority::High,
+        };
+        let m = message("t", Uuid::nil(), &waiting);
+        assert_eq!(m["message"]["data"]["approval_id"], "0123456789abcdef0123456789abcdef");
+        // Whatever the title and body already said, no tool input is added on top of it.
+        let data = m["message"]["data"].as_object().unwrap();
+        let mut keys: Vec<&str> = data.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["approval_id", "console_id", "device_id", "space_id"]);
+        assert_eq!(message("t", Uuid::nil(), &notice("done"))["message"]["data"].get("approval_id"), None);
     }
 
     #[test]

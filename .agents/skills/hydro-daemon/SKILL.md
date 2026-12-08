@@ -8,7 +8,7 @@ description: "Trigger: hydrod, Rust daemon, crates/hydrod, crates/hydro-proto, c
 ## Activation
 
 Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a hydrod binary. Details:
-`references/modules.md`, `references/testing.md`, `references/pitfalls.md`.
+`references/modules.md`, `references/testing.md` (harness, fakes, throwaway daemon, live e2e), `references/pitfalls.md`.
 
 ## Hard rules
 
@@ -43,16 +43,19 @@ Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a h
 8. Keep hook order. `agent_hook` decides the status code synchronously, queues the hook on the console's worker,
    and answers 204 within `HOOK_REPLY` 1.5 s (`api.rs:553-586`, `lib.rs:265,938`). Never apply a hook inline or
    under the monitor tick's lock: use `Monitor::tree_now`/`lookup` (`procs.rs:99,134`).
-9. The owner token always passes the lockout: it is matched in constant time before the check (`auth.rs:75-77`), and
-   a correct hook secret too (`api.rs:568`). Lockout still applies to device keys, wrong keys and `/api/pair`.
-10. Push never logs or prints tokens: not the FCM token, the access token or the key (`push.rs:1-3,279-311`).
+9. Only Claude's `PermissionRequest` may wait, and only away from the PC: the daemon holds it for the phone's answer
+   (`approve.rs`, `POST /api/approvals/{id}`) and `hydrod hook` prints Claude's decision; an expiry or a client in use
+   answers 204 at once, as every other hook does. Detail and audit: `references/modules.md` (approve.rs).
+10. The owner token always passes the lockout: it is matched in constant time before the check (`auth.rs:75-77`), and
+    a correct hook secret too (`api.rs:568`). Lockout still applies to device keys, wrong keys and `/api/pair`.
+11. Push never logs or prints tokens: not the FCM token, the access token or the key (`push.rs:1-3,279-311`).
     Audit `push.*` events without values (`lib.rs:588`).
-11. Tailscale: never install it or change its settings. Run only `status --json` and a bare `up`
+12. Tailscale: never install it or change its settings. Run only `status --json` and a bare `up`
     (`tailscale.rs:1-2,58-60`). Never audit the login URL.
-12. Audit never stores keys, tokens, codes, file contents, the query string, or keystrokes (`audit.rs:1-2`,
+13. Audit never stores keys, tokens, codes, file contents, the query string, or keystrokes (`audit.rs:1-2`,
     `auth.rs:88`). Detail cap and write errors: `references/modules.md` (audit.rs).
-13. No new dependencies without approval.
-14. WSL (phase 16 A-C): a space is in WSL only by its cwd, `\\wsl.localhost\<d>\…` or `\\wsl$\<d>\…`
+14. No new dependencies without approval.
+15. WSL (phase 16 A-C): a space is in WSL only by its cwd, `\\wsl.localhost\<d>\…` or `\\wsl$\<d>\…`
     (`wsl::locate`, `wsl.rs:21`); its consoles and git go through `wsl.exe -d <d> --cd <p> [--exec …]`, no Linux
     shell between (`wsl.exe` prints UTF-16, `wsl::decode`). A distro's agent comes from its hooks and a 3 s `/proc`
     probe; `wsl::output_within` and `hooks::wsl::kill_in_flight` bound every call, so a hung `wsl.exe` never outlives
@@ -68,15 +71,16 @@ Per-area file:line index: `references/modules.md` (Where things are).
 |---|---|---|
 | New agent or launcher shape | `agents.rs` (BY_STEM/BY_PACKAGE, `main_chain`, `runs_for_another`) | `agents.rs` unit, `tests/agents.rs`, `tests/hooks.rs` `a_launcher_chain_is_one_agent…` |
 | Hook event mapping | `hooks.rs` signal fns; Pi: `assets/pi-hooks.mjs` | `hooks.rs` unit, `tests/hooks.rs`, `node --test crates/hydrod/assets/pi-hooks.test.mjs` |
+| Permission answered from the phone | `approve.rs`, `api.rs` `agent_hook`/`decide_approval`, `main.rs` `hook`/`decision`, `push.rs` `Notice.approval`, `hooks/install.rs` `claude_handler` | `approve.rs` unit, `tests/approvals.rs`, `tests/hooks_install.rs` (the timeout upgrade) |
 | Hooked events list | `hooks/install.rs` `CLAUDE_EVENTS`/`CODEX_EVENTS` | `tests/hooks_install.rs` (its upgrade test is the pattern) |
 | State, subagents, notify | `lib.rs` `agent_of`/`apply_hook`/`tick`, `activity.rs` | `activity.rs` unit, `tests/hooks.rs` (`subagents_keep…`, `the_events_socket…`) |
-| Console WS, size or replay | `console.rs`, `modes.rs`, `api.rs` `stream_console`, proto `ClientMsg` (UI too) | `tests/consoles.rs` |
+| Console WS or size | `console.rs`, `modes.rs`, `api.rs` `stream_console`, proto `ClientMsg` (UI too) | `tests/consoles.rs` |
 | New endpoint | `api.rs` router inside `require_token`, proto types, `auth::Owner` if owner-only, `d.audit(...)` if security-relevant, `cors.rs:14` for a new verb | new or nearby `tests/*.rs`, `tests/machine.rs` CORS |
 | Git or files | `git.rs` via `Repo::run`; `files.rs` `Sandbox` | `tests/git.rs` (`repository_defined_filters_never_run`, `partial_clones…`, `bad_refs…`), `tests/files.rs` |
-| Devices, pairing, lockout | `devices.rs`, `pairing.rs`, `limit.rs`, `auth.rs` | `tests/devices.rs`, `tests/pairing.rs`, `tests/audit.rs` |
+| Devices, pairing, lockout | `devices.rs`, `pairing.rs`, `limit.rs`, `auth.rs` | `tests/{devices,pairing,audit}.rs` |
 | Push or Tailscale | `push.rs`; `tailscale.rs` + `lib.rs` `enable_tailscale` | `tests/push.rs`, `tests/network.rs` |
 | CLI or background service | `main.rs`, `service.rs` | `tests/service.rs`, `help_*` tests |
-| WSL spaces, consoles, distros, hooks, `wsl_path` | `wsl.rs`; `hooks/wsl.rs`; `api.rs` `create_console`/`agent_hook`; `git.rs` `git()`; `browse.rs` `roots`; `attachments.rs` `runs_wsl` | `wsl.rs`/`hooks/wsl.rs` unit, `tests/wsl.rs`, `tests/wsl_hooks.rs`, `tests/wsl_paths.rs` (fake `fixtures/fake-wsl.mjs`) |
+| WSL spaces, consoles, distros, hooks in a distro, `wsl_path` | `wsl.rs`; `hooks/wsl.rs`; `api.rs` `create_console`/`agent_hook`; `git.rs` `git()`; `browse.rs` `roots`; `attachments.rs` `runs_wsl` | `wsl.rs`/`hooks/wsl.rs` unit, `tests/wsl.rs`, `tests/wsl_hooks.rs`, `tests/wsl_paths.rs` (fake `fixtures/fake-wsl.mjs`; real-WSL tests skip without a distro) |
 
 ## How to test
 

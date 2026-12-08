@@ -123,6 +123,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/devices/{id}", patch(rename_device).delete(revoke_device))
         .route("/devices/pairing", post(create_pairing))
         .route("/devices/self/push", put(register_push).delete(remove_push))
+        .route("/approvals/{id}", post(decide_approval))
         .route("/audit", get(list_audit))
         .route("/audit.csv", get(export_audit))
         .route("/orphans/{pid}", delete(kill_orphan))
@@ -829,13 +830,17 @@ async fn helpers_poll(
 /// wrong secret counts toward the address's lockout and is audited; accepted hooks are not. Hooks that do not come
 /// from the console's main agent are accepted (204) and dropped. An accepted hook is answered once applied, or after
 /// [`crate::HOOK_REPLY`] while the daemon still applies it: a client that stops waiting never cancels it.
+///
+/// Claude's `PermissionRequest` away from the PC is the one hook that waits: the daemon opens it for the phone's answer
+/// (see [`crate::approve`]) and the answer becomes Claude's decision here, so `hydrod hook` can print it. Every other
+/// hook, and one answered on this machine, keeps its empty 204 at once.
 async fn agent_hook(
     State(d): State<Daemon>,
     Path(agent): Path<String>,
     extensions: Extensions,
     headers: HeaderMap,
     body: axum::body::Body,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Response> {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     // A hook from inside a distro names its Linux ancestors, and is judged by them alone. Its script cannot reduce a
     // large event (the distro may have no node, jq or python), so a larger body is read from it and reduced here.
@@ -859,8 +864,47 @@ async fn agent_hook(
     // The distro the hook comes from, so the daemon knows where to look for the agent's processes (validated here: it
     // reaches a `wsl.exe` command line only when it is one of the running distros).
     let distro = header(hooks::DISTRO_HEADER).and_then(hooks::wsl::valid_distro);
+    let waiting = d.open_approval(&console, &agent, &signal, linux.is_none());
     let applied = d.queue_hook(&console, kind, sender, linux, distro, signal);
-    let _ = tokio::time::timeout(crate::HOOK_REPLY, applied).await;
+    // Applied means accepted by the console's main agent: a hook it dropped never became the request the phone offers.
+    let accepted = match tokio::time::timeout(crate::HOOK_REPLY, applied).await {
+        Ok(Ok(accepted)) => accepted,
+        Ok(Err(_)) | Err(_) => true,
+    };
+    let Some(waiting) = waiting else { return Ok(StatusCode::NO_CONTENT.into_response()) };
+    if !accepted {
+        d.close_approval(&waiting.id);
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    match d.wait_approval(&console, waiting).await {
+        Some(behavior) => Ok((StatusCode::OK, Json(behavior.decision())).into_response()),
+        None => Ok(StatusCode::NO_CONTENT.into_response()),
+    }
+}
+
+/// The answer to a console's waiting `PermissionRequest` (`{"behavior":"allow"}` or `{"behavior":"deny"}`).
+#[derive(serde::Deserialize)]
+struct Answer {
+    behavior: String,
+}
+
+/// Answers the `PermissionRequest` whose random id the console's push carried, from the owner or a paired device (the
+/// route sits inside [`auth::require_token`], so the lockout applies as everywhere else). The id is single-use, so a
+/// late, reused or foreign one is refused with its own error and changes nothing. Only the result is audited: never
+/// the tool, its input, the keys or the tokens.
+async fn decide_approval(
+    who: auth::Who,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+    Json(answer): Json<Answer>,
+) -> ApiResult<StatusCode> {
+    let Some(behavior) = crate::approve::Behavior::parse(answer.behavior.trim()) else {
+        return Err(ApiErr::bad_request("behavior debe ser allow o deny"));
+    };
+    if !d.decide_approval(&id, behavior) {
+        return Err(ApiErr::not_found("solicitud de permiso no encontrada o ya resuelta"));
+    }
+    d.audit(behavior.audit(), who.actor, who.ip, json!({}));
     Ok(StatusCode::NO_CONTENT)
 }
 

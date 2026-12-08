@@ -362,6 +362,11 @@ impl Console {
         self.shared.lock().unwrap().exit.is_some()
     }
 
+    /// Whether a client is the console's client in use: the user is at that device, not away from it.
+    pub fn in_use(&self) -> bool {
+        self.sizes.lock().unwrap().active.is_some()
+    }
+
     /// Writes what a client typed (or its terminal answered), noting it for the agent's state.
     pub fn input(&self, data: &[u8]) -> std::io::Result<()> {
         self.activity.lock().unwrap().input(self.clock.now(), data);

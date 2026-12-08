@@ -113,13 +113,27 @@ export function bridgeClick(text: unknown, paired: readonly PairedEntry[]): { ma
   }
 }
 
-/** The action type the app's own notifications carry, and its one action (the plugin's `actionTypeId`/`actions`). */
+/** The action type the app's own notifications carry, and the action that opens the console. */
 export const VIEW_CONSOLE = "hydro-console";
 export const VIEW_CONSOLE_ACTION = "open";
+/** The action type of a notification that answers a waiting permission request, and its two answers. */
+export const APPROVAL = "hydro-approval";
+export const APPROVAL_ALLOW = "allow";
+export const APPROVAL_DENY = "deny";
 
 /** The actions a notification the app shows offers; the plugin's `register_action_types` takes this shape. */
 export function consoleActions() {
-  return [{ id: VIEW_CONSOLE, actions: [{ id: VIEW_CONSOLE_ACTION, title: "Ver consola" }] }];
+  return [
+    { id: VIEW_CONSOLE, actions: [{ id: VIEW_CONSOLE_ACTION, title: "Ver consola" }] },
+    {
+      id: APPROVAL,
+      actions: [
+        { id: VIEW_CONSOLE_ACTION, title: "Ver consola" },
+        { id: APPROVAL_ALLOW, title: "Aprobar" },
+        { id: APPROVAL_DENY, title: "Denegar" },
+      ],
+    },
+  ];
 }
 
 /** The page's end of the app's `hydroPushClick` bridge (MainActivity/PushClicks.kt); null without it. */
@@ -138,7 +152,8 @@ function noticeId(text: string): number {
 
 /**
  * What a push that arrived while the app is open shows: FCM leaves it to the app, so it becomes a system notification
- * on the "agents" channel. The app's own notifications come back as `source: "local"` and must not loop.
+ * on the "agents" channel. The app's own notifications come back as `source: "local"` and must not loop. A push that
+ * offers a waiting permission request's id also offers Aprobar and Denegar, which only carry that id.
  */
 export function pushNotice(payload: unknown) {
   const p = payload as { source?: string; title?: string; body?: string; extra?: PushData & Record<string, unknown> } | null;
@@ -152,8 +167,30 @@ export function pushNotice(payload: unknown) {
       channelId: "agents",
       autoCancel: true,
       extra,
+      actionTypeId: approvalOf(extra) ? APPROVAL : VIEW_CONSOLE,
     },
   };
+}
+
+/** The permission request id `d` carries, when it is one hydrod makes (32 hex characters); never anything else. */
+function approvalOf(d: PushData | null): string | null {
+  const id = field(d, "approval_id");
+  return id && /^[0-9a-f]{32}$/.test(id) ? id : null;
+}
+
+/**
+ * The permission request a notification or one of its actions names: its id and the machine to answer on, when both are
+ * this phone's (a push's data, or the plugin's notification object holding it in `extra`). Null for any other
+ * notification: nothing else ever answers a permission.
+ */
+export function approvalFrom(payload: unknown, paired: readonly PairedEntry[]): { machine: string; id: string } | null {
+  const box = payload as { extra?: unknown; data?: unknown } | null;
+  const raw = box && typeof box === "object" && box.extra && typeof box.extra === "object" ? box.extra : payload;
+  const d = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as PushData) : null;
+  const machine = field(d, "device_id");
+  const id = approvalOf(d);
+  if (!machine || !id || !paired.some((e) => e.device_id === machine)) return null;
+  return { machine, id };
 }
 
 export interface AppHooks {
@@ -201,8 +238,7 @@ export function start(w: unknown, store: Store, hooks: AppHooks) {
   }).catch(ignore);
   listen(w, "notifications", "notification", (p) => {
     const n = pushNotice(p);
-    // A tap and its "View console" action both carry the same data, so either one opens the same console.
-    if (n) invoke(`${notify}notify`, { options: { ...n.options, actionTypeId: VIEW_CONSOLE } }).catch(ignore);
+    if (n) invoke(`${notify}notify`, { options: n.options }).catch(ignore);
   }).catch(ignore);
   // A tap that launched the app waits in the plugin until a click listener says it is there.
   listen(w, "notifications", "notificationClicked", (p) => {
@@ -215,6 +251,15 @@ export function start(w: unknown, store: Store, hooks: AppHooks) {
   // the console opens on a cold start whatever the plugin's click bookkeeping comes to (PushClicks.kt). The message the
   // page posts first is what gives native a way to answer, so the click waiting there comes back on it.
   invoke(`${notify}register_action_types`, { types: consoleActions() }).catch(ignore);
+  // Aprobar and Denegar on a notification answer the console's waiting permission request with this phone's key. Only
+  // a paired machine that the notification itself named is called, and only with the request's id: hydrod decides
+  // whether the answer is still worth anything, and a late or foreign one changes nothing there.
+  listen<{ actionId?: string; notification?: unknown }>(w, "notifications", "actionPerformed", (p) => {
+    const behavior = p?.actionId === APPROVAL_ALLOW ? "allow" : p?.actionId === APPROVAL_DENY ? "deny" : null;
+    const target = behavior ? approvalFrom(p?.notification, hooks.paired()) : null;
+    const entry = target && hooks.paired().find((e) => e.device_id === target.machine);
+    if (behavior && entry && target) hooks.api(entry.key, "POST", `/approvals/${target.id}`, { behavior }).catch(ignore);
+  }).catch(ignore);
   const bridge = pushClicks(w);
   if (bridge) {
     bridge.onmessage = (e) => {
