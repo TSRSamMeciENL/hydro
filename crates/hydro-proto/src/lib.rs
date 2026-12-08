@@ -86,6 +86,25 @@ pub enum AgentState {
     /// The agent is quiet and nothing says it waits for the user: loaded and nobody asked it anything yet, or the
     /// user's last keys got no answer.
     Idle,
+    /// Its last turn stopped with an error (gentle-shell's `agent_before_settle` outcome `error`). A state of its own,
+    /// not a finish: it ends at the agent's next turn.
+    Error,
+}
+
+/// How urgently a notification is pushed: a question and an error are worth waking the phone for, a cancelled turn is
+/// not.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyPriority {
+    #[default]
+    High,
+    Normal,
+}
+
+impl NotifyPriority {
+    pub fn is_high(&self) -> bool {
+        *self == Self::High
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,7 +173,16 @@ pub enum DaemonEvent {
         hooks: Option<HookHealth>,
     },
     /// A main agent started waiting for the user or finished a turn.
-    Notify { console_id: Uuid, space_id: Uuid, kind: String, title: String, body: String },
+    Notify {
+        console_id: Uuid,
+        space_id: Uuid,
+        kind: String,
+        title: String,
+        body: String,
+        /// Absent from a daemon before it knew priorities: high, as every notification was.
+        #[serde(default, skip_serializing_if = "NotifyPriority::is_high")]
+        priority: NotifyPriority,
+    },
     /// A client asked to open a console (`POST /api/consoles/{id}/focus`): the desktop app raises its window on it.
     Focus { console_id: Uuid, space_id: Uuid },
     /// The consoles clients report viewing changed: the distinct ids any client views now, sorted.
@@ -936,6 +964,7 @@ mod tests {
             kind: "pi".into(),
             title: "Pi te espera en hydro".into(),
             body: "Esperando tu respuesta".into(),
+            priority: NotifyPriority::High,
         };
         assert_eq!(
             serde_json::to_string(&notify).unwrap(),
@@ -943,6 +972,23 @@ mod tests {
                 r#"{{"type":"notify","console_id":"{console}","space_id":"{space}","kind":"pi","title":"Pi te espera en hydro","body":"Esperando tu respuesta"}}"#
             )
         );
+    }
+
+    /// Only a notification that may wait for the phone names its priority; an older one is high, as every one was.
+    #[test]
+    fn only_a_normal_notification_names_its_priority() {
+        let json = r#"{"type":"notify","console_id":"0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21","space_id":"1c7d3b1f-6e50-4d4c-8b9f-8a7e6d5c4b32","kind":"pi","title":"t","body":"b"}"#;
+        let old: DaemonEvent = serde_json::from_str(json).unwrap();
+        assert!(matches!(old, DaemonEvent::Notify { priority: NotifyPriority::High, .. }));
+        let normal = DaemonEvent::Notify {
+            console_id: Uuid::parse_str("0b6c1e2a-5d4f-4c3b-9a8e-7f6d5c4b3a21").unwrap(),
+            space_id: Uuid::parse_str("1c7d3b1f-6e50-4d4c-8b9f-8a7e6d5c4b32").unwrap(),
+            kind: "pi".into(),
+            title: "t".into(),
+            body: "b".into(),
+            priority: NotifyPriority::Normal,
+        };
+        assert!(serde_json::to_string(&normal).unwrap().ends_with(r#""body":"b","priority":"normal"}"#));
     }
 
     /// The bytes of the `spaces` event, which older clients ignore; the events before it keep theirs.

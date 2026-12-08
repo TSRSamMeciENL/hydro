@@ -73,6 +73,10 @@ you rely on one.
     it uses the terminal guess, which can never be `Waiting` for pi/claude/codex (`:226`). Subagents above 0
     force `Working` with "N subagent(s) running" unless the agent is waiting (`:232`). `hooks` is
     `reporting`/`silent` only for pi/claude/codex.
+  - `apply_hook` also parks a report a `SubagentWait` replaced (`parked`, pruned with the consoles) and gives it
+    back on `SubagentDone`; any other signal drops it. `notify` reads `hooks::Notice` for a title ("te espera",
+    "ha terminado", "se detuvo con error", "canceló su turno") and a body, and pushes an error or a question at
+    high priority and a cancelled turn at normal.
   - `apply_hook` drops a hook with one `info!` line when no agent has been found yet, the kind differs, or the
     sender is not in the main chain. Before dropping, it falls back to a fresh `tree_now` in case a launcher just
     started the real agent. An accepted hook marks the console `hooked`. A settling `Set{Idle, notify}` recounts
@@ -190,19 +194,27 @@ you rely on one.
     characters and 64 array items; `CONSOLE_HEADER` `x-hydro-console` (`:29`); `PIDS_HEADER` `x-hydro-pids` (`:33`);
     `LINUX_HEADER` `x-hydro-linux` (`:37`, Linux ancestors as `pid:name`); `DISTRO_HEADER` `x-hydro-distro` (`:40`,
     `WSL_DISTRO_NAME`); `LINUX_BODY_LIMIT` 1 MiB (`:44`); `PIDS_MAX` 16.
-  - `Signal::{Ignore, Clear, Remind, Set{state,text,notify}}`, `Reported`, `Finish`, `signal(agent, event)`
-    (`:101`).
+  - `Signal::{Ignore, Clear, Remind, PromptEnd, SubagentWait, SubagentDone, Activity{text}, Jobs{running},
+    Set{state,text,notice}}`, `Notice::{Waiting, Finished, Failed, Cancelled}`, `Reported`, `Finish`,
+    `signal(agent, event)` (`:101`), and `SUBAGENT_ASKS` ("Un subagente necesita respuesta"), the only text a
+    subagent's question ever gets. `Notice` decides a notification's title, body and priority.
   - Claude and Codex: events with `agent_id` → Ignore. `SessionStart` → Remind. `UserPromptSubmit`,
     `PreToolUse` and `PostToolUse` → Working. `PermissionRequest` → Waiting + notify. `Notification`
     `idle_prompt` (or an untyped "waiting for your input") → Remind. `permission_prompt`, `elicitation_dialog`,
     `elicitation_url_dialog` and untyped → Waiting + notify. `Stop` → Idle + notify. `SessionEnd` → Clear.
   - Codex `notify` (`type`): `agent-turn-complete` → Idle + notify, `approval-requested` → Waiting + notify.
-  - Pi: `child` or a mode other than `tui` → Ignore. `session_start` → Remind. `agent_start` and
+  - Pi: `child` or a mode other than `tui` → Ignore. `session_start` → Remind. `session_shutdown` with
+    `reason: "quit"` → Clear (a reload, a new session, a resume or a fork → Ignore). `agent_start` and
     `tool_execution_start` → Working. `ui_prompt_start` → Waiting + notify, except an untitled `kind: "custom"`
     prompt (Pi never titles `ctx.ui.custom`; gentle-shell's Panel is one): Ignore unless `tool_asks`, that is a
-    tool in `tools` is named `ask_user…` or exactly `gentle_review`. `ui_prompt_end` → `PromptEnd`: Working
-    only when the last report was Waiting.
-    `agent_settled` → Idle + notify.
+    tool in `tools` is named `ask_user…` or exactly `gentle_review`. `blocked_start` (gentle-shell's
+    `herdr:blocked`, with the label it blocks on) → Waiting + notify; `blocked_end` and `ui_prompt_end` →
+    `PromptEnd`: Working only when the last report was Waiting. `agent_settled` says how the run ended in
+    `outcome`: `error` → Error + notify (failed), `aborted` → Idle + notify (cancelled), anything else (and an
+    older extension naming none) → Idle + notify (finished). `subagent_wait` → `SubagentWait` (Waiting with
+    `SUBAGENT_ASKS`, notify once, the report before it parked), `subagent_done` → `SubagentDone` (gives that
+    report back, or Clear when there was none). `compacting` → Working "Compactando contexto"; `activity` →
+    `Activity` (a failed compaction, a provider limit, `Todos d/t`) with no state change and no notification.
   - `text` makes one line of at most 200 characters ending in `…`. `shrink` (`:266`) reduces a payload to the
     forward caps, the same way `hydrod hook` does, so a hook from a distro may be up to `LINUX_BODY_LIMIT`.
   - `linux_pids` (`:219`) parses `x-hydro-linux` (at most `PIDS_MAX`, `pid:name`); `linux_rows` (`:234`) turns them

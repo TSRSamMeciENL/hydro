@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use hydro_proto::{AgentActivity, AgentInfo, AgentSource, AgentState, ApiError, AuditEvent, Console, DaemonEvent, HookHealth, Space};
+use hydro_proto::{AgentActivity, AgentInfo, AgentSource, AgentState, ApiError, AuditEvent, Console, DaemonEvent, HookHealth, NotifyPriority, Space};
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
@@ -436,6 +436,156 @@ async fn pi_events_report_state_and_child_or_non_tui_sessions_are_ignored() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_pi_error_is_a_state_of_its_own_and_a_cancelled_turn_is_idle() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("hoteles", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let pi = |e: Value| hook(&srv, &h, "pi", e);
+    pi(json!({ "event": "session_start", "mode": "tui" })).await;
+    pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "ship it" })).await;
+    // The run failed: its own state, red in the console, and the push says it stopped with an error.
+    pi(json!({ "event": "agent_settled", "mode": "tui", "outcome": "error", "last_message": "the provider refused" })).await;
+    assert_eq!(seen(&srv, &h).await, (AgentState::Error, some("the provider refused"), Hook));
+    // Settling again in the same state is not a second failure to report.
+    pi(json!({ "event": "agent_settled", "mode": "tui", "outcome": "error" })).await;
+    assert_eq!(seen(&srv, &h).await, (AgentState::Error, None, Hook));
+    // The next turn ends it.
+    pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "again" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("again"), Hook));
+    // Escape cancels the turn: idle, and a notice of normal priority.
+    pi(json!({ "event": "agent_settled", "mode": "tui", "outcome": "aborted", "last_message": "stopped" })).await;
+    assert_eq!(seen(&srv, &h).await, (Idle, some("stopped"), Hook));
+    // An older extension, which names no outcome, finishes exactly as before.
+    pi(json!({ "event": "agent_start", "mode": "tui" })).await;
+    pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "done" })).await;
+    pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    let want = vec![
+        ("Pi se detuvo con error en hoteles".to_string(), "Se detuvo con error".to_string(), NotifyPriority::High),
+        ("Pi canceló su turno en hoteles".to_string(), "Cancelado".to_string(), NotifyPriority::Normal),
+        ("Pi ha terminado en hoteles".to_string(), "done".to_string(), NotifyPriority::High),
+    ];
+    assert_eq!(notices(&got), want);
+}
+
+#[tokio::test]
+async fn a_pi_session_shutdown_clears_the_agent_only_when_the_session_quits() {
+    let (_d, srv, h) = setup("pi").await;
+    srv.daemon.advance_clock(STARTUP_GRACE);
+    let pi = |e: Value| hook(&srv, &h, "pi", e);
+    pi(json!({ "event": "session_start", "mode": "tui" })).await;
+    pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "keep going" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("keep going"), Hook));
+    // A reload, a new session, a resume or a fork are not the end of this agent.
+    for reason in ["reload", "new", "resume", "fork"] {
+        assert_eq!(pi(json!({ "event": "session_shutdown", "mode": "tui", "reason": reason })).await, 204);
+        assert_eq!(seen(&srv, &h).await, (Working, some("keep going"), Hook), "{reason}");
+    }
+    // Quitting ends it at once, without waiting for the process monitor.
+    pi(json!({ "event": "session_shutdown", "mode": "tui", "reason": "quit" })).await;
+    assert_eq!(seen(&srv, &h).await, (Idle, None, Terminal));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_pi_waits_on_what_it_blocks_on_and_says_it_once() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("hoteles", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let pi = |e: Value| hook(&srv, &h, "pi", e);
+    pi(json!({ "event": "session_start", "mode": "tui" })).await;
+    pi(json!({ "event": "agent_start", "mode": "tui" })).await;
+    // gentle-ai's blocked channel covers every question a tool puts to the user.
+    pi(json!({ "event": "blocked_start", "mode": "tui", "message": "Esperando tu elección" })).await;
+    assert_eq!(seen(&srv, &h).await, (Waiting, some("Esperando tu elección"), Hook));
+    // A prompt of an older gentle-shell, and the blocked channel again: still one question.
+    pi(json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "select", "title": "Pick one" })).await;
+    assert_eq!(seen(&srv, &h).await, (Waiting, some("Pick one"), Hook));
+    pi(json!({ "event": "blocked_start", "mode": "tui", "message": "Esperando tu elección" })).await;
+    assert_eq!(seen(&srv, &h).await, (Waiting, some("Esperando tu elección"), Hook));
+    // Answered: back to work, like a closed prompt.
+    pi(json!({ "event": "blocked_end", "mode": "tui" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, None, Hook));
+    // An end with nothing asked leaves it alone.
+    pi(json!({ "event": "agent_settled", "mode": "tui", "last_message": "Done." })).await;
+    pi(json!({ "event": "blocked_end", "mode": "tui" })).await;
+    assert_eq!(seen(&srv, &h).await, (Idle, some("Done."), Hook));
+    pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert_eq!(
+        notifies(&got),
+        vec![
+            ("Pi te espera en hoteles".to_string(), "Esperando tu elección".to_string()),
+            ("Pi ha terminado en hoteles".to_string(), "Done.".to_string()),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subagent_asking_its_parent_waits_and_its_answer_gives_the_state_back() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("hoteles", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let pi = |e: Value| hook(&srv, &h, "pi", e);
+    pi(json!({ "event": "session_start", "mode": "tui" })).await;
+    pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "delegate" })).await;
+    pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "bash", "args": { "command": "npm test" } })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("bash: npm test"), Hook));
+    // A subagent asks its parent: that is a question for the user.
+    pi(json!({ "event": "subagent_wait", "mode": "tui" })).await;
+    assert_eq!(seen(&srv, &h).await, (Waiting, some("Un subagente necesita respuesta"), Hook));
+    // A second subagent asking the same thing is not a second question.
+    pi(json!({ "event": "subagent_wait", "mode": "tui" })).await;
+    assert_eq!(seen(&srv, &h).await, (Waiting, some("Un subagente necesita respuesta"), Hook));
+    // Answered: back to the state it was in, with the work and text it had.
+    pi(json!({ "event": "subagent_done", "mode": "tui" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("bash: npm test"), Hook));
+    // Nothing waiting: an answer changes nothing.
+    pi(json!({ "event": "subagent_done", "mode": "tui" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("bash: npm test"), Hook));
+    pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert_eq!(notifies(&got), vec![("Pi te espera en hoteles".to_string(), "Un subagente necesita respuesta".to_string())]);
+    // Never the subagent's own words, label or id: only that a subagent asked.
+    assert!(!serde_json::to_string(&got).unwrap().contains("taskId"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pi_compaction_limits_and_todo_progress_are_activity_text_only() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    let space = srv.create_space("hoteles", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "pi").await;
+    let pi = |e: Value| hook(&srv, &h, "pi", e);
+    pi(json!({ "event": "session_start", "mode": "tui" })).await;
+    pi(json!({ "event": "agent_start", "mode": "tui", "prompt": "read the repo" })).await;
+    // Compacting the context is work, and it says what it is doing.
+    pi(json!({ "event": "compacting", "mode": "tui" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("Compactando contexto"), Hook));
+    // A failed compaction and a provider limit are text: no state of their own and no notification.
+    pi(json!({ "event": "activity", "mode": "tui", "message": "Falló la compactación" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("Falló la compactación"), Hook));
+    pi(json!({ "event": "activity", "mode": "tui", "message": "Límite del proveedor, reintentando" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("Límite del proveedor, reintentando"), Hook));
+    pi(json!({ "event": "activity", "mode": "tui", "message": "Todos 2/3" })).await;
+    assert_eq!(seen(&srv, &h).await, (Working, some("Todos 2/3"), Hook));
+    // A text with nothing reported yet says nothing at all.
+    let other = hooked(&srv, &space, &dir, "pi").await;
+    assert_eq!(hook(&srv, &other, "pi", json!({ "event": "activity", "mode": "tui", "message": "Todos 1/2" })).await, 204);
+    assert_eq!(seen(&srv, &other).await, (AgentState::Starting, None, Terminal));
+    pi(json!({ "event": "agent_settled", "mode": "tui", "outcome": "completed", "last_message": "done" })).await;
+    pi(json!({ "event": "tool_execution_start", "mode": "tui", "toolName": "sentinel" })).await;
+    let got = read_events(&mut ws, |e| activity_is(e, "sentinel")).await;
+    assert_eq!(notifies(&got), vec![("Pi ha terminado en hoteles".to_string(), "done".to_string())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn background_jobs_keep_pi_working_and_hold_its_finished_notification() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
@@ -805,6 +955,17 @@ fn notifies(events: &[DaemonEvent]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The notifications read, with their push priority.
+fn notices(events: &[DaemonEvent]) -> Vec<(String, String, NotifyPriority)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            DaemonEvent::Notify { title, body, priority, .. } => Some((title.clone(), body.clone(), *priority)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn the_events_socket_streams_agent_changes_and_notifies_only_on_transitions() {
     let (_d, dir) = common::tempdir();
@@ -826,7 +987,7 @@ async fn the_events_socket_streams_agent_changes_and_notifies_only_on_transition
 
     hook(&srv, &h, "claude", json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "rm -r build" } })).await;
     let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
-    let DaemonEvent::Notify { console_id, space_id, kind, title, body } = got.last().unwrap().clone() else { panic!() };
+    let DaemonEvent::Notify { console_id, space_id, kind, title, body, .. } = got.last().unwrap().clone() else { panic!() };
     assert_eq!((console_id, space_id, kind.as_str()), (h.console.id, space.id, "claude"));
     assert_eq!((title.as_str(), body.as_str()), ("Claude te espera en web", "Permiso: Bash: rm -r build"));
     // Still waiting: the notification that follows a permission request is not a second one.
