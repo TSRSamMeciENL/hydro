@@ -6,10 +6,14 @@
   // On the phone (`phone`, artboard 03 screen 3) one line over the key bar: branch ±changed, then the activity; the agent
   // and its state are in the top bar.
   import { untrack } from "svelte";
-  import { api, type GitStatus, type PullList, type PullRequest, type Space } from "./api";
+  import { api, errorMessage, type GitStatus, type PullList, type PullRequest, type Space } from "./api";
   import { branchLabel, changedLabel, statusText } from "./sidebar";
   import { contextModel, modeEntries, type ModeKey } from "./contextBar";
   import Icon from "./Icon.svelte";
+
+  // The console's helpers panel (agent-state-precision S11) is its own lazy chunk: the status line only draws the
+  // button that opens it, and only for the agent that has helpers.
+  const loadHelpers = () => import("./Helpers.svelte");
 
   let {
     token,
@@ -44,6 +48,9 @@
 
   let con = $derived(space?.consoles.find((c) => c.id === consoleId) ?? null);
   let agent = $derived(con?.agent ?? null);
+  // Subagents and background jobs are Pi's own; another agent has nothing to list.
+  let hasHelpers = $derived(!!con && !con.exited && agent?.kind === "pi");
+  let helpersOpen = $state(false);
   /** The space's git status (null: not a repository, or it failed), kept with the space it belongs to. */
   let git = $state<{ id: string; status: GitStatus | null } | null>(null);
   let shown = $derived(space && git?.id === space.id ? git.status : undefined);
@@ -103,6 +110,9 @@
     {/if}
     <span class="grow"></span>
     <span class="pact" title={st.title}>{st.text}</span>
+    {#if hasHelpers}
+      <button class="icon-btn sm" aria-label="Tareas del agente" title="Tareas del agente" onclick={() => (helpersOpen = true)}><Icon name="i-zap" size={16} /></button>
+    {/if}
   </div>
 {:else}
   <!-- The floating design's context bar (hydro-floating S3): the branch, nothing else. The narrow desktop adds the
@@ -112,6 +122,9 @@
       <span class="brseg" title={br.title}><Icon name="i-branch" size={16} /><span class="t br">{br.text}</span></span>
     {/if}
     <span class="grow"></span>
+    {#if hasHelpers}
+      <button class="icon-btn sm" aria-label="Tareas del agente" title="Tareas del agente" onclick={() => (helpersOpen = true)}><Icon name="i-zap" size={16} /></button>
+    {/if}
     {#if onmode}
       <div class="modes segmented" role="tablist" aria-label="Vista central">
         {#each modes as m (m.key)}
@@ -120,6 +133,14 @@
       </div>
     {/if}
   </div>
+{/if}
+
+{#if helpersOpen && con}
+  {#await loadHelpers() then view}
+    <view.default token={token} consoleId={con.id} dialog={!phone} onclose={() => (helpersOpen = false)} />
+  {:catch e}
+    <div class="alert chunk-fail" role="alert">{errorMessage(e)} <button class="btn tonal sm" onclick={() => (helpersOpen = false)}>Cerrar</button></div>
+  {/await}
 {/if}
 
 <style>
@@ -140,6 +161,7 @@
   .modes button :global(svg) { width: 13px; height: 13px; flex: none; }
   .modes .c { margin-left: 4px; font-family: var(--mono); font-weight: 600; color: var(--waiting); }
   /* Phone: 26 px over the key bar, on the terminal's surface; the branch and the activity share the line. */
+  .cs.phone .icon-btn { width: 22px; height: 22px; }
   .cs.phone { height: 26px; gap: 8px; border-bottom: 0; border-top: var(--hair); background: var(--surface-lowest); font-size: 11px; }
   .pbr { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 55%; overflow: hidden; color: var(--on-surface); }
   .pbr > :global(svg) { width: 12px; height: 12px; flex: none; color: var(--outline); }

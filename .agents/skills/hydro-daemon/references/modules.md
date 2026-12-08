@@ -13,6 +13,7 @@ you rely on one.
 | Terminal state guess | `src/activity.rs:14-21,73` |
 | Agent detection, launcher chain, subagents | `src/agents.rs:62,89,116` |
 | Hook signals; installer; hooks in a distro; Pi extension | `src/hooks.rs:101`, `src/hooks/install.rs:264`, `src/hooks/wsl.rs:40`, `assets/pi-hooks.mjs` |
+| Subagents and background jobs of a console's Pi, and their cancel channel | `src/helpers.rs`, `api.rs` `list_helpers`/`cancel_helper`/`helpers_poll` |
 | Process tree, kill, ancestors | `src/procs.rs:45,145,177` |
 | Auth, devices, pairing, lockout | `src/auth.rs:63`, `src/devices.rs:163`, `src/pairing.rs:26`, `src/limit.rs:8-10` |
 | Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/tailscale.rs:22` |
@@ -92,7 +93,7 @@ you rely on one.
 
 - `router` (`:68`). Routes inside the `auth::require_token` layer (`:103`): spaces, consoles, files, git, github,
   processes, `fs/dirs`, `wsl/distros`, shutdown, devices, `devices/self/push`, audit, orphans, machine, preferences,
-  updates, events. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` (`hooks::BODY_LIMIT`) and `/health`
+  updates, events, `consoles/{id}/helpers` and `consoles/{id}/helpers/cancel`. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` and `/hooks/{agent}/helpers` (`hooks::BODY_LIMIT`) and `/health`
   (header `x-hydrod-pid`). The fallback is a JSON 404 `not found`. `cors::cors` wraps all of `/api`. The UI is
   served from `ui_dir` with an SPA fallback.
 - Constants: `UPLOAD_LIMIT` 1 GiB, `PAIR_LIMIT` 4096, `DEVICE_FIELD_MAX` 64 characters.
@@ -108,6 +109,10 @@ you rely on one.
   `BODY_LIMIT` 64 KiB (413 `hook event too large`); a larger distro body is reduced by `hooks::shrink`. Then bad
   JSON → 400 `invalid JSON`, `x-hydro-distro` is validated (`hooks::wsl::valid_distro`), and the hook is queued and
   answered 204 within `HOOK_REPLY`.
+- `hook_console` shares the hook checks (local only, the console's own secret, lockout) between `agent_hook` and
+  `helpers_poll`. `list_helpers`/`cancel_helper` are ordinary authenticated routes (owner or a paired device):
+  `pi_main` names the console's Pi main agent (and its chain), `helpers::Registry` holds what it reported, and every
+  cancel is audited `helper.cancel` `{console_id, kind, result}` — never an id or a label.
 - `stream_console` (`:638`): `join` → trimmed modes + scrollback as one binary frame → `{"type":"replayed"}` →
   `{"type":"exit"}` if the console exited → live binary output. Text frames `ClientMsg::Input`/`Resize{cols, rows,
   in_use?}`.
@@ -268,6 +273,19 @@ you rely on one.
     with a 2 s timeout, swallowing errors.
   - Events: `session_start`, `agent_start`, `tool_execution_start`, `ui_prompt_start` (with Pi's `kind` and
     `tools`, the tools running then, tracked by call id), `ui_prompt_end`, `agent_settled`. Tests: `assets/pi-hooks.test.mjs`.
+
+## helpers.rs — a console's subagents and background jobs (S11)
+
+- `helperList` of an agent's Pi extension is posted on `POST /api/hooks/{agent}/helpers`, which holds that request open
+  (the channel a cancel travels back on) — see `api-contract.md` §Hooks. This module owns only what hydrod keeps.
+- `Registry` (`:default`) per console: the reporting main agent `pid`, when it last reported, the `Vec<Helper>`, the
+  queued `Command`s and the `Notify` that wakes the console's open poll. `report`/`list`/`queue`/`take`/`nudge`/
+  `forget`; a list is served only for the pid that reported it and only within `TTL` 60 s, so an agent that exited or
+  restarted leaves nothing. `poll_timeout` is `POLL` 10 s, and `set_poll_timeout` lets tests never hold a request.
+- `parse_body` takes a report whole or not at all: ≤ `LIST_MAX` 50 entries, kind `subagent|job`, id ≤ 128, status ≤ 32,
+  label ≤ 120, no control characters (an escape in a label would be painted); `state_of` rolls gentle-pi's task and job
+  statuses into `HelperState` (`queued|running|waiting|done|failed|cancelled`), and an unknown word drops the report.
+  Wire types: `Helper`, `HelperKind`, `HelperState` (`hydro-proto`).
 
 ## auth.rs
 
@@ -573,4 +591,6 @@ you rely on one.
   `UpdateAccess` `unknown|none|requested|invited|granted`, `UpdateSignIn{user_code, verification_uri, expires_at}`,
   `UpdateLatest{version, published_at, notes_url, apk_url?}`, `UpdateInstall{state, error?}` with `UpdateInstallState`
   `downloading|verifying|launching|failed`.
+- Helpers (`:139`): `Helper{kind, id, state, label}` with `HelperKind` `subagent|job` and `HelperState`
+  `queued|running|waiting|done|failed|cancelled` (a closed roll-up, so no client derives a state from a raw word).
 - Add new fields with `#[serde(default)]` so older clients and daemons keep parsing.

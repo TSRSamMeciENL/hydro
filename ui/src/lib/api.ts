@@ -63,6 +63,20 @@ export interface AgentInfo {
   hooks?: "reporting" | "silent";
 }
 
+/** A helper of a console's main Pi agent: one of its subagents or one of its background jobs
+ * (`GET /consoles/{id}/helpers`, agent-state-precision S11). Never a command, prompt, path or output. */
+export interface Helper {
+  kind: "subagent" | "job";
+  /** Opaque: only ever sent back with a stop (`POST /consoles/{id}/helpers/cancel`). */
+  id: string;
+  state: HelperState;
+  /** The label its owner set: a subagent's agent name, or a job's own; never derived from a command. */
+  label: string;
+}
+
+/** What a helper is doing, in the daemon's closed vocabulary; the UI never maps a raw status itself. */
+export type HelperState = "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
+
 export interface Space {
   id: string;
   name: string;
