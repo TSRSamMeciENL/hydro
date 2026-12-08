@@ -9,7 +9,7 @@ you rely on one.
 |---|---|
 | `Daemon`, monitor tick, hook apply, notify, Tailscale enable | `src/lib.rs:197,629,349,576,1023` |
 | Routes and the auth layer (`/pair`, `/hooks`, `/health` are outside it) | `src/api.rs:68-115` |
-| PTY, virtual screen (grid + 2000 lines of history), startup queries, sizes | `src/console.rs:17,45,185` |
+| PTY, virtual screen (grid + 2000 lines of history), startup queries, sizes | `src/console.rs:17,58,298` |
 | Terminal state guess | `src/activity.rs:14-21,73` |
 | Agent detection, launcher chain, subagents | `src/agents.rs:62,89,116` |
 | Hook signals; installer; hooks in a distro; Pi extension | `src/hooks.rs:101`, `src/hooks/install.rs:264`, `src/hooks/wsl.rs:40`, `assets/pi-hooks.mjs` |
@@ -132,31 +132,41 @@ you rely on one.
 
 ## console.rs — PTY
 
-- `Console::spawn` (`:185`) sets `TERM=xterm-256color`. With a hook URL it also sets `HYDRO_URL`,
+- `Console::spawn` (`:298`) sets `TERM=xterm-256color`. With a hook URL it also sets `HYDRO_URL`,
   `HYDRO_CONSOLE_ID` and `HYDRO_HOOK_SECRET` (64 hex, not an API key); without one it removes them. It does not
-  remove `GENTLE_PI_AGENTS_*`. `Console.wsl` (`:156`) is the distro of a console started as WSL. Every console also
-  appends the three to `WSLENV` (`:207-210`, `wslenv` `:412`, the user's own entries kept, ours once), so a console
+  remove `GENTLE_PI_AGENTS_*`. `Console.wsl` (`:267`) is the distro of a console started as WSL. Every console also
+  appends the three to `WSLENV` (`:320-323`, `wslenv` `:722`, the user's own entries kept, ours once), so a console
   where the user types `wsl` gives the agent inside the distro its hooks too.
 - Constants: `SCROLLBACK_LINES` 2000, `READ_CHUNK` 16 KiB, `STARTUP_QUERIES` (`:22`, the first `ESC[6n` gets
   `ESC[1;1R` and the first `ESC[c` gets `ESC[?1;2c`; both are stripped from the output), `MIN_COLS` 10,
-  `MIN_ROWS` 3.
-- `Sizes` / `Client` (`:45-145`): `Client::resize(cols, rows, in_use)`, `Client::input` (an interaction applies
+  `MIN_ROWS` 3, `ALTERNATE_ON` (`:29`, the three ways a program takes the alternate screen: `?1049h`, `?1047h`,
+  `?47h`) and `SCANNED` (`:33`), the sequences the reader reads itself.
+- `Sizes` / `Client` (`:156-254`): `Client::resize(cols, rows, in_use)`, `Client::input` (an interaction applies
   the client's stored size first), and `Drop` (hand the PTY to the most recent remaining client). Each size
   decision logs at debug level as `console size` (`RUST_LOG=hydrod=debug`).
 - Size rule: the PTY takes the size of the client in use. A resize with `in_use: true` claims the PTY, and so does
   typing or a click (`activity::is_interaction`). Without `in_use`, only a client's first size claims it. Store
-  passive sizes but do not apply them. Ignore sizes below `MIN_COLS` 10 or `MIN_ROWS` 3 (`:24-25`). When the active
+  passive sizes but do not apply them. Ignore sizes below `MIN_COLS` 10 or `MIN_ROWS` 3 (`:25-26`). When the active
   client leaves, the most recently used client takes over.
 - `Shared` holds the console's `vt100::Parser` (rows/cols of the PTY, `SCROLLBACK_LINES` of history) next to the
-  exit code. The `pump` thread feeds it every byte it reads, under that one lock, so a replay and the subscription
-  that follows it are taken together and nothing is lost or replayed twice. `Console::resize` resizes it too.
+  exit code, `main` and `modes`. The `pump` thread feeds it every byte it reads, under that one lock, so a replay and
+  the subscription that follows it are taken together and nothing is lost or replayed twice. `Console::resize`
+  resizes it too. `Shared::feed` splits a read at the first `ALTERNATE_ON` sequence and saves `replay` of the main
+  screen there, the last moment the parser holds it; the copy is dropped once the parser is off the alternate screen
+  again. `Modes` follows the two modes the screen state cannot carry, focus reporting `?1004` and ConPTY's Windows
+  input mode `?9001`, sets and resets in order, `ESC c` clearing them. The `pump` holds back (at most 7 bytes) the
+  tail of a read that may start a `SCANNED` sequence (`held_len`), so a sequence split across two reads is still
+  seen whole, and flushes it at the end.
 - `replay` (bottom of the file) is what `attach` sends, rendered under the lock: the history rows oldest first with
   their attributes (`vt100`'s basic formatted capture, every line feed paired with a carriage return so a client
-  stacks the rows), then `state_formatted` of the visible screen, which clears the visible area and sets the modes
-  a TUI set (alternate screen, mouse, bracketed paste, application cursor, cursor style). The screen rows are part
-  of the history block too: a terminal keeps as history what scrolls above the area the screen draws over, so the
-  client keeps its own copy to scroll up. A program on the alternate screen has no history (`vt100` disables it
-  there), so only `?1049h` and its screen are replayed. No protocol change: plain escape bytes.
+  stacks the rows, each row ending in `ESC[m` and the row that continues it setting the attributes again, so a
+  background colour does not paint the next row), then `state_formatted` of the visible screen, which clears the
+  visible area and sets the modes a TUI set (mouse, bracketed paste, application cursor, cursor style), then the
+  modes `Modes` keeps. The screen rows are part of the history block too: a terminal keeps as history what scrolls
+  above the area the screen draws over, so the client keeps its own copy to scroll up. A program on the alternate
+  screen has no history (`vt100` disables it there): it is sent the saved main screen first, then `?1049h` and its
+  screen, so a client attaching during a TUI still has the history when the TUI leaves (S1). No protocol change:
+  plain escape bytes.
 - `attach` renders the replay and subscribes under one lock; `watch` is the subscription `collect_before_replay`
   listens to before it; `exit` is the exit code. `agent_state(since)` delegates to `Activity`.
 

@@ -696,6 +696,24 @@ async fn the_last_resize_wins_while_one_client_is_in_use() {
     assert_eq!(pty_size(&mut only, 3).await, (90, 28), "the client in use asking keeps its own size");
 }
 
+/// A program that prints 40 lines, draws a TUI on the alternate screen, and on the next line typed leaves it again.
+const ALT_SCREEN_JS: &str = r##"
+process.stdout.write("ready\r\n");
+process.stdin.once("data", () => {
+  let s = "";
+  for (let i = 1; i <= 40; i++) s += "main " + i + "\r\n";
+  process.stdout.write(s + "\x1b[?1049h\x1b[HTUI-ON");
+  process.stdin.once("data", () => process.stdout.write("\x1b[?1049lback\r\nG-done"));
+});
+setInterval(() => {}, 1000);
+"##;
+
+/// A program that turns on the focus reporting and Windows input mode ConPTY sets.
+const FOCUS_MODES_JS: &str = r##"
+process.stdout.write("focus on\r\n\x1b[?1004h\x1b[?9001h");
+setInterval(() => {}, 1000);
+"##;
+
 /// A full-screen TUI controlled by the lines typed into it: `on` sets the alternate screen, mouse tracking, SGR mouse
 /// and bracketed paste (as gentle-shell does once at start), `off` turns mouse tracking off, `ris` resets the terminal
 /// and `fill` repaints far more than a screen (ConPTY passes the output through as written). Each command ends with a
@@ -890,7 +908,10 @@ async fn a_new_attach_replays_the_tui_modes_however_much_was_repainted() {
     run(&mut tui, "fill").await;
     let out = replay(&srv, c.id).await;
     assert_eq!(state(&out), [true; 4], "the modes survive 768 KiB of repaints: {:?}", &String::from_utf8_lossy(&out)[..40]);
-    assert!(!String::from_utf8_lossy(&out).contains("tui-ready"), "the alternate screen has no history to replay");
+    assert!(
+        String::from_utf8_lossy(&out).contains("tui-ready"),
+        "the main screen the TUI covers is replayed before it, so the history survives it (S1)"
+    );
 
     // Turned off, then repainted beyond it: the mode turned off is not restored.
     run(&mut tui, "off").await;
@@ -903,4 +924,103 @@ async fn a_new_attach_replays_the_tui_modes_however_much_was_repainted() {
     run(&mut tui, "fill").await;
     let out = replay(&srv, c.id).await;
     assert_eq!(state(&out), [false; 4], "after RIS: {:?}", &String::from_utf8_lossy(&out)[..40]);
+}
+
+/// Reads frames into `out` until it holds `needle`, then for `extra` longer, so a program's whole write arrives.
+async fn collect(ws: &mut Ws, out: &mut Vec<u8>, needle: &str, extra: Duration) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while !String::from_utf8_lossy(out).contains(needle) {
+        let frame = tokio::time::timeout_at(deadline, ws.next())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {needle:?}; got {:?}", String::from_utf8_lossy(out)));
+        match frame {
+            Some(Ok(Message::Binary(b))) => out.extend_from_slice(&b),
+            Some(Ok(_)) => {}
+            other => panic!("socket ended early: {other:?}"),
+        }
+    }
+    while let Ok(Some(Ok(frame))) = tokio::time::timeout(extra, ws.next()).await {
+        if let Message::Binary(b) = frame {
+            out.extend_from_slice(&b);
+        }
+    }
+}
+
+/// The rows a fresh client terminal shows after `bytes`.
+fn screen_rows(bytes: &[u8], cols: u16, rows: u16) -> Vec<String> {
+    let mut parser = vt100::Parser::new(rows.try_into().unwrap(), cols.try_into().unwrap(), 2000);
+    parser.process(bytes);
+    parser.screen().rows(0, cols).collect()
+}
+
+/// What a fresh client terminal shows scrolled up to the oldest row it kept after `bytes`, and how many rows it has
+/// above its screen.
+fn history_top(bytes: &[u8], cols: u16, rows: u16) -> (usize, String) {
+    let mut parser = vt100::Parser::new(rows.try_into().unwrap(), cols.try_into().unwrap(), 2000);
+    parser.process(bytes);
+    let kept = parser.screen().scrollback_len();
+    parser.screen_mut().set_scrollback(kept);
+    (kept, parser.screen().contents())
+}
+
+/// The user: "antes habíamos corregido que no se podía scrollear hacia arriba para ver el historial" (S1). A client
+/// attaching while a TUI holds the alternate screen is sent the main screen as it was before the TUI took over, so
+/// when the TUI exits that client shows the history and the same screen as the clients that were attached all along.
+#[tokio::test]
+async fn a_client_attached_during_a_tui_sees_the_main_screen_after_it() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("alt", &dir).await;
+    let script = dir.join("alt.js");
+    std::fs::write(&script, ALT_SCREEN_JS).unwrap();
+    let c = create_console(
+        &srv,
+        space.id,
+        json!({ "command": ["node", script.to_string_lossy()], "cols": 80, "rows": 24 }),
+    )
+    .await;
+    let mut early = connect(&srv, c.id).await;
+    let mut seen = Vec::new();
+    collect(&mut early, &mut seen, "ready", Duration::from_millis(300)).await;
+    send(&mut early, json!({ "type": "input", "data": "go\r" })).await;
+    collect(&mut early, &mut seen, "TUI-ON", Duration::from_millis(300)).await;
+
+    // Attached while the TUI is on: it gets the main screen too, which no longer is the virtual terminal's.
+    let mut late = connect(&srv, c.id).await;
+    let mut out = Vec::new();
+    collect(&mut late, &mut out, "TUI-ON", Duration::from_millis(300)).await;
+
+    send(&mut early, json!({ "type": "input", "data": "x\r" })).await;
+    collect(&mut late, &mut out, "G-done", Duration::from_millis(500)).await;
+    collect(&mut early, &mut seen, "G-done", Duration::from_millis(300)).await;
+
+    let rows = screen_rows(&out, 80, 24);
+    assert_eq!(rows, screen_rows(&seen, 80, 24), "the late client's screen is the one the others see: {rows:?}");
+    assert!(rows.join("\n").contains("G-done"), "the TUI left and its program printed afterwards: {rows:?}");
+    let (kept, top) = history_top(&out, 80, 24);
+    assert!(
+        top.lines().any(|l| l.trim_end() == "main 1"),
+        "the lines printed before the TUI are above the screen, oldest first: {:?}",
+        top.lines().take(4).collect::<Vec<_>>()
+    );
+    assert!(kept > 0, "the late client can scroll up through them: {kept}");
+}
+
+/// ConPTY turns on focus reporting (`?1004`) and Windows input mode (`?9001`), which the virtual terminal's screen
+/// state does not carry: a client attaching later must still report focus, as the byte replay did.
+#[tokio::test]
+async fn a_new_attach_replays_focus_and_windows_input_reporting() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let space = srv.create_space("s", &dir).await;
+    let script = dir.join("focus_modes.js");
+    std::fs::write(&script, FOCUS_MODES_JS).unwrap();
+    let c = create_console(&srv, space.id, json!({ "command": ["node", script.to_string_lossy()] })).await;
+    let mut first = connect(&srv, c.id).await;
+    read_until(&mut first, "focus on", false).await;
+
+    let out = replay(&srv, c.id).await;
+    assert!(mode_set(&out, 1004), "focus reporting is set again: {:?}", String::from_utf8_lossy(&out));
+    assert!(mode_set(&out, 9001), "the Windows input mode is set again: {:?}", String::from_utf8_lossy(&out));
+    // A mode the program turns off stays off: `the_modes_the_screen_state_does_not_carry_are_replayed_set`.
 }
