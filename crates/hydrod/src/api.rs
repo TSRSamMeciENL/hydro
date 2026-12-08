@@ -13,7 +13,6 @@ use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{middleware, Json, Router};
-use bytes::Bytes;
 use hydro_proto::{
     ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Helper, HelperKind, Machine, Network, Orphan,
     PairRequest, Paired,
@@ -22,11 +21,11 @@ use hydro_proto::{
     ProcInfo, ProcessReport, PushToken, RenameConsole, RenameDevice, RenameSpace, ReorderConsoles, ServerMsg, Space,
 };
 use serde_json::json;
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::{self, error::RecvError};
 use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
 
-use crate::console::{Attach, Client, Console, Event, Spawn};
+use crate::console::{Client, Console, Event, Spawn};
 use crate::store::SpaceRecord;
 use crate::{agents, attachments, audit, auth, browse, files, git, github, helpers, hooks, pairing, push, reveal, updates, wsl, Daemon};
 
@@ -41,17 +40,11 @@ const CONSOLE_NAME_MAX: usize = 64;
 /// The one body `PUT /api/preferences` accepts; anything else is rejected as a whole, leaving the stored value alone.
 const PREFERENCES_BODY: &str = "el cuerpo debe ser {\"show_ignored\": true|false}";
 /// How long an attaching client has to send its size before its replay goes out anyway: a client that never sends one
-/// (an older client, a phone) still sees the scrollback.
+/// (an older client, a phone) still sees the console's screen.
 const REPLAY_GRACE: Duration = Duration::from_millis(200);
 /// How long the console has to print its answer to that size (a full-screen program repaints for its new grid) before
 /// the replay goes out without it. A console with nothing to say (a shell prompt) costs the client only this much.
 pub(crate) const REPAINT_GRACE: Duration = Duration::from_millis(100);
-/// How long a repaint after the replay waits for the program to be quiet before the console gets its size back: the
-/// program drew the short grid by then (ConPTY first asks the client for the cursor position, so a phone's round trip
-/// counts too).
-const REPAINT_QUIET: Duration = Duration::from_millis(300);
-/// The longest a console stays one row short for a repaint, however busy its program is.
-const REPAINT_MAX: Duration = Duration::from_millis(1500);
 
 pub struct ApiErr(pub StatusCode, pub String);
 
@@ -974,38 +967,34 @@ fn exit_frame(code: Option<u32>) -> Message {
 }
 
 /// Reads what a client sends before its replay, for at most [`REPLAY_GRACE`]: its size, which the console takes before
-/// the scrollback goes out, so the replay is never painted for a grid another client (or the spawn) left behind (S2),
-/// and the output the console prints for it, so a program's repaint for this grid is replayed with it instead of
-/// arriving after a frame drawn for the old one. Sizes the console already had repaint nothing, so they wait for
-/// nothing. Returns whether the console took a new size from this client, or None when the socket ended first.
+/// the replay is rendered, so the replay is never painted for a grid another client (or the spawn) left behind (S2),
+/// and the output the console prints for it, so a program's repaint for this grid is in the replay instead of arriving
+/// after a screen drawn for the old one. Sizes the console already had repaint nothing, so they wait for nothing.
+/// Returns whether the socket is still there.
 async fn collect_before_replay(
     socket: &mut WebSocket,
     client: &Arc<Client>,
-    attach: &mut Attach,
-    pending: &mut Vec<Bytes>,
+    events: &mut broadcast::Receiver<Event>,
     repaint_grace: Duration,
-) -> Option<bool> {
+) -> bool {
     let mut deadline = tokio::time::Instant::now() + REPLAY_GRACE;
     // Whether the console took a size from this client and has yet to print its answer to it.
     let mut resized = false;
     loop {
         tokio::select! {
-            _ = tokio::time::sleep_until(deadline) => return Some(resized),
-            event = attach.events.recv() => match event {
-                Ok(Event::Output(chunk)) => {
-                    pending.push(chunk);
-                    // The console answered the new size; the rest of a repaint can follow the replay.
+            _ = tokio::time::sleep_until(deadline) => return true,
+            event = events.recv() => match event {
+                Ok(Event::Output(_)) => {
+                    // The console answered the new size; the rest of a repaint follows the replay.
                     if resized {
-                        return Some(true);
+                        return true;
                     }
                 }
-                Ok(Event::Exit(code)) => {
-                    attach.exit = Some(code);
-                    return Some(resized);
-                }
+                // The console exited: its replay goes out with the exit that `attach` then reports as well.
+                Ok(Event::Exit(_)) => return true,
                 // A slow client skips output it could not keep up with.
                 Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => return Some(resized),
+                Err(RecvError::Closed) => return true,
             },
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientMsg>(&text) {
@@ -1014,9 +1003,8 @@ async fn collect_before_replay(
                             resized = true;
                             deadline = tokio::time::Instant::now() + repaint_grace;
                         }
-                        // The size was not this device's to apply, or the console had it already: no repaint to wait
-                        // for here (the program repaints after the replay, see `stream_console`).
-                        Ok(false) | Err(_) => return Some(false),
+                        // The size was not this device's to apply, or the console had it already: nothing repaints.
+                        Ok(false) | Err(_) => return true,
                     },
                     Ok(ClientMsg::Input { data }) => {
                         let client = Arc::clone(client);
@@ -1024,7 +1012,7 @@ async fn collect_before_replay(
                     }
                     Err(_) => {}
                 },
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return None,
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return false,
                 Some(Ok(_)) => {}
             },
         }
@@ -1034,54 +1022,36 @@ async fn collect_before_replay(
 async fn stream_console(socket: &mut WebSocket, console: Arc<Console>, repaint_grace: Duration) {
     // Leaves the console's sizes when the socket ends, however it ends.
     let client = Arc::new(console.join());
-    // Snapshot and subscription happen under one lock, so nothing the console prints meanwhile is lost or replayed
-    // twice: what arrives before the replay is sent with it, in order.
-    let mut attach = console.attach();
-    let mut pending: Vec<Bytes> = Vec::new();
     // A console that already exited takes no size: its replay goes out at once.
-    let mut resized = false;
-    if attach.exit.is_none() {
-        match collect_before_replay(socket, &client, &mut attach, &mut pending, repaint_grace).await {
-            Some(took) => resized = took,
-            None => return,
-        }
-    }
-    if !attach.scrollback.is_empty()
-        && socket.send(Message::Binary(attach.scrollback.into())).await.is_err()
-    {
-        return;
-    }
-    for chunk in pending {
-        if socket.send(Message::Binary(chunk)).await.is_err() {
+    if console.exit().is_none() {
+        let mut events = console.watch();
+        if !collect_before_replay(socket, &client, &mut events, repaint_grace).await {
             return;
         }
+    }
+    // The replay and its subscription happen under one lock, so nothing the console prints meanwhile is lost or
+    // replayed twice: what arrives before the replay is part of the screen it draws.
+    let attach = console.attach();
+    let mut exit = attach.exit;
+    if socket.send(Message::Binary(attach.replay.into())).await.is_err() {
+        return;
     }
     let replayed = serde_json::to_string(&ServerMsg::Replayed).unwrap();
     if socket.send(Message::Text(replayed.into())).await.is_err() {
         return;
     }
-    if let Some(code) = attach.exit {
+    if let Some(code) = exit {
         let _ = socket.send(exit_frame(code)).await;
     }
-    // A replay is not a frame: a TUI redraws only what changed, so the scrollback painted on a fresh screen can miss
-    // parts of it (console-repaint S1, S4). Attached at the size the console had, the client in use makes the program
-    // repaint now, while the client answers what the repaint asks. A new size already made it repaint.
-    let mut repaint = if resized || attach.exit.is_some() { None } else { client.repaint() };
-    let repaint_max = tokio::time::Instant::now() + REPAINT_MAX;
-    let mut repaint_until = tokio::time::Instant::now() + REPAINT_QUIET;
+    let mut events = attach.events;
     loop {
         tokio::select! {
-            // The program drew the short grid and went quiet (or took too long): the console gets its size back.
-            _ = tokio::time::sleep_until(repaint_until), if repaint.is_some() => repaint = None,
-            event = attach.events.recv(), if attach.exit.is_none() => match event {
+            event = events.recv(), if exit.is_none() => match event {
                 Ok(Event::Output(chunk)) => {
-                    if repaint.is_some() {
-                        repaint_until = (tokio::time::Instant::now() + REPAINT_QUIET).min(repaint_max);
-                    }
                     if socket.send(Message::Binary(chunk)).await.is_err() { return; }
                 }
                 Ok(Event::Exit(code)) => {
-                    attach.exit = Some(code);
+                    exit = Some(code);
                     if socket.send(exit_frame(code)).await.is_err() { return; }
                 }
                 // A slow client skips output it could not keep up with.

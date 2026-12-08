@@ -588,98 +588,6 @@ async fn a_clients_first_size_reaches_the_console_before_its_replay() {
     assert!(replay.contains("size 160x45"), "the console answered the client's size before its replay; replay was {replay:?}");
 }
 
-/// Everything the socket brings for `wait`, as text.
-async fn read_for(ws: &mut Ws, wait: Duration) -> String {
-    let mut out = Vec::new();
-    let deadline = tokio::time::Instant::now() + wait;
-    while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(deadline, ws.next()).await {
-        if let Message::Binary(b) = frame {
-            out.extend_from_slice(&b);
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// A client that attaches sending `cols`x`rows` (`in_use`), with the replay it got, as text.
-async fn replay_at(srv: &common::TestServer, console: Uuid, cols: u16, rows: u16, in_use: bool) -> (Ws, String) {
-    let mut ws = connect(srv, console).await;
-    resize_in_use(&mut ws, cols, rows, in_use).await;
-    let mut replay = Vec::new();
-    loop {
-        let frame = tokio::time::timeout(Duration::from_secs(20), ws.next()).await.expect("replayed marker");
-        match frame {
-            Some(Ok(Message::Binary(b))) => replay.extend_from_slice(&b),
-            Some(Ok(Message::Text(t))) if matches!(serde_json::from_str(&t).unwrap(), ServerMsg::Replayed) => break,
-            Some(Ok(_)) => {}
-            other => panic!("socket ended early: {other:?}"),
-        }
-    }
-    (ws, String::from_utf8_lossy(&replay).into_owned())
-}
-
-/// The `size <cols>x<rows>` lines of `text`, in order.
-fn sizes(text: &str) -> Vec<&str> {
-    text.lines().filter_map(|l| l.find("size ").map(|i| l[i..].trim())).collect()
-}
-
-/// A console started at 80x24 running [`size_on_resize_shell`], and a client watching it that never sent a size.
-async fn watched_size_console(srv: &common::TestServer, dir: &std::path::Path) -> (Uuid, Ws) {
-    let space = srv.create_space("s", dir).await;
-    let c = create_console(srv, space.id, json!({ "command": size_on_resize_shell(), "cols": 80, "rows": 24 })).await;
-    let mut watcher = connect(srv, c.id).await;
-    read_until(&mut watcher, "ready", false).await;
-    read_for(&mut watcher, Duration::from_secs(1)).await;
-    (c.id, watcher)
-}
-
-/// Switching back to a busy Pi console showed parts of the screen missing, whether or not its scrollback was trimmed
-/// (console-repaint S1, S4): a replay is not a frame. The client in use attaching at the size the console already has
-/// makes the program repaint after the replay, while the client answers what the repaint asks (ConPTY asks for the
-/// cursor position first): one row less, held until the program drew it, then back to the console's size.
-#[tokio::test]
-async fn attaching_at_the_same_size_makes_the_program_repaint_after_the_replay() {
-    let (_d, dir) = common::tempdir();
-    let srv = common::start(&dir).await;
-    let (console, mut watcher) = watched_size_console(&srv, &dir).await;
-
-    let started = std::time::Instant::now();
-    let (mut ws, replay) = replay_at(&srv, console, 80, 24, true).await;
-    assert!(started.elapsed() < Duration::from_secs(1), "the replay waited {:?}", started.elapsed());
-    assert!(sizes(&replay).is_empty(), "the repaint follows the replay; replay had {:?}", sizes(&replay));
-    let live = read_for(&mut ws, Duration::from_secs(3)).await;
-    assert_eq!(sizes(&live), ["size 80x23", "size 80x24"], "the program drew one row less, then its size: {live:?}");
-    let seen = read_for(&mut watcher, Duration::from_millis(200)).await;
-    assert_eq!(sizes(&seen), ["size 80x23", "size 80x24"], "every client saw the same repaint");
-}
-
-/// A client attaching while another device is the one in use (the PC watching what the phone drives) repaints nothing.
-#[tokio::test]
-async fn a_client_not_in_use_attaching_makes_no_repaint() {
-    let (_d, dir) = common::tempdir();
-    let srv = common::start(&dir).await;
-    let (console, mut watcher) = watched_size_console(&srv, &dir).await;
-    let (_phone, _) = replay_at(&srv, console, 80, 24, true).await;
-    read_for(&mut watcher, Duration::from_secs(3)).await;
-
-    let (_desktop, _) = replay_at(&srv, console, 80, 24, false).await;
-    let live = read_for(&mut watcher, Duration::from_secs(2)).await;
-    assert!(sizes(&live).is_empty(), "no size reached the program: {live:?}");
-}
-
-/// A client that leaves during the repaint (the user switches again at once) leaves the console at its size.
-#[tokio::test]
-async fn leaving_during_the_repaint_restores_the_consoles_size() {
-    let (_d, dir) = common::tempdir();
-    let srv = common::start(&dir).await;
-    let (console, mut watcher) = watched_size_console(&srv, &dir).await;
-
-    let (mut ws, _) = replay_at(&srv, console, 80, 24, true).await;
-    ws.close(None).await.unwrap();
-    drop(ws);
-    let live = read_for(&mut watcher, Duration::from_secs(3)).await;
-    assert_eq!(sizes(&live).last(), Some(&"size 80x24"), "the console ends at its size: {live:?}");
-}
-
 /// A client that never sends a size (an older client, a phone) still gets its replay after a short grace, and asking
 /// for no size keeps the console's own.
 #[tokio::test]
@@ -789,13 +697,12 @@ async fn the_last_resize_wins_while_one_client_is_in_use() {
 }
 
 /// A full-screen TUI controlled by the lines typed into it: `on` sets the alternate screen, mouse tracking, SGR mouse
-/// and bracketed paste (as gentle-shell does once at start), `off` turns mouse tracking off, `ris` resets the terminal,
-/// `fill` repaints more than the 512 KiB scrollback, and `cut` turns mouse tracking off in a sequence that the
-/// scrollback's trim cuts in two (ConPTY passes the output through as written). Each command ends with a
+/// and bracketed paste (as gentle-shell does once at start), `off` turns mouse tracking off, `ris` resets the terminal
+/// and `fill` repaints far more than a screen (ConPTY passes the output through as written). Each command ends with a
 /// `done-<command>-<n>` line.
 const FAKE_TUI_JS: &str = r##"
 const E = "\x1b[";
-const SETS = { on: E + "?1049h" + E + "?1000h" + E + "?1006h" + E + "?2004h", off: E + "?1000l", ris: "\x1bc", fill: "", cut: "" };
+const SETS = { on: E + "?1049h" + E + "?1000h" + E + "?1006h" + E + "?2004h", off: E + "?1000l", ris: "\x1bc", fill: "" };
 let n = 0;
 process.stdin.setEncoding("utf8");
 let buf = "";
@@ -813,17 +720,40 @@ process.stdin.on("data", (d) => {
         out += E + "H" + E + "2K" + "repaint " + n + " frame " + f + " " + "#".repeat(f % 50) + "\r\n";
       }
     }
-    const done = "done-" + cmd + "-" + n + "\r\n";
-    if (cmd === "cut") {
-      // The last 512 KiB start 4 bytes into the sequence.
-      let filler = "cut-filler";
-      while (filler.length < 512 * 1024 - 4 - done.length) filler += filler.length % 100 ? "." : "\r\n";
-      out = E + "?1000l" + filler.slice(0, 512 * 1024 - 4 - done.length);
-    }
-    process.stdout.write(out + done);
+    process.stdout.write(out + "done-" + cmd + "-" + n + "\r\n");
   }
 });
 process.stdout.write("tui-ready\r\n");
+setInterval(() => {}, 1000);
+"##;
+
+/// A program that draws a full frame once and then only redraws its bottom line, in place, for far more than the
+/// 512 KiB of raw output hydrod used to keep (Pi with live widgets redraws the same way).
+const IN_PLACE_REDRAW_JS: &str = r##"
+const E = "\x1b[";
+let frame = E + "H" + E + "2J" + "FRAME-TITLE the whole screen\r\n";
+for (let i = 0; i < 10; i++) frame += "body line " + i + " of the frame\r\n";
+frame += E + "24;1H" + "status 0";
+process.stdout.write(frame);
+let out = "";
+for (let i = 0; i < 40000; i++) out += E + "24;1H" + E + "2K" + "status " + i;
+process.stdout.write(out);
+setInterval(() => {}, 1000);
+"##;
+
+/// A program that prints more lines than a console keeps of history.
+const MANY_LINES_JS: &str = r##"
+let out = "";
+for (let i = 1; i <= 2600; i++) out += "line " + i + (i < 2600 ? "\r\n" : "");
+process.stdout.write(out);
+setInterval(() => {}, 1000);
+"##;
+
+/// A program that fills a 24-row screen, so a smaller grid has to move its top rows into the history.
+const ROWS_JS: &str = r##"
+let out = "\x1b[H\x1b[2J";
+for (let i = 1; i <= 24; i++) out += "row " + i + (i < 24 ? "\r\n" : "");
+process.stdout.write(out);
 setInterval(() => {}, 1000);
 "##;
 
@@ -864,12 +794,81 @@ async fn replay(srv: &common::TestServer, console: Uuid) -> Vec<u8> {
     }
 }
 
-/// gentle-shell sets its modes once at start; after more than 512 KiB of repaints they were trimmed off the
-/// scrollback, so a console switch or an app reopen replayed into a normal-buffer terminal without mouse tracking:
-/// taps became selection clicks and swipes no longer reached the TUI (phase 14 L4). A new attach gets the modes that
-/// were trimmed off before the scrollback, and later mode changes, kept or trimmed, still win.
+/// What a fresh client terminal shows after `replay`: the screen the console's virtual terminal holds.
+fn screen_after(replay: &[u8], cols: u16, rows: u16) -> String {
+    let mut parser = vt100::Parser::new(rows.try_into().unwrap(), cols.try_into().unwrap(), 2000);
+    parser.process(replay);
+    parser.screen().contents()
+}
+
+/// A console running `script` (a Node program), with a client attached that waits for `ready` and is then dropped, so
+/// nothing is attached while the test attaches again.
+async fn console_after(srv: &common::TestServer, dir: &std::path::Path, script: &str, ready: &str) -> Uuid {
+    let space = srv.create_space("s", dir).await;
+    let path = dir.join(format!("{}.js", ready.replace('-', "_")));
+    std::fs::write(&path, script).unwrap();
+    let c = create_console(srv, space.id, json!({ "command": ["node", path.to_string_lossy()] })).await;
+    let mut ws = connect(srv, c.id).await;
+    read_until(&mut ws, ready, false).await;
+    c.id
+}
+
+/// A console whose program redraws in place replays as fragments after its output passes what hydrod kept, so a client
+/// switching back showed parts of the screen missing (S1). The console keeps the screen itself, so an attach replays
+/// the whole last frame.
 #[tokio::test]
-async fn a_new_attach_restores_the_tui_modes_trimmed_off_the_scrollback() {
+async fn attaching_replays_the_whole_screen_of_a_program_that_redraws_in_place() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let id = console_after(&srv, &dir, IN_PLACE_REDRAW_JS, "status 39999").await;
+
+    let screen = screen_after(&replay(&srv, id).await, 80, 24);
+    assert!(screen.contains("FRAME-TITLE the whole screen"), "the full frame is replayed: {screen:?}");
+    assert!(screen.contains("body line 9 of the frame"), "all of it is replayed: {screen:?}");
+    assert!(screen.contains("status 39999"), "the last redraw is replayed: {screen:?}");
+}
+
+/// A console keeps the last 2000 lines of its output (S3): an attach replays them oldest first, then the screen.
+#[tokio::test]
+async fn attaching_replays_the_last_two_thousand_lines_then_the_screen() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let id = console_after(&srv, &dir, MANY_LINES_JS, "line 2600").await;
+
+    let out = replay(&srv, id).await;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    assert!(text.contains("line 577\r\n"), "the oldest line kept is replayed: {:?}", &text[..text.len().min(200)]);
+    assert!(!text.contains("line 576\r\n"), "no more than 2000 lines are replayed");
+    assert_eq!(text.matches("line 2600").count(), 2, "the screen rows follow the history");
+    let screen = screen_after(&out, 80, 24);
+    assert!(screen.contains("line 2600"), "the screen keeps its last lines: {screen:?}");
+    assert!(!screen.contains("line 2576"), "the history is not on the screen: {screen:?}");
+}
+
+/// A resize reaches the console's virtual terminal, so an attach replays the grid the program drew: a smaller grid
+/// moves the rows that no longer fit into the history.
+#[tokio::test]
+async fn a_resize_reaches_the_console_screen() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir).await;
+    let id = console_after(&srv, &dir, ROWS_JS, "row 24").await;
+
+    let mut sizer = connect(&srv, id).await;
+    resize_in_use(&mut sizer, 80, 12, true).await;
+    settle().await;
+    let out = replay(&srv, id).await;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    assert!(text.contains("row 1\r\n"), "the rows that no longer fit are history: {text:?}");
+    let screen = screen_after(&out, 80, 12);
+    assert!(screen.contains("row 24"), "the screen is the new grid: {screen:?}");
+    assert!(!screen.contains("row 1\r\n"), "the screen starts at the row that fits: {screen:?}");
+}
+
+/// gentle-shell sets its modes once at start; the console's virtual terminal keeps them however much the program
+/// repaints, so a console switch or an app reopen replays into a terminal with mouse tracking and bracketed paste
+/// (phase 14 L4). Later changes and a reset still win.
+#[tokio::test]
+async fn a_new_attach_replays_the_tui_modes_however_much_was_repainted() {
     let (_d, dir) = common::tempdir();
     let srv = common::start(&dir.join("state")).await;
     let space = srv.create_space("s", &dir).await;
@@ -890,36 +889,18 @@ async fn a_new_attach_restores_the_tui_modes_trimmed_off_the_scrollback() {
     run(&mut tui, "on").await;
     run(&mut tui, "fill").await;
     let out = replay(&srv, c.id).await;
-    let text = String::from_utf8_lossy(&out);
-    assert!(!text.contains("tui-ready"), "the start must be trimmed off: {} bytes", out.len());
-    assert!(text.starts_with("\x1b[?1049h"), "the alternate screen comes first: {:?}", &text[..text.len().min(80)]);
-    let first_repaint = text.find("repaint").expect("repaints replayed");
-    assert_eq!(state(&out[..first_repaint]), [true; 4], "the modes before the scrollback: {:?}", &text[..first_repaint]);
-    assert_eq!(state(&out), [true; 4]);
+    assert_eq!(state(&out), [true; 4], "the modes survive 768 KiB of repaints: {:?}", &String::from_utf8_lossy(&out)[..40]);
+    assert!(!String::from_utf8_lossy(&out).contains("tui-ready"), "the alternate screen has no history to replay");
 
-    // Turned off within the kept scrollback, then beyond it.
+    // Turned off, then repainted beyond it: the mode turned off is not restored.
     run(&mut tui, "off").await;
-    assert_eq!(state(&replay(&srv, c.id).await), [true, false, true, true], "?1000l kept in the scrollback");
     run(&mut tui, "fill").await;
     let out = replay(&srv, c.id).await;
-    assert_eq!(state(&out), [true, false, true, true], "?1000l trimmed off");
-    assert!(!String::from_utf8_lossy(&out).contains("\x1b[?1000h"), "a mode turned off is not restored");
+    assert_eq!(state(&out), [true, false, true, true], "?1000l stays off: {:?}", &String::from_utf8_lossy(&out)[..40]);
 
-    // Turned off by a sequence the trim cuts in two.
-    run(&mut tui, "on").await;
-    run(&mut tui, "fill").await;
-    assert_eq!(state(&replay(&srv, c.id).await), [true; 4]);
-    run(&mut tui, "cut").await;
-    let out = replay(&srv, c.id).await;
-    let text = String::from_utf8_lossy(&out);
-    let kept = text.find("cut-filler").expect("the filler is kept");
-    // ConPTY asks for focus events itself when it starts.
-    let restored = text[..kept].replace("\x1b[?1004h", "");
-    assert_eq!(restored, "\x1b[?1049h\x1b[?1006h\x1b[?2004h", "the cut ?1000l is followed and trimmed whole");
-
-    // A reset clears them all, even once trimmed off.
+    // A reset clears them all.
     run(&mut tui, "ris").await;
     run(&mut tui, "fill").await;
     let out = replay(&srv, c.id).await;
-    assert_eq!(state(&out), [false; 4], "after RIS: {:?}", &String::from_utf8_lossy(&out)[..80]);
+    assert_eq!(state(&out), [false; 4], "after RIS: {:?}", &String::from_utf8_lossy(&out)[..40]);
 }

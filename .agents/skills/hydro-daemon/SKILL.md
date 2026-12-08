@@ -21,8 +21,8 @@ Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a h
 3. Git is read-only and hardened: every call goes through `git()`/`Repo::run` (`git.rs:73`); no write endpoints;
    return git's own error text (`git.rs:124`). Hardening: `references/modules.md` (git.rs). A WSL space runs the
    distro's git the same way: `wsl.exe -d <d> --cd <linux path> --exec env GIT_…=… git …` (`git.rs:87-91`).
-4. Consoles: the PTY takes the size of the client in use (`console.rs:45-145`); passive sizes are stored. A replay
-   starts with the TUI modes trimmed off the scrollback (`modes.rs`).
+4. Consoles: the PTY takes the size of the client in use, passive sizes stored (`console.rs:45-145`). Each keeps a
+   `vt100` grid and 2000 history lines; an attach replays those rows then the screen.
 5. Only the main agent counts. The monitor collapses same-kind launcher chains: the main agent is the innermost
    process (`agents.rs:89`). Accept a hook only when the nearest agent pid in `x-hydro-pids` belongs to the main
    chain (`lib.rs:287`). Subagents (`--mode` Pi) and model bridges (Claude `--input-format stream-json`) never
@@ -67,7 +67,7 @@ Per-area file:line index: `references/modules.md` (Where things are).
 | Permission answered from the phone | `approve.rs`, `api.rs` `agent_hook`, `main.rs` `hook`, `push.rs`, `hooks/install.rs` | `tests/approvals.rs`, `tests/hooks_install.rs` |
 | Hooked events list | `hooks/install.rs` `CLAUDE_EVENTS`/`CODEX_EVENTS` | `tests/hooks_install.rs` (its upgrade test is the pattern) |
 | State, subagents, notify | `lib.rs` `agent_of`/`apply_hook`/`tick`, `activity.rs` | `activity.rs` unit, `tests/hooks.rs` (`subagents_keep…`, `the_events_socket…`) |
-| Console WS or size | `console.rs`, `modes.rs`, `api.rs` `stream_console`, proto `ClientMsg` (UI too) | `tests/consoles.rs` |
+| Console WS or size | `console.rs`, `api.rs` `stream_console`, proto `ClientMsg` (UI too) | `tests/consoles.rs` |
 | New endpoint | `api.rs` router inside `require_token`, proto types, `auth::Owner` if owner-only, `d.audit(...)` if security-relevant, `cors.rs:14` for a new verb | new or nearby `tests/*.rs`, `tests/machine.rs` CORS |
 | Git or files | `git.rs` via `Repo::run`; `files.rs` `Sandbox` | `tests/git.rs` (`repository_defined_filters_never_run`, `partial_clones…`, `bad_refs…`), `tests/files.rs` |
 | Devices, pairing, lockout | `devices.rs`, `pairing.rs`, `limit.rs`, `auth.rs` | `tests/{devices,pairing,audit}.rs` |

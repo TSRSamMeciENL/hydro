@@ -21,7 +21,6 @@ mod github;
 mod helpers;
 pub mod hooks;
 mod limit;
-mod modes;
 mod pairing;
 mod procs;
 pub mod push;

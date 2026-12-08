@@ -28,6 +28,8 @@ toml_edit = "0.25"
 tower-http = { version = "0.6", features = ["fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Each console's virtual terminal: its visible screen and its scrollback history, replayed on attach (S5).
+vt100 = "=0.18.1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [dev-dependencies]

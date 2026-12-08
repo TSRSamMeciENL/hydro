@@ -1,7 +1,7 @@
-//! A console: one PTY-backed process with a scrollback buffer and live output fan-out.
+//! A console: one PTY-backed process with a virtual terminal (its screen and history) and live output fan-out.
 
-use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,7 +14,8 @@ use uuid::Uuid;
 use crate::activity::{self, Activity};
 use crate::clock::Clock;
 
-const SCROLLBACK_BYTES: usize = 512 * 1024;
+/// Lines of history a console keeps for a client attaching later (S3).
+const SCROLLBACK_LINES: usize = 2000;
 const READ_CHUNK: usize = 16 * 1024;
 /// Queries ConPTY sends while a console starts, with the replies a fresh terminal would give: the cursor position
 /// (it blocks until answered) and the device attributes. Answered here so consoles start with no client attached;
@@ -32,13 +33,15 @@ pub enum Event {
 
 /// What a newly attached client receives before live events.
 pub struct Attach {
-    pub scrollback: Vec<u8>,
+    /// The console's history rows oldest first, then its visible screen with the modes a TUI set.
+    pub replay: Vec<u8>,
     pub exit: Option<Option<u32>>,
     pub events: broadcast::Receiver<Event>,
 }
 
 struct Shared {
-    scrollback: Scrollback,
+    /// The console's virtual terminal: the screen the program drew and the history above it, fed every byte it prints.
+    screen: vt100::Parser,
     exit: Option<Option<u32>>,
 }
 
@@ -104,18 +107,6 @@ impl Client {
         Ok(false)
     }
 
-    /// As it attaches at the size the console already has, after its replay: when this client is the one in use, makes
-    /// the running program repaint, since a replay is not a frame (console-repaint S4). The console is one row short
-    /// until the returned [`Repaint`] is dropped, which gives it back its size: hold it until the program drew that
-    /// grid, or it reads only the final size, which it already had, and repaints nothing.
-    pub fn repaint(&self) -> Option<Repaint> {
-        let sizes = self.console.sizes.lock().unwrap();
-        if sizes.active != Some(self.id) {
-            return None;
-        }
-        matches!(self.console.shrink(), Ok(true)).then(|| Repaint { console: Arc::clone(&self.console) })
-    }
-
     /// Writes what the client sent. The user typing or clicking makes it the client in use, and its size is applied
     /// first; terminal replies change nothing, nor does a client that never sent its size.
     pub fn input(&self, data: &[u8]) -> std::io::Result<()> {
@@ -139,17 +130,6 @@ impl Client {
 
 fn log_size(console: &Console, client: u64, cols: u16, rows: u16, applied: bool, reason: &str) {
     tracing::debug!(console = %console.id, client, cols, rows, applied, reason, "console size");
-}
-
-/// A console held one row short of its size so its program repaints; dropping it gives the console back its size.
-pub struct Repaint {
-    console: Arc<Console>,
-}
-
-impl Drop for Repaint {
-    fn drop(&mut self) {
-        self.console.restore_size();
-    }
 }
 
 impl Drop for Client {
@@ -262,7 +242,10 @@ impl Console {
             last_output: AtomicU64::new(0),
             activity: Mutex::new(Activity::default()),
             clock: req.clock,
-            shared: Mutex::new(Shared { scrollback: Scrollback::default(), exit: None }),
+            shared: Mutex::new(Shared {
+                screen: vt100::Parser::new(nonzero(req.rows), nonzero(req.cols), SCROLLBACK_LINES),
+                exit: None,
+            }),
             sizes: Mutex::new(Sizes::default()),
             size: Mutex::new(Some((req.cols, req.rows))),
             events,
@@ -315,7 +298,7 @@ impl Console {
                     self.activity.lock().unwrap().output(self.clock.now(), &data);
                     let chunk = Bytes::from(data);
                     let mut shared = self.shared.lock().unwrap();
-                    shared.scrollback.push(&chunk);
+                    shared.screen.process(&chunk);
                     let _ = self.events.send(Event::Output(chunk));
                 }
             }
@@ -329,11 +312,17 @@ impl Console {
     /// Snapshot and subscription happen under one lock, so no output is lost or duplicated.
     pub fn attach(&self) -> Attach {
         let shared = self.shared.lock().unwrap();
-        Attach {
-            scrollback: shared.scrollback.replay(),
-            exit: shared.exit,
-            events: self.events.subscribe(),
-        }
+        Attach { replay: replay(shared.screen.screen()), exit: shared.exit, events: self.events.subscribe() }
+    }
+
+    /// The console's live output, for a client that has yet to be sent its replay.
+    pub fn watch(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    /// How the console exited, while it did.
+    pub fn exit(&self) -> Option<Option<u32>> {
+        self.shared.lock().unwrap().exit
     }
 
     /// Attaches a client to the console's size; its resizes and input go through the returned handle.
@@ -393,32 +382,11 @@ impl Console {
         // A size the terminal did not take is not remembered, so the same size is tried again next time.
         if !matches!(applied, Ok(true)) {
             *self.size.lock().unwrap() = previous;
+            return applied;
         }
-        Ok(applied?)
-    }
-
-    /// Resizes a running program's terminal one row short of the console's size, which stays the console's size, so the
-    /// program repaints for the grid it gets (see [`Client::repaint`]). Returns whether it resized.
-    fn shrink(&self) -> anyhow::Result<bool> {
-        if self.shared.lock().unwrap().exit.is_some() {
-            return Ok(false);
-        }
-        let size = self.size.lock().unwrap();
-        let Some((cols, rows)) = *size else { return Ok(false) };
-        let master = self.master.lock().unwrap();
-        let Some(pty) = master.as_ref() else { return Ok(false) };
-        let other = if rows > MIN_ROWS { rows - 1 } else { rows + 1 };
-        pty.resize(PtySize { rows: other, cols, pixel_width: 0, pixel_height: 0 })?;
+        // The virtual screen follows the terminal, so an attach replays the grid the program draws for it.
+        self.shared.lock().unwrap().screen.set_size(nonzero(rows), nonzero(cols));
         Ok(true)
-    }
-
-    /// Gives the program's terminal the console's size again after [`Console::shrink`].
-    fn restore_size(&self) {
-        let size = self.size.lock().unwrap();
-        let Some((cols, rows)) = *size else { return };
-        if let Some(pty) = self.master.lock().unwrap().as_ref() {
-            let _ = pty.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
-        }
     }
 
     pub fn kill(&self) {
@@ -451,38 +419,45 @@ impl Console {
     }
 }
 
-/// The last `SCROLLBACK_BYTES` of output, and the terminal modes set by what was trimmed off it.
-#[derive(Default)]
-struct Scrollback {
-    bytes: VecDeque<u8>,
-    trimmed: crate::modes::Modes,
+/// What a client that attaches is sent: the console's history rows oldest first, each with the attributes it had, then
+/// its visible screen with the modes a TUI set. A terminal keeps as history what scrolls above the area the screen
+/// draws over, so the rows stay in the client's own scrollback once the screen is drawn (S1, S3).
+fn replay(screen: &vt100::Screen) -> Vec<u8> {
+    let mut out = Rows(Vec::new());
+    // A program on the alternate screen (a TUI) has no history: its rows are the screen, sent below.
+    if !screen.alternate_screen() && screen.scrollback_len() > 0 {
+        let mut state = vt100::capture::BasicFormattedCaptureState::new();
+        let range = vt100::capture::BasicFormattedCaptureRange::Full(&mut state);
+        // Writing to a Vec cannot fail.
+        let _ = screen.write_contents_formatted_basic(&mut out, range);
+    }
+    // The screen itself, which the alternate screen is not part of.
+    if screen.alternate_screen() {
+        out.0.extend_from_slice(b"\x1b[?1049h");
+    }
+    out.0.extend_from_slice(screen.state_formatted().as_bytes());
+    out.0
 }
 
-impl Scrollback {
-    fn push(&mut self, data: &[u8]) {
-        self.bytes.extend(data);
-        let excess = self.bytes.len().saturating_sub(SCROLLBACK_BYTES);
-        let trimmed: Vec<u8> = self.bytes.drain(..excess).collect();
-        self.trimmed.feed(&trimmed);
-        // A sequence cut in two goes whole, so a replay neither misses it nor starts with its tail.
-        for _ in 0..64 {
-            if !self.trimmed.in_sequence() {
-                break;
-            }
-            match self.bytes.pop_front() {
-                Some(b) => self.trimmed.feed(&[b]),
-                None => break,
-            }
-        }
-    }
+/// Rows ended by a carriage return and a line feed, so a client's terminal stacks them instead of indenting each one
+/// further: `vt100` ends a row with a bare line feed, which a terminal moves down without returning to its first column.
+struct Rows(Vec<u8>);
 
-    /// What a client attaching replays: the trimmed-off modes first (the alternate screen before the repaints that
-    /// draw on it), then the kept output, whose own mode changes come later and win.
-    fn replay(&self) -> Vec<u8> {
-        let mut out = self.trimmed.restore();
-        out.extend(self.bytes.iter());
-        out
+impl std::fmt::Write for Rows {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        for (i, part) in text.split('\n').enumerate() {
+            if i > 0 {
+                self.0.extend_from_slice(b"\r\n");
+            }
+            self.0.extend_from_slice(part.as_bytes());
+        }
+        Ok(())
     }
+}
+
+/// A size `vt100` takes: it has no zero row or column.
+fn nonzero(size: u16) -> NonZeroU16 {
+    NonZeroU16::new(size).unwrap_or(NonZeroU16::MIN)
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -510,14 +485,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_scrollback_keeps_its_last_bytes_after_the_modes_trimmed_off() {
-        let mut scrollback = Scrollback::default();
-        scrollback.push(b"\x1b[?1049h\x1b[?2004h");
-        assert_eq!(scrollback.replay(), b"\x1b[?1049h\x1b[?2004h", "nothing trimmed, nothing added");
-        scrollback.push(&vec![b'.'; SCROLLBACK_BYTES - 8]);
-        let replay = scrollback.replay();
-        assert_eq!(replay.len(), SCROLLBACK_BYTES + 8);
-        assert!(replay.starts_with(b"\x1b[?1049h\x1b[?2004h.."), "{:?}", String::from_utf8_lossy(&replay[..24]));
+    fn the_replay_is_the_history_rows_then_the_screen() {
+        let mut parser = vt100::Parser::new(nonzero(4), nonzero(10), SCROLLBACK_LINES);
+        parser.process(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+        let replay = String::from_utf8(replay(parser.screen())).unwrap();
+        // Two rows went into the history; the four rows of the screen follow them, then the screen is drawn over the
+        // visible area, which is what keeps the history in the client's own scrollback.
+        assert!(replay.starts_with("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\x1b[?25h\x1b[m\x1b[H\x1b[J"), "{replay:?}");
+        assert_eq!(replay.matches("three").count(), 2, "once as history, once on the screen: {replay:?}");
+        assert_eq!(replay.matches("one").count(), 1, "the oldest row is history only: {replay:?}");
+    }
+
+    #[test]
+    fn a_screen_without_history_replays_only_itself() {
+        let mut parser = vt100::Parser::new(nonzero(4), nonzero(10), SCROLLBACK_LINES);
+        parser.process(b"hi\x1b[?2004h");
+        let replay = String::from_utf8(replay(parser.screen())).unwrap();
+        assert!(replay.starts_with("\x1b[?25h\x1b[m\x1b[H\x1b[J"), "{replay:?}");
+        assert!(replay.contains("hi"), "{replay:?}");
+        assert!(replay.ends_with("\x1b[?2004h"), "the modes come last: {replay:?}");
+    }
+
+    #[test]
+    fn an_alternate_screen_replays_its_modes_and_no_history() {
+        let mut parser = vt100::Parser::new(nonzero(4), nonzero(10), SCROLLBACK_LINES);
+        parser.process(b"shell\r\n\x1b[?1049h\x1b[?1000h\x1b[?25ltui");
+        let replay = String::from_utf8(replay(parser.screen())).unwrap();
+        assert!(replay.starts_with("\x1b[?1049h"), "the alternate screen before its repaints: {replay:?}");
+        assert!(replay.contains("tui") && !replay.contains("shell"), "only the alternate screen: {replay:?}");
+        assert!(replay.contains("\x1b[?25l") && replay.contains("\x1b[?1000h"), "its modes: {replay:?}");
     }
 
     #[test]
@@ -532,21 +528,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_sequence_cut_by_the_trim_is_trimmed_whole() {
-        let filler = vec![b'.'; SCROLLBACK_BYTES - 4];
-        for chunked in [false, true] {
-            let mut scrollback = Scrollback::default();
-            let data = [b"\x1b[?1049h\x1b[?1000h".as_slice(), &filler].concat();
-            if chunked {
-                data.iter().for_each(|b| scrollback.push(&[*b]));
-            } else {
-                scrollback.push(&data);
-            }
-            // Trimming 12 bytes cuts `ESC[?1000h` after `ESC[?1`.
-            let replay = scrollback.replay();
-            assert_eq!(&replay[..16], b"\x1b[?1049h\x1b[?1000h", "chunked: {chunked}");
-            assert_eq!(&replay[16..], &filler[..], "chunked: {chunked}");
-        }
-    }
 }
