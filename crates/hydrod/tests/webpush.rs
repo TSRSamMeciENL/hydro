@@ -925,7 +925,9 @@ async fn one_vapid_token_serves_its_push_service_for_an_hour() {
     let pushed = sent(&fake, 3).await;
     let renewed = claims_of(&pushed[2]);
     assert_ne!(pushed[2].authorization, first, "a token older than an hour is renewed");
-    assert_eq!(renewed["iat"].as_u64().unwrap(), iat + 61 * 60);
+    // The clock is real time plus the test's offset, so the sends' own waits add a second or two.
+    let renewed_iat = renewed["iat"].as_u64().unwrap();
+    assert!((iat + 61 * 60..=iat + 61 * 60 + 5).contains(&renewed_iat), "{renewed_iat}");
     assert!(renewed["exp"].as_u64().unwrap() - renewed["iat"].as_u64().unwrap() <= 24 * 3600);
 
     // Another push service is another audience, and never shares the first one's token.

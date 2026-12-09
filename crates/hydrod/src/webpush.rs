@@ -289,7 +289,8 @@ fn endpoint_authority(endpoint: &str) -> Result<String, Invalid> {
     if !path.starts_with('/') || path.len() < 2 || path.contains('#') {
         return Err(Invalid::Endpoint);
     }
-    Ok(host.to_string())
+    // A host names the same push service in any case; the token's `aud` is that service's origin, lowercase.
+    Ok(host.to_ascii_lowercase())
 }
 
 /// The `aud` of a VAPID token for `endpoint`: `https://` and the push service's authority, never a path. Every browser
@@ -671,6 +672,8 @@ impl WebPush {
             }
         }
         let signed = self.vapid()?.sign(&audience, now)?;
+        // Expired tokens go: per-machine Windows hosts would otherwise grow the map forever.
+        tokens.retain(|_, (_, issued)| now.duration_since(*issued).is_ok_and(|age| age < JWT_REFRESH));
         tokens.insert(audience, (signed.clone(), now));
         Ok(signed)
     }
@@ -712,6 +715,12 @@ mod tests {
         assert_eq!(body[SALT_LEN + 4] as usize, P256DH_LEN);
         assert_eq!(&body[SALT_LEN + 5..SALT_LEN + 5 + P256DH_LEN], b64(AS_PUBLIC).as_slice());
         assert_eq!(body.len(), 86 + 58);
+    }
+
+    /// A push service's origin is lowercase, whatever case the endpoint's host came in (APNs compares `aud` with it).
+    #[test]
+    fn the_audience_is_the_lowercase_origin() {
+        assert_eq!(audience("https://WEB.Push.Apple.com./x").unwrap(), "https://web.push.apple.com");
     }
 
     /// The ephemeral key and the browser's key agree on one secret, whichever side computes it.
