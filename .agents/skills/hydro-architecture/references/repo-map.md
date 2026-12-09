@@ -74,8 +74,8 @@ One line per directory or important file. Paths are repository-relative. "Ignore
 |---|---|
 | `package.json` | Scripts `dev`, `build`, `check` (svelte-check), `test` (`node --test "tests/**/*.test.ts"`). Deps: xterm (+fit, webgl), shiki only. |
 | `vite.config.ts` | xterm in its own chunk; dev proxy `/api` → `127.0.0.1:7420`. |
-| `index.html`, `public/` | Entry; `favicon.svg`, `sprite-lazy.svg` (lazy sprite symbols). |
-| `src/main.ts` | Mounts `App.svelte`. |
+| `index.html`, `public/` | Entry (manifest, apple-touch-icon and `apple-mobile-web-app-*` metas); `favicon.svg`, `sprite-lazy.svg` (lazy sprite symbols), `manifest.webmanifest` + `icons/` (PWA install), `sw.js` (service worker that caches nothing). |
+| `src/main.ts` | Mounts `App.svelte`; then loads `src/lib/pwa.ts` (worker + install prompt, no-op in the apps). |
 | `src/App.svelte` | Whole shell: layout, state (center tabs with their preview/pinned/dirty flags, unsaved files, quick open), events, terminal, key bar, phone navigation; lazy imports of every secondary view and of the pieces below. |
 | `src/lib/TabStrip.svelte`, `Breadcrumbs.svelte`, `tabStrip.ts` | Lazy centre tab strip (consoles then files; preview/kept/dirty tabs, tab menu, overflow list, phone console chips; follows a Files rename/confirmed delete through `onMoved`/`pathsUnder`) and the file tab's breadcrumbs; pure helpers (`closeFiles`, `crumbParts`, `askReveal`/`onReveal`, `onMoved`, `pathsUnder`, `rovingIndex`, `listRows`, `filterRows`, `stripOrder`; `ui/tests/tabStrip.test.ts`). |
 | `src/lib/QuickOpen.svelte`, `quickOpen.ts` | Lazy quick open (Ctrl/Cmd+P and the strip's "Go to file" box): fuzzy score, highlights, recent tabs first, 60 rows, a 30 s per-space list cache, `opensQuickOpen`/`focusKind` (Ctrl+P is refused inside `.xterm`/`.direct`, phase 18 L16; `ui/tests/quickOpen.test.ts`). |

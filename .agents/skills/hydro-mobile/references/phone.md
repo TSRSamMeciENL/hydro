@@ -1,10 +1,35 @@
 # Phone UI reference (artboard `design/hydro-compact/03-mobile.html`, phase 18 T6)
 
 Implementation: `ui/src/lib/PhoneMachines.svelte`, `PhoneProjects.svelte`, `PhoneProject.svelte`,
-`NeedsYouCard.svelte`, `AgentsList.svelte`, `Alerts.svelte`, `Settings.svelte`, `TabStrip.svelte` (chips), the phone
-branch of `App.svelte`, and the plain modules `mobile.ts`, `sidebar.ts`, `machines.ts`, `agents.ts`, `touch.ts`,
+`NeedsYouCard.svelte`, `InstallHint.svelte`, `AgentsList.svelte`, `Alerts.svelte`, `Settings.svelte`, `TabStrip.svelte` (chips), the phone
+branch of `App.svelte`, and the plain modules `mobile.ts`, `sidebar.ts`, `machines.ts`, `agents.ts`, `pwa.ts`, `touch.ts`,
 `directInput.ts`, `terminalSize.ts`, `keyboard.ts`. Tokens and touch sizes: hydro-design
 `references/tokens-and-components.md` §1 and §6. Every phone screenshot check is done at 360/390/412 px with touch.
+
+## Install as a home-screen app (PWA, odd/tasks/browser-phone.md T2)
+
+A phone browser on `https://<name>.ts.net` (through `tailscale serve`) installs Hydro as a standalone app: that is the
+only iOS 16.4+ surface with Web Push, and it needs no store.
+
+- `ui/index.html` links `manifest.webmanifest`, `apple-touch-icon` and the three `apple-mobile-web-app-*` metas; the
+  status-bar style is `black-translucent`, which is why every phone top bar pads itself with
+  `env(safe-area-inset-top)`.
+- `ui/public/manifest.webmanifest`: name Hydro, `lang: "es"`, `display: "standalone"`, `start_url`/`scope` `/`, the
+  colours of `--surface` and `--surface-lowest`, and three PNGs from the brand mark (192 and 512 `any`, 512 `maskable`).
+- `ui/public/sw.js` caches nothing (no `fetch` listener, so index.html, `/api/*`, the WebSockets and `/assets/*` all
+  reach hydrod and its `no-cache`/`immutable` headers keep deciding) and takes over at once (`skipWaiting`,
+  `clients.claim`). Its last comment is the extension point for the Web Push handlers.
+- Registration and the hint are `ui/src/lib/pwa.ts`: `start()` runs after mounting, registers only on https or loopback
+  and never inside a Tauri app (`__TAURI_INTERNALS__`); it also keeps Android's `beforeinstallprompt`, because that
+  event fires before the phone screens load.
+- The hint (`InstallHint.svelte`, first card of the Machines screen) shows when the page is a phone browser
+  (`platformOf` reads iPhone/iPad and Android from the user agent, iPadOS by its touch points), is not `standalone`
+  (`display-mode` or `navigator.standalone`) and was not dismissed (`hydro.installHint.dismissed`).
+  iPhone/iPad: "Compartir → Agregar a pantalla de inicio"; Android: an **Instalar** button that calls the deferred
+  prompt. "Ahora no" (or installing) closes it for good on that browser.
+
+Check it with a scratch hydrod (build-and-test.md) at 390 px, iPhone user agent: the manifest is detected, the worker is
+`activated` with scope `/`, Chrome reports no installability errors, and the hint is the first card of Machines.
 
 ## Navigation and chrome
 
@@ -114,3 +139,9 @@ T4).
 Android WebView (including whether its Chromium is 111+ for `color-mix`, L11), a real long press, the IME and
 `visualViewport` behaviour under Gboard, safe areas, the Tauri title bar, screen readers, and "N more" on the
 NeedsYouCard. Browser checks dispatch a `contextmenu` and resize with CDP instead.
+
+## WSL (phase 16 slices A-C)
+
+A project inside a distro shows a CSS "WSL" badge on its `.proj` row (its cwd in `title`, either slash); new consoles
+ask Windows or WSL (hydro-desktop). An agent in a distro reports like any other, from the distro's hooks plus a 3 s
+`/proc` probe, so its state and pushes reach the phone (phase16 L18, L26).
