@@ -5,7 +5,8 @@ mod common;
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
 
-use hydro_proto::{ApiError, Device, Paired, PairingCode};
+use hydro_proto::{ApiError, AuditEvent, Device, Paired, PairingCode};
+use hydrod::tailscale::Serve;
 use serde_json::json;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -347,4 +348,135 @@ async fn pairing_names_and_platforms_longer_than_64_characters_are_rejected() {
     assert_eq!(res.status(), 201);
     let devices = srv.daemon.devices().await;
     assert_eq!((devices[0].name.as_str(), devices[0].platform.len()), (name.as_str(), 64));
+}
+
+/// A request that reached hydrod through `tailscale serve`: from loopback, with the account Tailscale authenticated.
+fn proxied(srv: &common::TestServer, code: &str, login: &str) -> reqwest::RequestBuilder {
+    let body = json!({ "code": code, "name": "Safari en iPhone", "platform": "iOS 17 · navegador" });
+    srv.client().post(srv.url("/api/pair")).header("Tailscale-User-Login", login).json(&body)
+}
+
+/// A request through `tailscale serve` carrying `login` and that device's own key.
+fn proxied_get(srv: &common::TestServer, path: &str, login: &str, key: &str) -> reqwest::RequestBuilder {
+    srv.client().get(srv.url(path)).header("Tailscale-User-Login", login).bearer_auth(key)
+}
+
+/// The link the dialog shows while HTTPS is on: `https://<MagicDNS name>/?pair=<code>`.
+async fn https_url(srv: &common::TestServer) -> String {
+    let network: serde_json::Value = srv.get("/api/network").send().await.unwrap().json().await.unwrap();
+    network["https"]["url"].as_str().expect("HTTPS is on").to_string()
+}
+
+fn code_of(link: &str) -> String {
+    link.split("?pair=").nth(1).expect("a pairing link carries the code").to_string()
+}
+
+#[tokio::test]
+async fn a_pairing_link_pairs_the_browser_that_opens_it() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start_served(&dir).await;
+    let https = https_url(&srv).await;
+    assert_eq!(https, "https://box.tail1234.ts.net");
+
+    let pc = new_code(&srv).await;
+    let link = format!("{https}/?pair={}", pc.code);
+    // Opening the link in a browser with no Hydro session trades the code it carries for that browser's own key.
+    let res = proxied(&srv, &code_of(&link), "ana@example.com").send().await.unwrap();
+    assert_eq!(res.status(), 201);
+    let paired: Paired = res.json().await.unwrap();
+
+    let res = srv.client().get(srv.url("/api/spaces")).bearer_auth(&paired.key).send().await.unwrap();
+    assert_eq!(res.status(), 200, "its key works");
+
+    let devices: Vec<Device> = srv.get("/api/devices").send().await.unwrap().json().await.unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].name, "Safari en iPhone");
+    assert_eq!(devices[0].platform, "iOS 17 · navegador");
+
+    // And it is a device like any other: the owner revokes it from the computer.
+    let res = srv.delete(&format!("/api/devices/{}", devices[0].id)).send().await.unwrap();
+    assert_eq!(res.status(), 204);
+    let res = srv.client().get(srv.url("/api/spaces")).bearer_auth(&paired.key).send().await.unwrap();
+    assert_error(res, 401, "no autorizado").await;
+}
+
+#[tokio::test]
+async fn a_link_that_was_already_used_or_expired_pairs_nothing() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start_served(&dir).await;
+    let pc = new_code(&srv).await;
+    let code = code_of(&format!("{}/?pair={}", https_url(&srv).await, pc.code));
+    assert_eq!(proxied(&srv, &code, "ana@example.com").send().await.unwrap().status(), 201);
+
+    let before = (srv.daemon.devices().await, devices_file(&dir));
+    // The same link again: it served once.
+    assert_error(proxied(&srv, &code, "ana@example.com").send().await.unwrap(), 400, INVALID_CODE).await;
+    assert_eq!((srv.daemon.devices().await, devices_file(&dir)), before, "a used link stores nothing");
+
+    // A fresh link that the browser opens too late.
+    let pc = new_code(&srv).await;
+    let late = code_of(&format!("{}/?pair={}", https_url(&srv).await, pc.code));
+    srv.daemon.advance_clock(5 * MINUTE);
+    assert_error(proxied(&srv, &late, "luis@example.com").send().await.unwrap(), 400, INVALID_CODE).await;
+    assert_eq!(srv.daemon.devices().await.len(), 1, "an expired link pairs nothing");
+}
+
+#[tokio::test]
+async fn behind_tailscale_the_lockout_is_per_account_and_not_one_loopback_address() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start_served(&dir).await;
+    let pc = new_code(&srv).await;
+
+    for _ in 0..10 {
+        assert_eq!(proxied(&srv, "HYD-AAAA-AAAA", "ana@example.com").send().await.unwrap().status(), 400);
+    }
+    // Ana's account is locked out; the code still pairs another account of the same tailnet.
+    assert_error(proxied(&srv, &pc.code, "ana@example.com").send().await.unwrap(), 429, LOCKED).await;
+    let res = proxied(&srv, &pc.code, "luis@example.com").send().await.unwrap();
+    assert_eq!(res.status(), 201, "another account pairs from the same loopback address");
+    let paired: Paired = res.json().await.unwrap();
+
+    // Devices and the audit log name the account, not 127.0.0.1.
+    let res = proxied_get(&srv, "/api/spaces", "luis@example.com", &paired.key).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    let devices: Vec<Device> = srv.get("/api/devices").send().await.unwrap().json().await.unwrap();
+    assert_eq!(devices[0].last_ip.as_deref(), Some("tailscale:luis@example.com"));
+
+    let events: Vec<AuditEvent> = srv.get("/api/audit").send().await.unwrap().json().await.unwrap();
+    let locked = events.iter().find(|e| e.kind == "auth.locked").expect("the lockout is audited");
+    assert_eq!(locked.ip.as_deref(), Some("tailscale:ana@example.com"));
+    let failed = events.iter().find(|e| e.kind == "pairing.failed").expect("a failed pairing is audited");
+    assert_eq!(failed.ip.as_deref(), Some("tailscale:ana@example.com"));
+    let paired_event = events.iter().find(|e| e.kind == "device.paired").expect("the pairing is audited");
+    assert_eq!(paired_event.ip.as_deref(), Some("tailscale:luis@example.com"));
+}
+
+#[tokio::test]
+async fn identity_headers_are_only_believed_while_serve_publishes_this_daemon() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start_with_serve(&dir, Serve::Off).await;
+    let pc = new_code(&srv).await;
+
+    // Serve is off: the same header is a header, and every attempt belongs to the loopback address.
+    for i in 0..10 {
+        assert_eq!(proxied(&srv, "HYD-AAAA-AAAA", &format!("user{i}@example.com")).send().await.unwrap().status(), 400);
+    }
+    assert_error(proxied(&srv, &pc.code, "otro@example.com").send().await.unwrap(), 429, LOCKED).await;
+    let events: Vec<AuditEvent> = srv.get("/api/audit").send().await.unwrap().json().await.unwrap();
+    let locked = events.iter().find(|e| e.kind == "auth.locked").expect("the lockout is audited");
+    assert_eq!(locked.ip.as_deref(), Some("127.0.0.1"), "an unproxied request keeps its address");
+}
+
+#[tokio::test]
+async fn a_rotation_of_proxied_identities_cannot_outguess_the_proxy_budget() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start_served(&dir).await;
+    let pc = new_code(&srv).await;
+    for i in 0..50 {
+        let status = proxied(&srv, "HYD-AAAA-AAAA", &format!("user{i}@example.com")).send().await.unwrap().status();
+        assert_eq!(status, 400, "attempt {i}");
+    }
+    // Every proxied request is refused after that, whoever it claims to be.
+    assert_error(proxied(&srv, &pc.code, "nuevo@example.com").send().await.unwrap(), 429, LOCKED).await;
+    assert_eq!(srv.daemon.devices().await.len(), 0);
 }

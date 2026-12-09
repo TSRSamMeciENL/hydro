@@ -677,7 +677,7 @@ pub async fn upload(
         .collect();
     for entry in &created {
         let detail = json!({ "space_id": space, "path": entry.path, "size": entry.size });
-        d.audit("file.uploaded", who.actor.clone(), who.ip, detail);
+        d.audit("file.uploaded", who.actor.clone(), who.ip.clone(), detail);
     }
     Ok((StatusCode::CREATED, Json(created)))
 }
@@ -755,7 +755,7 @@ async fn stage_all(mut multipart: Multipart, dir: &Path, staged: &mut Vec<Staged
 /// Audits a refused write or tree operation (who, op and the relative path as asked, never contents) and returns the
 /// error unchanged.
 fn rejected(d: &Daemon, who: &auth::Who, space: Uuid, op: &str, path: &str, err: ApiErr) -> ApiErr {
-    d.audit("file.rejected", who.actor.clone(), who.ip, json!({ "space_id": space, "op": op, "path": path, "reason": err.1 }));
+    d.audit("file.rejected", who.actor.clone(), who.ip.clone(), json!({ "space_id": space, "op": op, "path": path, "reason": err.1 }));
     err
 }
 

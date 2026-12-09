@@ -303,12 +303,19 @@ you rely on one.
 
 ## auth.rs
 
-- `Principal::{Owner, Device{id,name}}`, `Who {actor, ip}`, `Session(CancellationToken)`, `client_ip`.
-- `require_token` (`:63`): `Authorization: Bearer <k>` or `?token=`. The owner token is matched in constant time
-  before the lockout. Device keys are authenticated under the devices lock, the session is taken there too, and
-  the request then counts as a `note_device_use`. Missing or empty keys get 401 and do not count toward the
-  lockout.
-- `Owner` extractor (`:105`); `constant_time_eq` (`:119`).
+- `Principal::{Owner, Device{id,name}}`, `Who {actor, ip: Option<Peer>}`, `Session(CancellationToken)`, `client_ip`.
+- `Peer::{Ip(IpAddr), Tailscale(login)}` with `label()` → `100.64.0.5` or `tailscale:ana@example.com`: what the audit
+  log and `Device.last_ip` store.
+- `peer(&Daemon, &HeaderMap, &Extensions)` (async): the request's `Peer` for the lockout and the audit. A request
+  proxied by `tailscale serve` arrives from loopback with `Tailscale-User-Login`; that header is believed only from a
+  loopback peer and only while Serve publishes this daemon (`Daemon::served_by_tailscale`, cached `SERVE_TTL` 30 s).
+  A browser cannot set it (CORS allows only `authorization`/`content-type`, so its preflight fails), and a local
+  process that can already reads this user's owner token. Anything else keeps the connection's address.
+- `require_token`: `Authorization: Bearer <k>` or `?token=`. The owner token is matched in constant time before the
+  lockout. Device keys are authenticated under the devices lock, the session is taken there too, and the request then
+  counts as a `note_device_use`. Missing or empty keys get 401 and do not count toward the lockout. The `Peer` goes
+  into the request extensions for `Who`.
+- `Owner` extractor; `constant_time_eq`.
 
 ## devices.rs
 
@@ -324,11 +331,16 @@ you rely on one.
 - `CODE_TTL` 5 min. `ALPHABET` has 32 symbols without 0/O/1/I. Codes look like `HYD-XXXX-XXXX` (40 bits).
 - Only one code is open at a time. `take` is constant time. `restore` reopens a code after a failed
   registration, unless a newer code exists.
+- The browser flow (browser-phone T1) uses the same code from a link: `POST /api/pair` is what the link's page calls,
+  with its own name/platform (`iOS 17.4 · navegador`), so the browser becomes an ordinary revocable device.
 
 ## limit.rs
 
-- `MAX_FAILURES` 10 within `WINDOW` 5 min → `LOCKOUT` 5 min. `fail` returns true once per lockout, which is when
-  `auth.locked` is audited.
+- `MAX_FAILURES` 10 within `WINDOW` 5 min → `LOCKOUT` 5 min, per `Peer`. `fail` returns true once per lockout, which
+  is when `auth.locked` is audited.
+- `PROXIED_FAILURES` 50: every failure of a `Peer::Tailscale` also spends a shared proxy budget (`fail_proxied`), so a
+  rotation of identities cannot keep guessing after one account is locked (`Daemon::locked_out` also asks
+  `proxied_locked`). One account's own guesses stay capped at 10.
 
 ## audit.rs
 
@@ -464,15 +476,23 @@ you rely on one.
 
 ## tailscale.rs
 
-- `Cli` trait (`:22`): `status() -> Status::{NotInstalled, Stopped, Running{ip, dns_name}}` and
-  `up() -> Up::{Started, NeedsLogin(url), Failed(why)}`. `System` is the real CLI: `tailscale.exe` on PATH, or
-  `C:\Program Files\Tailscale\tailscale.exe`, started without a window.
-- `STATUS_TIMEOUT` 3 s. `UP_TIMEOUT` 20 s. `LOGIN_WAIT` 10 min: an `up` that is waiting for a browser login keeps
-  running.
+- `Cli` trait: `status() -> Status::{NotInstalled, Stopped, Running{ip, dns_name}}` and
+  `up() -> Up::{Started, NeedsLogin(url), Failed(why)}`, plus the Serve calls the owner's click may make:
+  `serve(port) -> Serve::{Off, On, NotEnabled(link), Failed(why)}` (read-only `tailscale serve status --json`) and
+  `serve_on(port)` / `serve_off() -> Changed::{Done, NotEnabled(link), Failed(why)}` (exactly
+  `tailscale serve --bg --https=443 http://127.0.0.1:<port>` and `tailscale serve --https=443 off`). `System` is the
+  real CLI: `tailscale.exe` on PATH, or `C:\Program Files\Tailscale\tailscale.exe`, started without a window.
+- `STATUS_TIMEOUT` 3 s. `UP_TIMEOUT` 20 s, `SERVE_TIMEOUT` 20 s. `LOGIN_WAIT` 10 min: an `up` that is waiting for a
+  browser login keeps running.
 - `Running` requires `BackendState: Running` plus an IPv4 address.
-- `lib.rs` `enable_tailscale` is serialized and idempotent and adds a listener on `<ts ip>:<port>`. API answers:
-  409 `tailscale is not installed`, `{"state":"needs_login","login_url"}`, network JSON plus `"state":"ready"`,
-  or 502 `tailscale did not start: …` / `cannot listen on …`.
+- `parse_serve(json, port)` reads `Web["<host>:443"].Handlers[*].Proxy`: on only when a handler forwards to this
+  daemon's loopback port, so another program's port is off. `serve_link` reads the `https://login.tailscale.com/f/serve…`
+  URL Tailscale prints while Serve is not enabled for the tailnet; a change that prints it is `NotEnabled`.
+- `lib.rs` `enable_tailscale` is serialized and idempotent and adds a listener on `<ts ip>:<port>`; `set_https` shares
+  that serialization (`tailscale_op`). API answers: 409 `tailscale is not installed`, `{"state":"needs_login",
+  "login_url"}`, network JSON plus `"state":"ready"`, or 502 `tailscale did not start: …` / `cannot listen on …`.
+  `https_of` maps `Serve` + `Status` to the `https` field of `GET /api/network`; `without_urls` strips links from an
+  audit reason.
 
 ## git.rs
 

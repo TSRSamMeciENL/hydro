@@ -70,6 +70,15 @@ impl hydrod::tailscale::Cli for NoTailscale {
     fn up(&self) -> hydrod::tailscale::Up {
         panic!("tailscale up must not run when it is not installed")
     }
+    fn serve(&self, _: u16) -> hydrod::tailscale::Serve {
+        hydrod::tailscale::Serve::Failed("Tailscale no está instalado".into())
+    }
+    fn serve_on(&self, _: u16) -> hydrod::tailscale::Changed {
+        panic!("tailscale serve must not run when it is not installed")
+    }
+    fn serve_off(&self) -> hydrod::tailscale::Changed {
+        panic!("tailscale serve must not run when it is not installed")
+    }
 }
 
 pub fn default_shell() -> Vec<String> {
@@ -78,6 +87,38 @@ pub fn default_shell() -> Vec<String> {
     } else {
         vec!["/bin/sh".into()]
     }
+}
+
+/// A connected Tailscale client that publishes what `serve` says and never changes anything: the identity tests need
+/// `tailscale serve` to be on, which is what makes hydrod believe the account a proxied request names.
+pub struct FakeServe(pub hydrod::tailscale::Serve);
+
+impl hydrod::tailscale::Cli for FakeServe {
+    fn status(&self) -> hydrod::tailscale::Status {
+        hydrod::tailscale::Status::Running { ip: "127.0.0.2".parse().unwrap(), dns_name: Some("box.tail1234.ts.net.".into()) }
+    }
+    fn up(&self) -> hydrod::tailscale::Up {
+        panic!("tests never connect Tailscale")
+    }
+    fn serve(&self, _: u16) -> hydrod::tailscale::Serve {
+        self.0.clone()
+    }
+    fn serve_on(&self, _: u16) -> hydrod::tailscale::Changed {
+        panic!("tests never change tailscale serve")
+    }
+    fn serve_off(&self) -> hydrod::tailscale::Changed {
+        panic!("tests never change tailscale serve")
+    }
+}
+
+/// A daemon behind `tailscale serve`, which publishes it (the pairing-link flow).
+pub async fn start_served(state_dir: &Path) -> TestServer {
+    start_with_serve(state_dir, hydrod::tailscale::Serve::On).await
+}
+
+/// A connected client whose `tailscale serve` says `serve`.
+pub async fn start_with_serve(state_dir: &Path, serve: hydrod::tailscale::Serve) -> TestServer {
+    start_with(Config { tailscale: std::sync::Arc::new(FakeServe(serve)), ..config(state_dir) }).await
 }
 
 pub async fn start(state_dir: &Path) -> TestServer {

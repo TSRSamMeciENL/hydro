@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 use std::io::Write;
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -15,6 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::api::ApiErr;
+use crate::auth::Peer;
 
 const FILE: &str = "audit.jsonl";
 const PREVIOUS_FILE: &str = "audit.1.jsonl";
@@ -42,7 +42,7 @@ impl Audit {
 
     /// Appends an event at `now`, made later than the previous one if needed so `at` is strictly increasing.
     /// A failed write is logged and otherwise ignored: it never fails the request being audited.
-    pub fn record(&self, now: SystemTime, kind: &str, actor: AuditActor, ip: Option<IpAddr>, detail: Value) {
+    pub fn record(&self, now: SystemTime, kind: &str, actor: AuditActor, peer: Option<Peer>, detail: Value) {
         let mut detail = detail;
         bound_strings(&mut detail);
         sort_keys(&mut detail);
@@ -52,7 +52,7 @@ impl Audit {
             at: crate::rfc3339(UNIX_EPOCH + Duration::from_millis(ms)),
             kind: kind.into(),
             actor,
-            ip: ip.map(|ip| ip.to_string()),
+            ip: peer.map(|peer| peer.label()),
             detail,
         };
         match self.append(&event) {

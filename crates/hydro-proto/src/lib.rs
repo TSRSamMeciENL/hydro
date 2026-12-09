@@ -764,6 +764,26 @@ pub struct Network {
     pub tailscale: TailscaleStatus,
     /// The port hydrod listens on, on loopback and on Tailscale.
     pub port: u16,
+    /// What `tailscale serve` publishes for this daemon; absent from daemons that do not read Serve.
+    #[serde(default)]
+    pub https: HttpsStatus,
+}
+
+/// What `tailscale serve` publishes for this daemon: HTTPS for a phone with no app store (the browser flow).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpsStatus {
+    /// Serve publishes this daemon over HTTPS, so `https://<MagicDNS name>` reaches it.
+    #[serde(default)]
+    pub on: bool,
+    /// The `https://` address of this daemon while `on`: its MagicDNS name, without a port.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Serve is not enabled for this tailnet yet: the link Tailscale printed enables it. Never audited.
+    #[serde(default)]
+    pub link: Option<String>,
+    /// Tailscale's own message when Serve could not be read or changed.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// This machine's Tailscale client, as hydrod sees it.

@@ -40,8 +40,17 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
   `/api/machine`, `GET /api/updates` read-only), which is what it needs to open that machine's projects, agents, tabs
   and Revisión. The `platform` is self-reported at pairing, so this draws the ordinary client, not a device that lies
   about it. Pinned by `crates/hydrod/tests/pc_link.rs`.
-- **Lockout**: 10 failures/IP in 5 min → 429 for 5 min (`limit.rs:8-10`); the exact owner token bypasses it
-  (`auth.rs:75-78`).
+- **Lockout**: 10 failures/peer in 5 min → 429 for 5 min (`limit.rs:12-16`); the exact owner token bypasses it
+  (`auth.rs`). A request proxied by `tailscale serve` counts per Tailscale account instead of per address: it arrives
+  from loopback with `Tailscale-User-Login`, believed only from a loopback peer and only while `tailscale serve`
+  publishes this daemon (`auth::peer`, `lib.rs` `served_by_tailscale`). Every proxied failure also spends one of 50
+  guesses shared by all proxied requests, so a rotation of identities cannot outguess the proxy
+  (`limit.rs` `PROXIED_FAILURES`). Audit events and `Device.last_ip` carry `tailscale:<login>` for those.
+- **Pairing link** (browser-phone T1): `https://<MagicDNS name>/?pair=HYD-XXXX-XXXX`, built by the UI from
+  `GET /api/network` `https.url` and the code of `POST /api/devices/pairing`. Opening it in a browser with no session
+  sends that code to `POST /api/pair` on the page's own origin, keeps the returned device key as the browser's session
+  and strips `?pair=` from the address (`ui/src/lib/pairing.ts` `pairFromLink`, `ui/src/lib/pairLink.ts`). The code
+  stays the 5-minute single-use one; the owner token is never in a link.
 - **CORS**: `*`, no credentials, `GET, POST, PUT, PATCH, DELETE` (`cors.rs:14`).
 - **Hooks**: per-console secret, local addresses only (`api.rs:553-586`).
 - Bind: loopback `127.0.0.1:7420` by default, never `0.0.0.0` implicitly (`bind.rs:5-22`).
@@ -318,11 +327,13 @@ carries `sign_in` (`Updates::status(owner)`, `updates.rs:225`).
 | `GET /api/devices` | → `Device[]` `{id, name, platform, paired_at, first_seen, last_seen, last_ip, revoked_at}` incl. revoked | — | `api.rs:295-297` |
 | `PATCH /api/devices/{id}` | `{name}` → `Device` | 400 `name too long`, `name must not be empty`; 404 `device not found` | `api.rs:299-311` |
 | `DELETE /api/devices/{id}` | → 204; key 401 at once, its WebSockets closed | 404 `device not found` | `api.rs:314-326` |
-| `POST /api/devices/pairing` | → 201 `{code: "HYD-XXXX-XXXX", expires_at, url, qr: "hydro://pair?url=<url>&code=<code>"}`; replaces the open code | 400 `missing Host header` | `api.rs:408-420` |
+| `POST /api/devices/pairing` | → 201 `{code: "HYD-XXXX-XXXX", expires_at, url, qr: "hydro://pair?url=<url>&code=<code>"}`; replaces the open code. `qr` keeps the `hydro://` payload the Android app scans; with HTTPS on, the dialog's QR is the `?pair=` link instead and this one stays behind its own toggle | 400 `missing Host header` | `api.rs:408-420`, `ui/src/lib/Devices.svelte` |
 | `GET /api/audit?limit=&before=&kind=` | → `AuditEvent[]` `{at, kind, actor, ip, detail}` newest first; limit 100, max 1000 | 400 `invalid limit`, `invalid before` | `api.rs:456-463`, `audit.rs:146-170` |
 | `GET /api/audit.csv` | → CSV `at,kind,actor,ip,detail` attachment; all events unless `limit` | same | `api.rs:466-471` |
-| `GET /api/network` | → `{tailscale:{installed, running, ip, dns_name, listening}, port}`; never runs `tailscale up` | — | `api.rs:387-389` |
+| `GET /api/network` | → `{tailscale:{installed, running, ip, dns_name, listening}, port, https:{on, url, link, error}}`; never runs `tailscale up`. `https` is what `tailscale serve status --json` says: on with `url` `https://<MagicDNS name>` when a handler on 443 forwards to this daemon's port, else `link` (Serve not enabled for the tailnet, Tailscale's own link, never audited), `error` (Tailscale's message) or all false. Read again at most every 30 s (`lib.rs` `SERVE_TTL`); `Off` while Tailscale is not connected | — | `api.rs` `network`, `lib.rs` `network_full`/`serve_state`, `tailscale.rs` `serve` |
 | `POST /api/network/tailscale` | → 200 network JSON + `"state":"ready"`, or 200 `{"state":"needs_login","login_url"}` | 409 `tailscale is not installed`; 502 `tailscale did not start: …` / `cannot listen on …` | `api.rs:394-405`, `lib.rs:772-815` |
+| `POST /api/network/https` | runs exactly `tailscale serve --bg --https=443 http://127.0.0.1:<port>`, then answers the network JSON; audited `tailscale.serve.on`, or `tailscale.serve.failed` with a URL-free reason (Serve not enabled for the tailnet answers 200 with `https.link`) | 409 `Tailscale no está instalado` / `Tailscale no está conectado`; 502 Tailscale's own message | `api.rs` `enable_https`, `lib.rs` `set_https` |
+| `DELETE /api/network/https` | runs exactly `tailscale serve --https=443 off`, then answers the network JSON; audited `tailscale.serve.off` | same | `api.rs` `disable_https`, `lib.rs` `set_https` |
 
 `actor` is `"owner"`, `"unknown"`, or `{id, name}` (`hydro-proto/src/lib.rs:586-623`). Audit detail never holds keys,
 tokens, codes, comment text or file contents.

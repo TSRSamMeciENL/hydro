@@ -124,6 +124,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/preferences", get(get_preferences).put(set_preferences))
         .route("/network", get(network))
         .route("/network/tailscale", post(enable_tailscale))
+        .route("/network/https", post(enable_https).delete(disable_https))
         .route("/updates", get(updates::status))
         .route("/updates/sign-in", post(updates::sign_in).delete(updates::sign_out))
         .route("/updates/check", post(updates::check))
@@ -293,7 +294,7 @@ async fn delete_space(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uu
         attachments::forget(&d, id).await;
     }
     for detail in details {
-        d.audit("console.closed", who.actor.clone(), who.ip, detail);
+        d.audit("console.closed", who.actor.clone(), who.ip.clone(), detail);
     }
     d.audit("space.deleted", who.actor, who.ip, space_detail(&rec));
     d.publish_spaces();
@@ -628,6 +629,27 @@ async fn enable_tailscale(_: auth::Owner, who: auth::Who, State(d): State<Daemon
     }
 }
 
+/// Publishes this daemon over HTTPS with `tailscale serve` (owner only, and only on this click): the phone then opens
+/// `https://<name>.ts.net`, pairs itself from a link and uses Hydro without an app. Answers the network with what
+/// Serve now publishes; 409 when Tailscale is not installed or not connected, 502 when it failed (its own message).
+async fn enable_https(_: auth::Owner, who: auth::Who, State(d): State<Daemon>) -> ApiResult<Json<Network>> {
+    https_answer(d.set_https(true, who.actor, who.ip).await)
+}
+
+/// Stops publishing this daemon over HTTPS with `tailscale serve` (owner only, and only on this click).
+async fn disable_https(_: auth::Owner, who: auth::Who, State(d): State<Daemon>) -> ApiResult<Json<Network>> {
+    https_answer(d.set_https(false, who.actor, who.ip).await)
+}
+
+fn https_answer(outcome: crate::HttpsOutcome) -> ApiResult<Json<Network>> {
+    match outcome {
+        crate::HttpsOutcome::NotInstalled => Err(ApiErr(StatusCode::CONFLICT, "Tailscale no está instalado".into())),
+        crate::HttpsOutcome::NotRunning => Err(ApiErr(StatusCode::CONFLICT, "Tailscale no está conectado".into())),
+        crate::HttpsOutcome::Failed(why) => Err(ApiErr(StatusCode::BAD_GATEWAY, why)),
+        crate::HttpsOutcome::Ready(network) => Ok(Json(network)),
+    }
+}
+
 /// Opens a single-use code for linking a phone; the previous unused code stops working.
 async fn create_pairing(
     _: auth::Owner,
@@ -650,8 +672,8 @@ async fn pair(
     headers: HeaderMap,
     req: Result<Json<PairRequest>, JsonRejection>,
 ) -> ApiResult<(StatusCode, Json<Paired>)> {
-    let ip = auth::client_ip(&extensions);
-    if d.locked_out(ip) {
+    let peer = auth::peer(&d, &headers, &extensions).await;
+    if d.locked_out(peer.as_ref()) {
         return Err(ApiErr::too_many_attempts());
     }
     let Json(req) = req.map_err(|e| ApiErr(e.status(), e.body_text()))?;
@@ -660,8 +682,8 @@ async fn pair(
     let platform = device_field(&req.platform, "plataforma demasiado larga")?;
     let url = base_url(&d, &headers)?;
     let Some(expires) = d.inner.pairing.lock().unwrap().take(&req.code, d.inner.clock.now()) else {
-        d.audit("pairing.failed", AuditActor::Unknown, ip, json!({ "name": name, "platform": platform }));
-        d.record_failure(ip);
+        d.audit("pairing.failed", AuditActor::Unknown, peer.clone(), json!({ "name": name, "platform": platform }));
+        d.record_failure(peer.as_ref());
         return Err(ApiErr::bad_request("código inválido o caducado"));
     };
     let (device, key) = match d.register_device(&name, platform).await {
@@ -672,7 +694,7 @@ async fn pair(
         }
     };
     let actor = AuditActor::Device { id: device.id, name: device.name.clone() };
-    d.audit("device.paired", actor, ip, json!({ "platform": device.platform }));
+    d.audit("device.paired", actor, peer, json!({ "platform": device.platform }));
     Ok((StatusCode::CREATED, Json(Paired { device_id: device.id, key, machine: machine(url) })))
 }
 
@@ -784,6 +806,7 @@ async fn console_ws(
 /// address's lockout; a missing one does not.
 fn hook_console(d: &Daemon, extensions: &Extensions, headers: &HeaderMap, path: &str) -> ApiResult<Arc<Console>> {
     let ip = auth::client_ip(extensions);
+    let peer = ip.map(auth::Peer::Ip);
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     if !d.local_client(ip) {
         return Err(ApiErr::forbidden("los hooks solo valen desde esta máquina"));
@@ -792,11 +815,11 @@ fn hook_console(d: &Daemon, extensions: &Extensions, headers: &HeaderMap, path: 
     let console = header(hooks::CONSOLE_HEADER).and_then(|v| Uuid::parse_str(v.trim()).ok()).and_then(|id| d.console(id));
     match (secret, console) {
         (Some(s), Some(c)) if auth::constant_time_eq(s.as_bytes(), c.hook_secret.as_bytes()) => Ok(c),
-        _ if d.locked_out(ip) => Err(ApiErr::too_many_attempts()),
+        _ if d.locked_out(peer.as_ref()) => Err(ApiErr::too_many_attempts()),
         (None, _) => Err(ApiErr::unauthorized()),
         _ => {
-            d.audit("auth.failed", AuditActor::Unknown, ip, json!({ "path": path }));
-            d.record_failure(ip);
+            d.audit("auth.failed", AuditActor::Unknown, peer.clone(), json!({ "path": path }));
+            d.record_failure(peer.as_ref());
             Err(ApiErr::unauthorized())
         }
     }
