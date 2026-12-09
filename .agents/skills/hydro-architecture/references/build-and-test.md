@@ -39,8 +39,9 @@ placed that code in the lazy chunk, and a module shared by several lazy chunks a
 
 A lazy piece of the first screen keeps its frame (width, background, header) in `App.svelte` so nothing jumps while
 it loads, and a piece that shows only after a tap or an event is fetched on mount (`App.svelte` `onMount`). A
-first-screen `{#await}` **must** end in `{:catch}`: an offline chunk or a stale `index.html` (hydrod serves it with
-`last-modified` and no `cache-control`, phase 18 L7 open item) otherwise left the drawer or a phone screen blank;
+first-screen `{#await}` **must** end in `{:catch}`: an offline chunk or a stale `index.html` (hydrod now serves it with
+`cache-control: no-cache`, and the entry reloads once on Vite's `vite:preloadError`, `ui/src/lib/preloadReload.ts`)
+otherwise left the drawer or a phone screen blank;
 `ui/tests/lazyChunks.test.ts` walks every such block in `App.svelte` and `PhoneProject.svelte` and fails without it
 (phase 18 L8, blocker B1; the catch renders `chunkFail(e)`, an alert with a Reload button). To see what the entry
 holds, build once with `npx vite build --sourcemap --outDir <temp dir>` (from `ui/`) and sum each source's share of
@@ -203,5 +204,6 @@ Use ego lite (ego-browser), never headless Edge (phase 9 L3). Open
 URL, `ui/src/lib/api.ts:243-252`). Desktop layout ≥ 761 px, phone ≤ 760 px (phase 8 L10); phone checks at 390×844
 with touch. Add `&client=desktop` to emulate the desktop app (no in-app toasts, title bar needs Tauri IPC). An
 unfocused ego lite window paints about once a second; do not read that as a rendering bug (phase 9 L9). After
-`npm run build -w ui`, reload with the cache bypassed: hydrod serves `index.html` with `last-modified` and no
-`cache-control`, so a plain reload can show the previous build (phase 18 L7, open).
+`npm run build -w ui`, then a plain reload: hydrod serves `index.html` with `cache-control: no-cache` and the hashed
+`/assets/` chunks as `immutable`, so a reload picks up the new build (phase 18 L7, fixed by `fix/stale-ui-chunks`); a
+page still holding the old `index.html` reloads itself once when its lazy chunk fails.

@@ -7,9 +7,9 @@ use std::time::Duration;
 use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, Extension, OriginalUri, Path, Query, State};
-use axum::http::header::{AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE, HOST};
-use axum::http::{Extensions, HeaderMap, StatusCode};
+use axum::extract::{DefaultBodyLimit, Extension, OriginalUri, Path, Query, Request, State};
+use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, HOST};
+use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{middleware, Json, Router};
@@ -140,9 +140,41 @@ pub fn router(daemon: Daemon) -> Router {
 
     let mut app = Router::new().nest("/api", api);
     if let Some(dir) = &daemon.inner.ui_dir {
-        app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));
+        let ui = Router::new()
+            .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))))
+            .layer(middleware::from_fn(cache_ui));
+        app = app.fallback_service(ui);
     }
     app.with_state(daemon)
+}
+
+/// A file Vite hashed into its name (`assets/Files-Dgbr_wi3.js`) never changes under that name: the client keeps it.
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+/// The entry document does change, and it names the chunks of one build: a cached copy keeps asking for chunks a newer
+/// daemon no longer serves ("Failed to fetch dynamically imported module", v0.2.7). Always revalidate it.
+const NO_CACHE: &str = "no-cache";
+
+/// How long hydrod's own UI may be cached: the hashed chunks forever, the document (directly or as the SPA fallback for
+/// a deep link) not at all. Anything else it serves from `ui_dir` keeps its own headers.
+async fn cache_ui(req: Request, next: middleware::Next) -> Response {
+    let hashed = req.uri().path().starts_with("/assets/");
+    let mut res = next.run(req).await;
+    let html = res
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
+    let value = if hashed {
+        Some(IMMUTABLE)
+    } else if html {
+        Some(NO_CACHE)
+    } else {
+        None
+    };
+    if let Some(value) = value {
+        res.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static(value));
+    }
+    res
 }
 
 fn space_view(daemon: &Daemon, rec: &SpaceRecord) -> Space {
