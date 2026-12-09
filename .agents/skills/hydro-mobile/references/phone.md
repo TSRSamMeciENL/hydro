@@ -106,15 +106,18 @@ hydro-architecture `references/api-contract.md` §Web Push).
   that tap, `pushManager.subscribe({userVisibleOnly: true, applicationServerKey})` with the daemon's decoded key, then
   `POST`), `disable` (the daemon first, then the browser, so a refused unsubscribe can be retried), `resync` (a
   subscription the browser made or lost on its own, or a rotated VAPID key, which makes the browser subscribe again) and
-  `testCopy` (what "Enviar una prueba" says: "Enviada", or the push service's own refusal). The endpoint and the key it
-  was sent with live in `localStorage hydro.webpush`.
+  `testCopy` (what "Enviar una prueba" says: "Enviada", the push service's own refusal, "El servicio de Apple no
+  respondió" when nothing came back, or "…ya no conoce este navegador: desactiva y vuelve a activar las notificaciones"
+  for a 404/410). The endpoint and the key it was sent with live in `localStorage hydro.webpush`.
 - "Enviar una prueba" (`POST /api/push/web/test`, contract in hydro-architecture `references/api-contract.md` §Web Push)
   exists because a push that never arrives is otherwise invisible: APNs answers `403 {"reason":"BadJwtToken"}` for a
   VAPID subject it refuses and hydrod only logged it, so an iPhone showed nothing while Android worked
   (odd/tasks/browser-phone.md L15, bug 3). It pushes `Hydro / Prueba de notificación` (no console, so a tap only brings
   the app forward) to this device's browsers and shows the service's status and reason in Spanish — "El servicio de
-  Apple rechazó la notificación: BadJwtToken" — never an endpoint, a key or a token. The daemon allows 3 a minute per
-  device.
+  Apple rechazó la notificación: BadJwtToken" — never an endpoint, a key or a token. A service that answers nothing is
+  `status: 0` ("El servicio de Apple no respondió"), reported beside the other browsers instead of failing the whole
+  test, and a 404/410 drops that browser in hydrod (audit `push.web.gone`) so switching notifications off and on again
+  makes it subscribe fresh. The daemon allows 3 a minute per device.
 - `WebPushSetting.svelte` is a lazy chunk Settings loads on the phone, and one row of the phone's card style: "Notificaciones
   en este navegador" + the state's title and hint + the switch when it can be used. It renders nothing inside either
   Tauri app, and an owner session gets "Solo en una sesión vinculada" instead of a switch (the owner token is never

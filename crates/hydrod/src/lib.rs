@@ -1401,13 +1401,33 @@ impl Daemon {
             // One at a time, each within the same bound as a notification's sends: a test never makes another browser
             // wait longer than the push service takes to answer.
             let _permit = self.inner.web_queue.permit().await;
-            let reply = self.inner.web_push.test(&subscription).await?;
-            match webpush::answer(&subscription.endpoint, &reply) {
-                Some(answer) => answers.push(answer),
-                // An endpoint is only stored when its host is one of `webpush::SERVICES`, so this cannot happen; it is
-                // still no reason to quote the endpoint in an error.
-                None => anyhow::bail!("una suscripción guardada no nombra un servicio de notificaciones conocido"),
+            // A push service that answers nothing (a timeout, a refused connection) is that browser's own answer, never
+            // a failed test: the other browsers' answers are still reported and the press is still audited.
+            let answer = match self.inner.web_push.test(&subscription).await {
+                Ok(reply) => webpush::answer(&subscription.endpoint, &reply),
+                Err(e) => {
+                    tracing::warn!("the web push test got no answer: {e:#}");
+                    webpush::unanswered(&subscription.endpoint)
+                }
+            };
+            // An endpoint is only stored when its host is one of `webpush::SERVICES`, so `None` cannot happen; it is
+            // still no reason to quote the endpoint in an error.
+            let Some(answer) = answer else {
+                anyhow::bail!("una suscripción guardada no nombra un servicio de notificaciones conocido")
+            };
+            // A service that no longer knows the subscription (RFC 8030 §5) has forgotten it, exactly as a
+            // notification's send finds out: the browser is dropped and audited `push.web.gone`, so the user can
+            // switch notifications on again instead of keeping a subscription nothing will ever reach.
+            if answer.status == 404 || answer.status == 410 {
+                match self.inner.devices.lock().await.drop_web_push(id, &subscription.endpoint) {
+                    Ok(Some(device)) => {
+                        self.audit("push.web.gone", AuditActor::Device { id, name: device.name }, None, json!({ "reason": "gone" }));
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("cannot drop device {id}'s browser subscription: {e:#}"),
+                }
             }
+            answers.push(answer);
         }
         Ok(Some(WebTest::Answers(answers)))
     }

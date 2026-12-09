@@ -419,15 +419,20 @@ you rely on one.
   buttons).
 - Constants: `VAPID_FILE` (the key file), `SALT_LEN`/`AUTH_LEN` 16, `P256DH_LEN` 65, `RECORD_SIZE` 4096,
   `MAX_PER_DEVICE` 5, `MAX_TOTAL` 20, `CONCURRENCY` = `MAX_TOTAL` (a browser's push service never makes another browser
-  wait; the phones' own limit stays `push::CONCURRENCY` 4), `ENDPOINT_MAX` 1024, `JWT_TTL` 12 h, `SUBJECT`
-  `https://github.com/Hydro-APP/hydro` (an `https` URL: Apple takes a URL or a `mailto:` and refuses a subject it cannot
-  use with `403 {"reason":"BadJwtToken"}` — `mailto:…@localhost`, which this was, is one of them, and an iPhone then
-  shows nothing; a `mailto:` also sent a mailbox to every push service. The `exp` must stay within a day, which 12 h is;
-  Apple also asks that a token not be refreshed more often than hourly, and hydrod mints one per push, which costs only
-  a signature), `TTL` `3600`, `TIMEOUT` 15 s, `SERVICES` (allowlist: apple, fcm, mozilla, Windows push).
+  wait; the phones' own limit stays `push::CONCURRENCY` 4), `ENDPOINT_MAX` 1024, `JWT_TTL` 12 h, `JWT_REFRESH` 1 h,
+  `SUBJECT` `https://github.com/Hydro-APP/hydro` (an `https` URL: Apple takes a URL or a `mailto:` and refuses a subject
+  it cannot use with `403 {"reason":"BadJwtToken"}` — `mailto:…@localhost`, which this was, is one of them, and an iPhone
+  then shows nothing; a `mailto:` also sent a mailbox to every push service. The `exp` must stay within a day, which 12 h
+  is, and Apple asks that a token not be refreshed more often than hourly), `TTL` `3600`, `TIMEOUT` 15 s, `SERVICES`
+  (allowlist: apple, fcm, mozilla, Windows push).
 - `Vapid` (`load_or_create`, `public_key`, `authorization`): a P-256 ECDSA pair ring makes on first use, kept as PKCS#8
   in the state dir (DPAPI on Windows, 0600 elsewhere, temp file + rename) and in memory by `WebPush`; `authorization`
-  signs an ES256 JWT (`aud` the service's origin, `exp` 12 h, `sub` `SUBJECT`) and returns `vapid t=<token>, k=<key>`.
+  (`sign`) signs an ES256 JWT (`aud` the service's origin from `audience()`, `exp` 12 h, `sub` `SUBJECT`) and returns
+  `vapid t=<token>, k=<key>`. `WebPush::authorization` is the one callers use: it keeps the header per push service and
+  reuses it while it is younger than `JWT_REFRESH` (1 h), so one token serves every browser of a service for an hour and
+  a replace is at least 11 h short of the `exp`. The cache is in memory only: a restart signs a new token before the hour
+  is up, which is the one case nothing shorter than a persisted cache avoids. A second service (another `aud`) never
+  shares a token.
   A corrupt or unreadable key file is an error the daemon logs and fails that push with, never a reason to make a new
   pair: the subscriptions on disk are bound to the old key, so they keep failing until the owner clears the file (the
   browsers then subscribe again under the new key, `webpush.ts` `resync`).
@@ -453,7 +458,10 @@ you rely on one.
   `lib.rs` `send_web_test` (`POST /api/push/web/test`, `api.rs` `test_web_push`) sends `test_payload()` — `{title:
   "Hydro", body:"Prueba de notificación", priority:"high"}`, no `console_id`, so a tap only opens Hydro — to the
   calling device's browsers one at a time under a `Queue` permit, and answers `Answer {service, status, reason}` per
-  browser (never an endpoint), audited `push.web.test` with the results alone. `limit::Quota` allows 3 a minute per
+  browser (never an endpoint), audited `push.web.test` with the results alone. A push service that answers nothing (a
+  timeout, a refused connection) is that browser's answer, `status: 0` and reason `sin respuesta` (`unanswered()`), never
+  a 500 that would lose the other browsers' answers, the audit and still spend the quota; a 404/410 there drops the
+  browser and audits `push.web.gone`, exactly as a notification's send does. `limit::Quota` allows 3 a minute per
   device (429 `demasiadas pruebas de notificaciones, espera un minuto`, which sends nothing); a device with no browser
   is a 409 that spends none. This is how a refusal nobody sees in a log becomes visible in Ajustes.
 - `Queue`/`Slot` (`lib.rs` `push_web`): at most one notice waiting per endpoint and one task driving it, so a flood of

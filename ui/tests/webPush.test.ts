@@ -392,6 +392,25 @@ test("a test notification is one call, and its result is Spanish and names the s
   // A refusal without a reason still says which service and what it answered, and so does a 5xx.
   assert.equal(testCopy({ browsers: [{ service: "mozilla", status: 400, reason: null }] }), "El servicio de Mozilla respondió 400");
   assert.equal(testCopy({ browsers: [{ service: "windows", status: 503, reason: null }] }), "El servicio de Microsoft respondió 503");
+  // A service that never answered (a timeout, a refused connection) is status 0, whatever placeholders its body carried:
+  // the user reads that nothing came back from that service, not a status code.
+  assert.equal(
+    testCopy({ browsers: [{ service: "apple", status: 0, reason: "sin respuesta" }] }),
+    "El servicio de Apple no respondió",
+  );
+  assert.equal(testCopy({ browsers: [{ service: "fcm", status: 0, reason: null }] }), "El servicio de Google no respondió");
+  // One browser out of reach and another one fine: the one that did not answer is the news.
+  assert.equal(
+    testCopy({ browsers: [{ service: "apple", status: 0, reason: "sin respuesta" }, { service: "fcm", status: 201, reason: null }] }),
+    "El servicio de Apple no respondió",
+  );
+  // A service that forgot the subscription (404/410, dropped by hydrod) tells the user how to get notifications again.
+  for (const status of [404, 410]) {
+    assert.equal(
+      testCopy({ browsers: [{ service: "apple", status, reason: null }] }),
+      "El servicio de Apple ya no conoce este navegador: desactiva y vuelve a activar las notificaciones",
+    );
+  }
   // A service this build does not know is still named as a push service, never as its endpoint.
   assert.equal(testCopy({ browsers: [{ service: "elsewhere", status: 429, reason: null }] }), "El servicio de notificaciones respondió 429");
 });

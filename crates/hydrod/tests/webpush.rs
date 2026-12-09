@@ -35,21 +35,27 @@ fn unb64(text: &str) -> Vec<u8> {
 }
 
 /// A push service as the sender sees it: records every request; endpoints in `gone` are answered as a push service does
-/// for a subscription it forgot (RFC 8030 §5), and endpoints in `refuse` with that status and body, as APNs answers
-/// `403 {"reason":"BadJwtToken"}`.
+/// for a subscription it forgot (RFC 8030 §5), endpoints in `refuse` with that status and body, as APNs answers
+/// `403 {"reason":"BadJwtToken"}`, and endpoints in `errors` with a transport failure, as a service that times out or
+/// refuses the connection does.
 #[derive(Default)]
 struct Fake {
     sent: Mutex<Vec<Request>>,
     gone: Mutex<HashSet<String>>,
     refuse: Mutex<std::collections::HashMap<String, (u16, String)>>,
+    errors: Mutex<HashSet<String>>,
 }
 
 impl Transport for Fake {
     fn send(&self, request: Request) -> BoxFuture<'static, anyhow::Result<Reply>> {
         let gone = self.gone.lock().unwrap().contains(&request.endpoint);
         let refused = self.refuse.lock().unwrap().get(&request.endpoint).cloned();
+        let failed = self.errors.lock().unwrap().contains(&request.endpoint);
         self.sent.lock().unwrap().push(request);
         Box::pin(async move {
+            if failed {
+                return Err(anyhow::anyhow!("se agotó el tiempo de espera del servicio de notificaciones"));
+            }
             Ok(match refused {
                 Some((status, body)) => Reply { status, body },
                 None => Reply { status: if gone { 410 } else { 201 }, body: String::new() },
@@ -885,6 +891,123 @@ async fn a_test_notification_reports_what_the_push_service_answered() {
     let text = serde_json::to_string(&events).unwrap() + &std::fs::read_to_string(dir.join("audit.jsonl")).unwrap();
     assert!(!text.contains("web.push.apple.com") && !text.contains("fcm.googleapis.com/wp"), "{text}");
     assert!(!text.contains("vapid ") && !text.contains(&b64(&apple.public)), "never a token or a key: {text}");
+}
+
+/// Apple asks that a VAPID token not be refreshed more often than once an hour ("Sending web push notifications in web
+/// apps and browsers"); hydrod minted a new one for every push. A token is reused for its push service for an hour, and
+/// a new one is signed only after that (`JWT_TTL` 12 h leaves a cached token at least 11 h of life).
+#[tokio::test]
+async fn one_vapid_token_serves_its_push_service_for_an_hour() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    subscribed(&srv, &key, Browser::new().subscription(APPLE)).await;
+    let console = Uuid::new_v4();
+    let space = Uuid::new_v4();
+
+    srv.daemon.send_event(notice(console, space, "uno", "Terminó su turno"));
+    let pushed = sent(&fake, 1).await;
+    let first = pushed[0].authorization.clone();
+    let iat = claims_of(&pushed[0])["iat"].as_u64().expect("the issued-at second");
+    assert_eq!(claims_of(&pushed[0])["aud"], "https://web.push.apple.com");
+
+    // Half an hour later the same push service gets the very same token, issued at the same second.
+    srv.daemon.advance_clock(Duration::from_secs(30 * 60));
+    srv.daemon.send_event(notice(console, space, "dos", "Terminó su turno"));
+    let pushed = sent(&fake, 2).await;
+    assert_eq!(pushed[1].authorization, first, "a push within the hour reuses the token its service already has");
+    assert_eq!(claims_of(&pushed[1])["iat"].as_u64().unwrap(), iat, "a cached token is never re-signed");
+
+    // Past the hour a new one is signed, with its own `iat`, and still well inside Apple's one-day expiry.
+    srv.daemon.advance_clock(Duration::from_secs(31 * 60));
+    srv.daemon.send_event(notice(console, space, "tres", "Terminó su turno"));
+    let pushed = sent(&fake, 3).await;
+    let renewed = claims_of(&pushed[2]);
+    assert_ne!(pushed[2].authorization, first, "a token older than an hour is renewed");
+    assert_eq!(renewed["iat"].as_u64().unwrap(), iat + 61 * 60);
+    assert!(renewed["exp"].as_u64().unwrap() - renewed["iat"].as_u64().unwrap() <= 24 * 3600);
+
+    // Another push service is another audience, and never shares the first one's token.
+    subscribed(&srv, &key, Browser::new().subscription(FCM)).await;
+    srv.daemon.send_event(notice(console, space, "cuatro", "Terminó su turno"));
+    let pushed = sent(&fake, 5).await;
+    let apple = pushed.iter().rev().find(|r| r.endpoint == APPLE).expect("apple's latest push");
+    let fcm = pushed.iter().find(|r| r.endpoint == FCM).expect("fcm's push");
+    assert_eq!(claims_of(fcm)["aud"], "https://fcm.googleapis.com");
+    assert_ne!(claims_of(apple)["aud"], claims_of(fcm)["aud"]);
+    assert_ne!(fcm.authorization, apple.authorization, "a token for one service is useless at another");
+    assert_eq!(apple.authorization, pushed[2].authorization, "the first service still has its fresh token");
+}
+
+/// A push service that answers nothing (a timeout, a refused connection) is that browser's own answer, never a failed
+/// test: the user still sees every other browser's answer, and the press is still audited.
+#[tokio::test]
+async fn a_test_notification_survives_a_service_that_never_answers() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (phone, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    subscribed(&srv, &key, Browser::new().subscription(APPLE)).await;
+    subscribed(&srv, &key, Browser::new().subscription(FCM)).await;
+    fake.errors.lock().unwrap().insert(APPLE.into());
+    fake.refuse.lock().unwrap().insert(FCM.into(), (403, r#"{"reason":"BadJwtToken"}"#.into()));
+
+    let res = srv.client().post(srv.url("/api/push/web/test")).bearer_auth(&key).send().await.unwrap();
+    assert_eq!(res.status(), 200, "a service that never answers is not a failed test");
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["browsers"][0], json!({ "service": "apple", "status": 0, "reason": "sin respuesta" }));
+    assert_eq!(body["browsers"][1], json!({ "service": "fcm", "status": 403, "reason": "BadJwtToken" }));
+    // A timeout says nothing about the subscription: only 404/410 drop one.
+    assert_eq!(browsers_of(&dir, phone.id).len(), 2);
+
+    // Audited with every browser's answer, the one that never came included, and never with an endpoint or a token.
+    let events = audit(&srv).await;
+    let tests: Vec<_> = events.iter().filter(|e| e.kind == "push.web.test").collect();
+    assert_eq!(tests.len(), 1, "{events:#?}");
+    assert_eq!(
+        tests[0].detail,
+        json!({ "browsers": [
+            { "service": "apple", "status": 0, "reason": "sin respuesta" },
+            { "service": "fcm", "status": 403, "reason": "BadJwtToken" },
+        ]})
+    );
+    assert_eq!(tests[0].actor, AuditActor::Device { id: phone.id, name: "iPhone".into() });
+    let text = serde_json::to_string(&events).unwrap() + &std::fs::read_to_string(dir.join("audit.jsonl")).unwrap();
+    assert!(!text.contains("web.push.apple.com") && !text.contains("fcm.googleapis.com/wp"), "{text}");
+    assert!(!text.contains("vapid "), "never a token: {text}");
+}
+
+/// A push service that no longer knows the subscription (404/410) has forgotten it: a test drops it exactly as a
+/// notification's send does, audited `push.web.gone`, so Ajustes can subscribe that browser again.
+#[tokio::test]
+async fn a_test_notification_to_a_gone_subscription_drops_it() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (phone, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    subscribed(&srv, &key, Browser::new().subscription(APPLE)).await;
+    subscribed(&srv, &key, Browser::new().subscription(FCM)).await;
+    fake.gone.lock().unwrap().insert(APPLE.into());
+
+    let res = srv.client().post(srv.url("/api/push/web/test")).bearer_auth(&key).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    // The service's answer is still shown: the browser is gone, and that is what the user has to act on.
+    assert_eq!(body["browsers"][0], json!({ "service": "apple", "status": 410, "reason": null }));
+    assert_eq!(body["browsers"][1], json!({ "service": "fcm", "status": 201, "reason": null }));
+    // The browser the service forgot is dropped, the other one is kept.
+    let kept = browsers_of(&dir, phone.id);
+    assert_eq!(kept.len(), 1, "{kept:#?}");
+    assert_eq!(kept[0]["endpoint"], FCM);
+
+    let events = audit(&srv).await;
+    let gone: Vec<_> = events.iter().filter(|e| e.kind == "push.web.gone").collect();
+    assert_eq!(gone.len(), 1, "{events:#?}");
+    assert_eq!(gone[0].actor, AuditActor::Device { id: phone.id, name: "iPhone".into() });
+    assert_eq!(gone[0].detail, json!({ "reason": "gone" }));
+    let text = serde_json::to_string(&events).unwrap();
+    assert!(!text.contains("web.push.apple.com"), "never an endpoint: {text}");
 }
 
 #[tokio::test]

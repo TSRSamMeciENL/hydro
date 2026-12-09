@@ -181,6 +181,12 @@ export function testCopy(reply: TestReply): string {
   const answer = reply.browsers.find((b) => b.status < 200 || b.status >= 300);
   if (!answer) return "Enviada";
   const service = SERVICES[answer.service] ?? "notificaciones";
+  // Status 0 is the daemon's own "nothing came back" (a timeout, a refused connection): no status the user can read.
+  if (answer.status === 0) return `El servicio de ${service} no respondió`;
+  // A service that forgot the subscription (404/410, which hydrod drops): the way back is switching them on again.
+  if (answer.status === 404 || answer.status === 410) {
+    return `El servicio de ${service} ya no conoce este navegador: desactiva y vuelve a activar las notificaciones`;
+  }
   // A refusal with the service's own reason is the useful line; without one, its status is all there is to report.
   if (answer.reason) return `El servicio de ${service} rechazó la notificación: ${answer.reason}`;
   return `El servicio de ${service} respondió ${answer.status}`;
