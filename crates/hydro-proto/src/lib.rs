@@ -750,6 +750,25 @@ pub struct WebPushKey {
     pub key: String,
 }
 
+/// Answer to `POST /api/push/web/test`: what each of the calling device's push services said to a test notification,
+/// so a refusal is visible in Ajustes without a log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPushTest {
+    /// One entry per browser the device holds, in subscription order.
+    pub browsers: Vec<WebPushAnswer>,
+}
+
+/// One push service's answer to a test notification: its status and, when it refused, why. Never its endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPushAnswer {
+    /// The service's short name: `apple`, `fcm`, `mozilla` or `windows`.
+    pub service: String,
+    /// The HTTP status it answered.
+    pub status: u16,
+    /// Why it refused a 4xx, in its own words (Apple: `BadJwtToken`).
+    pub reason: Option<String>,
+}
+
 /// A single-use code a new device pairs with (`POST /api/devices/pairing`, owner only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingCode {

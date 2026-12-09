@@ -63,12 +63,20 @@ A phone browser subscribed from Ajustes gets the same notice the app's phone get
 does the sending (`crates/hydrod/src/webpush.rs`, `GET /api/push/web/key`, `POST`/`DELETE /api/push/web`, contract in
 hydro-architecture `references/api-contract.md` §Web Push).
 
-- `ui/src/lib/webPush.ts` holds the decisions and the four calls, all pure: `webPushState` (which of `app`, `install`,
+- `ui/src/lib/webPush.ts` holds the decisions and the calls, all pure: `webPushState` (which of `app`, `install`,
   `unsupported`, `owner`, `denied`, `on`, `off`), `webPushCopy` (its Spanish title and hint), `enable` (permission on
   that tap, `pushManager.subscribe({userVisibleOnly: true, applicationServerKey})` with the daemon's decoded key, then
-  `POST`), `disable` (the daemon first, then the browser, so a refused unsubscribe can be retried), and `resync` (a
-  subscription the browser made or lost on its own, or a rotated VAPID key, which makes the browser subscribe again).
-  The endpoint and the key it was sent with live in `localStorage hydro.webpush`.
+  `POST`), `disable` (the daemon first, then the browser, so a refused unsubscribe can be retried), `resync` (a
+  subscription the browser made or lost on its own, or a rotated VAPID key, which makes the browser subscribe again) and
+  `testCopy` (what "Enviar una prueba" says: "Enviada", or the push service's own refusal). The endpoint and the key it
+  was sent with live in `localStorage hydro.webpush`.
+- "Enviar una prueba" (`POST /api/push/web/test`, contract in hydro-architecture `references/api-contract.md` §Web Push)
+  exists because a push that never arrives is otherwise invisible: APNs answers `403 {"reason":"BadJwtToken"}` for a
+  VAPID subject it refuses and hydrod only logged it, so an iPhone showed nothing while Android worked
+  (odd/tasks/browser-phone.md L15, bug 3). It pushes `Hydro / Prueba de notificación` (no console, so a tap only brings
+  the app forward) to this device's browsers and shows the service's status and reason in Spanish — "El servicio de
+  Apple rechazó la notificación: BadJwtToken" — never an endpoint, a key or a token. The daemon allows 3 a minute per
+  device.
 - `WebPushSetting.svelte` is a lazy chunk Settings loads on the phone, and one row of the phone's card style: "Notificaciones
   en este navegador" + the state's title and hint + the switch when it can be used. It renders nothing inside either
   Tauri app, and an owner session gets "Solo en una sesión vinculada" instead of a switch (the owner token is never
@@ -82,7 +90,8 @@ hydro-architecture `references/api-contract.md` §Web Push).
 - iPhone and iPad: Web Push exists only in the home-screen app, so a tab says "Instala Hydro en la pantalla de inicio
   primero" — the same two taps as the install hint. Permission once denied cannot be asked again, so that state sends
   the owner to the browser's own site permissions.
-- Tests: `ui/tests/webPush.test.ts` (states, copy, key decoding, enable/disable/resync against fake browser and server)
+- Tests: `ui/tests/webPush.test.ts` (states, copy, key decoding, enable/disable/resync against fake browser and server,
+  the test send's Spanish result)
   and `ui/tests/pwaAssets.test.ts` (the worker's `push` with its icon and badge, `notificationclick` and the in-scope
   URL under a fake `self`, the badge decoded from its PNG as white over transparency, the manifest's `id`). The
   notification itself (its brand in the shade, the app coming forward instead of a tab) is **not** browser-checked:

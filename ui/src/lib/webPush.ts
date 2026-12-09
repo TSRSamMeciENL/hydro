@@ -1,8 +1,9 @@
 // Web Push from a phone's browser (odd/tasks/browser-phone.md T4, S1, S3 D): hydrod already sends a browser the
 // notification it sends the app (crates/hydrod/src/webpush.rs); this is the browser's side — who can subscribe at all,
-// the switch's copy, and the four operations a switch needs (enable, disable, re-sync). None of it is first-load code:
-// Ajustes loads the section that uses it. Everything here is pure so ui/tests/webPush.test.ts pins it with fakes; the
-// page's own globals and pwa.ts's notions of "a phone" and "installed" stay in WebPushSetting.svelte.
+// the switch's copy, and the operations a switch needs (enable, disable, re-sync, and the diagnostic test send). None of
+// it is first-load code: Ajustes loads the section that uses it. Everything here is pure so ui/tests/webPush.test.ts
+// pins it with fakes; the page's own globals and pwa.ts's notions of "a phone" and "installed" stay in
+// WebPushSetting.svelte.
 import type { api as Api } from "./api";
 
 /** Where the endpoint this page registered is kept: the only way to notice a subscription the browser replaced. */
@@ -141,7 +142,7 @@ export interface Browser {
   drop(sub: BrowserSub): Promise<unknown>;
 }
 
-/** The daemon's three Web Push routes. */
+/** The daemon's three Web Push routes and the diagnostic one. */
 export interface Server {
   /** `GET /api/push/web/key` → the VAPID public key, base64url. */
   key(): Promise<string>;
@@ -149,6 +150,40 @@ export interface Server {
   save(sub: { endpoint: string; keys: { p256dh: string; auth: string } }): Promise<void>;
   /** `DELETE /api/push/web` → 204: this endpoint is not pushed to any more. */
   forget(endpoint: string): Promise<void>;
+  /** `POST /api/push/web/test` → what each push service answered to a test notification, never its endpoint. */
+  test(): Promise<TestReply>;
+}
+
+/** One push service's answer to a test notification, as `POST /api/push/web/test` answers it. */
+export interface TestAnswer {
+  /** `apple`, `fcm`, `mozilla`, `windows`. */
+  service: string;
+  /** Its HTTP status. */
+  status: number;
+  /** Why it refused, for a 4xx (Apple: `BadJwtToken`). */
+  reason: string | null;
+}
+
+/** The answer of a test notification: one entry per browser this page's device holds. */
+export interface TestReply {
+  browsers: TestAnswer[];
+}
+
+/** The Spanish name of a push service of hydrod's allowlist. */
+const SERVICES: Record<string, string> = { apple: "Apple", fcm: "Google", mozilla: "Mozilla", windows: "Microsoft" };
+
+/**
+ * What "Enviar una prueba" says after the daemon sent one: "Enviada" when every browser's push service took it, else the
+ * first refusal in the service's own words ("El servicio de Apple rechazó la notificación: BadJwtToken"), which is what
+ * makes a push that never arrives diagnosable without a log. Never an endpoint, a key or a token.
+ */
+export function testCopy(reply: TestReply): string {
+  const answer = reply.browsers.find((b) => b.status < 200 || b.status >= 300);
+  if (!answer) return "Enviada";
+  const service = SERVICES[answer.service] ?? "notificaciones";
+  // A refusal with the service's own reason is the useful line; without one, its status is all there is to report.
+  if (answer.reason) return `El servicio de ${service} rechazó la notificación: ${answer.reason}`;
+  return `El servicio de ${service} respondió ${answer.status}`;
 }
 
 interface PushManagerLike {
@@ -188,6 +223,7 @@ export function serverFrom(token: string, call: typeof Api): Server {
     key: async () => (await call<{ key: string }>(token, "GET", "/push/web/key")).key,
     save: async (sub) => void (await call(token, "POST", "/push/web", sub)),
     forget: async (endpoint) => void (await call(token, "DELETE", "/push/web", { endpoint })),
+    test: async () => (await call<TestReply>(token, "POST", "/push/web/test")) ?? { browsers: [] },
   };
 }
 

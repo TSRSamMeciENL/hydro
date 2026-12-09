@@ -329,8 +329,9 @@ you rely on one.
   `Subscribed::{Added, Replaced, Unchanged, Full}`; a browser that moves takes a place instead of adding one, so only
   an endpoint the daemon does not hold counts against `MAX_TOTAL`), removed by `remove_web_push`/`drop_web_push` (a
   push service that answered 404/410) and dropped with the device by `revoke`. Every browser of every unrevoked device
-  comes from `web_push_targets`; `web_push_holder` names the device that would lose an endpoint to another, and
-  `holds_web_push(id, endpoint)` answers what a queued send re-checks. Never listed: `GET /api/devices` shows the
+  comes from `web_push_targets`; `web_push_current(endpoint)` is the holder and the subscription **now** (what a queued
+  send is built from), `web_push_of(id)` a device's browsers (what a test notification goes to) and `web_push_holder`
+  names the device that would lose an endpoint to another. Never listed: `GET /api/devices` shows the
   `Device` fields only.
 - Saves are atomic (`.json.tmp` + rename) and roll back in memory on failure. `rfc3339` (`:199`) gives
   millisecond UTC.
@@ -419,7 +420,11 @@ you rely on one.
 - Constants: `VAPID_FILE` (the key file), `SALT_LEN`/`AUTH_LEN` 16, `P256DH_LEN` 65, `RECORD_SIZE` 4096,
   `MAX_PER_DEVICE` 5, `MAX_TOTAL` 20, `CONCURRENCY` = `MAX_TOTAL` (a browser's push service never makes another browser
   wait; the phones' own limit stays `push::CONCURRENCY` 4), `ENDPOINT_MAX` 1024, `JWT_TTL` 12 h, `SUBJECT`
-  `mailto:hydro@localhost`, `TTL` `3600`, `TIMEOUT` 15 s, `SERVICES` (allowlist: apple, fcm, mozilla, Windows push).
+  `https://github.com/Hydro-APP/hydro` (an `https` URL: Apple takes a URL or a `mailto:` and refuses a subject it cannot
+  use with `403 {"reason":"BadJwtToken"}` — `mailto:…@localhost`, which this was, is one of them, and an iPhone then
+  shows nothing; a `mailto:` also sent a mailbox to every push service. The `exp` must stay within a day, which 12 h is;
+  Apple also asks that a token not be refreshed more often than hourly, and hydrod mints one per push, which costs only
+  a signature), `TTL` `3600`, `TIMEOUT` 15 s, `SERVICES` (allowlist: apple, fcm, mozilla, Windows push).
 - `Vapid` (`load_or_create`, `public_key`, `authorization`): a P-256 ECDSA pair ring makes on first use, kept as PKCS#8
   in the state dir (DPAPI on Windows, 0600 elsewhere, temp file + rename) and in memory by `WebPush`; `authorization`
   signs an ES256 JWT (`aud` the service's origin, `exp` 12 h, `sub` `SUBJECT`) and returns `vapid t=<token>, k=<key>`.
@@ -443,13 +448,23 @@ you rely on one.
   another host; `Gone` (404/410) drops the subscription and audits `push.web.gone`; any other refusal (a 403, say) is
   `Failed` and keeps the subscription, because only 404/410 mean the service forgot it; a send that fails logs `web
   push to device <id> …` with the status only, never the endpoint.
+- `refusal(status, body)` is a 4xx's own `reason` out of the service's JSON (Apple: `BadJwtToken`) and nothing else from
+  that body: only a short printable reason survives, so no service makes the daemon quote a payload of its own.
+  `lib.rs` `send_web_test` (`POST /api/push/web/test`, `api.rs` `test_web_push`) sends `test_payload()` — `{title:
+  "Hydro", body:"Prueba de notificación", priority:"high"}`, no `console_id`, so a tap only opens Hydro — to the
+  calling device's browsers one at a time under a `Queue` permit, and answers `Answer {service, status, reason}` per
+  browser (never an endpoint), audited `push.web.test` with the results alone. `limit::Quota` allows 3 a minute per
+  device (429 `demasiadas pruebas de notificaciones, espera un minuto`, which sends nothing); a device with no browser
+  is a 409 that spends none. This is how a refusal nobody sees in a log becomes visible in Ajustes.
 - `Queue`/`Slot` (`lib.rs` `push_web`): at most one notice waiting per endpoint and one task driving it, so a flood of
   notices starts tasks bounded by the subscriptions (`MAX_TOTAL`), never by the notices. `push(endpoint, notice,
   state)` stores the newest notice (replacing the one queued there, which the notification's tag makes irrelevant) and
   answers `Some(slot)` only when nothing was running, so the caller spawns exactly one task per endpoint; `take` gives
   that task the notice to send now and forgets the slot when nothing waits (the next notice starts a new task);
-  `permit` is [`CONCURRENCY`]. The loop re-checks `devices::holds_web_push(id, endpoint)` right before every send: a
-  device revoked, a browser unsubscribed or an endpoint moved while the send waited gets nothing.
+  `permit` is [`CONCURRENCY`]. The loop reads `devices::web_push_current(endpoint)` right before every send: the device
+  that holds the browser **now** and the subscription it holds **now**, never the values captured when the endpoint's
+  task started, so a browser that renewed its keys or moved to another device mid-send still opens the notice (L9
+  R1/R2); a device revoked, a browser unsubscribed or an endpoint that left gets nothing.
 - `lib.rs` `queued_web_pushes()` (doc hidden) counts the pushes queued since start, which is how `tests/webpush.rs`
   knows a notice reached the queue before it lets a hung push service answer (3 tests: the flood, the latest notice, a
   revocation with sends queued).

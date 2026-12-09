@@ -14,6 +14,7 @@ import {
   loadSaved,
   resync,
   serverFrom,
+  testCopy,
   webPushCopy,
   webPushState,
   type Browser,
@@ -357,4 +358,49 @@ test("a denied prompt turns the row into 'Permiso denegado' without reopening Aj
   // Refreshed after the tap that may have answered the prompt, and when the page opens.
   assert.match(bodyOf(/async function toggle\(\) \{([\s\S]*?)\n  \}/), /permission = permissionNow\(\)/, "refreshed after enable/disable");
   assert.match(bodyOf(/onMount\(\(\) => \{([\s\S]*?)\n  \}\);/), /permission = permissionNow\(\)/, "refreshed on mount");
+});
+
+// browser-phone L15 (bug 3): an iPhone's browser subscribes (the endpoint is on `web.push.apple.com`) and still shows
+// nothing, because APNs answers `403 {"reason":"BadJwtToken"}` for a VAPID subject it refuses and hydrod only logged it.
+// "Enviar una prueba" makes that answer visible without a log, in Spanish, naming the service and its own reason.
+test("a test notification is one call, and its result is Spanish and names the service and its own reason", async () => {
+  const calls: { token: string; method: string; path: string; body?: unknown }[] = [];
+  const reply = { browsers: [{ service: "apple", status: 403, reason: "BadJwtToken" }] };
+  const server = serverFrom("device-key", (token, method, path, body) => {
+    calls.push({ token, method, path, body });
+    return Promise.resolve(reply) as Promise<never>;
+  });
+  assert.deepEqual(await server.test(), reply);
+  assert.deepEqual(calls, [{ token: "device-key", method: "POST", path: "/push/web/test", body: undefined }]);
+
+  // Every browser got it.
+  assert.equal(testCopy({ browsers: [{ service: "apple", status: 201, reason: null }] }), "Enviada");
+  assert.equal(
+    testCopy({ browsers: [{ service: "apple", status: 201, reason: null }, { service: "fcm", status: 201, reason: null }] }),
+    "Enviada",
+  );
+  // Apple refused the token: the reason is the one APNs gave, and it is the thing the user can report.
+  assert.equal(
+    testCopy({ browsers: [{ service: "apple", status: 403, reason: "BadJwtToken" }] }),
+    "El servicio de Apple rechazó la notificación: BadJwtToken",
+  );
+  // One browser refused and another took it: the refusal is what the user needs to read.
+  assert.equal(
+    testCopy({ browsers: [{ service: "apple", status: 403, reason: "BadJwtToken" }, { service: "fcm", status: 201, reason: null }] }),
+    "El servicio de Apple rechazó la notificación: BadJwtToken",
+  );
+  // A refusal without a reason still says which service and what it answered, and so does a 5xx.
+  assert.equal(testCopy({ browsers: [{ service: "mozilla", status: 400, reason: null }] }), "El servicio de Mozilla respondió 400");
+  assert.equal(testCopy({ browsers: [{ service: "windows", status: 503, reason: null }] }), "El servicio de Microsoft respondió 503");
+  // A service this build does not know is still named as a push service, never as its endpoint.
+  assert.equal(testCopy({ browsers: [{ service: "elsewhere", status: 429, reason: null }] }), "El servicio de notificaciones respondió 429");
+});
+
+test("Ajustes offers 'Enviar una prueba' while the switch is on, and shows what the push service answered", () => {
+  const component = readFileSync(new URL("../src/lib/WebPushSetting.svelte", import.meta.url), "utf8");
+  assert.match(component, /Enviar una prueba/, "the button is there");
+  // Only where there is something to send to: the two live states.
+  assert.match(component, /status === "on"[\s\S]{0,400}Enviar una prueba|copy\.on[\s\S]{0,400}Enviar una prueba/);
+  assert.match(component, /server\.test\(\)/, "it asks the daemon for a test notification");
+  assert.match(component, /testCopy\(/, "and shows the answer in Spanish");
 });
