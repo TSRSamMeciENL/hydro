@@ -334,6 +334,34 @@ tokens, codes, comment text or file contents.
 | `PUT /api/devices/self/push` | `{token}` (FCM) → 204 | 403 `owner cannot register a push token`; 400 `invalid push token` / JSON text; 401 if the device is gone | `api.rs:337-351` |
 | `DELETE /api/devices/self/push` | → 204 | 403 for owner | `api.rs:354-359` |
 
+## Web Push to a browser — `webpush.rs`
+
+The same notifications a phone's app gets, pushed to a browser through its own push service (RFC 8030/8291/8292), with
+the same privacy: a title and its state text, never the conversation, a command or a tool input.
+
+| Method path | Request → response | Errors | Code |
+|---|---|---|---|
+| `GET /api/push/web/key` | any authenticated principal → `{key}`: the VAPID public key, base64url (the uncompressed P-256 point a browser passes to `PushManager.subscribe`). The key pair is made on the first call and kept in `<state>/webpush-vapid.key` (DPAPI-protected on Windows, mode 0600 elsewhere) | 500 `error interno` when the file cannot be made or read | `api.rs` `web_push_key`, `webpush.rs` `Vapid` |
+| `POST /api/push/web` | `{endpoint, keys:{p256dh, auth}}` → 204; stored in `devices.json` with the calling device, replacing that browser's previous keys; audited `push.web.subscribe` with `{}` | 403 `el propietario no puede suscribir un navegador a las notificaciones` (paired devices only); 400 `suscripción de notificaciones inválida` (body), `endpoint de notificaciones inválido`, `la suscripción de notificaciones debe usar https`, `el servicio de notificaciones no es de confianza`, `la clave p256dh de la suscripción no es un punto P-256 válido`, `el secreto auth de la suscripción debe tener 16 bytes` (nothing stored); 409 `demasiadas suscripciones de notificaciones`; 401 as any route | `api.rs` `subscribe_web_push` |
+| `DELETE /api/push/web` | `{endpoint}` → 204 (an endpoint that was not there changed nothing); audited `push.web.unsubscribe` | 403 for the owner; 400 `suscripción de notificaciones inválida`; 401 | `api.rs` `unsubscribe_web_push` |
+
+- Paired devices only: a browser push has to end when its device is revoked, and the owner token is never revoked.
+- An endpoint must be `https`, without credentials, port or fragment, on a path, and on the services browsers push
+through (`web.push.apple.com`, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`):
+hydrod POSTs there, so any other host is refused (SSRF). `p256dh` must be a point on P-256 (a throwaway ECDH agreement
+proves it) and `auth` 16 bytes. At most 5 browsers per device, 20 together.
+- A subscription goes with its device and when its push service answers 404/410, audited `push.web.gone` with
+`{"reason":"gone"}`. Never in the audit, a log line or `GET /api/devices`: an endpoint or a key.
+- One record per notification: header (salt, record size 4096, ephemeral public key), AES-128-GCM ciphertext of
+`{title, body, console_id, space_id, state, priority}`, `0x02` delimiter. Headers: `TTL: 3600`,
+`Content-Encoding: aes128gcm`, `Authorization: vapid t=<ES256 JWT>, k=<public key>` (`aud` the service's origin, `exp`
+12 h, `sub` `mailto:hydro@localhost`: no real address leaves the machine), `Urgency: high` for a waiting agent or an
+error, `normal` for a finished or cancelled turn (the payload's `priority` too). No `approval_id`: iOS web push has no
+action buttons and only the UI answers a request.
+- Sent in the push worker's own tasks ([`push::CONCURRENCY`] at once), off the hook's and the monitor's locks; a failure
+logs the device id and the status only and blocks no other channel.
+
+
 ## Permission requests — `POST /api/approvals/{id}` (any: owner token or a paired device key)
 
 Claude's `PermissionRequest` answered from a phone (`agent-state-precision.md` S10, `approve.rs`). The route sits inside
@@ -377,7 +405,7 @@ so older clients are unaffected.
 `agent` fields other than the ids are `null` when the console has no agent; `hooks` is omitted for agents without
 hooks. Notify titles: `<Label> is waiting in <space>` / `<Label> finished in <space>`; default bodies
 `Waiting for your input` / `Finished its turn` (`lib.rs:392-405`). The push worker sends every `notify` to devices
-with push tokens (`lib.rs:918-934`).
+with push tokens (`lib.rs:918-934`) and to their browsers through Web Push (`webpush.rs`).
 
 ## Hooks — `POST /api/hooks/{agent}` (`api.rs:553-586`, `hooks.rs`)
 

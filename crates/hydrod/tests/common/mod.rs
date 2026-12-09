@@ -32,6 +32,7 @@ pub fn config(state_dir: &Path) -> Config {
         hooks_dirs: Some(hydrod::hooks::install::Dirs::at(state_dir.join("home"))),
         tailscale: std::sync::Arc::new(NoTailscale),
         push: std::sync::Arc::new(NoGoogle),
+        web_push: std::sync::Arc::new(NoWebPush),
         // Tests never reach GitHub either: a test that signs in points these at a local fake.
         github_api: hydrod::updates::API.into(),
         github_web: hydrod::updates::WEB.into(),
@@ -57,6 +58,18 @@ impl hydrod::push::Transport for NoGoogle {
     }
     fn send(&self, _: String, _: String, _: serde_json::Value) -> futures_util::future::BoxFuture<'static, anyhow::Result<hydrod::push::Reply>> {
         Box::pin(async { anyhow::bail!("tests never call Google") })
+    }
+}
+
+/// Tests never reach a browser's push service either: by default every Web Push call fails.
+pub struct NoWebPush;
+
+impl hydrod::webpush::Transport for NoWebPush {
+    fn send(
+        &self,
+        _: hydrod::webpush::Request,
+    ) -> futures_util::future::BoxFuture<'static, anyhow::Result<hydrod::push::Reply>> {
+        Box::pin(async { anyhow::bail!("tests never call a push service") })
     }
 }
 

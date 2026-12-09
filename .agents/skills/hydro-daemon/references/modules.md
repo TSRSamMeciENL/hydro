@@ -16,7 +16,7 @@ you rely on one.
 | Subagents and background jobs of a console's Pi, and their cancel channel | `src/helpers.rs`, `api.rs` `list_helpers`/`cancel_helper`/`helpers_poll` |
 | Process tree, kill, ancestors | `src/procs.rs:45,145,177` |
 | Auth, devices, pairing, lockout | `src/auth.rs:63`, `src/devices.rs:163`, `src/pairing.rs:26`, `src/limit.rs:8-10` |
-| Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/tailscale.rs:22` |
+| Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/webpush.rs` (Web Push to browsers), `src/tailscale.rs:22` |
 | Updates (GitHub sign-in, access, check, install), DPAPI | `src/updates.rs:33-55,213,255,417`, `src/dpapi.rs:8` |
 | WSL paths, distros, console commands | `src/wsl.rs:21,42,82,250` |
 | Console kinds (`GET /api/shells`), Git Bash probe | `src/shells.rs:25,43,64` (`override_probe` is a test hook) |
@@ -316,6 +316,11 @@ you rely on one.
   `PERSIST_EVERY` 60 s for use timestamps; `flush` on shutdown.
 - `register`, `rename`, `revoke` (sets `revoked_at` once and drops the push token), `set_push_token`,
   `drop_push_token`, `push_targets`, `authenticate` (compares against every record).
+- Web Push: each record also holds `web_push: Vec<webpush::Subscription>` (`endpoint`, `p256dh`, `auth`), written by
+  `add_web_push` (replacing the same endpoint's keys; bounded by `webpush::MAX_PER_DEVICE` and `MAX_TOTAL` through
+  `Subscribed::{Added, Replaced, Unchanged, Full}`), removed by `remove_web_push`/`drop_web_push` (a push service that
+  answered 404/410) and dropped with the device by `revoke`. Every browser of every unrevoked device comes from
+  `web_push_targets`. Never listed: `GET /api/devices` shows the `Device` fields only.
 - Saves are atomic (`.json.tmp` + rename) and roll back in memory on failure. `rfc3339` (`:199`) gives
   millisecond UTC.
 
@@ -385,6 +390,29 @@ you rely on one.
   clears the cached access token.
 - `setup` copies the file through a temp file and a rename (mode 0600 on Unix; plain write on Windows, inside the
   user's profile) and audits `push.configured`. `status` never shows secrets.
+
+## webpush.rs — Web Push to a browser
+
+- The same notification as `push.rs` ([`Notice`]), sent to the browsers a paired device subscribed: RFC 8030 request,
+  RFC 8291 `aes128gcm` payload, RFC 8292 VAPID token. Same privacy: `{title, body, console_id, space_id, state,
+  priority}` and nothing of the conversation, a command or a tool input; no `approval_id` (iOS web push has no action
+  buttons).
+- Constants: `VAPID_FILE` (the key file), `SALT_LEN`/`AUTH_LEN` 16, `P256DH_LEN` 65, `RECORD_SIZE` 4096,
+  `MAX_PER_DEVICE` 5, `MAX_TOTAL` 20, `ENDPOINT_MAX` 1024, `JWT_TTL` 12 h, `SUBJECT` `mailto:hydro@localhost`, `TTL`
+  `3600`, `TIMEOUT` 15 s, `SERVICES` (allowlist: apple, fcm, mozilla, Windows push).
+- `Vapid` (`load_or_create`, `public_key`, `authorization`): a P-256 ECDSA pair ring makes on first use, kept as PKCS#8
+  in the state dir (DPAPI on Windows, 0600 elsewhere, temp file + rename) and in memory by `WebPush`; `authorization`
+  signs an ES256 JWT (`aud` the service's origin, `exp` 12 h, `sub` `SUBJECT`) and returns `vapid t=<token>, k=<key>`.
+- `check(endpoint, p256dh, auth)` → `Subscription` or `Invalid` (each with a Spanish `message()`): `https`, no
+  credentials, port or fragment, on a path, on `SERVICES`; `p256dh` a point on P-256 (`on_the_curve` proves it with a
+  throwaway agreement); `auth` 16 bytes. The SSRF guard: hydrod POSTs to whatever an endpoint names.
+- `record(keys, plaintext, salt, ecdh_secret, as_public)` is the RFC 8291 derivation (HKDF-SHA256 IKM/CEK/nonce,
+  AES-128-GCM, header salt + record size + key, `0x02` delimiter), pinned by its Appendix A vector in the unit tests;
+  `encrypt` adds the ephemeral key and the agreement. `urgency`: `high` for a waiting agent or an error, `normal` for a
+  finished or cancelled turn, from the `AgentState` `lib.rs` `push_web` looks up; `payload` carries it and `state`.
+- `Transport` (`Request` → `Reply`) is the seam: `Http` (reqwest/rustls, `TIMEOUT`, `e.without_url()` so no failure
+  quotes an endpoint), `NoWebPush` in `tests/common`, a recorder in `tests/webpush.rs`. `Outcome::{Sent, Gone, Failed}`;
+  `Gone` (404/410) drops the subscription and audits `push.web.gone`.
 
 ## updates.rs — in-app updates
 
