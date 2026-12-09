@@ -19,6 +19,7 @@ use hydro_proto::{
     PairingCode,
     Preferences,
     ProcInfo, ProcessReport, PushToken, RenameConsole, RenameDevice, RenameSpace, ReorderConsoles, ServerMsg, Space,
+    WebPushEndpoint, WebPushKey, WebPushSubscription,
 };
 use serde_json::json;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -27,7 +28,7 @@ use uuid::Uuid;
 
 use crate::console::{Client, Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{agents, attachments, audit, auth, browse, files, git, github, helpers, hooks, pairing, push, reveal, updates, wsl, Daemon};
+use crate::{agents, attachments, audit, auth, browse, devices, files, git, github, helpers, hooks, pairing, push, reveal, updates, webpush, wsl, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -39,6 +40,12 @@ const DEVICE_FIELD_MAX: usize = 64;
 const CONSOLE_NAME_MAX: usize = 64;
 /// The one body `PUT /api/preferences` accepts; anything else is rejected as a whole, leaving the stored value alone.
 const PREFERENCES_BODY: &str = "el cuerpo debe ser {\"show_ignored\": true|false}";
+/// What `POST`/`DELETE /api/push/web` answer when the body is not a subscription at all.
+const WEB_PUSH_BODY: &str = "suscripción de notificaciones inválida";
+/// A paired device's browser only: the owner token is not revocable, and a browser push has to end when its device does.
+const WEB_PUSH_OWNER: &str = "el propietario no puede suscribir un navegador a las notificaciones";
+/// Both bounds are [`webpush::MAX_PER_DEVICE`] and [`webpush::MAX_TOTAL`].
+const WEB_PUSH_FULL: &str = "demasiadas suscripciones de notificaciones";
 /// How long an attaching client has to send its size before its replay goes out anyway: a client that never sends one
 /// (an older client, a phone) still sees the console's screen.
 const REPLAY_GRACE: Duration = Duration::from_millis(200);
@@ -116,6 +123,8 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/devices/{id}", patch(rename_device).delete(revoke_device))
         .route("/devices/pairing", post(create_pairing))
         .route("/devices/self/push", put(register_push).delete(remove_push))
+        .route("/push/web", post(subscribe_web_push).delete(unsubscribe_web_push))
+        .route("/push/web/key", get(web_push_key))
         .route("/approvals/{id}", post(decide_approval))
         .route("/audit", get(list_audit))
         .route("/audit.csv", get(export_audit))
@@ -556,6 +565,52 @@ async fn remove_push(Extension(principal): Extension<auth::Principal>, who: auth
     let (id, name) = push_device(&principal)?;
     let set = d.set_push_token(id, name, None, who.ip).await.map_err(ApiErr::internal)?;
     set.ok_or_else(ApiErr::unauthorized)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The calling device's id and name; the owner gets `403 the owner cannot subscribe a browser`: a browser push has to
+/// end when its device is revoked, and the owner token is the one key that cannot be revoked.
+fn web_push_device(principal: &auth::Principal) -> ApiResult<(Uuid, &str)> {
+    match principal {
+        auth::Principal::Device { id, name } => Ok((*id, name)),
+        auth::Principal::Owner => Err(ApiErr::forbidden(WEB_PUSH_OWNER)),
+    }
+}
+
+/// The VAPID public key a browser subscribes with (any authenticated principal: it is public, and the key pair is made
+/// the first time it is asked for).
+async fn web_push_key(State(d): State<Daemon>) -> ApiResult<Json<WebPushKey>> {
+    let key = d.web_push_key().map_err(ApiErr::internal)?;
+    Ok(Json(WebPushKey { key }))
+}
+
+/// Subscribes the calling device's browser to Web Push, replacing that browser's previous keys.
+async fn subscribe_web_push(
+    Extension(principal): Extension<auth::Principal>,
+    who: auth::Who,
+    State(d): State<Daemon>,
+    req: Result<Json<WebPushSubscription>, JsonRejection>,
+) -> ApiResult<StatusCode> {
+    let (id, name) = web_push_device(&principal)?;
+    let Json(req) = req.map_err(|_| ApiErr::bad_request(WEB_PUSH_BODY))?;
+    let subscription = webpush::check(&req.endpoint, &req.keys.p256dh, &req.keys.auth).map_err(|e| ApiErr::bad_request(e.message()))?;
+    match d.add_web_push(id, name, subscription, who.ip).await.map_err(ApiErr::internal)? {
+        Some(devices::Subscribed::Full) => Err(ApiErr(StatusCode::CONFLICT, WEB_PUSH_FULL.into())),
+        Some(_) => Ok(StatusCode::NO_CONTENT),
+        None => Err(ApiErr::unauthorized()),
+    }
+}
+
+/// Stops pushing to one of the calling device's browsers.
+async fn unsubscribe_web_push(
+    Extension(principal): Extension<auth::Principal>,
+    who: auth::Who,
+    State(d): State<Daemon>,
+    req: Result<Json<WebPushEndpoint>, JsonRejection>,
+) -> ApiResult<StatusCode> {
+    let (id, name) = web_push_device(&principal)?;
+    let Json(req) = req.map_err(|_| ApiErr::bad_request(WEB_PUSH_BODY))?;
+    d.remove_web_push(id, name, &req.endpoint, who.ip).await.map_err(ApiErr::internal)?.ok_or_else(ApiErr::unauthorized)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
