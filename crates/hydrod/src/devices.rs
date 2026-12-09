@@ -257,10 +257,24 @@ impl Devices {
         active.filter(|r| r.web_push.iter().any(|s| s.endpoint == endpoint)).map(|r| r.device.clone()).next()
     }
 
-    /// Whether the device `id` is still unrevoked and still holds the browser `endpoint`: a queued push is sent only
-    /// while it is, so a revoked device or a browser that left gets nothing.
-    pub fn holds_web_push(&self, id: Uuid, endpoint: &str) -> bool {
-        self.records.iter().any(|r| r.device.id == id && r.device.revoked_at.is_none() && r.web_push.iter().any(|s| s.endpoint == endpoint))
+    /// The unrevoked device holding the browser `endpoint` **now**, with the subscription it holds now: the keys the
+    /// browser last gave it. A queued push is built from these, never from the ones the endpoint had when its send was
+    /// queued, so a browser that renewed its keys or moved to another device mid-send still opens the notification. A
+    /// device revoked, a browser unsubscribed or an endpoint that left gets nothing: `None`.
+    pub fn web_push_current(&self, endpoint: &str) -> Option<(Uuid, crate::webpush::Subscription)> {
+        let active = self.records.iter().filter(|r| r.device.revoked_at.is_none());
+        active
+            .filter_map(|r| r.web_push.iter().find(|s| s.endpoint == endpoint).map(|s| (r.device.id, s.clone())))
+            .next()
+    }
+
+    /// The browsers a device holds now, in subscription order: what a test notification is sent to.
+    pub fn web_push_of(&self, id: Uuid) -> Vec<crate::webpush::Subscription> {
+        self.records
+            .iter()
+            .find(|r| r.device.id == id && r.device.revoked_at.is_none())
+            .map(|r| r.web_push.clone())
+            .unwrap_or_default()
     }
 
     /// The unrevoked device holding `key`, with its use recorded; `None` leaves the registry untouched.

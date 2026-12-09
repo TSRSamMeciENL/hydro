@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { countdown, deviceLabel, isLoopback, normalizeCode, normalizeUrl, pairError, pairPayload, pairWith, parsePairing, pcLabel, withAddress } from "../src/lib/pairing.ts";
+import { countdown, deviceLabel, isLoopback, normalizeCode, normalizeUrl, pairError, pairPayload, pairWith, parsePairing, pcLabel, sameMachine, withAddress } from "../src/lib/pairing.ts";
 
 test("the pairing QR content gives the machine's address and the code", () => {
   assert.deepEqual(parsePairing("hydro://pair?url=http://100.88.12.4:7420&code=HYD-7K2P-91QX"), { url: "http://100.88.12.4:7420", code: "HYD-7K2P-91QX" });
@@ -87,6 +87,15 @@ test("a pairing address on loopback is one a phone cannot reach", () => {
   assert.equal(isLoopback("http://[::1]:7420"), true);
   assert.equal(isLoopback("http://100.125.66.87:7420"), false);
   assert.equal(isLoopback("http://fl-pc.tail1.ts.net:7420"), false);
+});
+
+test("the browser's own machine needs no address, only the code (browser-phone L15 bug 1)", () => {
+  assert.equal(sameMachine("https://desktop-lr7io7a.tailcbf793.ts.net", "https://desktop-lr7io7a.tailcbf793.ts.net/"), true, "the page that serves the UI is the machine pairing it");
+  assert.equal(sameMachine("http://127.0.0.1:7420", "http://127.0.0.1:7420"), true);
+  assert.equal(sameMachine("http://desktop-lr7io7a.tailcbf793.ts.net", "https://desktop-lr7io7a.tailcbf793.ts.net"), true, "tailscale serve puts https in front of the same daemon");
+  assert.equal(sameMachine("http://otro-pc:7420", "https://desktop-lr7io7a.tailcbf793.ts.net"), false);
+  assert.equal(sameMachine("http://127.0.0.1:7421", "http://127.0.0.1:7420"), false, "another port is another daemon");
+  assert.equal(sameMachine("", "http://127.0.0.1:7420"), false, "nothing typed yet is no machine");
 });
 
 test("the owner's reachable address replaces the daemon's, keeping its port unless one is given", () => {

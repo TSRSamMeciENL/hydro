@@ -356,6 +356,7 @@ the same privacy: a title and its state text, never the conversation, a command 
 | `GET /api/push/web/key` | any authenticated principal → `{key}`: the VAPID public key, base64url (the uncompressed P-256 point a browser passes to `PushManager.subscribe`). The key pair is made on the first call and kept in `<state>/webpush-vapid.key` (DPAPI-protected on Windows, mode 0600 elsewhere) | 500 `error interno` when the file cannot be made or read | `api.rs` `web_push_key`, `webpush.rs` `Vapid` |
 | `POST /api/push/web` | `{endpoint, keys:{p256dh, auth}}` → 204; stored in `devices.json` with the calling device, replacing that browser's previous keys; audited `push.web.subscribe` with `{}` | 403 `el propietario no puede suscribir un navegador a las notificaciones` (paired devices only); 400 `suscripción de notificaciones inválida` (body), `endpoint de notificaciones inválido`, `la suscripción de notificaciones debe usar https`, `el servicio de notificaciones no es de confianza`, `la clave p256dh de la suscripción no es un punto P-256 válido`, `el secreto auth de la suscripción debe tener 16 bytes` (nothing stored); 409 `demasiadas suscripciones de notificaciones`; 401 as any route | `api.rs` `subscribe_web_push` |
 | `DELETE /api/push/web` | `{endpoint}` → 204 (an endpoint that was not there changed nothing); audited `push.web.unsubscribe` | 403 for the owner; 400 `suscripción de notificaciones inválida`; 401 | `api.rs` `unsubscribe_web_push` |
+| `POST /api/push/web/test` | no body → 200 `{browsers:[{service, status, reason?}]}`, one entry per browser the calling device holds: the push service's own HTTP status and, for a 4xx, its `reason` (`BadJwtToken`); audited `push.web.test` with `{"browsers":[{service, status, reason?}]}` | 403 for the owner; 409 `este dispositivo no tiene notificaciones suscritas`; 429 `demasiadas pruebas de notificaciones, espera un minuto` (3 a minute per device, nothing sent); 401 | `api.rs` `test_web_push`, `lib.rs` `send_web_test`, `limit.rs` `Quota` |
 
 - Paired devices only: a browser push has to end when its device is revoked, and the owner token is never revoked.
 - An endpoint must be `https`, without credentials, port or fragment, on a path, and on the services browsers push
@@ -367,9 +368,15 @@ proves it) and `auth` 16 bytes. At most 5 browsers per device, 20 together.
 - One record per notification: header (salt, record size 4096, ephemeral public key), AES-128-GCM ciphertext of
 `{title, body, console_id, space_id, state, priority}`, `0x02` delimiter. Headers: `TTL: 3600`,
 `Content-Encoding: aes128gcm`, `Authorization: vapid t=<ES256 JWT>, k=<public key>` (`aud` the service's origin, `exp`
-12 h, `sub` `mailto:hydro@localhost`: no real address leaves the machine), `Urgency: high` for a waiting agent or an
-error, `normal` for a finished or cancelled turn (the payload's `priority` too). No `approval_id`: iOS web push has no
-action buttons and only the UI answers a request.
+12 h, `sub` `https://github.com/Hydro-APP/hydro`: an `https` URL, never a mailbox and never this machine's name. Apple
+refuses a subject it cannot use — a `@localhost` one, which this was, with `403 {"reason":"BadJwtToken"}` and no
+notification on an iPhone — and an `exp` "more than one day into the future"; see `webpush.rs` `SUBJECT`),
+`Urgency: high` for a waiting agent or an error, `normal` for a finished or cancelled turn (the payload's `priority`
+too). No `approval_id`: iOS web push has no action buttons and only the UI answers a request.
+- What a push service answered is reported, not only logged: `POST /api/push/web/test` sends `{title:"Hydro",
+body:"Prueba de notificación", priority:"high"}` (no `console_id`, so a tap only opens Hydro) to the calling device's
+browsers and answers with each service's status and, for a 4xx, its `reason` — which is how `BadJwtToken` becomes
+visible in Ajustes. Never an endpoint, a key or the token.
 - Sent in the push worker's own tasks ([`push::CONCURRENCY`] at once), off the hook's and the monitor's locks; a failure
 logs the device id and the status only and blocks no other channel.
 

@@ -42,6 +42,19 @@ export function parsePairing(text: string): { url: string; code: string } | null
   return url && code ? { url, code } : null;
 }
 
+/** Whether the browser is already on the machine it would pair with (the page that serves the UI, a pairing link, the
+ *  installed app): then its address needs no typing, only the code. The port is part of the machine; the scheme is not,
+ *  because `tailscale serve` puts https in front of the same daemon (browser-phone L15 bug 1). */
+export function sameMachine(url: string, origin: string): boolean {
+  const machine = normalizeUrl(url);
+  if (!machine) return false;
+  try {
+    return new URL(machine).host === new URL(origin).host;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether a phone could not reach this address: it points back at the computer itself. */
 export function isLoopback(url: string): boolean {
   try {

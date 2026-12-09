@@ -8,6 +8,7 @@
   import {
     dismissHint,
     hintDismissed,
+    hintNote,
     installHint,
     isStandalone,
     onInstallPrompt,
@@ -60,6 +61,7 @@
       <b>Instala Hydro</b>
       {#if hint === "ios"}
         <span>Toca <b>Compartir</b> y luego <b>Agregar a pantalla de inicio</b>.</span>
+        <span class="soon">{hintNote("ios")}</span>
       {:else}
         <span>Se abre como una app, sin la barra del navegador.</span>
       {/if}
@@ -78,5 +80,6 @@
   .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12.5px; line-height: 17px; color: var(--on-surface-variant); }
   .tx b { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--on-surface); }
   .tx span b { font-weight: 600; color: var(--on-surface); }
+  .tx .soon { color: var(--outline); }
   .go { flex: none; min-height: 32px; padding: 0 14px; border: 0; border-radius: var(--r-full); background: var(--primary); color: var(--on-primary); font: 600 12.5px/1 var(--font); }
 </style>

@@ -244,6 +244,8 @@ struct Inner {
     web_push: webpush::WebPush,
     /// The notices waiting for each of those browsers ([`webpush::Queue`]).
     web_queue: webpush::Queue,
+    /// How many of the diagnostic test notifications each device spent (`POST /api/push/web/test`).
+    web_tests: Mutex<limit::Quota>,
     /// How many browser pushes have been queued since the daemon started, for `queued_web_pushes`.
     web_pushes: std::sync::atomic::AtomicUsize,
     /// GitHub sign-in, access and update state for this machine.
@@ -293,6 +295,16 @@ struct Accepted {
     /// The count could not be known when the hook settled (no distro's process list has been read yet, or the last
     /// one is too old to trust): its notification is held rather than sent for a count of 0 nobody observed.
     unknown: bool,
+}
+
+/// What the diagnostic notification of `POST /api/push/web/test` came to.
+pub(crate) enum WebTest {
+    /// One answer per browser the device holds, in subscription order.
+    Answers(Vec<webpush::Answer>),
+    /// The device asked for more test notifications than a minute allows.
+    TooSoon,
+    /// The device holds no browser to send to.
+    NoBrowsers,
 }
 
 impl Daemon {
@@ -362,6 +374,7 @@ impl Daemon {
                 push,
                 web_push,
                 web_queue: webpush::Queue::new(),
+                web_tests: Mutex::new(limit::Quota::default()),
                 web_pushes: std::sync::atomic::AtomicUsize::new(0),
                 updates,
                 reveal: Mutex::new(Arc::new(reveal::Explorer)),
@@ -1341,7 +1354,7 @@ impl Daemon {
         // The notification's own state, the one `/api/events` streams, read here once, before any push is dispatched:
         // what a browser's payload says about its agent. The urgency follows the notice (`webpush::urgency`).
         let state = self.console(notice.console_id).and_then(|console| self.agent_of(&console)).map(|agent| agent.state);
-        for (device_id, subscription) in browsers {
+        for (_, subscription) in browsers {
             let endpoint = subscription.endpoint.clone();
             self.inner.web_pushes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let Some(slot) = self.inner.web_queue.push(&endpoint, Arc::clone(notice), state) else { continue };
@@ -1349,11 +1362,12 @@ impl Daemon {
             tokio::spawn(async move {
                 while let Some((notice, state)) = d.inner.web_queue.take(&endpoint, &slot) {
                     let _permit = d.inner.web_queue.permit().await;
-                    // Right before sending: the device may have been revoked, the browser unsubscribed, or the
-                    // endpoint moved to another device while this send waited for its turn.
-                    if !d.inner.devices.lock().await.holds_web_push(device_id, &endpoint) {
-                        continue;
-                    }
+                    // Right before sending: the browser may have renewed its keys, moved to another device,
+                    // unsubscribed, or its device been revoked while this send waited for its turn. The notice goes
+                    // to the device that holds the endpoint now and is encrypted for the keys it has now (L9 R1/R2),
+                    // never to the values this task started with.
+                    let current = d.inner.devices.lock().await.web_push_current(&endpoint);
+                    let Some((device_id, subscription)) = current else { continue };
                     if d.inner.web_push.send(device_id, &subscription, &notice, state).await != webpush::Outcome::Gone {
                         continue;
                     }
@@ -1368,6 +1382,54 @@ impl Daemon {
                 }
             });
         }
+    }
+
+    /// Sends the diagnostic notification of `POST /api/push/web/test` to every browser the device `id` holds now, and
+    /// answers with what each push service said. `None` when there is no such unrevoked device. The device's quota
+    /// ([`limit::TEST_MAX`] a minute) is spent before anything is sent, so a refused press sends nothing; a device with
+    /// no browser is told so without spending any of it.
+    async fn send_web_test(&self, id: Uuid) -> anyhow::Result<Option<WebTest>> {
+        let browsers = self.inner.devices.lock().await.web_push_of(id);
+        if browsers.is_empty() {
+            return Ok(Some(WebTest::NoBrowsers));
+        }
+        if !self.inner.web_tests.lock().unwrap().spend(id, self.inner.clock.now()) {
+            return Ok(Some(WebTest::TooSoon));
+        }
+        let mut answers = Vec::with_capacity(browsers.len());
+        for subscription in browsers {
+            // One at a time, each within the same bound as a notification's sends: a test never makes another browser
+            // wait longer than the push service takes to answer.
+            let _permit = self.inner.web_queue.permit().await;
+            // A push service that answers nothing (a timeout, a refused connection) is that browser's own answer, never
+            // a failed test: the other browsers' answers are still reported and the press is still audited.
+            let answer = match self.inner.web_push.test(&subscription).await {
+                Ok(reply) => webpush::answer(&subscription.endpoint, &reply),
+                Err(e) => {
+                    tracing::warn!("the web push test got no answer: {e:#}");
+                    webpush::unanswered(&subscription.endpoint)
+                }
+            };
+            // An endpoint is only stored when its host is one of `webpush::SERVICES`, so `None` cannot happen; it is
+            // still no reason to quote the endpoint in an error.
+            let Some(answer) = answer else {
+                anyhow::bail!("una suscripción guardada no nombra un servicio de notificaciones conocido")
+            };
+            // A service that no longer knows the subscription (RFC 8030 §5) has forgotten it, exactly as a
+            // notification's send finds out: the browser is dropped and audited `push.web.gone`, so the user can
+            // switch notifications on again instead of keeping a subscription nothing will ever reach.
+            if answer.status == 404 || answer.status == 410 {
+                match self.inner.devices.lock().await.drop_web_push(id, &subscription.endpoint) {
+                    Ok(Some(device)) => {
+                        self.audit("push.web.gone", AuditActor::Device { id, name: device.name }, None, json!({ "reason": "gone" }));
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("cannot drop device {id}'s browser subscription: {e:#}"),
+                }
+            }
+            answers.push(answer);
+        }
+        Ok(Some(WebTest::Answers(answers)))
     }
 
     /// Writes an audit event; a failed write is logged, never returned.

@@ -59,10 +59,17 @@ pub const MAX_PER_DEVICE: usize = 5;
 pub const MAX_TOTAL: usize = 20;
 /// How long a VAPID token is valid (RFC 8292 allows at most 24 hours).
 pub const JWT_TTL: u64 = 12 * 3600;
-/// The token's `sub`: who a push service can reach about this sender. `.localhost` never resolves to a mailbox
-/// (RFC 6761), so it names the daemon itself and never a real person's address, which is what would travel to Apple,
-/// Google or Mozilla otherwise.
-pub const SUBJECT: &str = "mailto:hydro@localhost";
+/// How long a minted token is reused for its push service: Apple asks that a token not be refreshed more often than once
+/// an hour ("Sending web push notifications in web apps and browsers"), so one is signed at most hourly per service, and
+/// a cached token still has [`JWT_TTL`] minus this on its `exp` (11 hours) when it is replaced.
+pub const JWT_REFRESH: Duration = Duration::from_secs(3600);
+/// The token's `sub`: who a push service can reach about this sender, as an `https` URL that names the project (its
+/// public repository, which is where an operator of a push service would look). Apple takes a URL or a `mailto:`, and
+/// refuses a subject it cannot use with `403 {"reason":"BadJwtToken"}` ("Sending web push notifications in web apps
+/// and browsers", the `BadJwtToken` row); a `@localhost` mailbox is one of them (web-push-libs/web-push#947), which is
+/// why the daemon does not name one. Never a real person's address, and never this machine's name either: an address
+/// is what would otherwise travel to Apple, Google or Mozilla with every push.
+pub const SUBJECT: &str = "https://github.com/Hydro-APP/hydro";
 /// How long a push service keeps an undelivered notification: the same hour FCM gets.
 const TTL: &str = "3600";
 /// How many browsers hydrod pushes to at once: as many as it may hold, because a browser's push service must never
@@ -201,6 +208,49 @@ pub enum Outcome {
     Failed,
 }
 
+/// One push service's answer to the diagnostic send of `POST /api/push/web/test`: never the endpoint it was for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    /// The service's short name from [`SERVICES`]: `apple`, `fcm`, `mozilla` or `windows`.
+    pub service: &'static str,
+    /// The HTTP status it answered.
+    pub status: u16,
+    /// Why it refused, for a 4xx (Apple: `BadJwtToken`), so the user can see it without a log.
+    pub reason: Option<String>,
+}
+
+/// The answer a push service gave a request, named for the service the endpoint belongs to.
+pub fn answer(endpoint: &str, reply: &Reply) -> Option<Answer> {
+    let service = service(&endpoint_authority(endpoint).ok()?)?;
+    Some(Answer { service, status: reply.status, reason: refusal(reply.status, &reply.body) })
+}
+
+/// What is reported for a browser whose push service gave no answer at all (a timeout, a refused connection): status
+/// `0`, RFC 8030 has no status for "nothing came back", and the reason `sin respuesta` in Spanish, the only language the
+/// user reads. Never a zero HTTP status a service sent.
+pub const NO_REPLY: &str = "sin respuesta";
+
+/// The answer to give when the push service answered nothing, named for the service the endpoint belongs to.
+pub fn unanswered(endpoint: &str) -> Option<Answer> {
+    let service = service(&endpoint_authority(endpoint).ok()?)?;
+    Some(Answer { service, status: 0, reason: Some(NO_REPLY.to_string()) })
+}
+
+/// Why a push service refused a push, for a 4xx: its own `reason` out of the JSON it answers with (Apple:
+/// `{"reason":"BadJwtToken"}`). Anything else in that body, and any body that is not a short printable reason, is
+/// dropped: a push service never makes the daemon quote a payload of its own.
+pub fn refusal(status: u16, body: &str) -> Option<String> {
+    if !(400..500).contains(&status) {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let reason = value.get("reason")?.as_str()?.trim().to_string();
+    let printable = !reason.is_empty()
+        && reason.len() <= 64
+        && reason.bytes().all(|b| b.is_ascii_alphanumeric() || b" -_.:".contains(&b));
+    printable.then_some(reason)
+}
+
 /// The VAPID signing key of this daemon (RFC 8292).
 pub struct Vapid {
     key: EcdsaKeyPair,
@@ -239,7 +289,14 @@ fn endpoint_authority(endpoint: &str) -> Result<String, Invalid> {
     if !path.starts_with('/') || path.len() < 2 || path.contains('#') {
         return Err(Invalid::Endpoint);
     }
-    Ok(host.to_string())
+    // A host names the same push service in any case; the token's `aud` is that service's origin, lowercase.
+    Ok(host.to_ascii_lowercase())
+}
+
+/// The `aud` of a VAPID token for `endpoint`: `https://` and the push service's authority, never a path. Every browser
+/// of one push service shares it, which is what lets one token serve them all ([`WebPush::authorization`]).
+fn audience(endpoint: &str) -> Result<String, Invalid> {
+    Ok(format!("https://{}", endpoint_authority(endpoint)?))
 }
 
 /// Whether `bytes` is an uncompressed P-256 point (SEC 1 §2.3.3). ring refuses one that is not on the curve, so a
@@ -288,6 +345,13 @@ pub fn payload(notice: &Notice, state: Option<AgentState>) -> Vec<u8> {
     })
     .to_string()
     .into_bytes()
+}
+
+/// The JSON of the notification `POST /api/push/web/test` sends: the title and text the user sees when they press
+/// "Enviar una prueba", and no console, so a tap only brings Hydro forward (`ui/public/sw.js` opens `#console=<id>` for
+/// the ids a payload names).
+pub fn test_payload() -> Vec<u8> {
+    json!({ "title": "Hydro", "body": "Prueba de notificación", "priority": "high" }).to_string().into_bytes()
 }
 
 /// RFC 8291 `aes128gcm`: one record holding `plaintext`, for `subscription`, with a fresh ephemeral key and `salt`.
@@ -394,11 +458,16 @@ impl Vapid {
 
     /// `vapid t=<token>, k=<public key>` for a POST to `endpoint`, issued at `now`.
     pub fn authorization(&self, endpoint: &str, now: SystemTime) -> anyhow::Result<String> {
-        let authority = endpoint_authority(endpoint).map_err(|_| anyhow::anyhow!("el endpoint de la suscripción no sirve"))?;
+        let audience = audience(endpoint).map_err(|_| anyhow::anyhow!("el endpoint de la suscripción no sirve"))?;
+        self.sign(&audience, now)
+    }
+
+    /// `vapid t=<token>, k=<public key>` for the push service `audience` (`https://` and its authority), issued at
+    /// `now`: an ES256 JWT whose `aud` is that service, so a token for one service is useless at another.
+    fn sign(&self, audience: &str, now: SystemTime) -> anyhow::Result<String> {
         let iat = now.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let header = URL_SAFE_NO_PAD.encode(json!({ "alg": "ES256", "typ": "JWT" }).to_string());
-        // `aud` is the origin of the service this token is for: a token for one service is useless at another.
-        let claims = json!({ "aud": format!("https://{authority}"), "exp": iat + JWT_TTL, "iat": iat, "sub": SUBJECT });
+        let claims = json!({ "aud": audience, "exp": iat + JWT_TTL, "iat": iat, "sub": SUBJECT });
         let input = format!("{header}.{}", URL_SAFE_NO_PAD.encode(claims.to_string()));
         let signature = self
             .key
@@ -512,11 +581,20 @@ pub struct WebPush {
     clock: Arc<Clock>,
     /// The VAPID key pair, read (or made) once.
     vapid: Mutex<Option<Arc<Vapid>>>,
+    /// The `Authorization` header each push service was last given, with when it was signed: a token is reused for
+    /// [`JWT_REFRESH`], so a service is never handed a freshly minted one more often than Apple allows.
+    tokens: Mutex<std::collections::HashMap<String, (String, SystemTime)>>,
 }
 
 impl WebPush {
     pub fn new(state_dir: &Path, transport: Arc<dyn Transport>, clock: Arc<Clock>) -> Self {
-        Self { state_dir: state_dir.to_path_buf(), transport, clock, vapid: Mutex::new(None) }
+        Self {
+            state_dir: state_dir.to_path_buf(),
+            transport,
+            clock,
+            vapid: Mutex::new(None),
+            tokens: Mutex::new(std::collections::HashMap::new()),
+        }
     }
 
     /// The VAPID public key a browser subscribes with (its `applicationServerKey`); makes the key pair on first use.
@@ -537,38 +615,12 @@ impl WebPush {
 
     /// Pushes `notice` to one browser. A failure is logged without its endpoint, and never reaches another channel.
     pub async fn send(&self, device_id: Uuid, subscription: &Subscription, notice: &Notice, state: Option<AgentState>) -> Outcome {
-        let vapid = match self.vapid() {
-            Ok(vapid) => vapid,
+        let request = match self.request(subscription, &payload(notice, state), urgency(notice.priority)) {
+            Ok(request) => request,
             Err(e) => {
                 tracing::warn!("web push to device {device_id} not sent: {e:#}");
                 return Outcome::Failed;
             }
-        };
-        let mut salt = [0u8; SALT_LEN];
-        let authorization = match vapid.authorization(&subscription.endpoint, self.clock.wall()) {
-            Ok(authorization) => authorization,
-            Err(e) => {
-                tracing::warn!("web push to device {device_id} not sent: {e:#}");
-                return Outcome::Failed;
-            }
-        };
-        if SystemRandom::new().fill(&mut salt).is_err() {
-            tracing::warn!("web push to device {device_id} not sent: no random salt");
-            return Outcome::Failed;
-        }
-        let body = match encrypt(subscription, &payload(notice, state), salt) {
-            Ok(body) => body,
-            Err(e) => {
-                tracing::warn!("web push to device {device_id} not sent: {e:#}");
-                return Outcome::Failed;
-            }
-        };
-        let request = Request {
-            endpoint: subscription.endpoint.clone(),
-            authorization,
-            ttl: TTL.to_string(),
-            urgency: urgency(notice.priority),
-            body,
         };
         match self.transport.send(request).await {
             Ok(reply) if (200..300).contains(&reply.status) => Outcome::Sent,
@@ -582,6 +634,48 @@ impl WebPush {
                 Outcome::Failed
             }
         }
+    }
+
+    /// The diagnostic send of `POST /api/push/web/test`: the same request a notification is, carrying [`test_payload`],
+    /// with the push service's own answer returned instead of only logged, so Ajustes can show why nothing arrives (an
+    /// iPhone's APNs answers `403 {"reason":"BadJwtToken"}` for a token it refuses, and the user then sees it).
+    pub async fn test(&self, subscription: &Subscription) -> anyhow::Result<Reply> {
+        let request = self.request(subscription, &test_payload(), "high")?;
+        self.transport.send(request).await
+    }
+
+    /// The one request a push is: a VAPID token for the endpoint, a fresh salt and `plaintext` encrypted for the
+    /// subscription's current keys, sent with the notice's urgency. Every send builds it the same way.
+    fn request(&self, subscription: &Subscription, plaintext: &[u8], urgency: &'static str) -> anyhow::Result<Request> {
+        let authorization = self.authorization(&subscription.endpoint, self.clock.wall())?;
+        let mut salt = [0u8; SALT_LEN];
+        anyhow::ensure!(SystemRandom::new().fill(&mut salt).is_ok(), "no random salt");
+        Ok(Request {
+            endpoint: subscription.endpoint.clone(),
+            authorization,
+            ttl: TTL.to_string(),
+            urgency,
+            body: encrypt(subscription, plaintext, salt)?,
+        })
+    }
+
+    /// `vapid t=<token>, k=<key>` for a POST to `endpoint` at `now`: the token minted for that push service while it is
+    /// younger than [`JWT_REFRESH`], a new one after that. Every browser of one service shares its token, and Apple
+    /// refuses one refreshed more often than hourly (odd/tasks/browser-phone.md L15, bug 3).
+    fn authorization(&self, endpoint: &str, now: SystemTime) -> anyhow::Result<String> {
+        let audience = audience(endpoint).map_err(|_| anyhow::anyhow!("el endpoint de la suscripción no sirve"))?;
+        let mut tokens = self.tokens.lock().unwrap();
+        if let Some((cached, issued)) = tokens.get(&audience) {
+            // A clock that went backwards is no reason to keep a token whose age cannot be told: it is re-signed.
+            if now.duration_since(*issued).is_ok_and(|age| age < JWT_REFRESH) {
+                return Ok(cached.clone());
+            }
+        }
+        let signed = self.vapid()?.sign(&audience, now)?;
+        // Expired tokens go: per-machine Windows hosts would otherwise grow the map forever.
+        tokens.retain(|_, (_, issued)| now.duration_since(*issued).is_ok_and(|age| age < JWT_REFRESH));
+        tokens.insert(audience, (signed.clone(), now));
+        Ok(signed)
     }
 }
 
@@ -621,6 +715,12 @@ mod tests {
         assert_eq!(body[SALT_LEN + 4] as usize, P256DH_LEN);
         assert_eq!(&body[SALT_LEN + 5..SALT_LEN + 5 + P256DH_LEN], b64(AS_PUBLIC).as_slice());
         assert_eq!(body.len(), 86 + 58);
+    }
+
+    /// A push service's origin is lowercase, whatever case the endpoint's host came in (APNs compares `aud` with it).
+    #[test]
+    fn the_audience_is_the_lowercase_origin() {
+        assert_eq!(audience("https://WEB.Push.Apple.com./x").unwrap(), "https://web.push.apple.com");
     }
 
     /// The ephemeral key and the browser's key agree on one secret, whichever side computes it.
@@ -777,8 +877,13 @@ mod tests {
         let claims: serde_json::Value = serde_json::from_slice(&b64(parts[1])).unwrap();
         assert_eq!(claims["aud"], "https://web.push.apple.com", "the origin of the push service, never a path");
         assert_eq!(claims["sub"], SUBJECT);
+        // Apple takes a subject that is a URL or a `mailto:`, and refuses a `@localhost` mailbox (403 `BadJwtToken`).
+        assert_eq!(SUBJECT, "https://github.com/Hydro-APP/hydro");
+        assert!(SUBJECT.starts_with("https://") && !SUBJECT.contains("localhost"));
         assert_eq!(claims["iat"], 1_700_000_000u64);
         assert_eq!(claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap(), JWT_TTL);
+        // Apple: an expiry "more than one day into the future" is refused.
+        assert!(JWT_TTL <= 24 * 3600, "{JWT_TTL}");
         // A host with a trailing dot names the same service: its token is for the same audience.
         let dotted = vapid.authorization("https://web.push.apple.com./QGx8rP3n4vT2", now).unwrap();
         let token = dotted.strip_prefix("vapid t=").unwrap().split_once(", k=").unwrap().0;
@@ -789,6 +894,43 @@ mod tests {
             b64(key),
         );
         verifier.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &b64(parts[2])).expect("signed by the VAPID key");
+    }
+
+    #[test]
+    fn a_refusal_is_the_services_own_reason_and_never_its_body() {
+        // What APNs answers for a token it will not take.
+        assert_eq!(refusal(403, r#"{"reason":"BadJwtToken"}"#), Some("BadJwtToken".into()));
+        assert_eq!(refusal(400, r#"{"reason":"BadTtl"}"#), Some("BadTtl".into()));
+        // Only a 4xx is a refusal; a 5xx names no reason the user could act on.
+        assert_eq!(refusal(500, r#"{"reason":"InternalServerError"}"#), None);
+        assert_eq!(refusal(201, ""), None);
+        // A 410 is a 4xx as well: the browser's subscription is gone, and the user reads the reason it names.
+        assert_eq!(refusal(410, r#"{"reason":"Gone"}"#), Some("Gone".into()));
+        // Nothing that is not a short printable reason is ever repeated: never a body, never an endpoint.
+        assert_eq!(refusal(403, ""), None);
+        assert_eq!(refusal(403, "no json"), None);
+        assert_eq!(refusal(403, r#"{"reason":12}"#), None);
+        assert_eq!(refusal(403, r#"{"reason":""}"#), None);
+        assert_eq!(refusal(403, &format!(r#"{{"reason":"{}"}}"#, "a".repeat(65))), None);
+        assert_eq!(refusal(403, r#"{"reason":"https://web.push.apple.com/secret"}"#), None);
+        // The answer names the service the endpoint belongs to, never the endpoint itself.
+        let reply = Reply { status: 403, body: r#"{"reason":"BadJwtToken"}"#.into() };
+        let refused = answer("https://web.push.apple.com./QGx8rP3n4vT2", &reply).expect("a known service");
+        assert_eq!((refused.service, refused.status, refused.reason.as_deref()), ("apple", 403, Some("BadJwtToken")));
+        assert_eq!(answer("https://evil.example/x", &reply), None);
+        // A service that answered nothing at all: status `0`, which no HTTP status is, and the Spanish reason the user
+        // reads; still named for its service and never for an endpoint.
+        let silent = unanswered("https://web.push.apple.com./QGx8rP3n4vT2").expect("a known service");
+        assert_eq!((silent.service, silent.status, silent.reason.as_deref()), ("apple", 0, Some(NO_REPLY)));
+        assert_eq!(unanswered("https://evil.example/x"), None);
+    }
+
+    #[test]
+    fn the_test_payload_names_no_console() {
+        let value: serde_json::Value = serde_json::from_slice(&test_payload()).unwrap();
+        assert_eq!(value, json!({ "title": "Hydro", "body": "Prueba de notificación", "priority": "high" }));
+        // A tap on it opens no console (`ui/public/sw.js` reads the ids a payload names).
+        assert!(value.get("console_id").is_none() && value.get("space_id").is_none());
     }
 
     #[test]

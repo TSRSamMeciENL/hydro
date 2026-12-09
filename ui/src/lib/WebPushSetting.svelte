@@ -9,7 +9,7 @@
   import { api, errorMessage } from "./api";
   import { tauriInvoke } from "./events";
   import { isStandalone, platformOf } from "./pwa";
-  import { browserFrom, disable, enable, loadSaved, resync, serverFrom, webPushCopy, webPushState, type Browser, type Env, type Server } from "./webPush";
+  import { browserFrom, disable, enable, loadSaved, resync, serverFrom, testCopy, webPushCopy, webPushState, type Browser, type Env, type Server } from "./webPush";
 
   let { token, owner }: { token: string; owner: boolean } = $props();
 
@@ -49,6 +49,9 @@
   const status = $derived(webPushState(facts()));
   let busy = $state(false);
   let problem = $state<string | null>(null);
+  /** What the last test notification came to, in Spanish: the push service's own answer, so a refusal is visible
+   * without a log (odd/tasks/browser-phone.md L15, bug 3). */
+  let testResult = $state<string | null>(null);
   const copy = $derived(webPushCopy(status));
 
   /** The browser and the daemon as this page sees them; `null` in a state that cannot subscribe. */
@@ -98,6 +101,22 @@
       busy = false;
     }
   }
+  /** "Enviar una prueba": asks the daemon to push a test notification to this device's browsers and shows what each
+   * push service answered. The daemon limits it to a few a minute. */
+  async function sendTest() {
+    const both = sides();
+    if (busy || !both) return;
+    busy = true;
+    problem = null;
+    testResult = null;
+    try {
+      testResult = testCopy(await both.server.test());
+    } catch (e) {
+      problem = errorMessage(e);
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 {#if status !== "app"}
@@ -109,6 +128,10 @@
         <b>{copy.title}</b>
         <span class="hint">{copy.hint}</span>
         {#if problem}<span class="err" role="alert">{problem}</span>{/if}
+        {#if copy.on}
+          <button class="test" disabled={busy} onclick={sendTest}>Enviar una prueba</button>
+          {#if testResult}<span class="answer" role="status">{testResult}</span>{/if}
+        {/if}
       </span>
       {#if copy.toggle}
         <button
@@ -137,4 +160,8 @@
   /* Why it cannot be switched on (or, on an iPhone in a tab, what to install first) reads as a warning. */
   .pl.off .hint { color: var(--waiting); }
   .pl .err { color: var(--error); }
+  /* The diagnostic: a small outlined button under the hint, and the push service's own answer under it. */
+  .pl .test { align-self: flex-start; margin-top: 6px; padding: 4px 10px; border: 1px solid var(--outline); border-radius: var(--r-sm); background: none; color: var(--on-surface); font: 12px/16px var(--font); cursor: pointer; }
+  .pl .test:disabled { opacity: 0.5; cursor: default; }
+  .pl .answer { font: 12px/16px var(--font); color: var(--on-surface-variant); }
 </style>

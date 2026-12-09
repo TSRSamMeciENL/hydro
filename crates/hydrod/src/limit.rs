@@ -3,6 +3,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+use uuid::Uuid;
+
 use crate::auth::Peer;
 
 /// Failures from one peer within `WINDOW` that lock it.
@@ -12,6 +14,11 @@ pub const MAX_FAILURES: usize = 10;
 pub const PROXIED_FAILURES: usize = 50;
 pub const WINDOW: Duration = Duration::from_secs(5 * 60);
 pub const LOCKOUT: Duration = Duration::from_secs(5 * 60);
+
+/// How many test notifications one device may ask for in [`TEST_WINDOW`]: the button in Ajustes is a diagnostic, not a
+/// way to flood a browser's push service or a phone with notifications.
+pub const TEST_MAX: usize = 3;
+pub const TEST_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct Entry {
@@ -46,6 +53,31 @@ pub struct Limiter {
     peers: HashMap<Peer, Entry>,
     /// Every failure a request proxied by `tailscale serve` counted, across identities.
     proxied: Entry,
+}
+
+/// What a rate-limited action counts, per key: at most [`TEST_MAX`] in the last [`TEST_WINDOW`]. The send-a-test route
+/// spends from it so the button cannot turn into a flood.
+#[derive(Default)]
+pub struct Quota {
+    /// The times each key spent, oldest first.
+    spent: HashMap<Uuid, VecDeque<Instant>>,
+}
+
+impl Quota {
+    /// Records one action from `key`; `false` when it already spent [`TEST_MAX`] within [`TEST_WINDOW`] and nothing is
+    /// recorded, so a refused attempt never extends the wait.
+    pub fn spend(&mut self, key: Uuid, now: Instant) -> bool {
+        self.spent.retain(|_, times| {
+            times.retain(|&t| now.duration_since(t) < TEST_WINDOW);
+            !times.is_empty()
+        });
+        let times = self.spent.entry(key).or_default();
+        if times.len() >= TEST_MAX {
+            return false;
+        }
+        times.push_back(now);
+        true
+    }
 }
 
 impl Limiter {
