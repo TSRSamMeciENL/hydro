@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { inflateSync } from "node:zlib";
 import vm from "node:vm";
 
 const read = (file: string) => readFileSync(new URL(`../public/${file}`, import.meta.url));
@@ -23,6 +24,37 @@ function pngSize(file: string): [number, number] {
   return [png.readUInt32BE(16), png.readUInt32BE(20)];
 }
 
+/** A PNG's pixels as RGBA bytes (8 bits per channel, colour type 6, not interlaced: what the rasterizer writes). */
+function rgba(png: Buffer, width: number, height: number): Buffer {
+  const idat: Buffer[] = [];
+  for (let at = 8; at < png.length; ) {
+    const length = png.readUInt32BE(at);
+    const type = png.toString("ascii", at + 4, at + 8);
+    if (type === "IDAT") idat.push(png.subarray(at + 8, at + 8 + length));
+    at += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width * 4;
+  const out = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    const up = y ? out.subarray((y - 1) * stride, y * stride) : Buffer.alloc(stride);
+    const cur = out.subarray(y * stride, (y + 1) * stride);
+    for (let x = 0; x < stride; x++) {
+      const a = x >= 4 ? cur[x - 4] : 0;
+      const b = up[x];
+      const c = x >= 4 ? up[x - 4] : 0;
+      const p = a + b - c;
+      const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c;
+      const add = [0, a, b, (a + b) >> 1, paeth][filter];
+      if (add === undefined) assert.fail(`unknown PNG filter ${filter}`);
+      cur[x] = (line[x] + add) & 0xff;
+    }
+  }
+  return out;
+}
+
 test("the manifest makes Hydro a standalone Spanish app on the site root", () => {
   assert.equal(manifest.name, "Hydro");
   assert.equal(manifest.short_name, "Hydro");
@@ -30,6 +62,10 @@ test("the manifest makes Hydro a standalone Spanish app on the site root", () =>
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.start_url, "/");
   assert.equal(manifest.scope, "/");
+  // Its identity, explicit: Chrome and Android compare a link's URL against the app's id and scope to route a tap on a
+  // notification into the installed app instead of a browser tab (odd/tasks/browser-phone.md L13).
+  assert.equal(manifest.id, "/");
+  assert.equal(manifest.start_url.slice(0, manifest.scope.length), manifest.scope, "the app starts inside its own scope");
 });
 
 test("the manifest's colours are the design tokens, not new hexes", () => {
@@ -65,7 +101,7 @@ test("index.html links the manifest, the Apple touch icon and the standalone fla
 });
 
 /** The worker run against a fake `self`, so what it does on install, activate, push and a tap is observable. */
-function loadWorker(options: { windows?: FakeWindow[] } = {}) {
+function loadWorker(options: { windows?: FakeWindow[]; scope?: string } = {}) {
   const listeners = new Map<string, (event: { waitUntil(p: Promise<unknown>): void }) => void>();
   const calls: string[] = [];
   const shown: { title: string; options: Record<string, unknown> }[] = [];
@@ -76,6 +112,7 @@ function loadWorker(options: { windows?: FakeWindow[] } = {}) {
     skipWaiting: () => void calls.push("skipWaiting"),
     location: { origin: ORIGIN },
     registration: {
+      scope: options.scope ?? `${ORIGIN}/`,
       showNotification: (title: string, opts: Record<string, unknown>) => (shown.push({ title, options: opts }), Promise.resolve()),
     },
     clients: {
@@ -159,6 +196,45 @@ test("the worker shows what hydrod pushed, one notification per console", async 
   assert.equal(shown[1].options.tag, undefined, "no console, no tag");
   assert.equal(shown[2].title, "Hydro");
   assert.equal(shown[3].title, "Hydro");
+});
+
+test("a notice carries Hydro's brand: the app icon and a monochrome badge", async () => {
+  const { listeners, shown } = loadWorker();
+  await fire(listeners.get("push")!, { data: { json: () => ({ title: "Hydro" }) } });
+  const options = shown[0].options as { icon: string; badge: string };
+  // The icon is one the manifest already installs Hydro with, so the notice and the home screen agree.
+  assert.equal(options.icon, "/icons/icon-192.png");
+  assert.ok(manifest.icons.some((i: { src: string }) => i.src === options.icon), "the manifest lists it");
+  // Android draws the badge as a monochrome silhouette in the status bar (white over transparency, 96 px is common).
+  assert.equal(options.badge, "/icons/badge-96.png");
+  assert.deepEqual(pngSize("icons/badge-96.png"), [96, 96]);
+});
+
+test("the badge is the brand mark in white over transparency, which is what Android draws", () => {
+  const png = read("icons/badge-96.png");
+  assert.equal(png[24], 8, "8 bits per channel");
+  assert.equal(png[25], 6, "RGBA: the badge is a silhouette, not a picture");
+  const px = rgba(png, 96, 96);
+  let opaque = 0;
+  let clear = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] === 0) clear++;
+    else {
+      assert.deepEqual([px[i], px[i + 1], px[i + 2]], [255, 255, 255], `pixel ${i / 4} is white`);
+      opaque++;
+    }
+  }
+  assert.ok(opaque > 96 * 96 * 0.05, "the mark is drawn");
+  assert.ok(clear > 96 * 96 * 0.5, "and the rest is transparent");
+});
+
+test("the tap never leaves the worker's scope, whichever address the app is served from", async () => {
+  // Served under a subpath the worker's own scope is still the address the installed app opens; a URL outside it
+  // makes Android hand the tap to the browser instead of the app.
+  const worker = loadWorker({ windows: [], scope: `${ORIGIN}/hydro/` });
+  await fire(worker.listeners.get("notificationclick")!, { notification: { data: { console_id: "con-1" }, close: () => {} } });
+  assert.deepEqual(worker.opened, [`${ORIGIN}/hydro/#console=con-1`]);
+  for (const url of worker.opened) assert.ok(url.startsWith(`${ORIGIN}/hydro/`), url);
 });
 
 /** The tap: the notification closes and a Hydro window shows that console, opening one if none is open. */

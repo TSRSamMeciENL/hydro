@@ -12,6 +12,12 @@ export const HINT_KEY = "hydro.installHint.dismissed";
 /** Chrome's own event: the deferred install prompt, offered only to a browser that can install the page. */
 export const BEFORE_INSTALL = "beforeinstallprompt";
 
+/** Where `main.ts`, which runs before this module's chunk arrives, keeps an early install prompt: the page object. */
+export const EARLY_PROMPT_KEY = "__hydroInstallPrompt";
+
+/** What `main.ts` dispatches after keeping one, so a hint already on screen shows its button (this module is late). */
+export const PROMPT_EVENT = "hydro:install-prompt";
+
 export type Platform = "ios" | "android" | null;
 
 /** What the hint offers: Safari's two taps, or the browser's install prompt behind a button. */
@@ -39,6 +45,7 @@ export interface PwaWindow {
   navigator: object;
   addEventListener(type: string, listener: (event: Event) => void): void;
   __TAURI_INTERNALS__?: unknown;
+  [EARLY_PROMPT_KEY]?: unknown;
 }
 
 /** Loopback names: a desktop browser pointed at hydrod directly is still a secure context. */
@@ -56,13 +63,38 @@ export function shouldRegister(o: Origin & { tauri: boolean; serviceWorker: bool
 
 let prompt: InstallPrompt | null = null;
 
-/** Keeps the deferred install prompt from page load, so the phone screens' hint can offer it later. */
+/** Cards waiting for the prompt: the hint on the Machines screen, which may have mounted before the event arrived. */
+const waiting = new Set<() => void>();
+
+/** Takes what the entry kept (`main.ts` hears the event before this chunk exists) and leaves the page object clean. */
+function adopt(win: PwaWindow): void {
+  const early = win[EARLY_PROMPT_KEY] as InstallPrompt | undefined;
+  if (!early) return;
+  delete win[EARLY_PROMPT_KEY];
+  prompt = early;
+}
+
+/**
+ * Keeps the deferred install prompt from page load, so the phone screens' hint can offer it later: what the entry kept
+ * before mounting, the event itself while this page lives, and the entry's announcement of it to the cards below.
+ */
 export function watchInstallPrompt(win: PwaWindow): void {
+  adopt(win);
   win.addEventListener(BEFORE_INSTALL, (event: Event) => {
     const install = event as unknown as InstallPrompt;
     install.preventDefault();
     prompt = install;
   });
+  win.addEventListener(PROMPT_EVENT, () => {
+    adopt(win);
+    for (const told of [...waiting]) told();
+  });
+}
+
+/** Told when a prompt arrives after the card mounted; answers the way to stop listening. */
+export function onInstallPrompt(told: () => void): () => void {
+  waiting.add(told);
+  return () => void waiting.delete(told);
 }
 
 /** Whether a prompt is waiting to be offered. */

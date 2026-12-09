@@ -11,6 +11,16 @@ try {
   // No sessionStorage (an opaque origin): leave the chunk's own error UI in place, nothing to guard a reload with.
 }
 
+// Chrome offers installing Hydro once, as an event that can arrive before the app has mounted (a worker still active
+// from a previous visit): it is kept on the window here, in the first-load code, for the PWA chunk below and for a hint
+// already on screen (odd/tasks/browser-phone.md T2, L12). `pwa.ts` owns the same two names (`EARLY_PROMPT_KEY`,
+// `PROMPT_EVENT`) and cannot be imported here: it is a chunk of its own, loaded after the app paints.
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  (window as { __hydroInstallPrompt?: Event }).__hydroInstallPrompt = event;
+  window.dispatchEvent(new Event("hydro:install-prompt"));
+});
+
 mount(App, { target: document.getElementById("app")! });
 
 // The PWA side (odd/tasks/browser-phone.md T2) is not first-load work: the worker registration and the Android install

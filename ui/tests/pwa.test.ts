@@ -4,12 +4,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  EARLY_PROMPT_KEY,
   HINT_KEY,
+  PROMPT_EVENT,
   SERVICE_WORKER_URL,
   dismissHint,
   hintDismissed,
   installHint,
   isStandalone,
+  onInstallPrompt,
   pendingInstallPrompt,
   platformOf,
   pwaOrigin,
@@ -47,22 +50,20 @@ test("neither Tauri app registers a worker, and a browser without the API does n
   assert.equal(shouldRegister({ protocol: "http:", hostname: "tauri.localhost", tauri: true, serviceWorker: false }), false);
 });
 
-/** A page whose `navigator.serviceWorker.register` records what was registered. */
+/** A page whose `navigator.serviceWorker.register` records what was registered. Open-ended: the entry keeps the
+ * install prompt on the page object itself, which is how the lazy PWA chunk hears an event it was loaded too late for. */
 function fakeWindow(loc = TAILNET, opts: { tauri?: boolean; api?: boolean } = {}) {
   const registered: string[] = [];
   const listeners = new Map<string, (e: unknown) => void>();
   const navigator: Record<string, unknown> = {};
   if (opts.api !== false) navigator.serviceWorker = { register: (url: string) => (registered.push(url), Promise.resolve()) };
-  return {
-    win: {
-      location: loc,
-      navigator,
-      ...(opts.tauri ? { __TAURI_INTERNALS__: {} } : {}),
-      addEventListener: (type: string, listener: (e: unknown) => void) => void listeners.set(type, listener),
-    },
-    registered,
-    listeners,
+  const win: { location: typeof loc; navigator: Record<string, unknown>; addEventListener(type: string, listener: (e: unknown) => void): void; [key: string]: unknown } = {
+    location: loc,
+    navigator,
+    ...(opts.tauri ? { __TAURI_INTERNALS__: {} } : {}),
+    addEventListener: (type: string, listener: (e: unknown) => void) => void listeners.set(type, listener),
   };
+  return { win, registered, listeners };
 }
 
 test("start registers the worker at the site root, and only where it belongs", () => {
@@ -125,6 +126,35 @@ test("the hint's dismissal is remembered in localStorage", () => {
   assert.equal(s.data.get(HINT_KEY), "1");
   assert.equal(hintDismissed(s), true);
   assert.equal(hintDismissed(store({ [HINT_KEY]: "0" })), false);
+});
+
+test("a prompt the entry kept before the app mounted is adopted when the PWA side loads", () => {
+  // main.ts keeps the event from the first line of the page, when this module's chunk is not there yet.
+  const f = fakeWindow();
+  const event = { preventDefault: () => {}, prompt: () => Promise.resolve() };
+  f.win[EARLY_PROMPT_KEY] = event;
+  watchInstallPrompt(f.win);
+  assert.equal(pendingInstallPrompt(), true, "the hint's own mount-time read finds it");
+  assert.equal(f.win[EARLY_PROMPT_KEY], undefined, "the entry's slot is emptied");
+  assert.equal(takeInstallPrompt(), event);
+});
+
+test("a prompt that arrives after the hint mounted tells it to show the button", () => {
+  const f = fakeWindow();
+  watchInstallPrompt(f.win);
+  let told = 0;
+  const stop = onInstallPrompt(() => void told++);
+  const announce = f.listeners.get(PROMPT_EVENT);
+  assert.ok(announce, "the entry announces the prompt it kept; this module is loaded too late to hear the event itself");
+  const event = { preventDefault: () => {}, prompt: () => Promise.resolve() };
+  f.win[EARLY_PROMPT_KEY] = event;
+  announce({});
+  assert.equal(told, 1);
+  assert.equal(takeInstallPrompt(), event);
+  stop();
+  f.win[EARLY_PROMPT_KEY] = event;
+  announce({});
+  assert.equal(told, 1, "a card that went away is not told again");
 });
 
 test("Android's install prompt is kept from page load until the hint offers it", () => {

@@ -14,20 +14,30 @@ only iOS 16.4+ surface with Web Push, and it needs no store.
 - `ui/index.html` links `manifest.webmanifest`, `apple-touch-icon` and the three `apple-mobile-web-app-*` metas; the
   status-bar style is `black-translucent`, which is why every phone top bar pads itself with
   `env(safe-area-inset-top)`.
-- `ui/public/manifest.webmanifest`: name Hydro, `lang: "es"`, `display: "standalone"`, `start_url`/`scope` `/`, the
-  colours of `--surface` and `--surface-lowest`, and three PNGs from the brand mark (192 and 512 `any`, 512 `maskable`).
+- `ui/public/manifest.webmanifest`: name Hydro, `lang: "es"`, `display: "standalone"`, an explicit `id` `/` beside
+  `start_url`/`scope` `/`, the colours of `--surface` and `--surface-lowest`, and three PNGs from the brand mark (192 and
+  512 `any`, 512 `maskable`). The `id` is what lets Chrome and Android tell that a URL belongs to the installed app.
 - `ui/public/sw.js` caches nothing (no `fetch` listener, so index.html, `/api/*`, the WebSockets and `/assets/*` all
   reach hydrod and its `no-cache`/`immutable` headers keep deciding) and takes over at once (`skipWaiting`,
   `clients.claim`). hydrod answers `/sw.js` and `/manifest.webmanifest` with `Cache-Control: no-cache` (`cache_ui`), so
   a phone always picks up the build's own worker.
-- `push` in the worker shows what hydrod sent (`{title, body, console_id, space_id, state, priority}`) with the console
-  id as its `tag`, so a console's next notice replaces the last instead of stacking; `notificationclick` closes it and
-  takes the open Hydro window to `/#console=<id>` (focusing it first), or opens one there. `#console=<id>` is the link
-  `App.svelte`'s `openFromHash` already handles — the same one the desktop app opens a notification with — so the tap
-  needs no second route in the app.
+- `ui/public/sw.js` shows what hydrod sent (`{title, body, console_id, space_id, state, priority}`) with the console
+  id as its `tag`, so a console's next notice replaces the last instead of stacking; it carries Hydro's brand — the
+  manifest's 192 px icon and `icons/badge-96.png`, the brand mark as a white silhouette (RGBA, transparent around), which
+  is the small icon Android draws in the status bar. `notificationclick` closes it and takes the open Hydro window to
+  `/#console=<id>` (focusing it first), or opens one there. That address is built from `self.registration.scope`, so it
+  is always inside the app's scope and its manifest `id`: that is what makes Chrome Android open the installed app
+  instead of a tab. `#console=<id>` is the link `App.svelte`'s `openFromHash` already handles — the same one the desktop
+  app opens a notification with — so the tap needs no second route in the app. Android opens the installed app only when
+  **the same browser** installed it: a Brave shortcut subscribed from Chrome opens Chrome, and Brave's own shortcut opens
+  Brave regardless of what the worker asks for. iOS opens the home-screen app whenever one is installed.
 - Registration and the hint are `ui/src/lib/pwa.ts`: `start()` runs after mounting, registers only on https or loopback
-  and never inside a Tauri app (`__TAURI_INTERNALS__`); it also keeps Android's `beforeinstallprompt`, because that
-  event fires before the phone screens load.
+  and never inside a Tauri app (`__TAURI_INTERNALS__`). Android's `beforeinstallprompt` is kept **before** mount, in the
+  entry (`ui/src/main.ts`): it stashes the event on `window.__hydroInstallPrompt` and dispatches `hydro:install-prompt`,
+  because with a worker still active from an earlier visit Chrome fires it around page start, before the lazy `pwa.ts`
+  chunk exists — the deferred prompt is offered once, so a late listener loses it for good (L12, L13). `pwa.ts` adopts
+  the stashed event (`watchInstallPrompt`) and tells the mounted card through `onInstallPrompt`, so a prompt that lands
+  after the card mounted still turns it into an "Instalar" button.
 - The hint (`InstallHint.svelte`, first card of the Machines screen) shows when the page is a phone browser
   (`platformOf` reads iPhone/iPad and Android from the user agent, iPadOS by its touch points), is not `standalone`
   (`display-mode` or `navigator.standalone`) and was not dismissed (`hydro.installHint.dismissed`).
@@ -35,7 +45,17 @@ only iOS 16.4+ surface with Web Push, and it needs no store.
   prompt. "Ahora no" (or installing) closes it for good on that browser.
 
 Check it with a scratch hydrod (build-and-test.md) at 390 px, iPhone user agent: the manifest is detected, the worker is
-`activated` with scope `/`, Chrome reports no installability errors, and the hint is the first card of Machines.
+`activated` with scope `/`, Chrome reports no installability errors (`Page.getInstallabilityErrors`), and the hint is
+the first card of Machines.
+
+**An "app" is not always an app.** Chrome on Android installs a WebAPK (a real app entry, its own icon in Android's
+Settings) and routes in-scope URLs into it; **Brave on Android installs a shortcut** instead, so its "installed" Hydro is
+a Brave window and every link, notification tap included, opens Brave. Nothing in the page can change that: tell the
+user by looking at Android's Ajustes › Aplicaciones (a WebAPK is listed as Hydro) or by the browser that installed it.
+
+**A phone showing an old build** (Ajustes without a row a newer build has) was a browser cache from before hydrod sent
+`no-cache` for the document, the worker and the manifest: a reload after the update is enough, and the worker still caches
+nothing of its own (L13).
 
 ## Notifications in the browser (Web Push, odd/tasks/browser-phone.md T4)
 
@@ -63,7 +83,14 @@ hydro-architecture `references/api-contract.md` §Web Push).
   primero" — the same two taps as the install hint. Permission once denied cannot be asked again, so that state sends
   the owner to the browser's own site permissions.
 - Tests: `ui/tests/webPush.test.ts` (states, copy, key decoding, enable/disable/resync against fake browser and server)
-  and `ui/tests/pwaAssets.test.ts` (the worker's `push` and `notificationclick` under a fake `self`).
+  and `ui/tests/pwaAssets.test.ts` (the worker's `push` with its icon and badge, `notificationclick` and the in-scope
+  URL under a fake `self`, the badge decoded from its PNG as white over transparency, the manifest's `id`). The
+  notification itself (its brand in the shade, the app coming forward instead of a tab) is **not** browser-checked:
+  ego lite has no push service and cannot tap a system notification. Browser-checked after L13 at 412 px with an
+  Android Chrome user agent: the Ajustes row and the switch reaching `POST /api/push/web` (a scratch daemon answers 400
+  "el servicio de notificaciones no es de confianza" for the test browser's `jmt17.google.com` endpoint, which is not on
+  the allowlist), the entry keeping `beforeinstallprompt` (`window.__hydroInstallPrompt` emptied once `pwa.ts` adopted
+  it) and Machines offering **Instalar**, and `Page.getInstallabilityErrors` empty with the manifest's `id`.
 
 ## Navigation and chrome
 
