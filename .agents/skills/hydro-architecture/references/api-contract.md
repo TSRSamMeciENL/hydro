@@ -5,7 +5,8 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 
 ## Conventions
 
-- Base: `http://<listen addr>/api`. Static UI at every other path, SPA fallback to `index.html` (`api.rs:112-114`).
+- Base: `http://<listen addr>/api`. Static UI at every other path, SPA fallback to `index.html` (`api.rs` `router`,
+  `cache_ui`): the document revalidates (`no-cache`), `/assets/…` is immutable.
 - Errors: JSON `{"error": "<text>"}` (`api.rs:60-64`). Shared texts (`api.rs:39-56`): 401 `unauthorized`,
   403 `owner only` (`auth.rs:113`), 429 `too many attempts, try again later`, 404 `<thing> not found`
   (`space`, `console`, `device`, `process`), 500 `internal error` (logged). Unknown `/api/*` → 404 `not found`

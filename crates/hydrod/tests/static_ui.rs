@@ -33,6 +33,50 @@ async fn serves_the_ui_with_spa_fallback_and_keeps_api_protected() {
     }
 }
 
+fn cache_control(res: &reqwest::Response) -> Option<&str> {
+    res.headers().get("cache-control").and_then(|v| v.to_str().ok())
+}
+
+/// The entry document keeps naming the chunks of the build that wrote it, so a cached copy asks for chunks a newer
+/// daemon no longer serves: that is the "Failed to fetch dynamically imported module" of v0.2.7. A chunk's name carries
+/// its content's hash, so it never changes under that name and the client may keep it.
+#[tokio::test]
+async fn the_ui_index_is_never_cached_and_its_hashed_assets_are_immutable() {
+    let (_d, dir) = common::tempdir();
+    let ui = dir.join("ui");
+    std::fs::create_dir_all(ui.join("assets")).unwrap();
+    std::fs::write(ui.join("index.html"), "<!doctype html><title>hydro</title>").unwrap();
+    std::fs::write(ui.join("assets/Files-Dgbr_wi3.js"), "export default 1").unwrap();
+    std::fs::write(ui.join("favicon.svg"), "<svg/>").unwrap();
+
+    let mut config = common::config(&dir.join("state"));
+    config.ui_dir = Some(ui);
+    let srv = common::start_with(config).await;
+    let c = srv.client();
+
+    // The document, served directly and as the SPA fallback for a deep link.
+    for path in ["/", "/index.html", "/spaces/some-id"] {
+        let res = c.get(srv.url(path)).send().await.unwrap();
+        assert_eq!(res.status(), 200, "{path}");
+        assert_eq!(cache_control(&res), Some("no-cache"), "{path}");
+    }
+
+    let asset = c.get(srv.url("/assets/Files-Dgbr_wi3.js")).send().await.unwrap();
+    assert_eq!(asset.status(), 200);
+    assert_eq!(cache_control(&asset), Some("public, max-age=31536000, immutable"));
+
+    // Neither hashed nor the document: untouched.
+    let favicon = c.get(srv.url("/favicon.svg")).send().await.unwrap();
+    assert_eq!(favicon.status(), 200);
+    assert_eq!(cache_control(&favicon), None);
+
+    // API answers never carry the UI's caching.
+    let health = c.get(srv.url("/api/health")).send().await.unwrap();
+    assert_eq!(health.status(), 200);
+    assert_eq!(cache_control(&health), None);
+    assert_eq!(c.get(srv.url("/api/spaces")).send().await.unwrap().status(), 401);
+}
+
 #[tokio::test]
 async fn without_ui_dir_unknown_paths_are_404() {
     let (_d, dir) = common::tempdir();

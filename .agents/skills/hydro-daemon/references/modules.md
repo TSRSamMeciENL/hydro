@@ -95,7 +95,9 @@ you rely on one.
   processes, `fs/dirs`, `wsl/distros`, shutdown, devices, `devices/self/push`, audit, orphans, machine, preferences,
   updates, events, `consoles/{id}/helpers` and `consoles/{id}/helpers/cancel`. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` and `/hooks/{agent}/helpers` (`hooks::BODY_LIMIT`) and `/health`
   (header `x-hydrod-pid`). The fallback is a JSON 404 `not found`. `cors::cors` wraps all of `/api`. The UI is
-  served from `ui_dir` with an SPA fallback.
+  served from `ui_dir` with an SPA fallback, through `cache_ui`: the document (`/`, `/index.html` or a deep link) gets
+  `cache-control: no-cache`, `/assets/…` (hashed by Vite) `public, max-age=31536000, immutable`, and every other file
+  keeps its own headers. `/api/*` never carries them.
 - Constants: `UPLOAD_LIMIT` 1 GiB, `PAIR_LIMIT` 4096, `DEVICE_FIELD_MAX` 64 characters.
 - `ApiErr(StatusCode, String)` renders as `{"error": …}`. `ApiErr::internal` logs the error and returns
   `internal error`, so use it only for real internal failures.
