@@ -4,10 +4,12 @@
 # Closing the window stops nothing: the daemon keeps serving (consoles, agents, the phone) and the tray icon is
 # what shows it. This is the counterpart of hydro-client.sh, which only ever drives another machine's daemon.
 #
-# Usage: hydro-server.sh [--no-window] [--stop]
+# Usage: hydro-server.sh [[url]] [--no-window] [--stop]
 #   (no option)   start the daemon if needed, show the tray icon and open the window
 #   --no-window   start the daemon and show the tray icon only
 #   --stop        stop the daemon; the tray icon disappears with it
+#   url           where to open the window when daemon.json has no address yet; the installed entry of the
+#                 server passes its own, so this must stay accepted
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -15,20 +17,23 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 
 usage() {
   cat <<'EOF'
-Usage: hydro-server.sh [--no-window] [--stop]
+Usage: hydro-server.sh [[url]] [--no-window] [--stop]
   (no option)   start the daemon if needed, show the tray icon and open the window
   --no-window   start the daemon and show the tray icon only
   --stop        stop the daemon
+  url           open the window at this address when daemon.json has none yet
 
 HYDRO_STATE_DIR chooses the state dir (default: $XDG_DATA_HOME/hydro).
 EOF
 }
 
 WINDOW=1
+URL_ARG=""
 for arg in "$@"; do
   case "$arg" in
     --no-window) WINDOW=0 ;;
     --stop) STOP=1 ;;
+    http://*|https://*) URL_ARG="${arg%/}" ;;
     -h|--help) usage; exit 0 ;;
     *) echo "hydro-server: opcion desconocida: $arg" >&2; usage >&2; exit 2 ;;
   esac
@@ -68,7 +73,7 @@ if ! running; then
 fi
 
 URL="$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' "$STATE/daemon.json" 2>/dev/null || true)"
-[ -n "$URL" ] || URL="http://127.0.0.1:7420/"
+[ -n "$URL" ] || URL="${URL_ARG:-http://127.0.0.1:7420}"
 URL="${URL%/}"
 
 # One icon, however many times the window is opened: a second tray would just be a second icon.

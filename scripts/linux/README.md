@@ -30,6 +30,9 @@ scripts/linux/hydro-server.sh --stop       # stops it; the icon disappears with 
 Closing the window stops nothing: the daemon keeps serving and the tray icon is what shows it. The icon
 opens the window, reports the state and stops the server; it lives exactly as long as the daemon.
 
+`hydro-server.sh` takes an optional `[url]` (the address the window opens when `daemon.json` has none yet): the
+installed entry of a server writes its own there, so it must stay accepted.
+
 `hydro-tray.py` talks StatusNotifierItem through `AyatanaAppIndicator3`. Plasma 6 dropped the XEmbed tray,
 so `yad --notification` is refused there ("This mode not supported outside X11"); both packages
 (`libayatana-appindicator`, `python-gobject`) are in `extra`.
