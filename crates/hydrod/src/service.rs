@@ -65,8 +65,20 @@ pub fn send(url: &str, call: &Call) -> Option<u16> {
     exchange(url, call).map(|(status, _)| status)
 }
 
+/// Sends `call`; returns the response status and its body (`hook`, whose answer may be a decision).
+pub fn send_with_body(url: &str, call: &Call) -> Option<(u16, String)> {
+    let (status, _, body) = exchange_all(url, call)?;
+    Some((status, body))
+}
+
 /// Like [`send`], also returning the response head (status line and headers).
 fn exchange(url: &str, call: &Call) -> Option<(u16, String)> {
+    let (status, head, _) = exchange_all(url, call)?;
+    Some((status, head))
+}
+
+/// Like [`exchange`], also returning the response body.
+fn exchange_all(url: &str, call: &Call) -> Option<(u16, String, String)> {
     let host = authority(url)?;
     let addr = host.to_socket_addrs().ok()?.next()?;
     let mut stream = TcpStream::connect_timeout(&addr, call.connect_timeout).ok()?;
@@ -90,9 +102,9 @@ fn exchange(url: &str, call: &Call) -> Option<(u16, String)> {
     let mut response = Vec::new();
     let _ = stream.take(64 * 1024).read_to_end(&mut response);
     let text = String::from_utf8_lossy(&response);
-    let head = text.split("\r\n\r\n").next().unwrap_or_default().to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text.as_ref(), ""));
     let status = head.split_whitespace().nth(1)?.parse().ok()?;
-    Some((status, head))
+    Some((status, head.to_string(), body.to_string()))
 }
 
 /// Header with which /api/health names the daemon's process.

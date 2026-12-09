@@ -13,8 +13,18 @@ const PI_EXTENSION: &str = include_str!("../assets/pi-hooks.mjs");
 const CLAUDE_EVENTS: [&str; 8] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Notification", "Stop", "SessionEnd"];
 const CODEX_EVENTS: [&str; 6] = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "SessionEnd"];
 
+/// This build's hydrod, as Hydro writes it into the agents' files. A target dir given with forward slashes
+/// (`CARGO_TARGET_DIR`) still installs a Windows path, so the expectation carries the same separators.
 fn exe() -> &'static str {
-    env!("CARGO_BIN_EXE_hydrod")
+    static EXE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| {
+        let exe = env!("CARGO_BIN_EXE_hydrod");
+        if cfg!(windows) {
+            exe.replace('/', "\\")
+        } else {
+            exe.to_string()
+        }
+    })
 }
 
 /// A fake home and a state directory for the audit log.
@@ -94,8 +104,9 @@ fn backup(p: &Path) -> PathBuf {
     PathBuf::from(format!("{}.hydro-backup", p.display()))
 }
 
-fn claude_handler(exe: &str) -> Value {
-    json!({ "type": "command", "command": exe, "args": ["hook", "claude"], "timeout": 5 })
+fn claude_handler(exe: &str, event: &str) -> Value {
+    // Only Claude's permission request waits for the phone's answer, so its timeout is above that wait.
+    json!({ "type": "command", "command": exe, "args": ["hook", "claude"], "timeout": if event == "PermissionRequest" { 100 } else { 5 } })
 }
 
 fn codex_handler(exe: &str, event: &str) -> Value {
@@ -128,7 +139,7 @@ fn installs_into_every_agent_found() {
             ("pi", "instalado", &h.pi()),
         ])
     );
-    assert_eq!(read_json(&h.claude()), json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS, |_| claude_handler(exe())) }));
+    assert_eq!(read_json(&h.claude()), json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS, |e| claude_handler(exe(), e)) }));
     assert_eq!(read_json(&h.codex()), json!({ "hooks": hydro_hooks(&CODEX_EVENTS, |e| codex_handler(exe(), e)) }));
     assert_eq!(notify(&h.codex_config()), Some(json!([exe(), "hook", "codex"])));
     assert_eq!(std::fs::read_to_string(h.pi()).unwrap(), PI_EXTENSION);
@@ -184,10 +195,10 @@ fn merges_with_the_users_own_hooks_and_settings() {
     assert_eq!(got["model"], "opus");
     assert_eq!(got["permissions"], user_claude["permissions"]);
     let hooks = got["hooks"].as_object().unwrap();
-    assert_eq!(hooks["PreToolUse"], json!([user_claude["hooks"]["PreToolUse"][0], { "hooks": [claude_handler(exe())] }]));
+    assert_eq!(hooks["PreToolUse"], json!([user_claude["hooks"]["PreToolUse"][0], { "hooks": [claude_handler(exe(), "PreToolUse")] }]));
     assert_eq!(hooks["SubagentStop"], user_claude["hooks"]["SubagentStop"]);
     for e in CLAUDE_EVENTS.iter().filter(|e| **e != "PreToolUse") {
-        assert_eq!(hooks[*e], json!([{ "hooks": [claude_handler(exe())] }]), "{e}");
+        assert_eq!(hooks[*e], json!([{ "hooks": [claude_handler(exe(), e)] }]), "{e}");
     }
 
     let got = read_json(&h.codex());
@@ -220,7 +231,7 @@ fn installing_again_changes_nothing() {
 fn an_install_from_before_session_start_gets_it_once() {
     // What earlier versions installed: every event but SessionStart, next to the user's own SessionStart hook.
     let h = Home::new(&[".claude"]);
-    let mut old = json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS[1..], |_| claude_handler(exe())) });
+    let mut old = json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS[1..], |e| claude_handler(exe(), e)) });
     let mine = json!({ "hooks": [{ "type": "command", "command": "welcome.exe" }] });
     old["hooks"]["SessionStart"] = json!([mine]);
     h.write(".claude/settings.json", &old.to_string());
@@ -233,19 +244,47 @@ fn an_install_from_before_session_start_gets_it_once() {
     assert_eq!(o.status.code(), Some(0));
     assert!(stdout(&o).starts_with(&lines(&[("claude", "actualizado", &h.claude())])), "{}", stdout(&o));
     let got = read_json(&h.claude());
-    assert_eq!(got["hooks"]["SessionStart"], json!([mine, { "hooks": [claude_handler(exe())] }]), "the user's hook stays first");
+    assert_eq!(got["hooks"]["SessionStart"], json!([mine, { "hooks": [claude_handler(exe(), "SessionStart")] }]), "the user's hook stays first");
     assert_eq!(got["hooks"].as_object().unwrap().len(), CLAUDE_EVENTS.len());
     let o = h.run("install");
     assert!(stdout(&o).starts_with(&lines(&[("claude", "al día", &h.claude())])), "{}", stdout(&o));
 }
 
 #[test]
+fn an_old_permission_request_timeout_is_updated_in_place() {
+    // What Hydro installed before the phone could answer a permission request: every event answered at once, so its
+    // PermissionRequest hook gave up after TIMEOUT. It is Hydro's, so an install updates its timeout instead of
+    // leaving it, which would never outlast the wait for the phone's answer.
+    let h = Home::new(&[".claude"]);
+    let before = json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS, |e| {
+        let mut handler = claude_handler(exe(), e);
+        if e == "PermissionRequest" {
+            handler["timeout"] = json!(5);
+        }
+        handler
+    }) });
+    h.write(".claude/settings.json", &before.to_string());
+    assert_eq!(stdout(&h.run("status")), lines(&[
+        ("claude", "desactualizado", &h.claude()),
+        ("codex", "omitido, no instalado", &h.path(".codex")),
+        ("pi", "omitido, no instalado", &h.path(".gentle-shell/agent")),
+    ]));
+    let o = h.run("install");
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(stdout(&o).starts_with(&lines(&[("claude", "actualizado", &h.claude())])), "{}", stdout(&o));
+    let got = read_json(&h.claude());
+    assert_eq!(got["hooks"]["PermissionRequest"], json!([{ "hooks": [claude_handler(exe(), "PermissionRequest")] }]));
+    assert_eq!(got["hooks"]["Stop"], json!([{ "hooks": [claude_handler(exe(), "Stop")] }]), "the other events stay as they were");
+    assert!(stdout(&h.run("install")).starts_with(&lines(&[("claude", "al día", &h.claude())])));
+}
+
+#[test]
 fn a_moved_hydrod_is_updated_in_place() {
     let h = Home::all();
     let old = r"C:\old place\hydrod.exe";
-    let mut claude = json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS, |_| claude_handler(old)) });
+    let mut claude = json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS, |e| claude_handler(old, e)) });
     // A second, stale copy of Hydro's handler is dropped.
-    claude["hooks"]["Stop"].as_array_mut().unwrap().push(json!({ "hooks": [claude_handler(old)] }));
+    claude["hooks"]["Stop"].as_array_mut().unwrap().push(json!({ "hooks": [claude_handler(old, "Stop")] }));
     h.write(".claude/settings.json", &claude.to_string());
     h.write(".codex/hooks.json", &json!({ "hooks": hydro_hooks(&CODEX_EVENTS, |e| codex_handler(old, e)) }).to_string());
     h.write(".codex/config.toml", "notify = ['C:\\old place\\hydrod.exe', 'hook', 'codex']\nmodel = \"o3\"\n");
@@ -258,7 +297,7 @@ fn a_moved_hydrod_is_updated_in_place() {
         ("codex notify", "actualizado", &h.codex_config()),
         ("pi", "actualizado", &h.pi()),
     ])));
-    assert_eq!(read_json(&h.claude()), json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS, |_| claude_handler(exe())) }));
+    assert_eq!(read_json(&h.claude()), json!({ "hooks": hydro_hooks(&CLAUDE_EVENTS, |e| claude_handler(exe(), e)) }));
     assert_eq!(read_json(&h.codex()), json!({ "hooks": hydro_hooks(&CODEX_EVENTS, |e| codex_handler(exe(), e)) }));
     assert_eq!(notify(&h.codex_config()), Some(json!([exe(), "hook", "codex"])));
     assert!(std::fs::read_to_string(h.codex_config()).unwrap().contains("model = \"o3\""));
@@ -410,7 +449,7 @@ fn an_existing_codex_notify_is_kept() {
 #[test]
 fn status_reports_missing_and_outdated_hooks() {
     let h = Home::all();
-    h.write(".claude/settings.json", &json!({ "hooks": { "Stop": [{ "hooks": [claude_handler(r"C:\old\hydrod.exe")] }] } }).to_string());
+    h.write(".claude/settings.json", &json!({ "hooks": { "Stop": [{ "hooks": [claude_handler(r"C:\old\hydrod.exe", "Stop")] }] } }).to_string());
     let before = read(&h.claude());
     let o = h.run("status");
     assert_eq!((o.status.code(), stdout(&o)), (Some(0), lines(&[
@@ -460,7 +499,7 @@ async fn hydrod_installs_its_hooks_when_it_starts() {
     assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
     let mut installed = false;
     for _ in 0..100 {
-        installed = read_json(&h.claude())["hooks"]["Stop"] == json!([{ "hooks": [claude_handler(exe())] }]);
+        installed = read_json(&h.claude())["hooks"]["Stop"] == json!([{ "hooks": [claude_handler(exe(), "Stop")] }]);
         if installed {
             break;
         }

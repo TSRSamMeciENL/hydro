@@ -28,18 +28,19 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
    `.label-s` (600 11/16 `--mono`, chrome labels, counters, paths) `.label-m/.label-l/.title-m/.title-l` (`:113-117`).
    Code and terminals use `--mono`.
 4. **Agent state = color + text, never color alone**. Labels come
-   from `agentLook()` (`ui/src/lib/agentState.ts:3-13`): Trabajando, Te necesita, Iniciando, Inactivo. Classes `chip status
-   <state>`, `dot <state>`, `agent-ring <state>` (`ui/src/app.css:93-110`). Only `working` pulses; starting/idle never
-   animate (phase 9 L9). "Te necesita" (amber `--waiting`) only when the daemon reports `waiting`; counters, badges and the
-   banner count waiting agents only (phase 9 L9, phase 12 S1).
+   from `agentLook()` (`ui/src/lib/agentState.ts:3-14`): Trabajando, Te necesita, Iniciando, Inactivo, Error (a turn
+   that stopped with an error: red `--error-container` chip, `--error` dot and ring). Classes `chip status <state>`,
+   `dot <state>`, `agent-ring <state>` (`ui/src/app.css:186-206`). Only `working` pulses; starting/idle/error never
+   animate (phase 9 L9). "Te necesita" (violet `--waiting`) only when the daemon reports `waiting`; counters, badges and
+   the banner count waiting agents only (phase 9 L9, phase 12 S1).
 5. **Reuse components** (catalogue in reference): `Sheet` (`ui/src/lib/Sheet.svelte`, `dialog`, `large`), `ask()` from
    `ui/src/lib/dialog.ts` for every confirmation — never `confirm/alert/prompt` (phase 10 S9), `Icon`/`AgentIcon`,
    `.btn` variants, `.icon-btn`, `.chip`, `.segmented`, `.nav-item`, `.list-card`, `.switch`, `Toasts`.
 6. **Icons from sprites.** `<Icon name="i-…">` only. First-load symbols live in `ui/src/lib/Sprite.svelte`; symbols
    used only by lazy views go in `ui/public/sprite-lazy.svg` (fetched on mount, `ui/src/App.svelte:678`); file-type
    icons in lazy `ui/src/lib/fileIcons.ts`. Without `label` an icon is decorative (`ui/src/lib/Icon.svelte:6`).
-7. **First-load JS ≤ 145.20 KiB gzip** (phase 16 L26); 121.07 used after the SamDev merge: about 24 KiB left. New UI
-   goes in a lazy chunk: `const loadX = () => import("./lib/X.svelte")` + `{#await}` **with a `{:catch}`**
+7. **First-load JS ≤ 145.20 KiB gzip** (raised 20 % in the SamDev merge; 121.07 used before upstream v0.2.7: about 24 KiB
+   left). New UI goes in a lazy chunk: `const loadX = () => import("./lib/X.svelte")` + `{#await}` **with a `{:catch}`**
    (`ui/tests/lazyChunks.test.ts`, phase 18 L8).
 8. **Markdown is untrusted.** Render only through `renderMarkdown` (`ui/src/lib/markdown.ts`): all text escaped,
    links http/https/mailto only, images http/https with `referrerpolicy="no-referrer"`, heading ids `md-`. Never feed
@@ -99,5 +100,5 @@ closes, focus back after (`Sheet.svelte`, `Ask.svelte`). Never open the phone ke
 ## Pitfalls (real incidents)
 
 All incidents with phase/Log ids: `references/pitfalls.md`. Four to keep in mind: budget overflow forced late
-lazy-chunk moves, so design lazy from the start (24 KiB of 145.20 KiB left after the SamDev merge); narrow desktop
+lazy-chunk moves, so design lazy from the start (about 24 KiB of 145.20 KiB left after the SamDev merge); narrow desktop
 modes squeezed at 761–999 px; the phone page scrolled sideways; idle agents shown as "Te necesita".

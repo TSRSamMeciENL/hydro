@@ -271,8 +271,7 @@ pub fn run_via(files: &dyn Files, dirs: &Dirs, via: Via<'_>, op: Op) -> Vec<Outc
 
     let claude = dirs.home.join(".claude");
     if files.is_dir(&claude) {
-        let handler = claude_handler(via);
-        let wanted: Vec<(&str, Value)> = CLAUDE_EVENTS.iter().map(|e| (*e, handler.clone())).collect();
+        let wanted: Vec<(&str, Value)> = CLAUDE_EVENTS.iter().map(|e| (*e, claude_handler(via, e))).collect();
         out.push(json_hooks(files, "claude", &claude.join("settings.json"), &wanted, &|h| is_claude_hook(via, h), op));
     } else {
         out.push(Outcome::new("claude", &claude, State::Absent));
@@ -304,11 +303,16 @@ pub fn run_via(files: &dyn Files, dirs: &Dirs, via: Via<'_>, op: Op) -> Vec<Outc
     out
 }
 
-/// Hydro's Claude Code handler: `hydrod hook claude`, or `sh <…>/hook.sh claude` in a distro.
-fn claude_handler(via: Via<'_>) -> Value {
+/// Hydro's Claude Code handler for `event`: `hydrod hook claude`, or `sh <…>/hook.sh claude` in a distro.
+///
+/// `PermissionRequest` waits for the phone's answer while nobody is at the PC ([`crate::approve`]), so it gets a
+/// `timeout` above that wait; an install that had the old one is updated in place. Every other event answers at once,
+/// inside [`TIMEOUT`].
+fn claude_handler(via: Via<'_>, event: &str) -> Value {
+    let timeout = if event == "PermissionRequest" { crate::approve::HOOK_TIMEOUT_SECS } else { TIMEOUT };
     match via {
-        Via::Exe(exe) => json!({ "type": "command", "command": exe, "args": ["hook", "claude"], "timeout": TIMEOUT }),
-        Via::Script(script) => json!({ "type": "command", "command": "sh", "args": [linux_display(script), "claude"], "timeout": TIMEOUT }),
+        Via::Exe(exe) => json!({ "type": "command", "command": exe, "args": ["hook", "claude"], "timeout": timeout }),
+        Via::Script(script) => json!({ "type": "command", "command": "sh", "args": [linux_display(script), "claude"], "timeout": timeout }),
     }
 }
 
@@ -372,6 +376,32 @@ fn is_claude_hook(via: Via<'_>, h: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether Claude Code's own settings hold a command hook on `Stop` besides Hydro's that may block the turn. Claude
+/// then continues it after Hydro already saw the `Stop`, so Hydro holds that turn's "finished" back. An `async` hook
+/// cannot block (Claude does not wait for it) and is ignored. Read from the file Hydro installs into
+/// (`<home>/.claude/settings.json`); a project's own `.claude/settings.json` is not read.
+pub fn claude_stop_may_block(dirs: &Dirs) -> bool {
+    let path = dirs.home.join(".claude").join("settings.json");
+    let Ok(Some(text)) = Local.read(&path) else { return false };
+    let Ok(doc) = serde_json::from_str::<Value>(&text) else { return false };
+    let ours = Via::Exe(Path::new("hydrod"));
+    doc.get("hooks")
+        .and_then(|hooks| hooks.get("Stop"))
+        .and_then(Value::as_array)
+        .is_some_and(|groups| {
+            groups
+                .iter()
+                .filter_map(|group| group.get("hooks"))
+                .filter_map(Value::as_array)
+                .flatten()
+                .any(|h| {
+                    h.get("type").and_then(Value::as_str) == Some("command")
+                        && h.get("async").and_then(Value::as_bool) != Some(true)
+                        && !is_claude_hook(ours, h)
+                })
+        })
 }
 
 /// `{ "type": "command", "command": "\"<…>/hydrod.exe\" hook codex" }`, or `"sh <…>/hook.sh codex"` in a distro.
@@ -630,10 +660,40 @@ mod tests {
             assert!(!is_codex_hook(via, &json!({ "type": "command", "command": "sh /home/u/.hydro/hook.sh pi" })));
         }
         // What a distro install writes is what it recognizes.
-        let handler = claude_handler(distro);
+        let handler = claude_handler(distro, "PreToolUse");
         assert_eq!(handler, claude);
+        // Only Claude's permission request waits for the phone: its timeout is above that wait, every other event keeps
+        // the short one.
+        assert_eq!(claude_handler(distro, "PermissionRequest")["timeout"], crate::approve::HOOK_TIMEOUT_SECS);
+        assert_eq!(claude_handler(distro, "Stop")["timeout"], TIMEOUT);
         assert_eq!(codex_command(distro), "sh /home/u/.hydro/hook.sh codex");
         assert_eq!(codex_notify_parts(distro), ["sh", "/home/u/.hydro/hook.sh", "codex"]);
+    }
+
+    #[test]
+    fn a_claude_stop_hook_that_could_block_is_told_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = Dirs::at(tmp.path().to_path_buf());
+        // No settings at all, and settings that cannot be parsed: no hook can block.
+        assert!(!claude_stop_may_block(&dirs));
+        let path = tmp.path().join(".claude").join("settings.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "not json").unwrap();
+        assert!(!claude_stop_may_block(&dirs));
+        // Hydro's own handler and an `async` telemetry hook: Claude never waits for either.
+        let ours = json!({ "type": "command", "command": "hydrod", "args": ["hook", "claude"], "timeout": 5 });
+        let telemetry = json!({ "type": "command", "command": "gentle-ai telemetry runtime claude --json", "timeout": 5, "async": true });
+        let write = |handlers: Vec<Value>| {
+            std::fs::write(&path, json!({ "hooks": { "Stop": [{ "hooks": handlers }] } }).to_string()).unwrap();
+            claude_stop_may_block(&dirs)
+        };
+        assert!(!write(vec![ours.clone(), telemetry]));
+        // Any other command hook can print `decision: "block"` and keep the turn going.
+        let review = json!({ "type": "command", "command": "gentle-ai review stop-hook --agent claude-code", "timeout": 60 });
+        assert!(write(vec![ours, review.clone()]));
+        assert!(write(vec![review]));
+        // A hook of some other type cannot block.
+        assert!(!write(vec![json!({ "type": "prompt", "prompt": "check" })]));
     }
 
     #[test]

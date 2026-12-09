@@ -22,6 +22,8 @@ pub const AGENTS: [&str; 3] = ["claude", "codex", "pi"];
 pub const BODY_LIMIT: usize = 64 * 1024;
 /// Longest activity text kept, in characters.
 pub const TEXT_MAX: usize = 200;
+/// What a console's agent says while a subagent of it needs the user: its own words are never forwarded.
+pub const SUBAGENT_ASKS: &str = "Un subagente necesita respuesta";
 /// Longest string and array `hydrod hook` forwards, so large tool inputs (a file being written) still fit.
 const FORWARD_STRING_MAX: usize = 1024;
 const FORWARD_ARRAY_MAX: usize = 64;
@@ -64,6 +66,26 @@ pub enum Signal {
     /// A Pi prompt ended: it goes back to work only when it was waiting on that prompt (see [`Signal::Set`]), so a
     /// passive overlay closing never leaves it looking busy.
     PromptEnd,
+    /// A subagent of the main agent asks the user, through its parent: the agent waits on it, and it goes back to the
+    /// report it had when the last one is answered.
+    SubagentWait,
+    /// The last subagent that asked the user is done: back to the state and text reported before it asked.
+    SubagentDone,
+    /// New activity text for the state already reported, which never changes: a failed compaction, a provider limit,
+    /// the progress of a todo list.
+    Activity {
+        text: Option<String>,
+    },
+    /// A Claude Code turn's `Stop`: it may still go on, since another command hook on `Stop` can block it and Claude
+    /// then continues the turn. The daemon decides whether that turn's "finished" is held back.
+    Stop {
+        text: Option<String>,
+    },
+    /// The `Stop` of a Claude turn that continued after another hook blocked it (`stop_hook_active`): this is the
+    /// continuation's own end, so a held "finished" is released now. Codex has no such field or second chance.
+    StopContinuation {
+        text: Option<String>,
+    },
     /// How many background jobs the console's Pi runs (its `bash_background` / `monitor`): only that count is ever
     /// reported, never a job's command, label, path or output. A count above zero keeps it working and holds a finished
     /// turn back, the way its subagents do.
@@ -73,9 +95,22 @@ pub enum Signal {
     Set {
         state: AgentState,
         text: Option<String>,
-        /// Notify when this changes the state: waiting for the user, or the end of a turn.
-        notify: bool,
+        /// Notify when this changes the state; the kind of notice decides its title, its text and its priority.
+        notice: Option<Notice>,
     },
+}
+
+/// Why an agent is worth a notification, which also says how it reads and how urgently it is pushed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    /// It waits for the user: a question, a permission or a review authorization.
+    Waiting,
+    /// It finished its turn.
+    Finished,
+    /// Its turn stopped with an error.
+    Failed,
+    /// Its turn was cancelled (Escape): idle, and not worth waking a phone for.
+    Cancelled,
 }
 
 /// The last state an agent reported through its hooks.
@@ -92,11 +127,15 @@ pub struct Reported {
     pub finish: Option<Finish>,
 }
 
-/// A "finished" notification held back until the main agent's subagents have ended.
+/// A "finished" notification held back until the main agent's subagents have ended, or until a Claude `Stop` that may
+/// be continued by another hook really settles.
 #[derive(Debug, Clone)]
 pub struct Finish {
     /// When the monitor first saw no subagent left, while the agent stayed settled.
     pub clear_since: Option<Instant>,
+    /// Until when a Claude turn's `Stop` is held because another command hook on `Stop` may continue it; `None` for a
+    /// turn only waiting on its subagents or jobs.
+    pub stop_hold: Option<Instant>,
 }
 
 impl Reported {
@@ -109,20 +148,27 @@ impl Reported {
 /// The signal of `agent`'s event; `None` when `agent` is not one of [`AGENTS`].
 pub fn signal(agent: &str, event: &Value) -> Option<Signal> {
     Some(match agent {
-        "claude" => claude_or_codex(event),
+        "claude" => claude_or_codex(event, true),
         "codex" if event.get("hook_event_name").is_none() && event.get("type").is_some() => codex_notify(event),
-        "codex" => claude_or_codex(event),
+        "codex" => claude_or_codex(event, false),
         "pi" => pi(event),
         _ => return None,
     })
 }
 
-fn set(state: AgentState, text: Option<String>, notify: bool) -> Signal {
-    Signal::Set { state, text, notify }
+fn set(state: AgentState, text: Option<String>, notice: Option<Notice>) -> Signal {
+    Signal::Set { state, text, notice }
 }
 
-/// Claude Code and Codex command hooks share their event names and fields.
-fn claude_or_codex(e: &Value) -> Signal {
+/// Whether `agent`'s event is Claude's `PermissionRequest`, the only hook Hydro may hold for the phone's answer: a
+/// `Notification` (a permission prompt, an elicitation, an older untyped one) only says the agent waits, and nothing
+/// about it can be decided from a phone.
+pub fn permission_request(agent: &str, event: &Value) -> bool {
+    agent == "claude" && str_of(event, "hook_event_name") == Some("PermissionRequest")
+}
+
+/// Claude Code and Codex command hooks share their event names and fields; `claude` tells the two `Stop`s apart.
+fn claude_or_codex(e: &Value, claude: bool) -> Signal {
     // Claude sets `agent_id` only inside a subagent.
     if e.get("agent_id").is_some_and(|a| !a.is_null()) {
         return Signal::Ignore;
@@ -131,22 +177,31 @@ fn claude_or_codex(e: &Value) -> Signal {
     match event {
         // Idle, but never over a question the user still has to answer (startup dialogs race the session start).
         "SessionStart" => Signal::Remind,
-        "UserPromptSubmit" => set(AgentState::Working, text(str_of(e, "prompt")), false),
-        "PreToolUse" | "PostToolUse" => set(AgentState::Working, tool(e, "tool_name", "tool_input"), false),
+        "UserPromptSubmit" => set(AgentState::Working, text(str_of(e, "prompt")), None),
+        "PreToolUse" | "PostToolUse" => set(AgentState::Working, tool(e, "tool_name", "tool_input"), None),
         "PermissionRequest" => {
             let what = tool(e, "tool_name", "tool_input").map(|t| format!("Permiso: {t}"));
-            set(AgentState::Waiting, text(what.as_deref()), true)
+            set(AgentState::Waiting, text(what.as_deref()), Some(Notice::Waiting))
         }
         "Notification" => match str_of(e, "notification_type") {
             // Claude reminds an idle user after a while (older versions without a type): nobody asked anything.
             Some("idle_prompt") => Signal::Remind,
             None if str_of(e, "message").is_some_and(|m| m.contains("waiting for your input")) => Signal::Remind,
             None | Some("permission_prompt" | "elicitation_dialog" | "elicitation_url_dialog") => {
-                set(AgentState::Waiting, text(str_of(e, "message")), true)
+                set(AgentState::Waiting, text(str_of(e, "message")), Some(Notice::Waiting))
             }
             Some(_) => Signal::Ignore,
         },
-        "Stop" => set(AgentState::Idle, text(str_of(e, "last_assistant_message")), true),
+        // A Claude turn that stops may go on: `stop_hook_active` is set on the continuation's own `Stop`, after
+        // another `Stop` hook blocked the earlier one. Codex has no such field nor a way to continue.
+        "Stop" if claude => {
+            let text = text(str_of(e, "last_assistant_message"));
+            match e.get("stop_hook_active").and_then(Value::as_bool) {
+                Some(true) => Signal::StopContinuation { text },
+                _ => Signal::Stop { text },
+            }
+        }
+        "Stop" => set(AgentState::Idle, text(str_of(e, "last_assistant_message")), Some(Notice::Finished)),
         "SessionEnd" => Signal::Clear,
         _ => Signal::Ignore,
     }
@@ -155,17 +210,19 @@ fn claude_or_codex(e: &Value) -> Signal {
 /// Codex's `notify` program gets one JSON argument with a `type`.
 fn codex_notify(e: &Value) -> Signal {
     match str_of(e, "type") {
-        Some("agent-turn-complete") => set(AgentState::Idle, text(str_of(e, "last-assistant-message")), true),
-        Some("approval-requested") => set(AgentState::Waiting, text(str_of(e, "message")), true),
+        Some("agent-turn-complete") => set(AgentState::Idle, text(str_of(e, "last-assistant-message")), Some(Notice::Finished)),
+        Some("approval-requested") => set(AgentState::Waiting, text(str_of(e, "message")), Some(Notice::Waiting)),
         _ => Signal::Ignore,
     }
 }
 
 /// Events the gentle-shell extension (`assets/pi-hooks.mjs`) forwards:
-/// `{ "event", "toolName"?, "args"?, "message"?, "kind"?, "tools"?, "last_message"?, "prompt"?, "running"?, "mode"?,
-/// "child"? }`; `session_start` when its session starts (on load, `/new`, `/resume`); `kind` is Pi's prompt kind
-/// (`select`, `confirm`, `input`, `editor`, `custom`), absent from an older extension; `tools` names the tools
-/// running when a prompt opens; `running` is how many background jobs the session's own registry holds.
+/// `{ "event", "toolName"?, "args"?, "message"?, "kind"?, "tools"?, "last_message"?, "prompt"?, "running"?,
+/// "outcome"?, "reason"?, "mode"?, "child"? }`; `session_start` when its session starts (on load, `/new`, `/resume`);
+/// `kind` is Pi's prompt kind (`select`, `confirm`, `input`, `editor`, `custom`), absent from an older extension; `tools`
+/// names the tools running when a prompt opens; `running` is how many background jobs the session's own registry holds;
+/// `outcome` is how a run ended (`completed`, `error`, `aborted`), absent from an older extension; `reason` is why a
+/// session shuts down.
 fn pi(e: &Value) -> Signal {
     let child = e.get("child").and_then(Value::as_bool).unwrap_or(false);
     let mode = str_of(e, "mode");
@@ -176,26 +233,44 @@ fn pi(e: &Value) -> Signal {
     match str_of(e, "event").or_else(|| str_of(e, "type")).unwrap_or_default() {
         // Idle, but never over a question the user still has to answer (startup dialogs race the session start).
         "session_start" => Signal::Remind,
-        "agent_start" => set(AgentState::Working, text(str_of(e, "prompt")), false),
+        // Only quitting ends the agent; a reload, a new session, a resume or a fork go on reporting.
+        "session_shutdown" if str_of(e, "reason") == Some("quit") => Signal::Clear,
+        "agent_start" => set(AgentState::Working, text(str_of(e, "prompt")), None),
         "tool_execution_start" => {
             let name = if e.get("toolName").is_some() { "toolName" } else { "tool_name" };
-            set(AgentState::Working, tool(e, name, "args"), false)
+            set(AgentState::Working, tool(e, name, "args"), None)
         }
         // Pi names no title for `ctx.ui.custom` (`kind: "custom"`), which is both gentle-shell's Panel, a passive
         // overlay that asks the user nothing, and how a tool such as `ask_user_question` asks: it is a question
         // only while such a tool runs. `select`, `confirm`, `input`, `editor` always ask. An older extension names
         // no `kind`: as before.
         "ui_prompt_start" if str_of(e, "kind") == Some("custom") && message().is_none() && !tool_asks(e) => Signal::Ignore,
-        "ui_prompt_start" => set(AgentState::Waiting, message(), true),
+        "ui_prompt_start" => set(AgentState::Waiting, message(), Some(Notice::Waiting)),
+        // gentle-shell's `herdr:blocked`, the main waiting signal of a Pi with gentle-ai: every question, guarded
+        // confirmation and review authorization, with the label it blocks on. Its end is a closed prompt.
+        "blocked_start" => set(AgentState::Waiting, message(), Some(Notice::Waiting)),
+        "blocked_end" => Signal::PromptEnd,
         "ui_prompt_end" => Signal::PromptEnd,
+        // A subagent asking its parent needs the user too; only that it asks is ever forwarded.
+        "subagent_wait" => Signal::SubagentWait,
+        "subagent_done" => Signal::SubagentDone,
         // Only the count: a job's command, label, path or output is never reported, so none can be stored.
         "jobs" => match e.get("running").and_then(Value::as_u64) {
             Some(running) if running <= u32::MAX as u64 => Signal::Jobs { running: running as u32 },
             _ => Signal::Ignore,
         },
+        // Compacting is work, and the text says what it is doing.
+        "compacting" => set(AgentState::Working, Some("Compactando contexto".into()), None),
+        // A failed compaction, a provider limit, the progress of a todo list: text for the state it is already in.
+        "activity" => Signal::Activity { text: message() },
         "agent_settled" => {
             let last = str_of(e, "last_message").or_else(|| str_of(e, "message"));
-            set(AgentState::Idle, text(last), true)
+            // A cancelled turn is idle, and an errored one a state of its own; an older extension names no outcome.
+            match str_of(e, "outcome") {
+                Some("error") => set(AgentState::Error, text(last), Some(Notice::Failed)),
+                Some("aborted") => set(AgentState::Idle, text(last), Some(Notice::Cancelled)),
+                _ => set(AgentState::Idle, text(last), Some(Notice::Finished)),
+            }
         }
         _ => Signal::Ignore,
     }
@@ -330,7 +405,7 @@ mod tests {
 
     #[test]
     fn only_a_question_makes_pi_wait() {
-        let asks = |e| signal("pi", &e) == Some(set(AgentState::Waiting, Some("Pick one".into()), true));
+        let asks = |e| signal("pi", &e) == Some(set(AgentState::Waiting, Some("Pick one".into()), Some(Notice::Waiting)));
         let titled = json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "select", "title": "Pick one" });
         assert!(asks(titled));
         // A custom prompt with a title asks something; gentle-shell's Panel is a custom prompt with none.
@@ -343,7 +418,7 @@ mod tests {
         );
         // Pi never titles a custom prompt: it asks only while a tool that asks the user runs.
         let custom = |tools: Value| json!({ "event": "ui_prompt_start", "mode": "tui", "kind": "custom", "tools": tools });
-        let waits = Some(set(AgentState::Waiting, None, true));
+        let waits = Some(set(AgentState::Waiting, None, Some(Notice::Waiting)));
         assert_eq!(signal("pi", &custom(json!(["bash", "ask_user_question"]))), waits);
         assert_eq!(signal("pi", &custom(json!(["gentle_review"]))), waits);
         assert_eq!(signal("pi", &custom(json!(["subagent_run", "task_list", "bash"]))), Some(Signal::Ignore));
@@ -356,7 +431,7 @@ mod tests {
         // An older extension names no kind: as before.
         assert_eq!(
             signal("pi", &json!({ "event": "ui_prompt_start", "mode": "tui", "message": "Pick one" })),
-            Some(set(AgentState::Waiting, Some("Pick one".into()), true))
+            Some(set(AgentState::Waiting, Some("Pick one".into()), Some(Notice::Waiting)))
         );
     }
 
@@ -391,7 +466,7 @@ mod tests {
     #[test]
     fn a_claude_url_elicitation_waits_for_the_user() {
         let e = json!({ "hook_event_name": "Notification", "notification_type": "elicitation_url_dialog", "message": "Open the login page" });
-        assert_eq!(signal("claude", &e), Some(set(AgentState::Waiting, Some("Open the login page".into()), true)));
+        assert_eq!(signal("claude", &e), Some(set(AgentState::Waiting, Some("Open the login page".into()), Some(Notice::Waiting))));
     }
 
     #[test]
@@ -400,7 +475,22 @@ mod tests {
         let untyped = json!({ "hook_event_name": "Notification", "message": "Claude is waiting for your input" });
         assert_eq!((signal("claude", &typed), signal("claude", &untyped)), (Some(Signal::Remind), Some(Signal::Remind)));
         let asks = json!({ "hook_event_name": "Notification", "message": "Claude needs your permission to use Bash" });
-        assert_eq!(signal("claude", &asks), Some(set(AgentState::Waiting, Some("Claude needs your permission to use Bash".into()), true)));
+        assert_eq!(signal("claude", &asks), Some(set(AgentState::Waiting, Some("Claude needs your permission to use Bash".into()), Some(Notice::Waiting))));
+    }
+
+    #[test]
+    fn a_claude_stop_that_may_continue_is_told_apart_from_its_continuation() {
+        let stop = json!({ "hook_event_name": "Stop", "last_assistant_message": "Done." });
+        let continued = json!({ "hook_event_name": "Stop", "last_assistant_message": "Done.", "stop_hook_active": true });
+        let first = Some(Signal::Stop { text: Some("Done.".into()) });
+        assert_eq!(signal("claude", &stop), first);
+        assert_eq!(signal("claude", &json!({ "hook_event_name": "Stop", "last_assistant_message": "Done.", "stop_hook_active": false })), first);
+        assert_eq!(signal("claude", &continued), Some(Signal::StopContinuation { text: Some("Done.".into()) }));
+        // Codex has no continuation and no hook that could block its `Stop`: it finishes at once, as before.
+        assert_eq!(
+            signal("codex", &stop),
+            Some(set(AgentState::Idle, Some("Done.".into()), Some(Notice::Finished)))
+        );
     }
 
     #[test]
@@ -434,5 +524,87 @@ mod tests {
         assert_eq!(v["a"].as_str().unwrap().len(), FORWARD_STRING_MAX);
         assert_eq!(v["b"].as_array().unwrap().len(), FORWARD_ARRAY_MAX);
         assert_eq!(v["c"]["d"].as_str().unwrap().len(), FORWARD_STRING_MAX);
+    }
+
+    #[test]
+    fn a_pi_run_says_how_it_ended() {
+        let settled = |e: Value| signal("pi", &e);
+        // The two outcomes of a run that is not a plain finish are named by the gentle-pi extension.
+        assert_eq!(
+            settled(json!({ "event": "agent_settled", "mode": "tui", "outcome": "error", "last_message": "the provider refused" })),
+            Some(set(AgentState::Error, Some("the provider refused".into()), Some(Notice::Failed)))
+        );
+        assert_eq!(
+            settled(json!({ "event": "agent_settled", "mode": "tui", "outcome": "aborted", "last_message": "stopped" })),
+            Some(set(AgentState::Idle, Some("stopped".into()), Some(Notice::Cancelled)))
+        );
+        // A finished run, an older extension that names no outcome, and one hydrod does not know: as before.
+        let finished = Some(set(AgentState::Idle, Some("done".into()), Some(Notice::Finished)));
+        assert_eq!(settled(json!({ "event": "agent_settled", "mode": "tui", "outcome": "completed", "last_message": "done" })), finished);
+        assert_eq!(settled(json!({ "event": "agent_settled", "mode": "tui", "last_message": "done" })), finished);
+        assert_eq!(settled(json!({ "event": "agent_settled", "mode": "tui", "outcome": "surprising", "last_message": "done" })), finished);
+        // An outcome from anything but the main TUI session is no outcome.
+        for e in [
+            json!({ "event": "agent_settled", "mode": "rpc", "outcome": "error" }),
+            json!({ "event": "agent_settled", "mode": "tui", "outcome": "error", "child": true }),
+        ] {
+            assert_eq!(settled(e.clone()), Some(Signal::Ignore), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_pi_shutdown_clears_the_agent_only_when_the_session_quits() {
+        let shutdown = |e: Value| signal("pi", &e);
+        assert_eq!(shutdown(json!({ "event": "session_shutdown", "mode": "tui", "reason": "quit" })), Some(Signal::Clear));
+        // A reload, a new session, a resume or a fork go on reporting: only quitting ends this agent.
+        for e in [
+            json!({ "event": "session_shutdown", "mode": "tui", "reason": "reload" }),
+            json!({ "event": "session_shutdown", "mode": "tui", "reason": "new" }),
+            json!({ "event": "session_shutdown", "mode": "tui", "reason": "resume" }),
+            json!({ "event": "session_shutdown", "mode": "tui", "reason": "fork" }),
+            json!({ "event": "session_shutdown", "mode": "tui" }),
+            json!({ "event": "session_shutdown", "mode": "rpc", "reason": "quit" }),
+        ] {
+            assert_eq!(shutdown(e.clone()), Some(Signal::Ignore), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_blocked_pi_waits_and_ends_like_a_closed_prompt() {
+        let blocked = |e: Value| signal("pi", &e);
+        let waits = Some(set(AgentState::Waiting, Some("Esperando tu elección".into()), Some(Notice::Waiting)));
+        assert_eq!(blocked(json!({ "event": "blocked_start", "mode": "tui", "message": "Esperando tu elección" })), waits);
+        // The label is the only text there is; without one it is still a question.
+        assert_eq!(blocked(json!({ "event": "blocked_start", "mode": "tui" })), Some(set(AgentState::Waiting, None, Some(Notice::Waiting))));
+        assert_eq!(blocked(json!({ "event": "blocked_end", "mode": "tui" })), Some(Signal::PromptEnd));
+        for mode in [json!({ "event": "blocked_start", "mode": "rpc" }), json!({ "event": "blocked_end", "mode": "rpc" })] {
+            assert_eq!(blocked(mode.clone()), Some(Signal::Ignore), "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_subagent_asking_its_parent_waits_and_its_answer_gives_the_state_back() {
+        assert_eq!(signal("pi", &json!({ "event": "subagent_wait", "mode": "tui" })), Some(Signal::SubagentWait));
+        assert_eq!(signal("pi", &json!({ "event": "subagent_done", "mode": "tui" })), Some(Signal::SubagentDone));
+        for e in [
+            json!({ "event": "subagent_wait", "mode": "rpc" }),
+            json!({ "event": "subagent_done", "mode": "rpc" }),
+            json!({ "event": "subagent_wait", "mode": "tui", "child": true }),
+        ] {
+            assert_eq!(signal("pi", &e), Some(Signal::Ignore), "{e}");
+        }
+    }
+
+    #[test]
+    fn compaction_limits_and_todo_progress_are_activity_only() {
+        let activity = |message: &str| Some(Signal::Activity { text: Some(message.into()) });
+        assert_eq!(signal("pi", &json!({ "event": "compacting", "mode": "tui" })), Some(set(AgentState::Working, Some("Compactando contexto".into()), None)));
+        assert_eq!(signal("pi", &json!({ "event": "activity", "mode": "tui", "message": "Falló la compactación" })), activity("Falló la compactación"));
+        assert_eq!(signal("pi", &json!({ "event": "activity", "mode": "tui", "message": "Límite del proveedor, reintentando" })), activity("Límite del proveedor, reintentando"));
+        assert_eq!(signal("pi", &json!({ "event": "activity", "mode": "tui", "message": "Todos 2/3" })), activity("Todos 2/3"));
+        // Nothing to say, or nothing to say it about.
+        assert_eq!(signal("pi", &json!({ "event": "activity", "mode": "tui", "message": "  " })), Some(Signal::Activity { text: None }));
+        assert_eq!(signal("pi", &json!({ "event": "activity", "mode": "rpc", "message": "x" })), Some(Signal::Ignore));
+        assert_eq!(signal("pi", &json!({ "event": "compacting", "mode": "rpc" })), Some(Signal::Ignore));
     }
 }

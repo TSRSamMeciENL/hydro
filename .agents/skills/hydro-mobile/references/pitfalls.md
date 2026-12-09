@@ -34,3 +34,9 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
   view to the other site, so "Download APK" showed GitHub's login page or 404 instead of the browser. Every off-site
   https click now goes through `hydroOpen` (`ExternalLinks.kt`, `ui/src/lib/externalLinks.ts`), still unobserved on a
   real phone (odd/tasks/updates.md S7, L13, L15, T8).
+- Notification **actions** exist only on a notification the app builds itself: `TauriFirebaseMessagingService` (the
+  notifications plugin's own FCM service) calls `onMessageReceived` in the foreground only, and the plugin already owns
+  the single `com.google.firebase.MESSAGING_EVENT` entry, so a second service would take over FCM delivery. A push FCM
+  shows while the app is closed has no Aprobar/Denegar, so a permission request seen then falls back to the console's
+  own dialog after the daemon's wait (`approve::WAIT`, 90 s). Untested on a real phone, as is the plugin's
+  `actionPerformed` round trip for these two actions (odd/tasks/agent-state-precision.md S10).

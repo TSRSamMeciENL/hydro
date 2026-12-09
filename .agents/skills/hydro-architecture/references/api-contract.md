@@ -68,6 +68,8 @@ Update this file, the UI types in `ui/src/lib/api.ts`, and the tests together wh
 | `DELETE /api/consoles/{id}` | → 204; kills the process tree | 404 `console not found` | `api.rs:272-280` |
 | `GET /api/consoles/{id}/ws` | WebSocket, see below | 404 `console not found`; 400 when not an upgrade | `api.rs:527-547` |
 | `POST /api/consoles/{id}/focus` | → 204 (empty); audits `console.focused` `{console_id, space_id, title}` and broadcasts a `focus` event (the desktop app raises its window and opens that console); for outside apps (phase 19; public guide `docs/integrations.md`) | 404 `console not found`; 401 `unauthorized` | `api.rs` |
+| `GET /api/consoles/{id}/helpers` | → `Helper[]` `{kind: "subagent"\|"job", id, state, label}`; the subagents and background jobs the console's Pi reported, `state` ∈ `queued \| running \| waiting \| done \| failed \| cancelled`, `[]` when its main agent reports nothing (another agent, or none yet). Never a command, prompt, path or output. Reading wakes the agent's own poll, so the next read already holds the report it just asked for | 404 `consola no encontrada` | `api.rs` `list_helpers`, `helpers.rs` |
+| `POST /api/consoles/{id}/helpers/cancel` | `{kind: "subagent"\|"job", id: "<opaque>"}` → 200 `{queued: true}`: the command travels on the agent's own helper poll and stops it in its own registry; audits `helper.cancel` `{console_id, kind, result}` — never an id or a label | 404 `consola no encontrada`; 404 `esa tarea ya no está en marcha` (not listed right now, or a main agent restarted; nothing changes); 401 `no autorizado` | `api.rs` `cancel_helper`, `helpers.rs` |
 | `GET /api/consoles/viewed` | → `{console_ids: string[]}`: distinct consoles a UI client shows right now while visible and focused (UUID-sorted, may be `[]`) | 401 `unauthorized` | `api.rs` |
 
 `Console.agent` = `AgentInfo` `{kind, label, pid, state, activity?: {text, since}, source: "hook"|"terminal",
@@ -368,6 +370,20 @@ tokens, codes, comment text or file contents.
 | `PUT /api/devices/self/push` | `{token}` (FCM) → 204 | 403 `owner cannot register a push token`; 400 `invalid push token` / JSON text; 401 if the device is gone | `api.rs:337-351` |
 | `DELETE /api/devices/self/push` | → 204 | 403 for owner | `api.rs:354-359` |
 
+## Permission requests — `POST /api/approvals/{id}` (any: owner token or a paired device key)
+
+Claude's `PermissionRequest` answered from a phone (`agent-state-precision.md` S10, `approve.rs`). The route sits inside
+`require_token`, so the lockout applies exactly as everywhere else.
+
+| Method path | Request → response | Errors | Code |
+|---|---|---|---|
+| `POST /api/approvals/{id}` | `{"behavior":"allow"\|"deny"}` → 204; the hook waiting on `id` gets the decision and `hydrod hook` prints it on stdout | 400 `behavior debe ser allow o deny`; 404 `solicitud de permiso no encontrada o ya resuelta` (a late, reused or foreign id; nothing changes); 401/429 as any route | `api.rs:decide_approval` |
+
+- The id is random (32 hex characters), single use, bound to one console and one request, and lives only while the hook
+  waits (`approve::WAIT`, 90 s). It is only ever sent in that console's push (`data.approval_id`).
+- Audited as `approval.allow` / `approval.deny` with `{}` (the result only: never the tool, its input, a key or a
+  token) and `approval.expired` when the wait ends unanswered. A release (a client takes the console) is not audited.
+
 ## Events WebSocket — `GET /api/events` (any; `?token=`)
 
 Text frames of `DaemonEvent` (`hydro-proto/src/lib.rs:142-164`, `api.rs:589-626`); revoked device → close 1008. No
@@ -411,6 +427,12 @@ Sent by `hydrod hook <agent> [json]` (`main.rs:488-530`) or the Pi extension (`c
   + audited `auth.failed`);
   agent not `claude|codex|pi` → 404 `unknown agent`; invalid JSON → 400 `invalid JSON`; else 204 after the hook is
   applied or after 1.5 s (`HOOK_REPLY`, `lib.rs:50`) while it is still applied in arrival order.
+- One exception, and only one: Claude's `PermissionRequest` from `hydrod hook claude` on this machine, when no client
+  is in use on the console, waits for a phone's answer (see Permission requests). It then answers 200 with
+  `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"|"deny"}}}`, or 204 with no
+  body when the request expires, a client takes the console, or another process sent the hook. The installed hook
+  carries `"timeout": 100` for it (`approve::HOOK_TIMEOUT_SECS`) and 5 for every other event; an older install is
+  updated in place. A hook from inside a distro never waits: its `sh` script cannot print a decision.
 - Hooks not from the console's main agent chain, or of another agent kind, are accepted (204) and dropped with a log
   line.
 - Bodies: Claude/Codex hook JSON (`hook_event_name`, `tool_name`, `tool_input`, `notification_type`, `message`,
@@ -419,6 +441,12 @@ Sent by `hydrod hook <agent> [json]` (`main.rs:488-530`) or the Pi extension (`c
   kind?, tools?, last_message?, prompt?}` (`child` or `mode != "tui"` ignored). Mapping in `hooks.rs:97-162`: only
   PermissionRequest, permission/elicitation Notifications, Codex `approval-requested` and Pi `ui_prompt_start` make
   an agent **waiting**; `SessionStart`/`session_start`/`idle_prompt` are idle reminders, never waiting.
+- `POST /api/hooks/pi/helpers` (`api.rs` `helpers_poll`, `helpers.rs`): the Pi extension's helper channel, under the
+  same headers and checks as `POST /api/hooks/{agent}` (local only, the console's own secret, lockout), for `pi` only.
+  Body `{helpers: [{kind, id, status, label}]}` (≤ 50 entries; a report Hydro cannot read as a whole → 400 `lista de
+  tareas inválida`, previous list untouched). Answer `{command: {kind, id}}` or `{command: null}`: one queued cancel,
+  else the request is held up to `helpers::POLL` (10 s, `set_helpers_poll` in tests), or until a client reads the list.
+  Only the console's main agent chain is answered; anyone else gets 204 and nothing.
 - Console env set by hydrod: `HYDRO_URL` (listen address, loopback when bound to 0.0.0.0), `HYDRO_CONSOLE_ID`,
   `HYDRO_HOOK_SECRET` (`console.rs:204-206`, `lib.rs:1070-1074`), plus `WSLENV` listing the three so they reach an
   agent inside a distro (`console.rs:207-210`). Never print them. Detail:

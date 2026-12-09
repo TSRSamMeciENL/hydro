@@ -41,7 +41,7 @@ export interface Attachment {
 
 /** working: printing output; waiting: quiet, most likely waiting for you (the only state that alerts); starting:
  * just started and loading; idle: quiet and nothing says it waits for you. */
-export type AgentState = "working" | "waiting" | "starting" | "idle";
+export type AgentState = "working" | "waiting" | "starting" | "idle" | "error";
 
 /** What an agent reported doing through its hooks: a tool call, its question, or a summary of its answer. */
 export interface AgentActivity {
@@ -62,6 +62,20 @@ export interface AgentInfo {
   /** Pi, Claude Code and Codex only: whether its hooks reach the daemon; absent from older daemons (unknown). */
   hooks?: "reporting" | "silent";
 }
+
+/** A helper of a console's main Pi agent: one of its subagents or one of its background jobs
+ * (`GET /consoles/{id}/helpers`, agent-state-precision S11). Never a command, prompt, path or output. */
+export interface Helper {
+  kind: "subagent" | "job";
+  /** Opaque: only ever sent back with a stop (`POST /consoles/{id}/helpers/cancel`). */
+  id: string;
+  state: HelperState;
+  /** The label its owner set: a subagent's agent name, or a job's own; never derived from a command. */
+  label: string;
+}
+
+/** What a helper is doing, in the daemon's closed vocabulary; the UI never maps a raw status itself. */
+export type HelperState = "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
 
 export interface Space {
   id: string;
@@ -310,43 +324,6 @@ export class HttpError extends Error {
     this.name = "HttpError";
     this.status = status;
   }
-}
-
-/** This daemon's preferences (`GET/PUT /api/preferences`). */
-export interface Preferences {
-  /** Show the entries `.gitignore` hides in a space's files tree. */
-  show_ignored: boolean;
-}
-
-/** Listeners of a saved preference: Settings and any Files panel, mounted or not. */
-const preferenceListeners = new Set<(prefs: Preferences) => void>();
-
-/** Calls `fn` with every saved preference until the returned function is called, so a panel that stays mounted under
- * the Settings sheet follows the switch instead of reading it once. */
-export function onPreferences(fn: (prefs: Preferences) => void): () => void {
-  preferenceListeners.add(fn);
-  return () => {
-    preferenceListeners.delete(fn);
-  };
-}
-
-const preferenceOf = (p: Preferences): Preferences => ({ show_ignored: p?.show_ignored === true });
-
-/** This machine's preferences; a daemon older than phase 17 answers 404 and hides the ignored files. */
-export async function getPreferences(token: string): Promise<Preferences> {
-  try {
-    return preferenceOf(await api<Preferences>(token, "GET", "/preferences"));
-  } catch (e) {
-    if (e instanceof HttpError && e.status === 404) return { show_ignored: false };
-    throw e;
-  }
-}
-
-/** Stores the preference on the machine `token` reaches and tells every listener; a rejected body reaches none. */
-export async function setPreferences(token: string, prefs: Preferences): Promise<Preferences> {
-  const saved = preferenceOf(await api<Preferences>(token, "PUT", "/preferences", prefs));
-  for (const fn of preferenceListeners) fn(saved);
-  return saved;
 }
 
 /** Where each paired machine's key is valid; the token of the machine serving the UI is not listed (same origin). */

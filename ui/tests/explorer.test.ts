@@ -21,7 +21,8 @@ import {
   treeRows,
   withDeleted,
 } from "../src/lib/explorer.ts";
-import { closeTab, openTab } from "../src/lib/tabs.ts";
+import { nextActive } from "../src/lib/tabs.ts";
+import { closeTab, openTab } from "../src/lib/openFiles.ts";
 import type { ChangeKind, DiffLine, FileDiff, GitStatus, TreeEntry } from "../src/lib/api.ts";
 
 const dir = (path: string): TreeEntry => ({ name: path.split("/").pop()!, path, dir: true, size: 0 });
@@ -101,10 +102,10 @@ test("opening a file adds a tab at the end once; opening it again keeps the tabs
 });
 
 test("closing the active file tab shows its right neighbour, else its left one; closing another keeps it", () => {
-  assert.deepEqual(closeTab(["a", "b", "c"], "b", "b"), { tabs: ["a", "c"], active: "c" });
-  assert.deepEqual(closeTab(["a", "b", "c"], "c", "c"), { tabs: ["a", "b"], active: "b" });
-  assert.deepEqual(closeTab(["a", "b", "c"], "a", "c"), { tabs: ["b", "c"], active: "c" });
-  assert.deepEqual(closeTab(["a"], "a", "a"), { tabs: [], active: null });
+  assert.deepEqual(closeTab(["a", "b", "c"], "b", "b", nextActive), { tabs: ["a", "c"], active: "c" });
+  assert.deepEqual(closeTab(["a", "b", "c"], "c", "c", nextActive), { tabs: ["a", "b"], active: "b" });
+  assert.deepEqual(closeTab(["a", "b", "c"], "a", "c", nextActive), { tabs: ["b", "c"], active: "c" });
+  assert.deepEqual(closeTab(["a"], "a", "a", nextActive), { tabs: [], active: null });
 });
 
 const l = (kind: DiffLine["kind"], old: number | null, nu: number | null): DiffLine => ({ kind, old, new: nu, text: "" });

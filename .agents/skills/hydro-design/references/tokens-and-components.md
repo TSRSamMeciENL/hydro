@@ -212,6 +212,7 @@ each word).
 | `ui/src/lib/Sprite.svelte` | — | Mounted once (`App.svelte`). |
 | `ui/src/lib/QuickOpen.svelte` | `token`, `space`, `strip`, `onopen(path, how?)`, `onclose()` | Lazy, desktop only; the combo box over the project's files (see §2), Enter = preview tab, Alt/Ctrl+Enter = kept, Escape returns the focus to where it was; error + Retry; per-space 30 s cache. |
 | `ui/src/lib/FileEditor.svelte` | `token`, `space`, `path`, … | Always editable (no toggle); Ctrl/Cmd+S, find, go to line, status bar, Markdown modes, phone Save/Revert, `COLOUR_LIMIT` for the colour layer. |
+| `ui/src/lib/Helpers.svelte` | `token`, `consoleId`, `dialog?=false`, `onclose()` | Lazy, from the status line's "Tareas del agente" button (`ConsoleStatus.svelte`, desktop bar and phone line, Pi consoles only); a `Sheet` (dialog on desktop, bottom sheet on the phone) listing the console's subagents and jobs: one 44 px row per helper with the state dot (`working|waiting|done|error|idle`, only a running one pulses), its label, `kind · state` in `.label` mono type, and a `Detener` `.btn.text.sm` for a running or queued one (confirmed with `ask()`). Re-read every 2 s while open; Spanish copy from `helpers.ts`. |
 | `ui/src/lib/Settings.svelte` | `token, owner, phone, machine, spaces, panels, app, push, onreset, ondisconnect…` (`:6-30`) | Large modal on desktop, a page on phones. |
 
 Helpers: `agentLook(state)` / `waitingText(agent)` (`agentState.ts:11-18`); `agentIcon(kind)` (`icons.ts:7-10`);

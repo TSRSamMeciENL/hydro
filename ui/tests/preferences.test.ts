@@ -1,6 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { getPreferences, HttpError, onPreferences, setPreferences } from "../src/lib/api.ts";
+import { api, HttpError } from "../src/lib/api.ts";
+import { getPreferences, onPreferences, setPreferences } from "../src/lib/prefs.ts";
 
 interface Call {
   url: string;
@@ -30,8 +31,8 @@ const json = (body: unknown) => () => new Response(JSON.stringify(body), { statu
 
 test("the preference is read from the daemon, and a daemon that has no such route hides ignored files", async (t) => {
   const calls = daemon(t, [json({ show_ignored: true }), () => new Response('{"error":"not found"}', { status: 404 })]);
-  assert.deepEqual(await getPreferences("key"), { show_ignored: true });
-  assert.deepEqual(await getPreferences("key"), { show_ignored: false }, "an older daemon answers 404");
+  assert.deepEqual(await getPreferences(api, "key"), { show_ignored: true });
+  assert.deepEqual(await getPreferences(api, "key"), { show_ignored: false }, "an older daemon answers 404");
   assert.deepEqual(
     calls.map((c) => [c.method, c.url, c.auth]),
     [
@@ -43,7 +44,7 @@ test("the preference is read from the daemon, and a daemon that has no such rout
 
 test("a real failure while reading the preference is not mistaken for an older daemon", async (t) => {
   daemon(t, [() => new Response('{"error":"boom"}', { status: 500 })]);
-  await assert.rejects(getPreferences("key"), (e: Error) => {
+  await assert.rejects(getPreferences(api, "key"), (e: Error) => {
     assert.ok(e instanceof HttpError, "a status is kept on the error");
     assert.equal((e as HttpError).status, 500);
     assert.equal(e.message, "boom");
@@ -56,10 +57,10 @@ test("saving a preference is a PUT that every listener hears", async (t) => {
   const heard: boolean[] = [];
   const off = onPreferences((p) => heard.push(p.show_ignored));
 
-  assert.deepEqual(await setPreferences("key", { show_ignored: true }), { show_ignored: true });
-  assert.deepEqual(await setPreferences("key", { show_ignored: false }), { show_ignored: false });
+  assert.deepEqual(await setPreferences(api, "key", { show_ignored: true }), { show_ignored: true });
+  assert.deepEqual(await setPreferences(api, "key", { show_ignored: false }), { show_ignored: false });
   off();
-  assert.deepEqual(await setPreferences("key", { show_ignored: true }), { show_ignored: true });
+  assert.deepEqual(await setPreferences(api, "key", { show_ignored: true }), { show_ignored: true });
   assert.equal(heard.join(","), "true,false", "a listener that unsubscribed hears nothing more");
 
   assert.deepEqual(
@@ -76,7 +77,7 @@ test("a rejected save reaches no listener", async (t) => {
   daemon(t, [() => new Response('{"error":"body must be {\\"show_ignored\\": true|false}"}', { status: 400 })]);
   const heard: boolean[] = [];
   const off = onPreferences((p) => heard.push(p.show_ignored));
-  await assert.rejects(setPreferences("key", { show_ignored: true }), { message: 'body must be {"show_ignored": true|false}' });
+  await assert.rejects(setPreferences(api, "key", { show_ignored: true }), { message: 'body must be {"show_ignored": true|false}' });
   off();
   assert.deepEqual(heard, []);
 });

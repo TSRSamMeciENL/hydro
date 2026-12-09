@@ -13,21 +13,21 @@ use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{middleware, Json, Router};
-use bytes::Bytes;
 use hydro_proto::{
-    ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Machine, Network, Orphan, PairRequest, Paired,
+    ApiError, AuditActor, AuditEvent, ClientMsg, ConsoleProcess, CreateConsole, CreateSpace, Device, Helper, HelperKind, Machine, Network, Orphan,
+    PairRequest, Paired,
     PairingCode,
     Preferences,
     ProcInfo, ProcessReport, PushToken, RenameConsole, RenameDevice, RenameSpace, ReorderConsoles, ServerMsg, Space,
 };
 use serde_json::json;
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::{self, error::RecvError};
 use tower_http::services::{ServeDir, ServeFile};
 use uuid::Uuid;
 
-use crate::console::{Attach, Client, Console, Event, Spawn};
+use crate::console::{Client, Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{agents, attachments, audit, auth, browse, files, git, github, hooks, pairing, push, reveal, updates, wsl, Daemon};
+use crate::{agents, attachments, audit, auth, browse, files, git, github, helpers, hooks, pairing, push, reveal, updates, wsl, Daemon};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -40,17 +40,11 @@ const CONSOLE_NAME_MAX: usize = 64;
 /// The one body `PUT /api/preferences` accepts; anything else is rejected as a whole, leaving the stored value alone.
 const PREFERENCES_BODY: &str = "el cuerpo debe ser {\"show_ignored\": true|false}";
 /// How long an attaching client has to send its size before its replay goes out anyway: a client that never sends one
-/// (an older client, a phone) still sees the scrollback.
+/// (an older client, a phone) still sees the console's screen.
 const REPLAY_GRACE: Duration = Duration::from_millis(200);
 /// How long the console has to print its answer to that size (a full-screen program repaints for its new grid) before
 /// the replay goes out without it. A console with nothing to say (a shell prompt) costs the client only this much.
 pub(crate) const REPAINT_GRACE: Duration = Duration::from_millis(100);
-/// How long a repaint after the replay waits for the program to be quiet before the console gets its size back: the
-/// program drew the short grid by then (ConPTY first asks the client for the cursor position, so a phone's round trip
-/// counts too).
-const REPAINT_QUIET: Duration = Duration::from_millis(300);
-/// The longest a console stays one row short for a repaint, however busy its program is.
-const REPAINT_MAX: Duration = Duration::from_millis(1500);
 
 pub struct ApiErr(pub StatusCode, pub String);
 
@@ -110,6 +104,8 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/consoles/{id}", delete(delete_console).patch(rename_console))
         .route("/consoles/viewed", get(viewed_consoles))
         .route("/consoles/{id}/focus", post(focus_console))
+        .route("/consoles/{id}/helpers", get(list_helpers))
+        .route("/consoles/{id}/helpers/cancel", post(cancel_helper))
         .route("/consoles/{id}/ws", get(console_ws))
         .route("/consoles/{id}/attachments", post(attachments::attach).layer(DefaultBodyLimit::max(attachments::LIMIT)))
         .route("/processes", get(processes))
@@ -121,6 +117,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/devices/{id}", patch(rename_device).delete(revoke_device))
         .route("/devices/pairing", post(create_pairing))
         .route("/devices/self/push", put(register_push).delete(remove_push))
+        .route("/approvals/{id}", post(decide_approval))
         .route("/audit", get(list_audit))
         .route("/audit.csv", get(export_audit))
         .route("/orphans/{pid}", delete(kill_orphan))
@@ -137,6 +134,7 @@ pub fn router(daemon: Daemon) -> Router {
         .layer(middleware::from_fn_with_state(daemon.clone(), auth::require_token))
         .route("/pair", post(pair).layer(DefaultBodyLimit::max(PAIR_LIMIT)))
         .route("/hooks/{agent}", post(agent_hook))
+        .route("/hooks/{agent}/helpers", post(helpers_poll))
         .route("/health", get(|| async { ([(crate::service::PID_HEADER, std::process::id().to_string())], "ok") }))
         .fallback(|| async { ApiErr(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(middleware::from_fn(crate::cors::cors));
@@ -465,6 +463,58 @@ async fn focus_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<U
     d.audit("console.focused", who.actor, who.ip, console_detail(&console));
     d.publish_focus(console.id, console.space_id);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The helpers of a console's main agent: its subagents and Pi's background jobs, as its helper poll last reported
+/// them, and only while that same agent process runs. Reading also wakes the poll, so the answer a client gets is the
+/// one it just asked for: never a command, prompt, path or output, only kind, id, state and label.
+async fn list_helpers(State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<Json<Vec<Helper>>> {
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
+    let pid = pi_main(&d, console.id).map(|(pid, _)| pid);
+    let helpers = d.inner.helpers.list(console.id, pid);
+    if pid.is_some() {
+        d.inner.helpers.nudge(console.id);
+    }
+    Ok(Json(helpers))
+}
+
+/// The one body `POST /api/consoles/{id}/helpers/cancel` accepts.
+#[derive(serde::Deserialize)]
+struct CancelHelper {
+    kind: HelperKind,
+    id: String,
+}
+
+/// Queues a stop for one helper of the console (`{"kind": "subagent"|"job", "id": "…"}`): its extension answers it on
+/// the poll it already holds, and stops it in its own registry. A helper the console does not list right now — never
+/// reported, already ended, or from a main agent that restarted — is refused and nothing changes. Audited by kind and
+/// result only, never with a label.
+async fn cancel_helper(
+    who: auth::Who,
+    State(d): State<Daemon>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<CancelHelper>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let console = d.console(id).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
+    let pid = pi_main(&d, console.id).map(|(pid, _)| pid);
+    let queued = d.inner.helpers.queue(console.id, pid, req.kind, &req.id).is_ok();
+    d.audit(
+        "helper.cancel",
+        who.actor,
+        who.ip,
+        json!({ "console_id": console.id, "kind": req.kind, "result": if queued { "queued" } else { "unknown" } }),
+    );
+    if !queued {
+        return Err(ApiErr::not_found("esa tarea ya no está en marcha"));
+    }
+    Ok(Json(json!({ "queued": true })))
+}
+
+/// The console's main agent when it is a Pi process on this machine, with the processes that count as it: the only one
+/// whose helpers are listed, and whose reports are believed. A console with another agent, or one inside a distro (its
+/// list would name Linux processes Hydro does not hold), has no helpers.
+fn pi_main(d: &Daemon, console: Uuid) -> Option<(u32, Vec<u32>)> {
+    d.inner.agents.lock().unwrap().get(&console).filter(|f| f.kind.id == "pi" && !f.linux).map(|f| (f.pid, f.chain.clone()))
 }
 
 async fn delete_console(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
@@ -826,40 +876,101 @@ async fn console_ws(
     }))
 }
 
+/// The console a hook-style request comes from, after the checks every hook shares: this machine only, the console's
+/// own hook secret and the lockout. A wrong secret is audited (with `path` naming the request) and counts toward the
+/// address's lockout; a missing one does not.
+fn hook_console(d: &Daemon, extensions: &Extensions, headers: &HeaderMap, path: &str) -> ApiResult<Arc<Console>> {
+    let ip = auth::client_ip(extensions);
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if !d.local_client(ip) {
+        return Err(ApiErr::forbidden("los hooks solo valen desde esta máquina"));
+    }
+    let secret = header(AUTHORIZATION.as_str()).and_then(|v| v.strip_prefix("Bearer ")).filter(|s| !s.is_empty());
+    let console = header(hooks::CONSOLE_HEADER).and_then(|v| Uuid::parse_str(v.trim()).ok()).and_then(|id| d.console(id));
+    match (secret, console) {
+        (Some(s), Some(c)) if auth::constant_time_eq(s.as_bytes(), c.hook_secret.as_bytes()) => Ok(c),
+        _ if d.locked_out(ip) => Err(ApiErr::too_many_attempts()),
+        (None, _) => Err(ApiErr::unauthorized()),
+        _ => {
+            d.audit("auth.failed", AuditActor::Unknown, ip, json!({ "path": path }));
+            d.record_failure(ip);
+            Err(ApiErr::unauthorized())
+        }
+    }
+}
+
+/// A console's Pi helper poll (`POST /api/hooks/pi/helpers`), authenticated exactly like its hooks and answered from
+/// this machine only: it reports the session's subagents and background jobs and receives at most one cancel command
+/// for it. One request is held open until a client queues a cancel, a client reads the list, or
+/// [`helpers::POLL`] passes, so the extension needs no socket and hydrod needs no way to reach it. Only the console's
+/// main agent is answered, and only the list it reported is ever handed back: the report is the same reduced one.
+async fn helpers_poll(
+    State(d): State<Daemon>,
+    Path(agent): Path<String>,
+    extensions: Extensions,
+    headers: HeaderMap,
+    body: axum::body::Body,
+) -> ApiResult<Response> {
+    let path = extensions.get::<OriginalUri>().map_or_else(|| format!("/api/hooks/{agent}/helpers"), |u| u.0.path().to_string());
+    let console = hook_console(&d, &extensions, &headers, &path)?;
+    if agent != "pi" {
+        return Err(ApiErr(StatusCode::NOT_FOUND, "agente desconocido".into()));
+    }
+    // The sender, judged the way the console's hooks are: only its main agent's own processes report, and only they
+    // are answered a command. Anyone else is acknowledged and dropped, so a subagent inheriting the console's
+    // environment can never report, cancel or learn anything.
+    let sender = headers.get(hooks::PIDS_HEADER).and_then(|v| v.to_str().ok()).and_then(hooks::pids);
+    let main = pi_main(&d, console.id).filter(|(_, chain)| sender.as_deref().is_some_and(|pids| pids.iter().any(|p| chain.contains(p))));
+    let Some((pid, _)) = main else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let body = axum::body::to_bytes(body, hooks::BODY_LIMIT).await.map_err(|_| ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "evento de hook demasiado grande".into()))?;
+    let event: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiErr::bad_request("JSON inválido"))?;
+    let Some(entries) = helpers::parse_body(&event) else {
+        return Err(ApiErr::bad_request("lista de tareas inválida"));
+    };
+    let wake = d.inner.helpers.report(console.id, pid, entries);
+    let command = match d.inner.helpers.take(console.id) {
+        Some(command) => Some(command),
+        None => {
+            let notified = wake.notified();
+            tokio::select! {
+                _ = tokio::time::sleep(d.inner.helpers.poll_timeout()) => {}
+                _ = notified => {}
+            }
+            d.inner.helpers.take(console.id)
+        }
+    };
+    let answer = match command {
+        Some(command) => json!({ "command": { "kind": command.kind, "id": command.id } }),
+        None => json!({ "command": null }),
+    };
+    Ok(Json(answer).into_response())
+}
+
 /// An agent's hook event (`hydrod hook`), authenticated by its console's hook secret, from this machine only. A
 /// wrong secret counts toward the address's lockout and is audited; accepted hooks are not. Hooks that do not come
 /// from the console's main agent are accepted (204) and dropped. An accepted hook is answered once applied, or after
 /// [`crate::HOOK_REPLY`] while the daemon still applies it: a client that stops waiting never cancels it.
+///
+/// Claude's `PermissionRequest` away from the PC is the one hook that waits: the daemon opens it for the phone's answer
+/// (see [`crate::approve`]) and the answer becomes Claude's decision here, so `hydrod hook` can print it. Every other
+/// hook, and one answered on this machine, keeps its empty 204 at once.
 async fn agent_hook(
     State(d): State<Daemon>,
     Path(agent): Path<String>,
     extensions: Extensions,
     headers: HeaderMap,
     body: axum::body::Body,
-) -> ApiResult<StatusCode> {
-    let ip = auth::client_ip(&extensions);
-    let header = |name| headers.get(name).and_then(|v| v.to_str().ok());
+) -> ApiResult<Response> {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     // A hook from inside a distro names its Linux ancestors, and is judged by them alone. Its script cannot reduce a
     // large event (the distro may have no node, jq or python), so a larger body is read from it and reduced here.
     // Nothing is read from a sender that has not passed the checks below: a refused request is refused for the reason
     // it is refused, whatever its size.
     let linux = header(hooks::LINUX_HEADER).and_then(hooks::linux_pids);
-    if !d.local_client(ip) {
-        return Err(ApiErr::forbidden("los hooks solo valen desde esta máquina"));
-    }
-    let secret = header(AUTHORIZATION.as_str()).and_then(|v| v.strip_prefix("Bearer ")).filter(|s| !s.is_empty());
-    let console = header(hooks::CONSOLE_HEADER).and_then(|v| Uuid::parse_str(v.trim()).ok()).and_then(|id| d.console(id));
-    let console = match (secret, console) {
-        (Some(s), Some(c)) if auth::constant_time_eq(s.as_bytes(), c.hook_secret.as_bytes()) => c,
-        _ if d.locked_out(ip) => return Err(ApiErr::too_many_attempts()),
-        (None, _) => return Err(ApiErr::unauthorized()),
-        _ => {
-            let path = extensions.get::<OriginalUri>().map_or_else(|| format!("/api/hooks/{agent}"), |u| u.0.path().to_string());
-            d.audit("auth.failed", AuditActor::Unknown, ip, json!({ "path": path }));
-            d.record_failure(ip);
-            return Err(ApiErr::unauthorized());
-        }
-    };
+    let path = extensions.get::<OriginalUri>().map_or_else(|| format!("/api/hooks/{agent}"), |u| u.0.path().to_string());
+    let console = hook_console(&d, &extensions, &headers, &path)?;
     let unknown = || ApiErr(StatusCode::NOT_FOUND, "agente desconocido".into());
     let kind = hooks::AGENTS.contains(&agent.as_str()).then(|| agents::by_id(&agent)).flatten().ok_or_else(unknown)?;
     // Only now, with the sender checked and the agent known, is the body read; a distro's hook may be up to
@@ -875,8 +986,46 @@ async fn agent_hook(
     // The distro the hook comes from, so the daemon knows where to look for the agent's processes (validated here: it
     // reaches a `wsl.exe` command line only when it is one of the running distros).
     let distro = header(hooks::DISTRO_HEADER).and_then(hooks::wsl::valid_distro);
-    let applied = d.queue_hook(&console, kind, sender, linux, distro, signal);
-    let _ = tokio::time::timeout(crate::HOOK_REPLY, applied).await;
+    // Only Claude's own `PermissionRequest` may hold this hook for the phone's answer.
+    let permission = hooks::permission_request(&agent, &event);
+    let applied = d.queue_hook(&console, kind, sender, linux, distro, signal, permission);
+    // Applied means accepted by the console's main agent, the only sender whose request the phone may offer. A hook the
+    // daemon dropped, and one it did not manage to apply within `HOOK_REPLY` (the client then answers as it did
+    // before), never waits here; a request that did open closes with the answer nobody took.
+    let waiting = match tokio::time::timeout(crate::HOOK_REPLY, applied).await {
+        Ok(Ok(waiting)) => waiting,
+        Ok(Err(_)) | Err(_) => None,
+    };
+    let Some(waiting) = waiting else { return Ok(StatusCode::NO_CONTENT.into_response()) };
+    match d.wait_approval(&console, waiting).await {
+        Some(behavior) => Ok((StatusCode::OK, Json(behavior.decision())).into_response()),
+        None => Ok(StatusCode::NO_CONTENT.into_response()),
+    }
+}
+
+/// The answer to a console's waiting `PermissionRequest` (`{"behavior":"allow"}` or `{"behavior":"deny"}`).
+#[derive(serde::Deserialize)]
+struct Answer {
+    behavior: String,
+}
+
+/// Answers the `PermissionRequest` whose random id the console's push carried, from the owner or a paired device (the
+/// route sits inside [`auth::require_token`], so the lockout applies as everywhere else). The id is single-use, so a
+/// late, reused or foreign one is refused with its own error and changes nothing. Only the result is audited: never
+/// the tool, its input, the keys or the tokens.
+async fn decide_approval(
+    who: auth::Who,
+    State(d): State<Daemon>,
+    Path(id): Path<String>,
+    Json(answer): Json<Answer>,
+) -> ApiResult<StatusCode> {
+    let Some(behavior) = crate::approve::Behavior::parse(answer.behavior.trim()) else {
+        return Err(ApiErr::bad_request("behavior debe ser allow o deny"));
+    };
+    if !d.decide_approval(&id, behavior) {
+        return Err(ApiErr::not_found("solicitud de permiso no encontrada o ya resuelta"));
+    }
+    d.audit(behavior.audit(), who.actor, who.ip, json!({}));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -947,38 +1096,34 @@ fn exit_frame(code: Option<u32>) -> Message {
 }
 
 /// Reads what a client sends before its replay, for at most [`REPLAY_GRACE`]: its size, which the console takes before
-/// the scrollback goes out, so the replay is never painted for a grid another client (or the spawn) left behind (S2),
-/// and the output the console prints for it, so a program's repaint for this grid is replayed with it instead of
-/// arriving after a frame drawn for the old one. Sizes the console already had repaint nothing, so they wait for
-/// nothing. Returns whether the console took a new size from this client, or None when the socket ended first.
+/// the replay is rendered, so the replay is never painted for a grid another client (or the spawn) left behind (S2),
+/// and the output the console prints for it, so a program's repaint for this grid is in the replay instead of arriving
+/// after a screen drawn for the old one. Sizes the console already had repaint nothing, so they wait for nothing.
+/// Returns whether the socket is still there.
 async fn collect_before_replay(
     socket: &mut WebSocket,
     client: &Arc<Client>,
-    attach: &mut Attach,
-    pending: &mut Vec<Bytes>,
+    events: &mut broadcast::Receiver<Event>,
     repaint_grace: Duration,
-) -> Option<bool> {
+) -> bool {
     let mut deadline = tokio::time::Instant::now() + REPLAY_GRACE;
     // Whether the console took a size from this client and has yet to print its answer to it.
     let mut resized = false;
     loop {
         tokio::select! {
-            _ = tokio::time::sleep_until(deadline) => return Some(resized),
-            event = attach.events.recv() => match event {
-                Ok(Event::Output(chunk)) => {
-                    pending.push(chunk);
-                    // The console answered the new size; the rest of a repaint can follow the replay.
+            _ = tokio::time::sleep_until(deadline) => return true,
+            event = events.recv() => match event {
+                Ok(Event::Output(_)) => {
+                    // The console answered the new size; the rest of a repaint follows the replay.
                     if resized {
-                        return Some(true);
+                        return true;
                     }
                 }
-                Ok(Event::Exit(code)) => {
-                    attach.exit = Some(code);
-                    return Some(resized);
-                }
+                // The console exited: its replay goes out with the exit that `attach` then reports as well.
+                Ok(Event::Exit(_)) => return true,
                 // A slow client skips output it could not keep up with.
                 Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => return Some(resized),
+                Err(RecvError::Closed) => return true,
             },
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientMsg>(&text) {
@@ -987,9 +1132,8 @@ async fn collect_before_replay(
                             resized = true;
                             deadline = tokio::time::Instant::now() + repaint_grace;
                         }
-                        // The size was not this device's to apply, or the console had it already: no repaint to wait
-                        // for here (the program repaints after the replay, see `stream_console`).
-                        Ok(false) | Err(_) => return Some(false),
+                        // The size was not this device's to apply, or the console had it already: nothing repaints.
+                        Ok(false) | Err(_) => return true,
                     },
                     Ok(ClientMsg::Input { data }) => {
                         let client = Arc::clone(client);
@@ -997,7 +1141,7 @@ async fn collect_before_replay(
                     }
                     Err(_) => {}
                 },
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return None,
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return false,
                 Some(Ok(_)) => {}
             },
         }
@@ -1007,54 +1151,36 @@ async fn collect_before_replay(
 async fn stream_console(socket: &mut WebSocket, console: Arc<Console>, repaint_grace: Duration) {
     // Leaves the console's sizes when the socket ends, however it ends.
     let client = Arc::new(console.join());
-    // Snapshot and subscription happen under one lock, so nothing the console prints meanwhile is lost or replayed
-    // twice: what arrives before the replay is sent with it, in order.
-    let mut attach = console.attach();
-    let mut pending: Vec<Bytes> = Vec::new();
     // A console that already exited takes no size: its replay goes out at once.
-    let mut resized = false;
-    if attach.exit.is_none() {
-        match collect_before_replay(socket, &client, &mut attach, &mut pending, repaint_grace).await {
-            Some(took) => resized = took,
-            None => return,
-        }
-    }
-    if !attach.scrollback.is_empty()
-        && socket.send(Message::Binary(attach.scrollback.into())).await.is_err()
-    {
-        return;
-    }
-    for chunk in pending {
-        if socket.send(Message::Binary(chunk)).await.is_err() {
+    if console.exit().is_none() {
+        let mut events = console.watch();
+        if !collect_before_replay(socket, &client, &mut events, repaint_grace).await {
             return;
         }
+    }
+    // The replay and its subscription happen under one lock, so nothing the console prints meanwhile is lost or
+    // replayed twice: what arrives before the replay is part of the screen it draws.
+    let attach = console.attach();
+    let mut exit = attach.exit;
+    if socket.send(Message::Binary(attach.replay.into())).await.is_err() {
+        return;
     }
     let replayed = serde_json::to_string(&ServerMsg::Replayed).unwrap();
     if socket.send(Message::Text(replayed.into())).await.is_err() {
         return;
     }
-    if let Some(code) = attach.exit {
+    if let Some(code) = exit {
         let _ = socket.send(exit_frame(code)).await;
     }
-    // A replay is not a frame: a TUI redraws only what changed, so the scrollback painted on a fresh screen can miss
-    // parts of it (console-repaint S1, S4). Attached at the size the console had, the client in use makes the program
-    // repaint now, while the client answers what the repaint asks. A new size already made it repaint.
-    let mut repaint = if resized || attach.exit.is_some() { None } else { client.repaint() };
-    let repaint_max = tokio::time::Instant::now() + REPAINT_MAX;
-    let mut repaint_until = tokio::time::Instant::now() + REPAINT_QUIET;
+    let mut events = attach.events;
     loop {
         tokio::select! {
-            // The program drew the short grid and went quiet (or took too long): the console gets its size back.
-            _ = tokio::time::sleep_until(repaint_until), if repaint.is_some() => repaint = None,
-            event = attach.events.recv(), if attach.exit.is_none() => match event {
+            event = events.recv(), if exit.is_none() => match event {
                 Ok(Event::Output(chunk)) => {
-                    if repaint.is_some() {
-                        repaint_until = (tokio::time::Instant::now() + REPAINT_QUIET).min(repaint_max);
-                    }
                     if socket.send(Message::Binary(chunk)).await.is_err() { return; }
                 }
                 Ok(Event::Exit(code)) => {
-                    attach.exit = Some(code);
+                    exit = Some(code);
                     if socket.send(exit_frame(code)).await.is_err() { return; }
                 }
                 // A slow client skips output it could not keep up with.

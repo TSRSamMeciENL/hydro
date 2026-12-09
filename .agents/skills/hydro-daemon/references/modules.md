@@ -9,10 +9,11 @@ you rely on one.
 |---|---|
 | `Daemon`, monitor tick, hook apply, notify, Tailscale enable | `src/lib.rs:197,629,349,576,1023` |
 | Routes and the auth layer (`/pair`, `/hooks`, `/health` are outside it) | `src/api.rs:68-115` |
-| PTY, scrollback + trimmed modes, startup queries, sizes | `src/console.rs:22,45,185`, `src/modes.rs` |
+| PTY, virtual screen (grid + 2000 lines of history), startup queries, sizes | `src/console.rs:17,58,298` |
 | Terminal state guess | `src/activity.rs:14-21,73` |
 | Agent detection, launcher chain, subagents | `src/agents.rs:62,89,116` |
 | Hook signals; installer; hooks in a distro; Pi extension | `src/hooks.rs:101`, `src/hooks/install.rs:264`, `src/hooks/wsl.rs:40`, `assets/pi-hooks.mjs` |
+| Subagents and background jobs of a console's Pi, and their cancel channel | `src/helpers.rs`, `api.rs` `list_helpers`/`cancel_helper`/`helpers_poll` |
 | Process tree, kill, ancestors | `src/procs.rs:45,145,177` |
 | Auth, devices, pairing, lockout | `src/auth.rs:63`, `src/devices.rs:163`, `src/pairing.rs:26`, `src/limit.rs:8-10` |
 | Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/tailscale.rs:22` |
@@ -73,6 +74,10 @@ you rely on one.
     it uses the terminal guess, which can never be `Waiting` for pi/claude/codex (`:226`). Subagents above 0
     force `Working` with "N subagent(s) running" unless the agent is waiting (`:232`). `hooks` is
     `reporting`/`silent` only for pi/claude/codex.
+  - `apply_hook` also parks a report a `SubagentWait` replaced (`parked`, pruned with the consoles) and gives it
+    back on `SubagentDone`; any other signal drops it. `notify` reads `hooks::Notice` for a title ("te espera",
+    "ha terminado", "se detuvo con error", "canceló su turno") and a body, and pushes an error or a question at
+    high priority and a cancelled turn at normal.
   - `apply_hook` drops a hook with one `info!` line when no agent has been found yet, the kind differs, or the
     sender is not in the main chain. Before dropping, it falls back to a fresh `tree_now` in case a launcher just
     started the real agent. An accepted hook marks the console `hooked`. A settling `Set{Idle, notify}` recounts
@@ -88,7 +93,7 @@ you rely on one.
 
 - `router` (`:68`). Routes inside the `auth::require_token` layer (`:103`): spaces, consoles, files, git, github,
   processes, `fs/dirs`, `wsl/distros`, shutdown, devices, `devices/self/push`, audit, orphans, machine, preferences,
-  updates, events. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` (`hooks::BODY_LIMIT`) and `/health`
+  updates, events, `consoles/{id}/helpers` and `consoles/{id}/helpers/cancel`. Routes outside the layer: `/pair` (body limit `PAIR_LIMIT` 4096), `/hooks/{agent}` and `/hooks/{agent}/helpers` (`hooks::BODY_LIMIT`) and `/health`
   (header `x-hydrod-pid`). The fallback is a JSON 404 `not found`. `cors::cors` wraps all of `/api`. The UI is
   served from `ui_dir` with an SPA fallback.
 - Constants: `UPLOAD_LIMIT` 1 GiB, `PAIR_LIMIT` 4096, `DEVICE_FIELD_MAX` 64 characters.
@@ -104,9 +109,14 @@ you rely on one.
   `BODY_LIMIT` 64 KiB (413 `hook event too large`); a larger distro body is reduced by `hooks::shrink`. Then bad
   JSON → 400 `invalid JSON`, `x-hydro-distro` is validated (`hooks::wsl::valid_distro`), and the hook is queued and
   answered 204 within `HOOK_REPLY`.
-- `stream_console` (`:638`): `join` → trimmed modes + scrollback as one binary frame → `{"type":"replayed"}` →
-  `{"type":"exit"}` if the console exited → live binary output. Text frames `ClientMsg::Input`/`Resize{cols, rows,
-  in_use?}`.
+- `hook_console` shares the hook checks (local only, the console's own secret, lockout) between `agent_hook` and
+  `helpers_poll`. `list_helpers`/`cancel_helper` are ordinary authenticated routes (owner or a paired device):
+  `pi_main` names the console's Pi main agent (and its chain), `helpers::Registry` holds what it reported, and every
+  cancel is audited `helper.cancel` `{console_id, kind, result}` — never an id or a label.
+- `stream_console` (`:638`): `join` → then `collect_before_replay` reads the client's size (it reaches the console,
+  and its virtual terminal, before the replay) → one binary frame with the replay (`Console::attach`: history rows
+  oldest first, then the visible screen with its modes) → `{"type":"replayed"}` → `{"type":"exit"}` if the console
+  exited → live binary output. Text frames `ClientMsg::Input`/`Resize{cols, rows, in_use?}`.
 - `console_ws` and `events_ws` end when `auth::Session` is cancelled (device revoked), with close 1008
   `device revoked` (`close_revoked`, `:629`). Every new WS route must watch `Extension<auth::Session>`.
 - `create_console` audits `console.created`. Default size 80×24 (`max(1)`). An empty `command` is refused before any
@@ -135,37 +145,46 @@ you rely on one.
 
 ## console.rs — PTY
 
-- `Console::spawn` (`:185`) sets `TERM=xterm-256color`. With a hook URL it also sets `HYDRO_URL`,
+- `Console::spawn` (`:298`) sets `TERM=xterm-256color`. With a hook URL it also sets `HYDRO_URL`,
   `HYDRO_CONSOLE_ID` and `HYDRO_HOOK_SECRET` (64 hex, not an API key); without one it removes them. It does not
-  remove `GENTLE_PI_AGENTS_*`. `Console.wsl` (`:156`) is the distro of a console started as WSL; `Console.kind`
+  remove `GENTLE_PI_AGENTS_*`. `Console.wsl` (`:275`) is the distro of a console started as WSL; `Console.kind`
   (`ConsoleKind`) keeps the `CreateConsole` body it was created with (`command`, `wsl`), which is what the space
   saves for a restore. Every console also
-  appends the three to `WSLENV` (`:207-210`, `wslenv` `:412`, the user's own entries kept, ours once), so a console
+  appends the three to `WSLENV` (`:338-341`, `wslenv` `:755`, the user's own entries kept, ours once), so a console
   where the user types `wsl` gives the agent inside the distro its hooks too.
-- Constants: `SCROLLBACK_BYTES` 512 KiB, `READ_CHUNK` 16 KiB, `STARTUP_QUERIES` (`:22`, the first `ESC[6n` gets
+- Constants: `SCROLLBACK_LINES` 2000, `READ_CHUNK` 16 KiB, `STARTUP_QUERIES` (`:22`, the first `ESC[6n` gets
   `ESC[1;1R` and the first `ESC[c` gets `ESC[?1;2c`; both are stripped from the output), `MIN_COLS` 10,
-  `MIN_ROWS` 3.
-- `Sizes` / `Client` (`:45-145`): `Client::resize(cols, rows, in_use)`, `Client::input` (an interaction applies
+  `MIN_ROWS` 3, `ALTERNATE_ON` (`:29`, the three ways a program takes the alternate screen: `?1049h`, `?1047h`,
+  `?47h`) and `SCANNED` (`:33`), the sequences the reader reads itself.
+- `Sizes` / `Client` (`:156-254`): `Client::resize(cols, rows, in_use)`, `Client::input` (an interaction applies
   the client's stored size first), and `Drop` (hand the PTY to the most recent remaining client). Each size
   decision logs at debug level as `console size` (`RUST_LOG=hydrod=debug`).
 - Size rule: the PTY takes the size of the client in use. A resize with `in_use: true` claims the PTY, and so does
   typing or a click (`activity::is_interaction`). Without `in_use`, only a client's first size claims it. Store
-  passive sizes but do not apply them. Ignore sizes below `MIN_COLS` 10 or `MIN_ROWS` 3 (`:24-25`). When the active
+  passive sizes but do not apply them. Ignore sizes below `MIN_COLS` 10 or `MIN_ROWS` 3 (`:25-26`). When the active
   client leaves, the most recently used client takes over.
-- `attach` takes the snapshot and the subscription under one lock. `agent_state(since)` delegates to `Activity`.
-- `Scrollback` (bottom of the file) keeps the last 512 KiB and feeds every trimmed byte to `modes::Modes`; a
-  sequence the trim cuts in two is trimmed whole. `replay()` (what `attach` sends) is `Modes::restore()` and then
-  the kept bytes, so the modes a TUI set once (gentle-shell: `?1049h ?1000h ?1002h ?1003h ?1006h ?2004h`) survive
-  any amount of repaints, and later changes in the kept bytes still win. No protocol change: plain escape bytes.
-
-## modes.rs — trimmed terminal modes
-
-- `Modes::feed` is a streaming parser (state survives chunk splits) of `CSI ? Pn;… h/l` for alternate screen
-  47/1047/1049, mouse 9/1000/1002/1003, encodings 1005/1006/1015/1016, focus 1004, bracketed paste 2004, DECCKM 1
-  and cursor visibility 25; RIS (`ESC c`) resets all, DECSTR (`CSI ! p`) resets 1 and 25. Like xterm.js, one
-  tracking mode and one encoding at a time; resetting any of them turns it off.
-- `restore()` sets the alternate screen first, so the replayed repaints draw on it; empty for a fresh terminal.
-  8-bit CSI (0x9b) is ignored: it is a UTF-8 continuation byte in text.
+- `Shared` holds the console's `vt100::Parser` (rows/cols of the PTY, `SCROLLBACK_LINES` of history) next to the
+  exit code, `main` and `modes`. The `pump` thread feeds it every byte it reads, under that one lock, so a replay and
+  the subscription that follows it are taken together and nothing is lost or replayed twice. `Console::resize`
+  resizes it too. `Shared::feed` splits a read at the first `ALTERNATE_ON` sequence and saves `replay` of the main
+  screen there, the last moment the parser holds it; the copy is dropped once the parser is off the alternate screen
+  again. `Modes` follows the two modes the screen state cannot carry, focus reporting `?1004` and ConPTY's Windows
+  input mode `?9001`, sets and resets in order, `ESC c` clearing them. The `pump` holds back (at most 7 bytes) the
+  tail of a read that may start a `SCANNED` sequence or, while it is unanswered, a `STARTUP_QUERIES` query
+  (`held_len`), so a sequence or query split across two reads is still seen whole, and flushes it at the end: a
+  cursor query split before its last byte would otherwise reach the client and ConPTY would wait for its reply.
+- `replay` (bottom of the file) is what `attach` sends, rendered under the lock: the history rows oldest first with
+  their attributes (`vt100`'s basic formatted capture, every line feed paired with a carriage return so a client
+  stacks the rows, each row ending in `ESC[m` and the row that continues it setting the attributes again, so a
+  background colour does not paint the next row), then `state_formatted` of the visible screen, which clears the
+  visible area and sets the modes a TUI set (mouse, bracketed paste, application cursor, cursor style), then the
+  modes `Modes` keeps. The screen rows are part of the history block too: a terminal keeps as history what scrolls
+  above the area the screen draws over, so the client keeps its own copy to scroll up. A program on the alternate
+  screen has no history (`vt100` disables it there): it is sent the saved main screen first, then `?1049h` and its
+  screen, so a client attaching during a TUI still has the history when the TUI leaves (S1). No protocol change:
+  plain escape bytes.
+- `attach` renders the replay and subscribes under one lock; `watch` is the subscription `collect_before_replay`
+  listens to before it; `exit` is the exit code. `agent_state(since)` delegates to `Activity`.
 
 ## activity.rs — terminal guess
 
@@ -205,19 +224,29 @@ you rely on one.
     characters and 64 array items; `CONSOLE_HEADER` `x-hydro-console` (`:29`); `PIDS_HEADER` `x-hydro-pids` (`:33`);
     `LINUX_HEADER` `x-hydro-linux` (`:37`, Linux ancestors as `pid:name`); `DISTRO_HEADER` `x-hydro-distro` (`:40`,
     `WSL_DISTRO_NAME`); `LINUX_BODY_LIMIT` 1 MiB (`:44`); `PIDS_MAX` 16.
-  - `Signal::{Ignore, Clear, Remind, Set{state,text,notify}}`, `Reported`, `Finish`, `signal(agent, event)`
-    (`:101`).
+  - `permission_request(agent, event)` (`:166`) is true only for Claude's `PermissionRequest`: the single hook Hydro
+    may hold for the phone's answer (`main.rs` reads the same predicate for its own wait).
+  - `Signal::{Ignore, Clear, Remind, PromptEnd, SubagentWait, SubagentDone, Activity{text}, Jobs{running},
+    Set{state,text,notice}}`, `Notice::{Waiting, Finished, Failed, Cancelled}`, `Reported`, `Finish`,
+    `signal(agent, event)` (`:101`), and `SUBAGENT_ASKS` ("Un subagente necesita respuesta"), the only text a
+    subagent's question ever gets. `Notice` decides a notification's title, body and priority.
   - Claude and Codex: events with `agent_id` → Ignore. `SessionStart` → Remind. `UserPromptSubmit`,
     `PreToolUse` and `PostToolUse` → Working. `PermissionRequest` → Waiting + notify. `Notification`
     `idle_prompt` (or an untyped "waiting for your input") → Remind. `permission_prompt`, `elicitation_dialog`,
     `elicitation_url_dialog` and untyped → Waiting + notify. `Stop` → Idle + notify. `SessionEnd` → Clear.
   - Codex `notify` (`type`): `agent-turn-complete` → Idle + notify, `approval-requested` → Waiting + notify.
-  - Pi: `child` or a mode other than `tui` → Ignore. `session_start` → Remind. `agent_start` and
+  - Pi: `child` or a mode other than `tui` → Ignore. `session_start` → Remind. `session_shutdown` with
+    `reason: "quit"` → Clear (a reload, a new session, a resume or a fork → Ignore). `agent_start` and
     `tool_execution_start` → Working. `ui_prompt_start` → Waiting + notify, except an untitled `kind: "custom"`
     prompt (Pi never titles `ctx.ui.custom`; gentle-shell's Panel is one): Ignore unless `tool_asks`, that is a
-    tool in `tools` is named `ask_user…` or exactly `gentle_review`. `ui_prompt_end` → `PromptEnd`: Working
-    only when the last report was Waiting.
-    `agent_settled` → Idle + notify.
+    tool in `tools` is named `ask_user…` or exactly `gentle_review`. `blocked_start` (gentle-shell's
+    `herdr:blocked`, with the label it blocks on) → Waiting + notify; `blocked_end` and `ui_prompt_end` →
+    `PromptEnd`: Working only when the last report was Waiting. `agent_settled` says how the run ended in
+    `outcome`: `error` → Error + notify (failed), `aborted` → Idle + notify (cancelled), anything else (and an
+    older extension naming none) → Idle + notify (finished). `subagent_wait` → `SubagentWait` (Waiting with
+    `SUBAGENT_ASKS`, notify once, the report before it parked), `subagent_done` → `SubagentDone` (gives that
+    report back, or Clear when there was none). `compacting` → Working "Compactando contexto"; `activity` →
+    `Activity` (a failed compaction, a provider limit, `Todos d/t`) with no state change and no notification.
   - `text` makes one line of at most 200 characters ending in `…`. `shrink` (`:266`) reduces a payload to the
     forward caps, the same way `hydrod hook` does, so a hook from a distro may be up to `LINUX_BODY_LIMIT`.
   - `linux_pids` (`:219`) parses `x-hydro-linux` (at most `PIDS_MAX`, `pid:name`); `linux_rows` (`:234`) turns them
@@ -272,6 +301,19 @@ you rely on one.
   - Events: `session_start`, `agent_start`, `tool_execution_start`, `ui_prompt_start` (with Pi's `kind` and
     `tools`, the tools running then, tracked by call id), `ui_prompt_end`, `agent_settled`. Tests: `assets/pi-hooks.test.mjs`.
 
+## helpers.rs — a console's subagents and background jobs (S11)
+
+- `helperList` of an agent's Pi extension is posted on `POST /api/hooks/{agent}/helpers`, which holds that request open
+  (the channel a cancel travels back on) — see `api-contract.md` §Hooks. This module owns only what hydrod keeps.
+- `Registry` (`:default`) per console: the reporting main agent `pid`, when it last reported, the `Vec<Helper>`, the
+  queued `Command`s and the `Notify` that wakes the console's open poll. `report`/`list`/`queue`/`take`/`nudge`/
+  `forget`; a list is served only for the pid that reported it and only within `TTL` 60 s, so an agent that exited or
+  restarted leaves nothing. `poll_timeout` is `POLL` 10 s, and `set_poll_timeout` lets tests never hold a request.
+- `parse_body` takes a report whole or not at all: ≤ `LIST_MAX` 50 entries, kind `subagent|job`, id ≤ 128, status ≤ 32,
+  label ≤ 120, no control characters (an escape in a label would be painted); `state_of` rolls gentle-pi's task and job
+  statuses into `HelperState` (`queued|running|waiting|done|failed|cancelled`), and an unknown word drops the report.
+  Wire types: `Helper`, `HelperKind`, `HelperState` (`hydro-proto`).
+
 ## auth.rs
 
 - `Principal::{Owner, Device{id,name}}`, `Who {actor, ip}`, `Session(CancellationToken)`, `client_ip`.
@@ -309,6 +351,35 @@ you rely on one.
   is lossy UTF-8 and skips bad lines.
 - `Filter::page/export`: `invalid limit` and `invalid before` errors. `to_csv` writes RFC 4180 with CRLF.
 
+## approve.rs — Claude's permission request answered from the phone
+
+- `Behavior::{Allow, Deny}` with `parse("allow"|"deny")`, `audit()` → `approval.allow` / `approval.deny` and
+  `decision()` → Claude's `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":…}}}`.
+- `Approvals`: at most one open request per console, keyed by a random `Uuid::new_v4().simple()` (32 hex). `open`
+  (takes `Arc<Self>`, the `Waiting` keeps it), `of(console_id)` (for the push), `decide(id, behavior)` — the id is
+  removed before the answer is sent, so it is single-use — and `close(id)`, which returns whether it was still open. A
+  `watch` channel carries the answer to the hook; the hook's task waits on it. Dropping a `Waiting` closes its id, so a
+  handler that goes away (its hook's client disconnected) never leaves a dead one behind: a later answer finds nothing
+  (404) and the console waits again.
+- Timings: `WAIT` 90 s, `HOOK_TIMEOUT_SECS` 100 (what the installed `PermissionRequest` hook gets, leaving room for
+  `hydrod hook`), `REPLY` = `WAIT` + 4 s (its read timeout), `POLL` 200 ms (how often the wait checks
+  `Console::in_use`).
+- The approval is opened inside `lib.rs` `apply_hook`, once the hook is accepted from the console's main agent and only
+  for a Claude `PermissionRequest` with no client in use, so a subagent's own request and a hook the daemon dropped
+  never hold the console's slot; the request is handed back over `queue_hook`'s reply. `api.rs` `agent_hook` waits
+  `HOOK_REPLY` for it and treats a timeout as “no request to wait for”. `wait_approval` releases on expiry (auditing
+  `approval.expired` with `{}`) or when a client takes the console (audited by nothing), and only when the close found
+  the request still open: one the phone already decided answers with that decision, so no expiry is audited over it.
+  `pending_approval`, `decide_approval` and `#[doc(hidden)] set_approval_wait` for tests complete it.
+- `api.rs` `decide_approval` (route `/approvals/{id}` inside `require_token`: owner token or a paired device key,
+  lockout applies; audited with the actor), `main.rs` `hook`/`decision`: only these two lines of stdout are ever
+  printed, and only for a 200 that names `allow` or `deny`; `hydrod hook` rebuilds Claude's decision from that behavior
+  (`Behavior::parse(..)?.decision()`), so an `updatedInput`, a `systemMessage` or any field a newer daemon adds never
+  reaches Claude, and a 204 prints nothing. `hooks/install.rs` `claude_handler` gives `PermissionRequest` its own
+  `timeout`; every other event keeps `TIMEOUT` 5.
+- `push.rs` `Notice.approval`: the id goes in `data.approval_id`, looked up by `push_worker` for the console's
+  notification (no wire change to `DaemonEvent`). Nothing of the tool, its input, a key or a token is added.
+
 ## push.rs
 
 - Credential order: `PROTECTED_FILE` `fcm-service-account.dpapi` (Windows DPAPI, CurrentUser), else the legacy plain
@@ -320,8 +391,9 @@ you rely on one.
   expiry.
 - `Transport` trait (`:47`); `Google` uses reqwest with rustls. `ServiceAccount::parse` never quotes the file.
   JWTs are RS256 signed with ring.
-- The message carries `android.priority HIGH`, `ttl 3600s`, `channel_id agents` and `tag` = console id, plus
-  data `{console_id, space_id, device_id}`.
+- The message carries `android.priority` `HIGH` for a question or an error and `NORMAL` for a cancelled turn
+  (`Notice.priority`), `ttl 3600s`, `channel_id agents` and `tag` = console id, plus data
+  `{console_id, space_id, device_id}` and, for a waiting permission request, `approval_id` (`approve.rs`).
 - 404 or `UNREGISTERED` → `Outcome::Unregistered`: the token is dropped and `push.removed` is audited. A 401
   clears the cached access token.
 - `setup` copies the file through a temp file and a rename (mode 0600 on Unix; plain write on Windows, inside the
@@ -582,4 +654,6 @@ you rely on one.
   `UpdateAccess` `unknown|none|requested|invited|granted`, `UpdateSignIn{user_code, verification_uri, expires_at}`,
   `UpdateLatest{version, published_at, notes_url, apk_url?}`, `UpdateInstall{state, error?}` with `UpdateInstallState`
   `downloading|verifying|launching|failed`.
+- Helpers (`:139`): `Helper{kind, id, state, label}` with `HelperKind` `subagent|job` and `HelperState`
+  `queued|running|waiting|done|failed|cancelled` (a closed roll-up, so no client derives a state from a raw word).
 - Add new fields with `#[serde(default)]` so older clients and daemons keep parsing.

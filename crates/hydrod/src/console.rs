@@ -1,7 +1,7 @@
-//! A console: one PTY-backed process with a scrollback buffer and live output fan-out.
+//! A console: one PTY-backed process with a virtual terminal (its screen and history) and live output fan-out.
 
-use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,7 +14,8 @@ use uuid::Uuid;
 use crate::activity::{self, Activity};
 use crate::clock::Clock;
 
-const SCROLLBACK_BYTES: usize = 512 * 1024;
+/// Lines of history a console keeps for a client attaching later (S3).
+const SCROLLBACK_LINES: usize = 2000;
 const READ_CHUNK: usize = 16 * 1024;
 /// Queries ConPTY sends while a console starts, with the replies a fresh terminal would give: the cursor position
 /// (it blocks until answered) and the device attributes. Answered here so consoles start with no client attached;
@@ -23,6 +24,22 @@ const STARTUP_QUERIES: [(&[u8], &[u8]); 2] = [(b"\x1b[6n", b"\x1b[1;1R"), (b"\x1
 /// Smaller sizes come from terminals with no room (a minimized window, a hidden layer) and are ignored.
 const MIN_COLS: u16 = 10;
 const MIN_ROWS: u16 = 3;
+/// What a program writes to switch to the alternate screen (xterm and its successors): it covers the main screen, and
+/// the console saves that screen at that moment, while the virtual terminal still holds it (S1).
+const ALTERNATE_ON: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
+/// Every sequence this module reads itself (a terminal reset, the alternate screen switches and the modes the virtual
+/// terminal's state does not keep): bytes at the end of a read that may start one are held for the next read, so a
+/// sequence split across two reads is still seen whole.
+const SCANNED: [&[u8]; 8] = [
+    b"\x1bc",
+    b"\x1b[?47h",
+    b"\x1b[?1047h",
+    b"\x1b[?1049h",
+    b"\x1b[?1004h",
+    b"\x1b[?1004l",
+    b"\x1b[?9001h",
+    b"\x1b[?9001l",
+];
 
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -32,14 +49,110 @@ pub enum Event {
 
 /// What a newly attached client receives before live events.
 pub struct Attach {
-    pub scrollback: Vec<u8>,
+    /// The console's history rows oldest first, then its visible screen with the modes a TUI set.
+    pub replay: Vec<u8>,
     pub exit: Option<Option<u32>>,
     pub events: broadcast::Receiver<Event>,
 }
 
 struct Shared {
-    scrollback: Scrollback,
+    /// The console's virtual terminal: the screen the program drew and the history above it, fed every byte it prints.
+    screen: vt100::Parser,
     exit: Option<Option<u32>>,
+    /// The main screen as it was when the program switched to the alternate screen, kept while a TUI holds it: a client
+    /// attaching then is sent it before the TUI's screen, so the TUI leaving does not leave it without its history
+    /// (S1). `None` while no TUI is on the alternate screen.
+    main: Option<Vec<u8>>,
+    /// The modes a program sets that the virtual terminal's screen state does not carry.
+    modes: Modes,
+}
+
+/// The private modes a program sets that `vt100`'s screen state does not carry: focus reporting (`?1004`) and the
+/// Windows input mode ConPTY turns on (`?9001`). A client attaching later still sets them, as the byte replay did.
+#[derive(Default, Clone, Copy)]
+struct Modes {
+    focus: bool,
+    win32_input: bool,
+}
+
+impl Modes {
+    /// Follows the mode sets and resets `data` writes, in the order the program wrote them.
+    fn apply(&mut self, data: &[u8]) {
+        if !data.contains(&0x1b) {
+            return;
+        }
+        let mut rest = data;
+        while let Some(at) = rest.iter().position(|&b| b == 0x1b) {
+            let seq = &rest[at..];
+            if seq.starts_with(b"\x1bc") {
+                *self = Self::default();
+                rest = &seq[2..];
+                continue;
+            }
+            if let Some(seq) = seq.strip_prefix(b"\x1b[?") {
+                let end = seq.iter().position(|b| !(b.is_ascii_digit() || *b == b';')).unwrap_or(seq.len());
+                let set = match seq.get(end) {
+                    Some(b'h') => Some(true),
+                    Some(b'l') => Some(false),
+                    _ => None,
+                };
+                if let Some(set) = set {
+                    for param in String::from_utf8_lossy(&seq[..end]).split(';') {
+                        match param {
+                            "1004" => self.focus = set,
+                            "9001" => self.win32_input = set,
+                            _ => {}
+                        }
+                    }
+                }
+                rest = &seq[end..];
+                continue;
+            }
+            rest = &seq[1..];
+        }
+    }
+
+    /// Writes the modes they are set as, after the screen they belong to.
+    fn write(&self, out: &mut Vec<u8>) {
+        if self.focus {
+            out.extend_from_slice(b"\x1b[?1004h");
+        }
+        if self.win32_input {
+            out.extend_from_slice(b"\x1b[?9001h");
+        }
+    }
+}
+
+impl Shared {
+    /// Feeds the program's output to the virtual terminal. A program switching to the alternate screen replaces the
+    /// screen; the main screen it covers is saved just before, the last moment the virtual terminal holds it, and
+    /// dropped when the program leaves the alternate screen again (S1).
+    fn feed(&mut self, data: &[u8]) {
+        // Only off the alternate screen is there a main screen to save, and only then is the switch looked for: a TUI
+        // repaints far more than a shell prints.
+        let switching = match self.screen.screen().alternate_screen() {
+            true => None,
+            false => alt_on(data),
+        };
+        match switching {
+            Some(at) => {
+                let (head, tail) = data.split_at(at);
+                self.feed_one(head);
+                self.main = Some(replay(self.screen.screen(), None, self.modes));
+                self.feed_one(tail);
+            }
+            None => self.feed_one(data),
+        }
+        if !self.screen.screen().alternate_screen() {
+            self.main = None;
+        }
+    }
+
+    /// Feeds one piece of output: the modes it sets, then its grid.
+    fn feed_one(&mut self, data: &[u8]) {
+        self.modes.apply(data);
+        self.screen.process(data);
+    }
 }
 
 /// The attached clients' sizes. The console has the size of the client in use: the last one that typed or clicked, or
@@ -104,18 +217,6 @@ impl Client {
         Ok(false)
     }
 
-    /// As it attaches at the size the console already has, after its replay: when this client is the one in use, makes
-    /// the running program repaint, since a replay is not a frame (console-repaint S4). The console is one row short
-    /// until the returned [`Repaint`] is dropped, which gives it back its size: hold it until the program drew that
-    /// grid, or it reads only the final size, which it already had, and repaints nothing.
-    pub fn repaint(&self) -> Option<Repaint> {
-        let sizes = self.console.sizes.lock().unwrap();
-        if sizes.active != Some(self.id) {
-            return None;
-        }
-        matches!(self.console.shrink(), Ok(true)).then(|| Repaint { console: Arc::clone(&self.console) })
-    }
-
     /// Writes what the client sent. The user typing or clicking makes it the client in use, and its size is applied
     /// first; terminal replies change nothing, nor does a client that never sent its size.
     pub fn input(&self, data: &[u8]) -> std::io::Result<()> {
@@ -139,17 +240,6 @@ impl Client {
 
 fn log_size(console: &Console, client: u64, cols: u16, rows: u16, applied: bool, reason: &str) {
     tracing::debug!(console = %console.id, client, cols, rows, applied, reason, "console size");
-}
-
-/// A console held one row short of its size so its program repaints; dropping it gives the console back its size.
-pub struct Repaint {
-    console: Arc<Console>,
-}
-
-impl Drop for Repaint {
-    fn drop(&mut self) {
-        self.console.restore_size();
-    }
 }
 
 impl Drop for Client {
@@ -275,7 +365,12 @@ impl Console {
             last_output: AtomicU64::new(0),
             activity: Mutex::new(Activity::default()),
             clock: req.clock,
-            shared: Mutex::new(Shared { scrollback: Scrollback::default(), exit: None }),
+            shared: Mutex::new(Shared {
+                screen: vt100::Parser::new(nonzero(req.rows), nonzero(req.cols), SCROLLBACK_LINES),
+                exit: None,
+                main: None,
+                modes: Modes::default(),
+            }),
             sizes: Mutex::new(Sizes::default()),
             size: Mutex::new(Some((req.cols, req.rows))),
             events,
@@ -305,11 +400,17 @@ impl Console {
         let mut buf = vec![0u8; READ_CHUNK];
         // Only the first occurrence of each: later queries come from apps, and the attached terminal answers them.
         let mut pending = [true; STARTUP_QUERIES.len()];
+        // The end of the last read, which may start a sequence this module reads itself (see `SCANNED`).
+        let mut held = Vec::new();
         loop {
             match reader.read(&mut buf) {
-                Ok(0) | Err(_) => break,
+                Ok(0) | Err(_) => {
+                    self.output(&held);
+                    break;
+                }
                 Ok(n) => {
-                    let mut data = buf[..n].to_vec();
+                    let mut data = std::mem::take(&mut held);
+                    data.extend_from_slice(&buf[..n]);
                     for (i, (query, reply)) in STARTUP_QUERIES.iter().enumerate() {
                         if !pending[i] {
                             continue;
@@ -321,15 +422,9 @@ impl Console {
                             data.drain(pos..pos + query.len());
                         }
                     }
-                    if data.is_empty() {
-                        continue;
-                    }
-                    self.last_output.store(now_ms(), Ordering::Relaxed);
-                    self.activity.lock().unwrap().output(self.clock.now(), &data);
-                    let chunk = Bytes::from(data);
-                    let mut shared = self.shared.lock().unwrap();
-                    shared.scrollback.push(&chunk);
-                    let _ = self.events.send(Event::Output(chunk));
+                    let keep = held_len(&data, &pending);
+                    held = data.split_off(data.len() - keep);
+                    self.output(&data);
                 }
             }
         }
@@ -339,14 +434,34 @@ impl Console {
         let _ = self.events.send(Event::Exit(code));
     }
 
+    /// Feeds one read to the virtual terminal and sends it to the clients attached, under one lock and in that order,
+    /// so no client misses it or receives it twice.
+    fn output(&self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        self.last_output.store(now_ms(), Ordering::Relaxed);
+        self.activity.lock().unwrap().output(self.clock.now(), data);
+        let chunk = Bytes::copy_from_slice(data);
+        self.shared.lock().unwrap().feed(&chunk);
+        let _ = self.events.send(Event::Output(chunk));
+    }
+
     /// Snapshot and subscription happen under one lock, so no output is lost or duplicated.
     pub fn attach(&self) -> Attach {
         let shared = self.shared.lock().unwrap();
-        Attach {
-            scrollback: shared.scrollback.replay(),
-            exit: shared.exit,
-            events: self.events.subscribe(),
-        }
+        let replay = replay(shared.screen.screen(), shared.main.as_deref(), shared.modes);
+        Attach { replay, exit: shared.exit, events: self.events.subscribe() }
+    }
+
+    /// The console's live output, for a client that has yet to be sent its replay.
+    pub fn watch(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    /// How the console exited, while it did.
+    pub fn exit(&self) -> Option<Option<u32>> {
+        self.shared.lock().unwrap().exit
     }
 
     /// Attaches a client to the console's size; its resizes and input go through the returned handle.
@@ -375,6 +490,11 @@ impl Console {
         self.shared.lock().unwrap().exit.is_some()
     }
 
+    /// Whether a client is the console's client in use: the user is at that device, not away from it.
+    pub fn in_use(&self) -> bool {
+        self.sizes.lock().unwrap().active.is_some()
+    }
+
     /// Writes what a client typed (or its terminal answered), noting it for the agent's state.
     pub fn input(&self, data: &[u8]) -> std::io::Result<()> {
         self.activity.lock().unwrap().input(self.clock.now(), data);
@@ -401,32 +521,11 @@ impl Console {
         // A size the terminal did not take is not remembered, so the same size is tried again next time.
         if !matches!(applied, Ok(true)) {
             *self.size.lock().unwrap() = previous;
+            return applied;
         }
-        Ok(applied?)
-    }
-
-    /// Resizes a running program's terminal one row short of the console's size, which stays the console's size, so the
-    /// program repaints for the grid it gets (see [`Client::repaint`]). Returns whether it resized.
-    fn shrink(&self) -> anyhow::Result<bool> {
-        if self.shared.lock().unwrap().exit.is_some() {
-            return Ok(false);
-        }
-        let size = self.size.lock().unwrap();
-        let Some((cols, rows)) = *size else { return Ok(false) };
-        let master = self.master.lock().unwrap();
-        let Some(pty) = master.as_ref() else { return Ok(false) };
-        let other = if rows > MIN_ROWS { rows - 1 } else { rows + 1 };
-        pty.resize(PtySize { rows: other, cols, pixel_width: 0, pixel_height: 0 })?;
+        // The virtual screen follows the terminal, so an attach replays the grid the program draws for it.
+        self.shared.lock().unwrap().screen.set_size(nonzero(rows), nonzero(cols));
         Ok(true)
-    }
-
-    /// Gives the program's terminal the console's size again after [`Console::shrink`].
-    fn restore_size(&self) {
-        let size = self.size.lock().unwrap();
-        let Some((cols, rows)) = *size else { return };
-        if let Some(pty) = self.master.lock().unwrap().as_ref() {
-            let _ = pty.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
-        }
     }
 
     pub fn kill(&self) {
@@ -459,42 +558,196 @@ impl Console {
     }
 }
 
-/// The last `SCROLLBACK_BYTES` of output, and the terminal modes set by what was trimmed off it.
-#[derive(Default)]
-struct Scrollback {
-    bytes: VecDeque<u8>,
-    trimmed: crate::modes::Modes,
+/// What a client that attaches is sent: the console's history rows oldest first, each with the attributes it had, then
+/// its visible screen with the modes a TUI set. A terminal keeps as history what scrolls above the area the screen
+/// draws over, so the rows stay in the client's own scrollback once the screen is drawn (S1, S3). A TUI on the
+/// alternate screen has no history of its own: the main screen saved when it took over is sent before it, so a client
+/// attaching during the TUI still has the history when the TUI leaves (S1).
+fn replay(screen: &vt100::Screen, main: Option<&[u8]>, modes: Modes) -> Vec<u8> {
+    let mut out = Rows::default();
+    if screen.alternate_screen() {
+        // The main screen the TUI covers, as it was before it covered it: its history rows and its screen.
+        if let Some(main) = main {
+            out.bytes.extend_from_slice(main);
+        }
+        out.bytes.extend_from_slice(b"\x1b[?1049h");
+    } else if screen.scrollback_len() > 0 {
+        let mut state = vt100::capture::BasicFormattedCaptureState::new();
+        let range = vt100::capture::BasicFormattedCaptureRange::Full(&mut state);
+        // Writing to a Vec cannot fail.
+        let _ = screen.write_contents_formatted_basic(&mut out, range);
+    }
+    out.bytes.extend_from_slice(screen.state_formatted().as_bytes());
+    // The modes the screen state does not carry, last, so nothing after them changes them again.
+    modes.write(&mut out.bytes);
+    out.bytes
 }
 
-impl Scrollback {
-    fn push(&mut self, data: &[u8]) {
-        self.bytes.extend(data);
-        let excess = self.bytes.len().saturating_sub(SCROLLBACK_BYTES);
-        let trimmed: Vec<u8> = self.bytes.drain(..excess).collect();
-        self.trimmed.feed(&trimmed);
-        // A sequence cut in two goes whole, so a replay neither misses it nor starts with its tail.
-        for _ in 0..64 {
-            if !self.trimmed.in_sequence() {
+/// Rows ended by a carriage return and a line feed, so a client's terminal stacks them instead of indenting each one
+/// further: `vt100` ends a row with a bare line feed, which a terminal moves down without returning to its first column.
+/// Each row's attributes end with it, so its background colour does not paint the next row's start, and the ones the
+/// next row continues with are set again, so it keeps its own colour.
+#[derive(Default)]
+struct Rows {
+    bytes: Vec<u8>,
+    sgr: Sgr,
+}
+
+impl std::fmt::Write for Rows {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        for (i, part) in text.split('\n').enumerate() {
+            if i > 0 {
+                self.sgr.line_break(&mut self.bytes);
+            }
+            self.sgr.track(part);
+            self.bytes.extend_from_slice(part.as_bytes());
+        }
+        Ok(())
+    }
+}
+
+/// The attributes in effect at the end of a row, as `vt100`'s history capture writes them (SGR sequences only, a diff
+/// from the last cell it wrote): they carry over a line break, which would paint the next row with them.
+#[derive(Default)]
+struct Sgr {
+    /// The codes in effect by the kind of attribute they set, in the order they were set; the last code of a kind wins,
+    /// as in a terminal.
+    codes: Vec<(&'static str, String)>,
+    /// A sequence that a write ended in the middle of.
+    pending: String,
+}
+
+impl Sgr {
+    /// Follows the SGR sequences `text` holds, as the capture writes them.
+    /// Follows the SGR sequences `text` holds, as the capture writes them: it writes an attribute change and each cell
+    /// separately, so a sequence can arrive in several writes and its end is kept for the next one.
+    fn track(&mut self, text: &str) {
+        let mut buf = std::mem::take(&mut self.pending);
+        buf.push_str(text);
+        let mut from = 0;
+        loop {
+            let Some(at) = buf[from..].find('\x1b') else {
+                from = buf.len();
                 break;
+            };
+            let start = from + at;
+            let Some(end) = buf[start..].find('m') else {
+                // A sequence that is still coming: kept as it is.
+                from = start;
+                break;
+            };
+            match buf[start..start + end].strip_prefix("\x1b[") {
+                Some(params) => {
+                    self.apply(params);
+                    from = start + end + 1;
+                }
+                None => from = start + 1,
             }
-            match self.bytes.pop_front() {
-                Some(b) => self.trimmed.feed(&[b]),
-                None => break,
+        }
+        self.pending = buf[from..].to_string();
+    }
+
+    /// Sets the codes `params` (an SGR sequence's parameters) hold, `0` and none clearing them all.
+    fn apply(&mut self, params: &str) {
+        let params: Vec<&str> = params.split(';').collect();
+        let mut i = 0;
+        while i < params.len() {
+            let code = params[i];
+            let len = match code {
+                // An extended colour: `38;5;n` or `38;2;r;g;b`, kept whole.
+                "38" | "48" | "58" => match params.get(i + 1) {
+                    Some(&"5") => 3,
+                    Some(&"2") => 5,
+                    _ => 1,
+                },
+                _ => 1,
+            };
+            let end = (i + len).min(params.len());
+            match code {
+                "" | "0" => self.codes.clear(),
+                code => self.set(slot(code), params[i..end].join(";")),
             }
+            i = end.max(i + 1);
         }
     }
 
-    /// What a client attaching replays: the trimmed-off modes first (the alternate screen before the repaints that
-    /// draw on it), then the kept output, whose own mode changes come later and win.
-    fn replay(&self) -> Vec<u8> {
-        let mut out = self.trimmed.restore();
-        out.extend(self.bytes.iter());
-        out
+    fn set(&mut self, of: &'static str, code: String) {
+        match self.codes.iter_mut().find(|(kind, _)| *kind == of) {
+            Some(entry) => entry.1 = code,
+            None => self.codes.push((of, code)),
+        }
     }
+
+    /// Ends the row: a reset before the line break and the attributes set again after it.
+    fn line_break(&self, out: &mut Vec<u8>) {
+        if self.codes.is_empty() {
+            out.extend_from_slice(b"\r\n");
+            return;
+        }
+        out.extend_from_slice(b"\x1b[m\r\n\x1b[");
+        let codes: Vec<&str> = self.codes.iter().map(|(_, code)| code.as_str()).collect();
+        out.extend_from_slice(codes.join(";").as_bytes());
+        out.push(b'm');
+    }
+}
+
+/// The kind of attribute an SGR code sets, so a later code for the same kind replaces it.
+fn slot(code: &str) -> &'static str {
+    match code {
+        "1" | "2" | "22" => "intensity",
+        "3" | "23" => "italic",
+        "4" | "21" | "24" => "underline",
+        "5" | "6" | "25" => "blink",
+        "7" | "27" => "inverse",
+        "8" | "28" => "hidden",
+        "9" | "29" => "strike",
+        "38" | "39" => "fg",
+        "48" | "49" => "bg",
+        "58" | "59" => "underline colour",
+        _ => match code.parse::<u16>() {
+            Ok(n) if (30..=37).contains(&n) || (90..=97).contains(&n) => "fg",
+            Ok(n) if (40..=47).contains(&n) || (100..=107).contains(&n) => "bg",
+            // A code this does not know: kept as its own, so a later one replaces it.
+            _ => "other",
+        },
+    }
+}
+
+/// A size `vt100` takes: it has no zero row or column.
+fn nonzero(size: u16) -> NonZeroU16 {
+    NonZeroU16::new(size).unwrap_or(NonZeroU16::MIN)
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Where `data` switches to the alternate screen, if it does.
+fn alt_on(data: &[u8]) -> Option<usize> {
+    ALTERNATE_ON.iter().filter_map(|seq| find(data, seq)).min()
+}
+
+/// How many bytes at the end of `data` may start a sequence this module reads itself or, while it is still unanswered,
+/// a startup query: a whole one is fed at once, and the next read completes it. A query split in two must still be found
+/// and answered: ConPTY waits for its startup cursor query's reply before it paints.
+fn held_len(data: &[u8], pending: &[bool]) -> usize {
+    let longest = SCANNED
+        .iter()
+        .map(|seq| seq.len())
+        .chain(STARTUP_QUERIES.iter().map(|(query, _)| query.len()))
+        .max()
+        .unwrap_or(1);
+    (1..longest.min(data.len() + 1))
+        .rev()
+        .find(|&len| {
+            let tail = &data[data.len() - len..];
+            SCANNED.iter().any(|seq| seq.len() > len && seq.starts_with(tail))
+                || STARTUP_QUERIES
+                    .iter()
+                    .zip(pending)
+                    .any(|((query, _), pending)| *pending && query.len() > len && query.starts_with(tail))
+        })
+        .unwrap_or(0)
 }
 
 /// `existing` (`WSLENV`) with `names` appended, each one once: WSLENV's entries are `:` separated, an entry's own
@@ -517,15 +770,117 @@ fn now_ms() -> u64 {
 mod tests {
     use super::*;
 
+    /// A console's virtual terminal with a 4x10 grid and the modes no program has set.
+    fn shared() -> Shared {
+        Shared {
+            screen: vt100::Parser::new(nonzero(4), nonzero(10), SCROLLBACK_LINES),
+            exit: None,
+            main: None,
+            modes: Modes::default(),
+        }
+    }
+
+    fn replayed(shared: &Shared) -> String {
+        String::from_utf8(replay(shared.screen.screen(), shared.main.as_deref(), shared.modes)).unwrap()
+    }
+
     #[test]
-    fn the_scrollback_keeps_its_last_bytes_after_the_modes_trimmed_off() {
-        let mut scrollback = Scrollback::default();
-        scrollback.push(b"\x1b[?1049h\x1b[?2004h");
-        assert_eq!(scrollback.replay(), b"\x1b[?1049h\x1b[?2004h", "nothing trimmed, nothing added");
-        scrollback.push(&vec![b'.'; SCROLLBACK_BYTES - 8]);
-        let replay = scrollback.replay();
-        assert_eq!(replay.len(), SCROLLBACK_BYTES + 8);
-        assert!(replay.starts_with(b"\x1b[?1049h\x1b[?2004h.."), "{:?}", String::from_utf8_lossy(&replay[..24]));
+    fn the_replay_is_the_history_rows_then_the_screen() {
+        let mut shared = shared();
+        shared.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+        let replay = replayed(&shared);
+        // Two rows went into the history; the four rows of the screen follow them, then the screen is drawn over the
+        // visible area, which is what keeps the history in the client's own scrollback.
+        assert!(replay.starts_with("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\x1b[?25h\x1b[m\x1b[H\x1b[J"), "{replay:?}");
+        assert_eq!(replay.matches("three").count(), 2, "once as history, once on the screen: {replay:?}");
+        assert_eq!(replay.matches("one").count(), 1, "the oldest row is history only: {replay:?}");
+    }
+
+    #[test]
+    fn a_screen_without_history_replays_only_itself() {
+        let mut shared = shared();
+        shared.feed(b"hi\x1b[?2004h");
+        let replay = replayed(&shared);
+        assert!(replay.starts_with("\x1b[?25h\x1b[m\x1b[H\x1b[J"), "{replay:?}");
+        assert!(replay.contains("hi"), "{replay:?}");
+        assert!(replay.ends_with("\x1b[?2004h"), "the modes come last: {replay:?}");
+    }
+
+    #[test]
+    fn a_history_row_ends_its_colours_and_the_next_row_sets_them_again() {
+        // A background colour still set when a row breaks must not paint the next row, and the row that continues it
+        // must keep it. More lines than the grid holds, so the capture writes history rows.
+        let mut coloured = shared();
+        coloured.feed(b"\x1b[41mone\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+        let replay = replayed(&coloured);
+        assert!(replay.contains("one\x1b[m\r\n\x1b[41mtwo"), "the row is reset and its colour set again: {replay:?}");
+        assert!(replay.contains("two\x1b[m\r\n\x1b[41mthree"), "every row it continues: {replay:?}");
+
+        let mut plain = shared();
+        plain.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+        let replay = replayed(&plain);
+        assert!(!replay.contains("\x1b[m\r\n"), "a row without colour is not reset: {replay:?}");
+    }
+
+    #[test]
+    fn an_alternate_screen_replays_the_main_screen_it_covers_then_itself() {
+        let mut shared = shared();
+        shared.feed(b"shell\r\n\x1b[?1049h\x1b[?1000h\x1b[?25ltui");
+        let replay = replayed(&shared);
+        let main = replay.find("shell").expect("the main screen the TUI covers is replayed: {replay:?}");
+        let alt = replay.find("\x1b[?1049h").expect("then the alternate screen: {replay:?}");
+        assert!(main < alt, "the main screen comes first: {replay:?}");
+        assert!(replay.contains("\x1b[?25l") && replay.contains("\x1b[?1000h"), "its modes: {replay:?}");
+
+        // The TUI leaving drops the saved copy: the main screen itself is the screen again.
+        shared.feed(b"\x1b[?1049lback");
+        let replay = replayed(&shared);
+        assert!(!replay.contains("\x1b[?1049h"), "no alternate screen is replayed: {replay:?}");
+        assert!(replay.contains("back") && shared.main.is_none(), "the copy is dropped: {replay:?}");
+    }
+
+    #[test]
+    fn the_modes_the_screen_state_does_not_carry_are_replayed_set() {
+        let mut shared = shared();
+        // ConPTY sets these at start; the screen state knows neither.
+        shared.feed(b"hi\x1b[?1004h\x1b[?9001h");
+        let replay = replayed(&shared);
+        assert!(replay.ends_with("\x1b[?1004h\x1b[?9001h"), "both are set again, last: {replay:?}");
+
+        shared.feed(b"\x1b[?1004l");
+        let replay = replayed(&shared);
+        assert!(replay.ends_with("\x1b[?9001h") && !replay.contains("\x1b[?1004h"), "?1004l wins: {replay:?}");
+
+        // A reset clears them.
+        shared.feed(b"\x1bc\x1b[?1004h");
+        let replay = replayed(&shared);
+        assert!(replay.ends_with("\x1b[?1004h") && !replay.contains("\x1b[?9001h"), "the reset cleared it: {replay:?}");
+    }
+
+    #[test]
+    fn a_sequence_straddling_two_reads_is_held_for_the_next_one() {
+        // The read loop hands the end of a read back, so the sequence is never seen in halves by `Shared::feed`.
+        let pending = [true; STARTUP_QUERIES.len()];
+        assert_eq!(held_len(b"shell\x1b[?104", &pending), 6, "the alternate screen switch, half read");
+        assert_eq!(held_len(b"hi\x1b[?10", &pending), 5, "the focus mode, half read");
+        assert_eq!(held_len(b"bye\x1b[", &pending), 2, "an escape sequence of a kind it reads");
+        assert_eq!(held_len(b"ready", &pending), 0, "nothing held");
+        // A whole sequence is fed at once, however long or short it is.
+        assert_eq!(held_len(b"shell\x1b[?1049h", &pending), 0, "a complete switch is not held");
+        assert_eq!(held_len(b"shell\x1b[?47h", &pending), 0, "the short switch either");
+        assert_eq!(held_len(b"hi\x1b[?1004hmore", &pending), 0, "a complete mode is not held");
+        assert_eq!(held_len(b"bye\x1bc", &pending), 0, "a complete reset is not held");
+    }
+
+    #[test]
+    fn a_startup_query_straddling_two_reads_is_held_until_answered() {
+        // ConPTY blocks its startup on the cursor-position query's reply, so a query split across two reads must still
+        // be found and answered: the part before its last byte is held for the next read while it is unanswered.
+        let pending = [true; STARTUP_QUERIES.len()];
+        assert_eq!(held_len(b"shell\x1b[6", &pending), 3, "the cursor query, split before its last byte");
+        assert_eq!(held_len(b"shell\x1b[", &pending), 2, "the cursor query, split after the bracket");
+        assert_eq!(held_len(b"shell\x1b[6n", &pending), 0, "a whole query is found, not held");
+        assert_eq!(held_len(b"shell\x1b[6", &[false; 2]), 0, "nothing waits for it once it is answered");
     }
 
     #[test]
@@ -540,21 +895,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_sequence_cut_by_the_trim_is_trimmed_whole() {
-        let filler = vec![b'.'; SCROLLBACK_BYTES - 4];
-        for chunked in [false, true] {
-            let mut scrollback = Scrollback::default();
-            let data = [b"\x1b[?1049h\x1b[?1000h".as_slice(), &filler].concat();
-            if chunked {
-                data.iter().for_each(|b| scrollback.push(&[*b]));
-            } else {
-                scrollback.push(&data);
-            }
-            // Trimming 12 bytes cuts `ESC[?1000h` after `ESC[?1`.
-            let replay = scrollback.replay();
-            assert_eq!(&replay[..16], b"\x1b[?1049h\x1b[?1000h", "chunked: {chunked}");
-            assert_eq!(&replay[16..], &filler[..], "chunked: {chunked}");
-        }
-    }
 }

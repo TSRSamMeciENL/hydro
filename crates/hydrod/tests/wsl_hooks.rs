@@ -223,11 +223,15 @@ async fn real_hooks_are_installed_into_the_distro_and_removed_again() {
 
     // Claude Code: one handler per event, running the script with `sh`, never this machine's hydrod.
     let settings: Value = serde_json::from_str(&cat(&distro, &home.file(".claude/settings.json")).unwrap()).unwrap();
-    let handler = json!({ "type": "command", "command": "sh", "args": [script, "claude"], "timeout": 5 });
+    // Claude's permission request waits for the phone's answer, so its hook alone gets a longer timeout.
+    let handler = |event: &str| {
+        let timeout = if event == "PermissionRequest" { 100 } else { 5 };
+        json!({ "type": "command", "command": "sh", "args": [script, "claude"], "timeout": timeout })
+    };
     let hooks = settings["hooks"].as_object().unwrap();
     assert_eq!(hooks.len(), CLAUDE_EVENTS.len());
     for event in CLAUDE_EVENTS {
-        assert_eq!(hooks[event], json!([{ "hooks": [handler] }]), "{event}");
+        assert_eq!(hooks[event], json!([{ "hooks": [handler(event)] }]), "{event}");
     }
     // Codex: hooks.json and its `notify` program.
     let codex: Value = serde_json::from_str(&cat(&distro, &home.file(".codex/hooks.json")).unwrap()).unwrap();

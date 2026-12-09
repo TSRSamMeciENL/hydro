@@ -766,7 +766,8 @@ mod tests {
         let call = tokio::spawn(async move {
             git(std::path::Path::new(r"\\wsl.localhost\Ubuntu-24.04\proj"), &wsl, &[], ["status"]).await
         });
-        for _ in 0..100 {
+        // Up to 30 s for node to start the fake: a loaded CI runner took more than 5 s (release run 48190754141).
+        for _ in 0..600 {
             if scenario.join("hang-all.pid").is_file() {
                 break;
             }
