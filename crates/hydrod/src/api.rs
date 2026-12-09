@@ -162,11 +162,16 @@ const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 /// The entry document does change, and it names the chunks of one build: a cached copy keeps asking for chunks a newer
 /// daemon no longer serves ("Failed to fetch dynamically imported module", v0.2.7). Always revalidate it.
 const NO_CACHE: &str = "no-cache";
+/// Files whose name never changes but whose content does between builds: the entry document, the service worker (an old
+/// copy would keep running after an update) and the manifest a phone's home-screen app reads.
+const UNVERSIONED: [&str; 4] = ["/", "/index.html", "/sw.js", "/manifest.webmanifest"];
 
 /// How long hydrod's own UI may be cached: the hashed chunks forever, the document (directly or as the SPA fallback for
-/// a deep link) not at all. Anything else it serves from `ui_dir` keeps its own headers.
+/// a deep link) and the unversioned files not at all. Anything else it serves from `ui_dir` keeps its own headers.
 async fn cache_ui(req: Request, next: middleware::Next) -> Response {
-    let hashed = req.uri().path().starts_with("/assets/");
+    let path = req.uri().path();
+    let hashed = path.starts_with("/assets/");
+    let unversioned = UNVERSIONED.contains(&path);
     let mut res = next.run(req).await;
     let html = res
         .headers()
@@ -175,7 +180,7 @@ async fn cache_ui(req: Request, next: middleware::Next) -> Response {
         .is_some_and(|v| v.starts_with("text/html"));
     let value = if hashed {
         Some(IMMUTABLE)
-    } else if html {
+    } else if unversioned || html {
         Some(NO_CACHE)
     } else {
         None

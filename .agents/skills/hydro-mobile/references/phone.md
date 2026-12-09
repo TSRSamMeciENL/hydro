@@ -18,7 +18,13 @@ only iOS 16.4+ surface with Web Push, and it needs no store.
   colours of `--surface` and `--surface-lowest`, and three PNGs from the brand mark (192 and 512 `any`, 512 `maskable`).
 - `ui/public/sw.js` caches nothing (no `fetch` listener, so index.html, `/api/*`, the WebSockets and `/assets/*` all
   reach hydrod and its `no-cache`/`immutable` headers keep deciding) and takes over at once (`skipWaiting`,
-  `clients.claim`). Its last comment is the extension point for the Web Push handlers.
+  `clients.claim`). hydrod answers `/sw.js` and `/manifest.webmanifest` with `Cache-Control: no-cache` (`cache_ui`), so
+  a phone always picks up the build's own worker.
+- `push` in the worker shows what hydrod sent (`{title, body, console_id, space_id, state, priority}`) with the console
+  id as its `tag`, so a console's next notice replaces the last instead of stacking; `notificationclick` closes it and
+  takes the open Hydro window to `/#console=<id>` (focusing it first), or opens one there. `#console=<id>` is the link
+  `App.svelte`'s `openFromHash` already handles — the same one the desktop app opens a notification with — so the tap
+  needs no second route in the app.
 - Registration and the hint are `ui/src/lib/pwa.ts`: `start()` runs after mounting, registers only on https or loopback
   and never inside a Tauri app (`__TAURI_INTERNALS__`); it also keeps Android's `beforeinstallprompt`, because that
   event fires before the phone screens load.
@@ -30,6 +36,28 @@ only iOS 16.4+ surface with Web Push, and it needs no store.
 
 Check it with a scratch hydrod (build-and-test.md) at 390 px, iPhone user agent: the manifest is detected, the worker is
 `activated` with scope `/`, Chrome reports no installability errors, and the hint is the first card of Machines.
+
+## Notifications in the browser (Web Push, odd/tasks/browser-phone.md T4)
+
+A phone browser subscribed from Ajustes gets the same notice the app's phone gets, through its own push service; hydrod
+does the sending (`crates/hydrod/src/webpush.rs`, `GET /api/push/web/key`, `POST`/`DELETE /api/push/web`, contract in
+hydro-architecture `references/api-contract.md` §Web Push).
+
+- `ui/src/lib/webPush.ts` holds the decisions and the four calls, all pure: `webPushState` (which of `app`, `install`,
+  `unsupported`, `owner`, `denied`, `on`, `off`), `webPushCopy` (its Spanish title and hint), `enable` (permission on
+  that tap, `pushManager.subscribe({userVisibleOnly: true, applicationServerKey})` with the daemon's decoded key, then
+  `POST`), `disable` (the daemon first, then the browser, so a refused unsubscribe can be retried), and `resync` (a
+  subscription the browser made or lost on its own, or a rotated VAPID key, which makes the browser subscribe again).
+  The endpoint and the key it was sent with live in `localStorage hydro.webpush`.
+- `WebPushSetting.svelte` is a lazy chunk Settings loads on the phone, and one row of the phone's card style: "Notificaciones
+  en este navegador" + the state's title and hint + the switch when it can be used. It renders nothing inside either
+  Tauri app, and an owner session gets "Solo en una sesión vinculada" instead of a switch (the owner token is never
+  revoked, so a browser subscription could never be dropped with it; hydrod answers 403).
+- iPhone and iPad: Web Push exists only in the home-screen app, so a tab says "Instala Hydro en la pantalla de inicio
+  primero" — the same two taps as the install hint. Permission once denied cannot be asked again, so that state sends
+  the owner to the browser's own site permissions.
+- Tests: `ui/tests/webPush.test.ts` (states, copy, key decoding, enable/disable/resync against fake browser and server)
+  and `ui/tests/pwaAssets.test.ts` (the worker's `push` and `notificationclick` under a fake `self`).
 
 ## Navigation and chrome
 

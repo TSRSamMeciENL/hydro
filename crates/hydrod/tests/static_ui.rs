@@ -77,6 +77,30 @@ async fn the_ui_index_is_never_cached_and_its_hashed_assets_are_immutable() {
     assert_eq!(c.get(srv.url("/api/spaces")).send().await.unwrap().status(), 401);
 }
 
+/// The service worker and the manifest live at fixed names, so a browser may keep a copy for as long as nothing says
+/// otherwise: an old worker would keep running after a daemon update (odd/tasks/browser-phone.md T4). A phone must
+/// always read the one this build shipped.
+#[tokio::test]
+async fn the_service_worker_and_the_manifest_are_never_cached() {
+    let (_d, dir) = common::tempdir();
+    let ui = dir.join("ui");
+    std::fs::create_dir_all(&ui).unwrap();
+    std::fs::write(ui.join("index.html"), "<!doctype html><title>hydro</title>").unwrap();
+    std::fs::write(ui.join("sw.js"), "self.addEventListener('install', () => self.skipWaiting());").unwrap();
+    std::fs::write(ui.join("manifest.webmanifest"), "{\"name\":\"Hydro\"}").unwrap();
+
+    let mut config = common::config(&dir.join("state"));
+    config.ui_dir = Some(ui);
+    let srv = common::start_with(config).await;
+    let c = srv.client();
+
+    for path in ["/sw.js", "/manifest.webmanifest"] {
+        let res = c.get(srv.url(path)).send().await.unwrap();
+        assert_eq!(res.status(), 200, "{path}");
+        assert_eq!(cache_control(&res), Some("no-cache"), "{path}");
+    }
+}
+
 #[tokio::test]
 async fn without_ui_dir_unknown_paths_are_404() {
     let (_d, dir) = common::tempdir();

@@ -186,12 +186,12 @@ a PNG's size disagrees with `sizes`.
 
 `ui/public/manifest.webmanifest`, `ui/public/sw.js` and `ui/public/icons/` reach `ui/dist` as they are (Vite copies
 `public/`), so no build step but `npm run build -w ui` and `ls ui/dist/{manifest.webmanifest,sw.js,icons}`. hydrod
-serves them from `ui_dir` through `ServeDir` (`crates/hydrod/src/api.rs`, outside the auth layer, `cache_ui` only
-touches `/assets/` and `text/html`): the manifest arrives as `application/manifest+json` (mime_guess 2.0.5) and
-`sw.js` as `text/javascript` with **no** `Cache-Control` — a browser may cache it heuristically, but every registration
-update check fetches the worker script itself (Chrome's `updateViaCache` default is `imports`), so a new build's worker
-lands. A `no-cache` for `/sw.js` would have to be added to `cache_ui` (daemon task, not this one). `ui/tests/pwa.test.ts`
-and `ui/tests/pwaAssets.test.ts` pin the decisions and the files.
+serves them from `ui_dir` through `ServeDir` (`crates/hydrod/src/api.rs`, outside the auth layer): the manifest
+arrives as `application/manifest+json` (mime_guess 2.0.5) and `sw.js` as `text/javascript`. Both names are fixed, so
+`cache_ui` answers them with `Cache-Control: no-cache` (with `/assets/` immutable and the document `no-cache`) and a new
+build's worker is picked up on the next update check (`crates/hydrod/tests/static_ui.rs`
+`the_service_worker_and_the_manifest_are_never_cached`). `ui/tests/pwa.test.ts`, `ui/tests/webPush.test.ts` and
+`ui/tests/pwaAssets.test.ts` pin the decisions, the subscription logic and the files.
 
 ## Throwaway hydrod (never the user's)
 
