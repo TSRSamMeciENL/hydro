@@ -10,6 +10,7 @@
     hintDismissed,
     installHint,
     isStandalone,
+    onInstallPrompt,
     pendingInstallPrompt,
     platformOf,
     takeInstallPrompt,
@@ -20,7 +21,9 @@
   let hint = $state<HintKind | null>(null);
   let prompt = $state<InstallPrompt | null>(null);
 
-  onMount(() => {
+  /** Android's "Instalar" needs Chrome's deferred prompt, which this card may outlive or precede: the decision is
+   *  taken again whenever one arrives (the entry keeps the event even when it comes before this chunk loads). */
+  function decide() {
     const kind = installHint({
       platform: platformOf(navigator.userAgent, navigator.maxTouchPoints),
       app: tauriInvoke(window) !== null,
@@ -30,6 +33,11 @@
     });
     if (kind === "install") prompt = takeInstallPrompt();
     hint = kind;
+  }
+
+  onMount(() => {
+    decide();
+    return onInstallPrompt(decide);
   });
 
   function dismiss() {

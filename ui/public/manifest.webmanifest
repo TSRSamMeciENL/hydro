@@ -5,6 +5,7 @@
   "lang": "es",
   "dir": "ltr",
   "display": "standalone",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "background_color": "#0b0e12",

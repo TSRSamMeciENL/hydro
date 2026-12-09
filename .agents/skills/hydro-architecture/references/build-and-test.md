@@ -36,8 +36,9 @@ Projects and Project screens (`PhoneMachines`, `PhoneProjects`, `PhoneProject.sv
 (`ui/src/lib/pwa.ts`, its own chunk loaded by `main.ts` after mounting: +0.046 KiB on the entry) and measured
 120.540 KiB on its branch; T1 measured 120.916 KiB on its own, where the pairing-link handling in `App.svelte` (four
 lines and one small screen) is first-load while the pairing module and its link helpers are a lazy chunk. Integrated
-(browser-phone T5, T1-T4 merged) the entry is **120.733 KiB**, about 0.27 KiB of headroom: T1's self-pairing screen is
-its own chunk (`PairLink.svelte`) and only the `?pair=` reading in `pairLink.ts` stays in the first load. Over budget → move
+(browser-phone T5, T1-T4 merged) the entry is **120.733 KiB**; the fix after the v0.2.9 Android report measured **120.744**
+at the start and **120.791** after it (the entry's `beforeinstallprompt` listener in `main.ts`, +0.047 KiB), so about
+0.21 KiB of headroom. Over budget → move
 code to a lazy `import()` whose only consumers are lazy screens (a module split earns nothing when rollup had already
 placed that code in the lazy chunk, and a module shared by several lazy chunks adds its own chunk plus its
 `__vite__mapDeps` entry, so measure it); raising the budget is the parent's call.
@@ -184,6 +185,11 @@ script of their own): `icon-192.png` and `icon-512.png` from `apps/desktop/icons
 is full-bleed and it is the launcher's or iOS's own mask that rounds it. Render into a temp dir and copy the
 `<size>x<size>.png` files under those names; `ui/tests/pwaAssets.test.ts` fails if a name in the manifest is missing or
 a PNG's size disagrees with `sizes`.
+
+`ui/public/icons/badge-96.png` is the Android notification badge, not a manifest icon: the brand mark alone, filled
+`#fff`, on a transparent 96×96 canvas (RGBA). Re-render it from `apps/desktop/icons-src/android-foreground.svg` with its
+path's `fill` set to white through any SVG rasterizer if the mark changes; `pwaAssets.test.ts` decodes it and fails
+unless every pixel is white or fully transparent, with the mark inside the middle of the canvas.
 
 ### The PWA files hydrod serves (browser-phone T2)
 
