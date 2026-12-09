@@ -7,30 +7,87 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hydro_proto::{ApiError, AuditEvent, Machine, PairingCode};
-use hydrod::tailscale::{Cli, Status, Up};
+use hydrod::tailscale::{Changed, Cli, Serve, Status, Up};
 use serde_json::{json, Value};
 
 const TS_IP: &str = "127.0.0.2";
 const TS_NAME: &str = "box.tail1234.ts.net.";
 const LOGIN: &str = "https://login.tailscale.com/a/1a2b3c";
 
-/// A Tailscale client: `up` answers `up`, and a started client runs on [`TS_IP`] as `name`.
+/// A Tailscale client: `up` answers `up`, and a started client runs on [`TS_IP`] as `name`. `serve` answers what
+/// `tailscale serve status --json` would, and a change answers `change` (or refuses to run: tests never change Serve
+/// unless they asked to).
 struct Fake {
     status: Mutex<Status>,
     up: Up,
     name: Option<String>,
     ups: AtomicUsize,
+    serve: Mutex<Serve>,
+    change: Mutex<Changed>,
+    /// The ports `serve on` was asked to publish, in order.
+    ports: Mutex<Vec<u16>>,
+    ons: AtomicUsize,
+    offs: AtomicUsize,
+    reads: AtomicUsize,
 }
 
 impl Fake {
     fn new(status: Status, up: Up) -> Arc<Self> {
-        Arc::new(Self { status: Mutex::new(status), up, name: Some(TS_NAME.into()), ups: AtomicUsize::new(0) })
+        Arc::new(Self {
+            status: Mutex::new(status),
+            up,
+            name: Some(TS_NAME.into()),
+            ups: AtomicUsize::new(0),
+            serve: Mutex::new(Serve::Off),
+            change: Mutex::new(Changed::Done),
+            ports: Mutex::new(Vec::new()),
+            ons: AtomicUsize::new(0),
+            offs: AtomicUsize::new(0),
+            reads: AtomicUsize::new(0),
+        })
+    }
+    /// Installed but unable to reach its service.
+    fn missing() -> Arc<Self> {
+        Arc::new(Self {
+            status: Mutex::new(Status::NotInstalled),
+            up: Up::Started,
+            name: None,
+            ups: AtomicUsize::new(0),
+            serve: Mutex::new(Serve::Off),
+            change: Mutex::new(Changed::Done),
+            ports: Mutex::new(Vec::new()),
+            ons: AtomicUsize::new(0),
+            offs: AtomicUsize::new(0),
+            reads: AtomicUsize::new(0),
+        })
+    }
+    /// A connected client whose `tailscale serve` answers `serve`.
+    fn serving(serve: Serve) -> Arc<Self> {
+        let fake = Self::new(Self::running(Some(TS_NAME)), Up::Started);
+        *fake.serve.lock().unwrap() = serve;
+        fake
     }
     fn running(name: Option<&str>) -> Status {
         Status::Running { ip: TS_IP.parse().unwrap(), dns_name: name.map(str::to_string) }
     }
     fn ups(&self) -> usize {
         self.ups.load(Ordering::SeqCst)
+    }
+    fn ons(&self) -> usize {
+        self.ons.load(Ordering::SeqCst)
+    }
+    fn offs(&self) -> usize {
+        self.offs.load(Ordering::SeqCst)
+    }
+    fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+    fn ports(&self) -> Vec<u16> {
+        self.ports.lock().unwrap().clone()
+    }
+    /// Answers every `serve on`/`serve off` with this.
+    fn answers(&self, change: Changed) {
+        *self.change.lock().unwrap() = change;
     }
 }
 
@@ -44,6 +101,27 @@ impl Cli for Fake {
             *self.status.lock().unwrap() = Status::Running { ip: TS_IP.parse().unwrap(), dns_name: self.name.clone() };
         }
         self.up.clone()
+    }
+    fn serve(&self, _: u16) -> Serve {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.serve.lock().unwrap().clone()
+    }
+    fn serve_on(&self, port: u16) -> Changed {
+        self.ons.fetch_add(1, Ordering::SeqCst);
+        self.ports.lock().unwrap().push(port);
+        let change = self.change.lock().unwrap().clone();
+        if change == Changed::Done {
+            *self.serve.lock().unwrap() = Serve::On;
+        }
+        change
+    }
+    fn serve_off(&self) -> Changed {
+        self.offs.fetch_add(1, Ordering::SeqCst);
+        let change = self.change.lock().unwrap().clone();
+        if change == Changed::Done {
+            *self.serve.lock().unwrap() = Serve::Off;
+        }
+        change
     }
 }
 
@@ -63,7 +141,19 @@ fn network(srv: &common::TestServer, installed: bool, running: Option<Option<&st
             "listening": listening,
         },
         "port": srv.addr.port(),
+        "https": https(false, None, None, None),
     })
+}
+
+/// What `GET /api/network` says about `tailscale serve` publishes.
+fn https(on: bool, url: Option<&str>, link: Option<&str>, error: Option<&str>) -> Value {
+    json!({ "on": on, "url": url, "link": link, "error": error })
+}
+
+/// `network` with what Serve publishes.
+fn with_https(mut network: Value, https: Value) -> Value {
+    network["https"] = https;
+    network
 }
 
 fn ready(mut network: Value) -> Value {
@@ -94,7 +184,7 @@ async fn tailscale_audit(srv: &common::TestServer) -> Vec<Value> {
 
 #[tokio::test]
 async fn network_reports_each_tailscale_state() {
-    let none = Arc::new(Fake { status: Mutex::new(Status::NotInstalled), up: Up::Started, name: None, ups: AtomicUsize::new(0) });
+    let none = Fake::missing();
     let (_d, srv) = start(&none).await;
     assert_eq!(get_network(&srv).await, network(&srv, false, None, false));
 
@@ -125,7 +215,7 @@ async fn network_is_for_the_owner_only() {
 
 #[tokio::test]
 async fn enabling_tailscale_when_it_is_not_installed_is_a_conflict() {
-    let none = Arc::new(Fake { status: Mutex::new(Status::NotInstalled), up: Up::Started, name: None, ups: AtomicUsize::new(0) });
+    let none = Fake::missing();
     let (_d, srv) = start(&none).await;
     assert_eq!(post_tailscale(&srv).await, (409, json!({ "error": "Tailscale no está instalado" })));
     assert_eq!(none.ups(), 0);
@@ -250,7 +340,7 @@ async fn on_start_tailscale_is_enabled_only_with_a_paired_device() {
 
 #[tokio::test]
 async fn on_start_nothing_happens_without_tailscale() {
-    let none = Arc::new(Fake { status: Mutex::new(Status::NotInstalled), up: Up::Started, name: None, ups: AtomicUsize::new(0) });
+    let none = Fake::missing();
     let (_d, srv) = start(&none).await;
     srv.daemon.register_device("Pixel", "android").await.unwrap();
     srv.daemon.enable_tailscale_on_start().await;
@@ -284,4 +374,151 @@ async fn unknown_api_routes_still_answer_not_found() {
     let res = srv.get("/api/network/nope").send().await.unwrap();
     assert_eq!(res.status(), 404);
     assert_eq!(res.json::<ApiError>().await.unwrap().error, "not found");
+}
+
+/// The audit events of one kind, oldest first.
+async fn audit_of(srv: &common::TestServer, kind: &str) -> Vec<AuditEvent> {
+    let events: Vec<AuditEvent> = srv.get(&format!("/api/audit?kind={kind}")).send().await.unwrap().json().await.unwrap();
+    events.into_iter().rev().collect()
+}
+
+async fn post_https(srv: &common::TestServer) -> (u16, Value) {
+    let res = srv.client().post(srv.url("/api/network/https")).bearer_auth(&srv.token).send().await.unwrap();
+    (res.status().as_u16(), res.json().await.unwrap())
+}
+
+async fn delete_https(srv: &common::TestServer) -> (u16, Value) {
+    let res = srv.client().delete(srv.url("/api/network/https")).bearer_auth(&srv.token).send().await.unwrap();
+    (res.status().as_u16(), res.json().await.unwrap())
+}
+
+const HTTPS_URL: &str = "https://box.tail1234.ts.net";
+const SERVE_LINK: &str = "https://login.tailscale.com/f/serve?node=n1234CNTRL";
+
+#[tokio::test]
+async fn network_reports_whether_serve_publishes_https_for_this_daemon() {
+    let on = Fake::serving(Serve::On);
+    let (_d, srv) = start(&on).await;
+    let expected = with_https(network(&srv, true, Some(Some(TS_NAME)), false), https(true, Some(HTTPS_URL), None, None));
+    assert_eq!(get_network(&srv).await, expected);
+
+    let off = Fake::serving(Serve::Off);
+    let (_d, srv) = start(&off).await;
+    assert_eq!(get_network(&srv).await, network(&srv, true, Some(Some(TS_NAME)), false));
+
+    let not_enabled = Fake::serving(Serve::NotEnabled(SERVE_LINK.into()));
+    let (_d, srv) = start(&not_enabled).await;
+    let expected = with_https(network(&srv, true, Some(Some(TS_NAME)), false), https(false, None, Some(SERVE_LINK), None));
+    assert_eq!(get_network(&srv).await, expected);
+
+    let failed = Fake::serving(Serve::Failed("serve status: backend error".into()));
+    let (_d, srv) = start(&failed).await;
+    let expected = with_https(network(&srv, true, Some(Some(TS_NAME)), false), https(false, None, None, Some("serve status: backend error")));
+    assert_eq!(get_network(&srv).await, expected);
+}
+
+#[tokio::test]
+async fn serve_is_never_read_while_tailscale_is_not_connected() {
+    let missing = Fake::missing();
+    let (_d, srv) = start(&missing).await;
+    assert_eq!(get_network(&srv).await, network(&srv, false, None, false));
+    assert_eq!(missing.reads(), 0);
+
+    let stopped = Fake::new(Status::Stopped, Up::Started);
+    let (_d, srv) = start(&stopped).await;
+    assert_eq!(get_network(&srv).await, network(&srv, true, None, false));
+    assert_eq!(stopped.reads(), 0, "nothing to publish without a connection");
+}
+
+#[tokio::test]
+async fn https_is_for_the_owner_only() {
+    let fake = Fake::serving(Serve::Off);
+    let (_d, srv) = start(&fake).await;
+    let (_, key) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    for method in [reqwest::Method::POST, reqwest::Method::DELETE] {
+        let res = srv.client().request(method.clone(), srv.url("/api/network/https")).bearer_auth(&key).send().await.unwrap();
+        assert_eq!(res.status(), 403, "{method}");
+        assert_eq!(res.json::<ApiError>().await.unwrap().error, "solo el propietario");
+        let res = srv.client().request(method, srv.url("/api/network/https")).send().await.unwrap();
+        assert_eq!(res.status(), 401);
+    }
+    assert_eq!(fake.ons(), 0, "a device never runs tailscale serve");
+    assert_eq!(fake.offs(), 0);
+    assert!(audit_of(&srv, "tailscale.serve.on").await.is_empty());
+}
+
+#[tokio::test]
+async fn enabling_https_publishes_this_daemons_port_and_is_audited_without_a_url() {
+    let fake = Fake::serving(Serve::Off);
+    let (_d, srv) = start(&fake).await;
+    let expected = with_https(network(&srv, true, Some(Some(TS_NAME)), false), https(true, Some(HTTPS_URL), None, None));
+    assert_eq!(post_https(&srv).await, (200, expected.clone()));
+    assert_eq!(fake.ons(), 1);
+    assert_eq!(fake.ports(), [srv.addr.port()], "published on this daemon's own port");
+    assert_eq!(get_network(&srv).await, expected, "and it stays published");
+
+    let events = audit_of(&srv, "tailscale.serve.on").await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].detail, json!({}));
+    assert!(!serde_json::to_string(&events[0]).unwrap().contains("http"), "no URL is audited");
+}
+
+#[tokio::test]
+async fn disabling_https_turns_serve_off_and_is_audited() {
+    let fake = Fake::serving(Serve::On);
+    let (_d, srv) = start(&fake).await;
+    assert_eq!(get_network(&srv).await["https"]["on"], json!(true));
+    let expected = network(&srv, true, Some(Some(TS_NAME)), false);
+    assert_eq!(delete_https(&srv).await, (200, expected.clone()));
+    assert_eq!(fake.offs(), 1);
+    assert_eq!(get_network(&srv).await, expected);
+    let events = audit_of(&srv, "tailscale.serve.off").await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].detail, json!({}));
+}
+
+#[tokio::test]
+async fn https_that_needs_serve_enabled_answers_tailscales_link_and_never_audits_it() {
+    let fake = Fake::serving(Serve::Off);
+    fake.answers(Changed::NotEnabled(SERVE_LINK.into()));
+    // Tailscale keeps answering "not enabled" until Serve is enabled for the tailnet.
+    *fake.serve.lock().unwrap() = Serve::NotEnabled(SERVE_LINK.into());
+    let (_d, srv) = start(&fake).await;
+    let expected = with_https(network(&srv, true, Some(Some(TS_NAME)), false), https(false, None, Some(SERVE_LINK), None));
+    assert_eq!(post_https(&srv).await, (200, expected));
+
+    let events = audit_of(&srv, "tailscale.serve.failed").await;
+    assert_eq!(events.len(), 1);
+    assert!(!serde_json::to_string(&events).unwrap().contains(SERVE_LINK), "the link is never audited");
+}
+
+#[tokio::test]
+async fn a_failed_https_change_answers_tailscales_message_without_its_url() {
+    let fake = Fake::serving(Serve::Off);
+    fake.answers(Changed::Failed("error: cannot listen: visit https://tailscale.com/kb/1 for help".into()));
+    let (_d, srv) = start(&fake).await;
+    assert_eq!(
+        post_https(&srv).await,
+        (502, json!({ "error": "error: cannot listen: visit https://tailscale.com/kb/1 for help" })),
+        "the owner sees Tailscale's own message"
+    );
+    let events = audit_of(&srv, "tailscale.serve.failed").await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].detail, json!({ "reason": "error: cannot listen: visit for help" }));
+}
+
+#[tokio::test]
+async fn https_needs_tailscale_installed_and_connected() {
+    let missing = Fake::missing();
+    let (_d, srv) = start(&missing).await;
+    assert_eq!(post_https(&srv).await, (409, json!({ "error": "Tailscale no está instalado" })));
+    assert_eq!(missing.ons(), 0);
+
+    let stopped = Fake::new(Status::Stopped, Up::Started);
+    let (_d, srv) = start(&stopped).await;
+    assert_eq!(post_https(&srv).await, (409, json!({ "error": "Tailscale no está conectado" })));
+    assert_eq!(delete_https(&srv).await, (409, json!({ "error": "Tailscale no está conectado" })));
+    assert_eq!(stopped.ons(), 0);
+    assert_eq!(stopped.offs(), 0);
+    assert!(audit_of(&srv, "tailscale.serve.on").await.is_empty());
 }

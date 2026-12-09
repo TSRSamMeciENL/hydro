@@ -60,7 +60,7 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
    reports.
 4. `master` is the only long-lived branch; feature branches merge back and are deleted (phase 9 L1-L2).
 5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **121.00 KiB** gzip (phase 16 L26);
-   120.39 KiB used after agent-state-precision: about 0.6 KiB of headroom. New UI goes in a lazy chunk whose `{#await}` has a
+   120.733 KiB used after browser-phone T5: about 0.27 KiB of headroom. New UI goes in a lazy chunk whose `{#await}` has a
    `{:catch}` (`ui/tests/lazyChunks.test.ts`; a failed chunk must never leave a blank screen, phase 18 L8).
 6. Browser checks use ego lite (ego-browser), not headless Edge (phase 9 L3, L5).
 7. Every new API error is a specific `{"error": "<text>"}`; never a bare `internal error` for a user-actionable

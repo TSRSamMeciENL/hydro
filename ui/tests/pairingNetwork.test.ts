@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { afterStart, fromError, fromNetwork, fromStart, networkLine, tailscaleUrl, type Network } from "../src/lib/pairingNetwork.ts";
+import { afterStart, fromError, fromNetwork, fromStart, httpsState, httpsUrl, networkLine, tailscaleUrl, type HttpsStatus, type Network } from "../src/lib/pairingNetwork.ts";
 
 const net = (over: Partial<Network["tailscale"]> = {}, port = 7420): Network => ({
   tailscale: { installed: true, running: true, ip: "100.125.66.87", dns_name: "fl-pc.tail1234.ts.net.", listening: true, ...over },
@@ -69,4 +69,52 @@ test("the Devices page's Tailscale line", () => {
   assert.equal(networkLine(net({ running: false, listening: false })), "Tailscale detenido: se enciende al vincular un teléfono");
   assert.equal(networkLine(net({ listening: false })), "Tailscale activo, aún sin escuchar: se inicia al vincular un teléfono");
   assert.equal(networkLine(null), null);
+});
+
+// HTTPS (browser-phone T1, S3 A): `tailscale serve` publishes this daemon, and the phone opens it over HTTPS.
+
+const https = (over: Partial<HttpsStatus> = {}) => ({ on: false, url: null, link: null, error: null, ...over });
+const secure = (over: Partial<HttpsStatus> = {}) => ({ ...net(), https: https(over) });
+
+test("HTTPS off: offer to turn it on", () => {
+  assert.deepEqual(httpsState({ ...net(), https: https() }), { kind: "off" });
+  assert.deepEqual(httpsState(net()), { kind: "unsupported" }, "a daemon that does not read Serve");
+  assert.deepEqual(httpsState(null), { kind: "unsupported" });
+});
+
+test("HTTPS on: the https address, no port", () => {
+  assert.equal(httpsUrl(secure({ on: true, url: "https://fl-pc.tail1234.ts.net" })), "https://fl-pc.tail1234.ts.net");
+  assert.equal(httpsUrl(secure({ on: true })), null, "on without a MagicDNS name is no address");
+  assert.equal(httpsUrl(net()), null);
+  assert.deepEqual(httpsState(secure({ on: true, url: "https://fl-pc.tail1234.ts.net" })), { kind: "on", url: "https://fl-pc.tail1234.ts.net" });
+});
+
+test("HTTPS on without a MagicDNS name: a certificate with no host to be issued for", () => {
+  assert.deepEqual(httpsState(secure({ on: true, url: null })), {
+    kind: "error",
+    message: "Tailscale publica HTTPS, pero no da un nombre MagicDNS para este equipo: actívalo en Tailscale para poder abrirlo desde el teléfono.",
+  });
+});
+
+test("Serve not enabled on the tailnet: Tailscale's own link", () => {
+  const link = "https://login.tailscale.com/f/serve?node=n1234";
+  assert.deepEqual(httpsState(secure({ link })), { kind: "serve-off", link });
+});
+
+test("Tailscale's own message when Serve failed", () => {
+  assert.deepEqual(httpsState(secure({ error: "serve status: backend error" })), { kind: "error", message: "serve status: backend error" });
+});
+
+test("with HTTPS on, the phone's address is the https one", () => {
+  assert.deepEqual(fromNetwork(secure({ on: true, url: "https://fl-pc.tail1234.ts.net" })), { kind: "ready", url: "https://fl-pc.tail1234.ts.net" });
+  assert.deepEqual(fromNetwork(secure({ on: true, url: "https://fl-pc.tail1234.ts.net", listening: false })), {
+    kind: "ready",
+    url: "https://fl-pc.tail1234.ts.net",
+  }, "serve does not need hydrod to listen on the tailnet address");
+  assert.deepEqual(fromNetwork(secure()), { kind: "ready", url: "http://fl-pc.tail1234.ts.net:7420" }, "without HTTPS, today's address");
+});
+
+test("the Devices page's line names HTTPS once Serve publishes it", () => {
+  assert.equal(networkLine(secure({ on: true, url: "https://fl-pc.tail1234.ts.net" })), "Accesible por HTTPS en https://fl-pc.tail1234.ts.net");
+  assert.equal(networkLine(secure()), "Accesible por Tailscale en http://fl-pc.tail1234.ts.net:7420", "without HTTPS, today's line");
 });

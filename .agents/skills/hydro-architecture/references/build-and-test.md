@@ -32,7 +32,12 @@ order load with the strip that draws them (`loadConsoleTabs` in `App.svelte`), t
 `openFiles.ts` and the preferences API to `prefs.ts`, both imported only by lazy screens). Phase 18 T1 freed 3.17 KiB by
 moving the desktop drawer body (`Drawer.svelte`), the review panel's tabs (`ReviewPanel.svelte`), the phone's Machines,
 Projects and Project screens (`PhoneMachines`, `PhoneProjects`, `PhoneProject.svelte`) and the waiting banner
-(`WaitingBanner.svelte`) into lazy chunks: 120.896 → 117.833 KiB. About 0.6 KiB of headroom is left. Over budget → move
+(`WaitingBanner.svelte`) into lazy chunks: 120.896 → 117.833 KiB. Browser-phone T2 added the PWA registration
+(`ui/src/lib/pwa.ts`, its own chunk loaded by `main.ts` after mounting: +0.046 KiB on the entry) and measured
+120.540 KiB on its branch; T1 measured 120.916 KiB on its own, where the pairing-link handling in `App.svelte` (four
+lines and one small screen) is first-load while the pairing module and its link helpers are a lazy chunk. Integrated
+(browser-phone T5, T1-T4 merged) the entry is **120.733 KiB**, about 0.27 KiB of headroom: T1's self-pairing screen is
+its own chunk (`PairLink.svelte`) and only the `?pair=` reading in `pairLink.ts` stays in the first load. Over budget → move
 code to a lazy `import()` whose only consumers are lazy screens (a module split earns nothing when rollup had already
 placed that code in the lazy chunk, and a module shared by several lazy chunks adds its own chunk plus its
 `__vite__mapDeps` entry, so measure it); raising the budget is the parent's call.
@@ -172,6 +177,24 @@ token is needed to read or change that selection).
 cd apps/desktop && npm run icons     # sources: apps/desktop/icons-src (brand mark 14)
 cd apps/mobile && npm run icons      # same script, also Android adaptive + legacy mipmaps
 ```
+
+The PWA icons in `ui/public/icons` are rendered by the same rasterizer (`tauri icon`, the CLI in `apps/desktop`, no
+script of their own): `icon-192.png` and `icon-512.png` from `apps/desktop/icons-src/hydro.svg` as it is, and
+`icon-maskable-512.png` and `apple-touch-icon.png` (180) from that SVG with the tile's `rx="112"` removed, so the square
+is full-bleed and it is the launcher's or iOS's own mask that rounds it. Render into a temp dir and copy the
+`<size>x<size>.png` files under those names; `ui/tests/pwaAssets.test.ts` fails if a name in the manifest is missing or
+a PNG's size disagrees with `sizes`.
+
+### The PWA files hydrod serves (browser-phone T2)
+
+`ui/public/manifest.webmanifest`, `ui/public/sw.js` and `ui/public/icons/` reach `ui/dist` as they are (Vite copies
+`public/`), so no build step but `npm run build -w ui` and `ls ui/dist/{manifest.webmanifest,sw.js,icons}`. hydrod
+serves them from `ui_dir` through `ServeDir` (`crates/hydrod/src/api.rs`, outside the auth layer): the manifest
+arrives as `application/manifest+json` (mime_guess 2.0.5) and `sw.js` as `text/javascript`. Both names are fixed, so
+`cache_ui` answers them with `Cache-Control: no-cache` (with `/assets/` immutable and the document `no-cache`) and a new
+build's worker is picked up on the next update check (`crates/hydrod/tests/static_ui.rs`
+`the_service_worker_and_the_manifest_are_never_cached`). `ui/tests/pwa.test.ts`, `ui/tests/webPush.test.ts` and
+`ui/tests/pwaAssets.test.ts` pin the decisions, the subscription logic and the files.
 
 ## Throwaway hydrod (never the user's)
 

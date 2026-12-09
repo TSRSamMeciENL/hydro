@@ -16,7 +16,7 @@ you rely on one.
 | Subagents and background jobs of a console's Pi, and their cancel channel | `src/helpers.rs`, `api.rs` `list_helpers`/`cancel_helper`/`helpers_poll` |
 | Process tree, kill, ancestors | `src/procs.rs:45,145,177` |
 | Auth, devices, pairing, lockout | `src/auth.rs:63`, `src/devices.rs:163`, `src/pairing.rs:26`, `src/limit.rs:8-10` |
-| Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/tailscale.rs:22` |
+| Audit, push, Tailscale | `src/audit.rs:45`, `src/push.rs:201`, `src/webpush.rs` (Web Push to browsers), `src/tailscale.rs:22` |
 | Updates (GitHub sign-in, access, check, install), DPAPI | `src/updates.rs:33-55,213,255,417`, `src/dpapi.rs:8` |
 | WSL paths, distros, console commands | `src/wsl.rs:21,42,82,250` |
 | Console kinds (`GET /api/shells`), Git Bash probe | `src/shells.rs:25,43,64` (`override_probe` is a test hook) |
@@ -303,12 +303,19 @@ you rely on one.
 
 ## auth.rs
 
-- `Principal::{Owner, Device{id,name}}`, `Who {actor, ip}`, `Session(CancellationToken)`, `client_ip`.
-- `require_token` (`:63`): `Authorization: Bearer <k>` or `?token=`. The owner token is matched in constant time
-  before the lockout. Device keys are authenticated under the devices lock, the session is taken there too, and
-  the request then counts as a `note_device_use`. Missing or empty keys get 401 and do not count toward the
-  lockout.
-- `Owner` extractor (`:105`); `constant_time_eq` (`:119`).
+- `Principal::{Owner, Device{id,name}}`, `Who {actor, ip: Option<Peer>}`, `Session(CancellationToken)`, `client_ip`.
+- `Peer::{Ip(IpAddr), Tailscale(login)}` with `label()` → `100.64.0.5` or `tailscale:ana@example.com`: what the audit
+  log and `Device.last_ip` store.
+- `peer(&Daemon, &HeaderMap, &Extensions)` (async): the request's `Peer` for the lockout and the audit. A request
+  proxied by `tailscale serve` arrives from loopback with `Tailscale-User-Login`; that header is believed only from a
+  loopback peer and only while Serve publishes this daemon (`Daemon::served_by_tailscale`, cached `SERVE_TTL` 30 s).
+  A browser cannot set it (CORS allows only `authorization`/`content-type`, so its preflight fails), and a local
+  process that can already reads this user's owner token. Anything else keeps the connection's address.
+- `require_token`: `Authorization: Bearer <k>` or `?token=`. The owner token is matched in constant time before the
+  lockout. Device keys are authenticated under the devices lock, the session is taken there too, and the request then
+  counts as a `note_device_use`. Missing or empty keys get 401 and do not count toward the lockout. The `Peer` goes
+  into the request extensions for `Who`.
+- `Owner` extractor; `constant_time_eq`.
 
 ## devices.rs
 
@@ -316,6 +323,15 @@ you rely on one.
   `PERSIST_EVERY` 60 s for use timestamps; `flush` on shutdown.
 - `register`, `rename`, `revoke` (sets `revoked_at` once and drops the push token), `set_push_token`,
   `drop_push_token`, `push_targets`, `authenticate` (compares against every record).
+- Web Push: each record also holds `web_push: Vec<webpush::Subscription>` (`endpoint`, `p256dh`, `auth`), written by
+  `add_web_push` (replacing the same endpoint's keys, and dropping that endpoint from every other device: it belongs
+  to the browser that subscribed it last; bounded by `webpush::MAX_PER_DEVICE` and `MAX_TOTAL` through
+  `Subscribed::{Added, Replaced, Unchanged, Full}`; a browser that moves takes a place instead of adding one, so only
+  an endpoint the daemon does not hold counts against `MAX_TOTAL`), removed by `remove_web_push`/`drop_web_push` (a
+  push service that answered 404/410) and dropped with the device by `revoke`. Every browser of every unrevoked device
+  comes from `web_push_targets`; `web_push_holder` names the device that would lose an endpoint to another, and
+  `holds_web_push(id, endpoint)` answers what a queued send re-checks. Never listed: `GET /api/devices` shows the
+  `Device` fields only.
 - Saves are atomic (`.json.tmp` + rename) and roll back in memory on failure. `rfc3339` (`:199`) gives
   millisecond UTC.
 
@@ -324,11 +340,16 @@ you rely on one.
 - `CODE_TTL` 5 min. `ALPHABET` has 32 symbols without 0/O/1/I. Codes look like `HYD-XXXX-XXXX` (40 bits).
 - Only one code is open at a time. `take` is constant time. `restore` reopens a code after a failed
   registration, unless a newer code exists.
+- The browser flow (browser-phone T1) uses the same code from a link: `POST /api/pair` is what the link's page calls,
+  with its own name/platform (`iOS 17.4 · navegador`), so the browser becomes an ordinary revocable device.
 
 ## limit.rs
 
-- `MAX_FAILURES` 10 within `WINDOW` 5 min → `LOCKOUT` 5 min. `fail` returns true once per lockout, which is when
-  `auth.locked` is audited.
+- `MAX_FAILURES` 10 within `WINDOW` 5 min → `LOCKOUT` 5 min, per `Peer`. `fail` returns true once per lockout, which
+  is when `auth.locked` is audited.
+- `PROXIED_FAILURES` 50: every failure of a `Peer::Tailscale` also spends a shared proxy budget (`fail_proxied`), so a
+  rotation of identities cannot keep guessing after one account is locked (`Daemon::locked_out` also asks
+  `proxied_locked`). One account's own guesses stay capped at 10.
 
 ## audit.rs
 
@@ -374,7 +395,10 @@ you rely on one.
   delete; kept on any failure), else the built-in sealed credential (`cfg(hydro_fcm_sealed)`, decrypted in memory
   only), else not configured. The local file is re-read when its mtime or size changes. `use_sealed_for_tests` is a
   test seam, never reachable from the CLI or HTTP. `MESSAGE_MAX` 4000
-  bytes. `TITLE_MAX` 200. `TOKEN_MAX` 4096. `CONCURRENCY` 4. `TIMEOUT` 15 s. Access tokens renew 60 s before
+  bytes. `TITLE_MAX` 200. `TOKEN_MAX` 4096. `CONCURRENCY` 4 phones (the browsers have their own dispatch on their own
+  tasks, one notice waiting per endpoint and `webpush::CONCURRENCY` sends at once, so a push service that hangs delays
+  no phone and no later notification). `TIMEOUT` 15 s.
+  Access tokens renew 60 s before
   expiry.
 - `Transport` trait (`:47`); `Google` uses reqwest with rustls. `ServiceAccount::parse` never quotes the file.
   JWTs are RS256 signed with ring.
@@ -385,6 +409,52 @@ you rely on one.
   clears the cached access token.
 - `setup` copies the file through a temp file and a rename (mode 0600 on Unix; plain write on Windows, inside the
   user's profile) and audits `push.configured`. `status` never shows secrets.
+
+## webpush.rs — Web Push to a browser
+
+- The same notification as `push.rs` ([`Notice`]), sent to the browsers a paired device subscribed: RFC 8030 request,
+  RFC 8291 `aes128gcm` payload, RFC 8292 VAPID token. Same privacy: `{title, body, console_id, space_id, state,
+  priority}` and nothing of the conversation, a command or a tool input; no `approval_id` (iOS web push has no action
+  buttons).
+- Constants: `VAPID_FILE` (the key file), `SALT_LEN`/`AUTH_LEN` 16, `P256DH_LEN` 65, `RECORD_SIZE` 4096,
+  `MAX_PER_DEVICE` 5, `MAX_TOTAL` 20, `CONCURRENCY` = `MAX_TOTAL` (a browser's push service never makes another browser
+  wait; the phones' own limit stays `push::CONCURRENCY` 4), `ENDPOINT_MAX` 1024, `JWT_TTL` 12 h, `SUBJECT`
+  `mailto:hydro@localhost`, `TTL` `3600`, `TIMEOUT` 15 s, `SERVICES` (allowlist: apple, fcm, mozilla, Windows push).
+- `Vapid` (`load_or_create`, `public_key`, `authorization`): a P-256 ECDSA pair ring makes on first use, kept as PKCS#8
+  in the state dir (DPAPI on Windows, 0600 elsewhere, temp file + rename) and in memory by `WebPush`; `authorization`
+  signs an ES256 JWT (`aud` the service's origin, `exp` 12 h, `sub` `SUBJECT`) and returns `vapid t=<token>, k=<key>`.
+  A corrupt or unreadable key file is an error the daemon logs and fails that push with, never a reason to make a new
+  pair: the subscriptions on disk are bound to the old key, so they keep failing until the owner clears the file (the
+  browsers then subscribe again under the new key, `webpush.ts` `resync`).
+- `check(endpoint, p256dh, auth)` → `Subscription` or `Invalid` (each with a Spanish `message()`): `https`, no
+  credentials, port or fragment, on a path, on `SERVICES`; `p256dh` a point on P-256 (`on_the_curve` proves it with a
+  throwaway agreement); `auth` 16 bytes. The SSRF guard: hydrod POSTs to whatever an endpoint names, so the host is
+  normalised of trailing dots (`web.push.apple.com.`) before the allowlist **and** the token's `aud` see it, and the
+  stored endpoint is still the URL the browser gave.
+- `record(keys, plaintext, salt, ecdh_secret, as_public)` is the RFC 8291 derivation (HKDF-SHA256 IKM/CEK/nonce,
+  AES-128-GCM, header salt + record size + key, `0x02` delimiter), pinned by its Appendix A vector in the unit tests;
+  `encrypt` adds the ephemeral key and the agreement. `urgency` is the notice's own `NotifyPriority`, the same
+  `HIGH`/`NORMAL` FCM gets (finished, waiting and error are High; only a cancelled turn is Normal), never a state the
+  agent has left by the time the push is sent; `payload` carries it and the `state` `lib.rs` `push_web` reads once,
+  before it dispatches anything.
+- `Transport` (`Request` → `Reply`) is the seam: `Http` (reqwest/rustls, `TIMEOUT`, `redirect::Policy::none()` as
+  `updates.rs` builds its client, `e.without_url()` so no failure quotes an endpoint), `NoWebPush` in `tests/common`, a
+  recorder in `tests/webpush.rs`. `Outcome::{Sent, Gone, Failed}`: a 3xx is a failed send, never a request re-sent to
+  another host; `Gone` (404/410) drops the subscription and audits `push.web.gone`; any other refusal (a 403, say) is
+  `Failed` and keeps the subscription, because only 404/410 mean the service forgot it; a send that fails logs `web
+  push to device <id> …` with the status only, never the endpoint.
+- `Queue`/`Slot` (`lib.rs` `push_web`): at most one notice waiting per endpoint and one task driving it, so a flood of
+  notices starts tasks bounded by the subscriptions (`MAX_TOTAL`), never by the notices. `push(endpoint, notice,
+  state)` stores the newest notice (replacing the one queued there, which the notification's tag makes irrelevant) and
+  answers `Some(slot)` only when nothing was running, so the caller spawns exactly one task per endpoint; `take` gives
+  that task the notice to send now and forgets the slot when nothing waits (the next notice starts a new task);
+  `permit` is [`CONCURRENCY`]. The loop re-checks `devices::holds_web_push(id, endpoint)` right before every send: a
+  device revoked, a browser unsubscribed or an endpoint moved while the send waited gets nothing.
+- `lib.rs` `queued_web_pushes()` (doc hidden) counts the pushes queued since start, which is how `tests/webpush.rs`
+  knows a notice reached the queue before it lets a hung push service answer (3 tests: the flood, the latest notice, a
+  revocation with sends queued).
+- `lib.rs` `add_web_push` audits `push.web.unsubscribe` with `{"reason": "moved"}` for the device that loses an
+  endpoint to another, never with the endpoint.
 
 ## updates.rs — in-app updates
 
@@ -464,15 +534,23 @@ you rely on one.
 
 ## tailscale.rs
 
-- `Cli` trait (`:22`): `status() -> Status::{NotInstalled, Stopped, Running{ip, dns_name}}` and
-  `up() -> Up::{Started, NeedsLogin(url), Failed(why)}`. `System` is the real CLI: `tailscale.exe` on PATH, or
-  `C:\Program Files\Tailscale\tailscale.exe`, started without a window.
-- `STATUS_TIMEOUT` 3 s. `UP_TIMEOUT` 20 s. `LOGIN_WAIT` 10 min: an `up` that is waiting for a browser login keeps
-  running.
+- `Cli` trait: `status() -> Status::{NotInstalled, Stopped, Running{ip, dns_name}}` and
+  `up() -> Up::{Started, NeedsLogin(url), Failed(why)}`, plus the Serve calls the owner's click may make:
+  `serve(port) -> Serve::{Off, On, NotEnabled(link), Failed(why)}` (read-only `tailscale serve status --json`) and
+  `serve_on(port)` / `serve_off() -> Changed::{Done, NotEnabled(link), Failed(why)}` (exactly
+  `tailscale serve --bg --https=443 http://127.0.0.1:<port>` and `tailscale serve --https=443 off`). `System` is the
+  real CLI: `tailscale.exe` on PATH, or `C:\Program Files\Tailscale\tailscale.exe`, started without a window.
+- `STATUS_TIMEOUT` 3 s. `UP_TIMEOUT` 20 s, `SERVE_TIMEOUT` 20 s. `LOGIN_WAIT` 10 min: an `up` that is waiting for a
+  browser login keeps running.
 - `Running` requires `BackendState: Running` plus an IPv4 address.
-- `lib.rs` `enable_tailscale` is serialized and idempotent and adds a listener on `<ts ip>:<port>`. API answers:
-  409 `tailscale is not installed`, `{"state":"needs_login","login_url"}`, network JSON plus `"state":"ready"`,
-  or 502 `tailscale did not start: …` / `cannot listen on …`.
+- `parse_serve(json, port)` reads `Web["<host>:443"].Handlers[*].Proxy`: on only when a handler forwards to this
+  daemon's loopback port, so another program's port is off. `serve_link` reads the `https://login.tailscale.com/f/serve…`
+  URL Tailscale prints while Serve is not enabled for the tailnet; a change that prints it is `NotEnabled`.
+- `lib.rs` `enable_tailscale` is serialized and idempotent and adds a listener on `<ts ip>:<port>`; `set_https` shares
+  that serialization (`tailscale_op`). API answers: 409 `tailscale is not installed`, `{"state":"needs_login",
+  "login_url"}`, network JSON plus `"state":"ready"`, or 502 `tailscale did not start: …` / `cannot listen on …`.
+  `https_of` maps `Serve` + `Status` to the `https` field of `GET /api/network`; `without_urls` strips links from an
+  audit reason.
 
 ## git.rs
 
