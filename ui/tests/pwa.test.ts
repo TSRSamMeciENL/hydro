@@ -10,7 +10,9 @@ import {
   SERVICE_WORKER_URL,
   dismissHint,
   hintDismissed,
+  hintNote,
   installHint,
+  installedNeedsCode,
   isStandalone,
   onInstallPrompt,
   pendingInstallPrompt,
@@ -117,6 +119,21 @@ test("standalone is either display mode or the iOS navigator flag", () => {
   assert.equal(isStandalone({ ...media(false), navigator: { standalone: true } }), true);
   assert.equal(isStandalone({ ...media(false), navigator: { standalone: false } }), false);
   assert.equal(isStandalone({ ...media(false), navigator: {} }), false);
+});
+
+test("the installed app with no session pairs with a code of its own, never the browser's sign-in screen (L15 bug 4)", () => {
+  assert.equal(installedNeedsCode({ standalone: true, token: false, app: false }), true, "a home-screen app after iOS dropped the browser's session");
+  assert.equal(installedNeedsCode({ standalone: true, token: true, app: false }), false, "a session it does have needs nothing");
+  assert.equal(installedNeedsCode({ standalone: false, token: false, app: false }), false, "a browser tab keeps the sign-in screen");
+  assert.equal(installedNeedsCode({ standalone: true, token: false, app: true }), false, "the Android app links its own machines");
+});
+
+test("the iPhone hint warns that the installed app asks for a code of its own (browser-phone L15 bug 4)", () => {
+  const note = hintNote("ios");
+  assert.ok(note, "an iPhone gets the warning");
+  assert.match(note, /código nuevo/);
+  assert.match(note, /iOS/, "it says whose rule it is");
+  assert.equal(hintNote("install"), null, "Android's installed app shares the browser's session");
 });
 
 test("the hint's dismissal is remembered in localStorage", () => {
