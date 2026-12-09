@@ -5,6 +5,7 @@ mod common;
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -303,10 +304,11 @@ async fn the_browsers_of_all_devices_together_are_bounded() {
     for n in 0..hydrod::webpush::MAX_TOTAL / hydrod::webpush::MAX_PER_DEVICE + 1 {
         keys.push(srv.daemon.register_device(&format!("phone {n}"), "ios").await.unwrap().1);
     }
-    // Five browsers per device fill the daemon's twenty; the device left over then has no room.
-    for key in &keys[..keys.len() - 1] {
+    // Five browsers per device fill the daemon's twenty; the device left over then has no room. Every browser is a
+    // distinct one (an endpoint belongs to a single device): its own path.
+    for (device, key) in keys.iter().take(keys.len() - 1).enumerate() {
         for n in 0..hydrod::webpush::MAX_PER_DEVICE {
-            subscribed(&srv, key, browser.subscription(&format!("https://fcm.googleapis.com/wp/{n}"))).await;
+            subscribed(&srv, key, browser.subscription(&format!("https://fcm.googleapis.com/wp/{device}-{n}"))).await;
         }
     }
     assert_eq!(stored(&dir).iter().map(|(_, s)| s.len()).sum::<usize>(), hydrod::webpush::MAX_TOTAL);
@@ -332,8 +334,8 @@ async fn a_notification_reaches_the_push_service_encrypted_for_that_browser() {
     let push = &pushed[0];
     assert_eq!(push.endpoint, APPLE);
     assert_eq!(push.ttl, "3600");
-    // The console of a notification nobody's agent reported has no state: nothing to wake a phone for.
-    assert_eq!(push.urgency, "normal");
+    // The notice is the news itself (a finished turn is High), not the state its agent has by the time it is sent.
+    assert_eq!(push.urgency, "high");
     assert!(push.authorization.starts_with("vapid "), "{}", push.authorization);
     assert!(push.authorization.ends_with(&format!(", k={public}")), "the published public key signs it");
 
@@ -344,13 +346,50 @@ async fn a_notification_reaches_the_push_service_encrypted_for_that_browser() {
     assert_eq!(payload["console_id"], console.to_string());
     assert_eq!(payload["space_id"], space.to_string());
     assert_eq!(payload["state"], Value::Null);
-    assert_eq!(payload["priority"], "normal");
+    assert_eq!(payload["priority"], "high");
     assert!(payload.get("device_id").is_none() && payload.get("approval_id").is_none(), "{payload}");
 
     // Nothing arrives when the device subscribes no browser.
     assert_eq!(srv.delete(&format!("/api/devices/{}", phone.id)).send().await.unwrap().status(), 204);
     srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "again", "again"));
     sent(&fake, 1).await;
+}
+
+#[tokio::test]
+async fn the_urgency_follows_the_notice_and_never_a_later_state() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    let browser = Browser::new();
+    subscribed(&srv, &key, browser.subscription(APPLE)).await;
+
+    // A question waiting for the user: the console it names has no agent left to report it (the user answered while
+    // the push was queued), and the notification still wakes the phone.
+    let waiting = Uuid::new_v4();
+    srv.daemon.send_event(notice(waiting, Uuid::new_v4(), "Claude te espera", "Permiso: Bash"));
+    let pushed = sent(&fake, 1).await;
+    assert_eq!(pushed[0].urgency, "high");
+    let mut browser = browser;
+    let payload: Value = serde_json::from_slice(&browser.open(&pushed[0].body)).unwrap();
+    assert_eq!(payload["priority"], "high");
+
+    // A cancelled turn (S3 of odd/tasks/agent-state-precision.md): a normal notice, and its payload says so.
+    // The browser renews its subscription, which is what keeps its keys for the second push.
+    let mut renewed = Browser::new();
+    subscribed(&srv, &key, renewed.subscription(APPLE)).await;
+    srv.daemon.send_event(DaemonEvent::Notify {
+        console_id: waiting,
+        space_id: Uuid::new_v4(),
+        kind: "pi".into(),
+        title: "Pi canceló su turno".into(),
+        body: "Cancelado".into(),
+        priority: hydro_proto::NotifyPriority::Normal,
+    });
+    let pushed = sent(&fake, 2).await;
+    assert_eq!(pushed[1].urgency, "normal");
+    let payload: Value = serde_json::from_slice(&renewed.open(&pushed[1].body)).unwrap();
+    assert_eq!(payload["priority"], "normal");
 }
 
 #[tokio::test]
@@ -419,6 +458,74 @@ async fn a_subscription_the_push_service_forgot_is_dropped() {
     srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "again", "again"));
     let pushed = sent(&fake, 3).await;
     assert_eq!(pushed[2].endpoint, mozilla_endpoint);
+}
+
+#[tokio::test]
+async fn an_endpoint_belongs_to_the_device_that_subscribed_it_last() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (old, old_key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    let (new, new_key) = srv.daemon.register_device("iPad", "ios").await.unwrap();
+    let browser = Browser::new();
+
+    // The same browser signs in as another device: the endpoint moves with it instead of being pushed to twice.
+    subscribed(&srv, &old_key, browser.subscription(APPLE)).await;
+    subscribed(&srv, &new_key, browser.subscription(APPLE)).await;
+    assert!(browsers_of(&dir, old.id).is_empty(), "the older device no longer holds it");
+    assert_eq!(browsers_of(&dir, new.id).len(), 1);
+
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "Pi ha terminado", "Terminó su turno"));
+    let pushed = sent(&fake, 1).await;
+    assert_eq!(pushed[0].endpoint, APPLE, "one browser, one push");
+}
+
+#[tokio::test]
+async fn http_never_follows_a_redirect_to_another_host() {
+    // The host a redirect names answers everything: if the redirect were followed, the body would be re-sent to it.
+    let (elsewhere, reached) = local_http("201 Created", Vec::new()).await;
+    let (service, _) = local_http("307 Temporary Redirect", vec![("location", format!("http://{elsewhere}/elsewhere"))]).await;
+    let request = Request {
+        endpoint: format!("http://{service}/Q1"),
+        authorization: "vapid t=token, k=key".into(),
+        ttl: "3600".into(),
+        urgency: "normal",
+        body: vec![1, 2, 3],
+    };
+    let reply = tokio::time::timeout(Duration::from_secs(10), hydrod::webpush::Http::default().send(request))
+        .await
+        .expect("a push never hangs")
+        .expect("an answer");
+    assert_eq!(reply.status, 307, "a redirect is an answer, and a failed send");
+    assert_eq!(reached.load(Ordering::SeqCst), 0, "nothing was re-sent to the host the redirect named");
+}
+
+/// A local HTTP endpoint: every request is answered `status` with `headers`, and every connection is counted.
+async fn local_http(status: &'static str, headers: Vec<(&'static str, String)>) -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&hits);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            // The request's head is read first: a response to a request still being written is reset, not answered.
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1024];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                match socket.read(&mut byte).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => head.extend_from_slice(&byte[..n]),
+                }
+            }
+            let extra: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+            let answer = format!("HTTP/1.1 {status}\r\n{extra}content-length: 0\r\nconnection: close\r\n\r\n");
+            let _ = socket.write_all(answer.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        }
+    });
+    (addr, hits)
 }
 
 #[tokio::test]

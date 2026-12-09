@@ -1243,21 +1243,23 @@ impl Daemon {
     }
 
     /// Pushes `notice` to every unrevoked device with a push token and to their browsers, at most [`push::CONCURRENCY`]
-    /// at once, when pushing is set up. A token FCM no longer knows and a subscription a push service no longer knows are
-    /// dropped. Returns once every push has started.
-    async fn push_notice(&self, notice: push::Notice, limit: &Arc<tokio::sync::Semaphore>) {
+    /// phones and [`webpush::CONCURRENCY`] browsers at once, when pushing is set up. The browsers are dispatched on
+    /// their own tasks, so a slow or failing push service never delays a phone or this worker's next notification. A
+    /// token FCM no longer knows and a subscription a push service no longer knows are dropped. Returns once every push
+    /// has started.
+    async fn push_notice(&self, notice: push::Notice, fcm: &Arc<tokio::sync::Semaphore>, web: &Arc<tokio::sync::Semaphore>) {
         let notice = Arc::new(notice);
         let (targets, browsers) = {
             let devices = self.inner.devices.lock().await;
             (devices.push_targets(), devices.web_push_targets())
         };
-        self.push_web(&notice, browsers, limit).await;
+        self.push_web(&notice, browsers, web);
         if targets.is_empty() {
             return;
         }
         let Some(account) = self.inner.push.account() else { return };
         for (device_id, token) in targets {
-            let Ok(permit) = Arc::clone(limit).acquire_owned().await else { return };
+            let Ok(permit) = Arc::clone(fcm).acquire_owned().await else { return };
             let (d, account, notice) = (self.clone(), Arc::clone(&account), Arc::clone(&notice));
             tokio::spawn(async move {
                 let _permit = permit;
@@ -1307,9 +1309,10 @@ impl Daemon {
         Ok(Some(()))
     }
 
-    /// Pushes `notice` to every unrevoked device's browsers, at most [`push::CONCURRENCY`] at once. A subscription its
-    /// push service no longer knows is dropped. Returns once every push has started.
-    async fn push_web(
+    /// Dispatches `notice` to every unrevoked device's browsers, each on its own task and at most
+    /// [`webpush::CONCURRENCY`] at once, so a subscription that hangs or fails delays neither another browser nor the
+    /// phones. A subscription its push service no longer knows is dropped. Returns at once, once every push has started.
+    fn push_web(
         &self,
         notice: &Arc<push::Notice>,
         browsers: Vec<(Uuid, webpush::Subscription)>,
@@ -1318,15 +1321,14 @@ impl Daemon {
         if browsers.is_empty() {
             return;
         }
-        // The notification's own state, the one `/api/events` streams: a question or an error wakes the phone, as the
-        // FCM message does. It is looked up here, off the hook's path, and only when there is a browser to wake.
+        // The notification's own state, the one `/api/events` streams, read here once, before any push is dispatched:
+        // what a browser's payload says about its agent. The urgency follows the notice (`webpush::urgency`).
         let state = self.console(notice.console_id).and_then(|console| self.agent_of(&console)).map(|agent| agent.state);
         for (device_id, subscription) in browsers {
-            let Ok(permit) = Arc::clone(limit).acquire_owned().await else { return };
-            let (d, notice) = (self.clone(), Arc::clone(notice));
+            let (d, notice, limit) = (self.clone(), Arc::clone(notice), Arc::clone(limit));
             let endpoint = subscription.endpoint.clone();
             tokio::spawn(async move {
-                let _permit = permit;
+                let Ok(_permit) = limit.acquire_owned().await else { return };
                 if d.inner.web_push.send(device_id, &subscription, &notice, state).await != webpush::Outcome::Gone {
                     return;
                 }
@@ -1860,7 +1862,8 @@ async fn monitor_loop(inner: Weak<Inner>) {
 /// dropped.
 async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Receiver<DaemonEvent>) {
     use tokio::sync::broadcast::error::RecvError;
-    let limit = Arc::new(tokio::sync::Semaphore::new(push::CONCURRENCY));
+    let fcm = Arc::new(tokio::sync::Semaphore::new(push::CONCURRENCY));
+    let web = Arc::new(tokio::sync::Semaphore::new(webpush::CONCURRENCY));
     loop {
         let event = match events.recv().await {
             Ok(event) => event,
@@ -1876,7 +1879,7 @@ async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Rec
         // A console with a permission request waiting for the phone's answer offers it in the notification. The id is
         // looked up here, from the request the hook opened, so the event clients read carries nothing new.
         let approval = daemon.pending_approval(console_id);
-        daemon.push_notice(push::Notice { console_id, space_id, title, body, approval, priority }, &limit).await;
+        daemon.push_notice(push::Notice { console_id, space_id, title, body, approval, priority }, &fcm, &web).await;
     }
 }
 

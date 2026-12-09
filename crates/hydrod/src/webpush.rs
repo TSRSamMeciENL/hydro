@@ -18,7 +18,7 @@ use anyhow::Context;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use futures_util::future::BoxFuture;
-use hydro_proto::AgentState;
+use hydro_proto::{AgentState, NotifyPriority};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_128_GCM};
 use ring::agreement::{self, EphemeralPrivateKey, UnparsedPublicKey};
 use ring::hkdf;
@@ -65,6 +65,9 @@ pub const JWT_TTL: u64 = 12 * 3600;
 pub const SUBJECT: &str = "mailto:hydro@localhost";
 /// How long a push service keeps an undelivered notification: the same hour FCM gets.
 const TTL: &str = "3600";
+/// How many browsers hydrod pushes to at once: as many as it may hold, because a browser's push service must never
+/// make another browser wait (the phones have their own limit, `push::CONCURRENCY`).
+pub const CONCURRENCY: usize = MAX_TOTAL;
 /// How long a push may take, as for FCM.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -158,7 +161,13 @@ pub struct Http {
 
 impl Default for Http {
     fn default() -> Self {
-        let client = reqwest::Client::builder().timeout(TIMEOUT).build().unwrap_or_default();
+        // A push service answers the POST itself; a 3xx is a failed send, never a reason to re-send the body to the
+        // host it names (updates.rs builds its client the same way).
+        let client = reqwest::Client::builder()
+            .timeout(TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default();
         Self { client }
     }
 }
@@ -201,7 +210,7 @@ pub struct Vapid {
 
 /// A browser's subscription, checked: an `https` endpoint of a known push service, its two keys.
 pub fn check(endpoint: &str, p256dh: &str, auth: &str) -> Result<Subscription, Invalid> {
-    service(endpoint_authority(endpoint)?).ok_or(Invalid::Service)?;
+    service(&endpoint_authority(endpoint)?).ok_or(Invalid::Service)?;
     let point = URL_SAFE_NO_PAD.decode(p256dh).map_err(|_| Invalid::P256dh)?;
     if !on_the_curve(&point) {
         return Err(Invalid::P256dh);
@@ -214,21 +223,23 @@ pub fn check(endpoint: &str, p256dh: &str, auth: &str) -> Result<Subscription, I
 }
 
 /// The `https` authority of an endpoint that can reach nowhere but a push service: `https`, no credentials, no port,
-/// and a path naming the subscription (never a fragment).
-fn endpoint_authority(endpoint: &str) -> Result<&str, Invalid> {
+/// and a path naming the subscription (never a fragment). A host with a trailing dot names the same service, so the
+/// dot is dropped before the allowlist and the VAPID token's `aud` see it.
+fn endpoint_authority(endpoint: &str) -> Result<String, Invalid> {
     if endpoint.is_empty() || endpoint.len() > ENDPOINT_MAX || !endpoint.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(Invalid::Endpoint);
     }
     let rest = endpoint.strip_prefix("https://").ok_or(Invalid::Scheme)?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, path) = rest.split_at(end);
-    if authority.is_empty() || authority.contains(['@', ':']) {
+    let host = authority.trim_end_matches('.');
+    if host.is_empty() || host.contains(['@', ':']) {
         return Err(Invalid::Endpoint);
     }
     if !path.starts_with('/') || path.len() < 2 || path.contains('#') {
         return Err(Invalid::Endpoint);
     }
-    Ok(authority)
+    Ok(host.to_string())
 }
 
 /// Whether `bytes` is an uncompressed P-256 point (SEC 1 §2.3.3). ring refuses one that is not on the curve, so a
@@ -254,12 +265,13 @@ pub fn service(host: &str) -> Option<&'static str> {
     SERVICES.iter().find(|(allowed, _)| *allowed == host.as_str()).map(|(_, name)| *name)
 }
 
-/// The `Urgency` of a notification (RFC 8030 §5.3): a question or an error may wake the phone; a finished or a
-/// cancelled turn, which leaves the agent idle, waits for the phone to be awake by itself.
-pub fn urgency(state: Option<AgentState>) -> &'static str {
-    match state {
-        Some(AgentState::Waiting | AgentState::Error) => "high",
-        _ => "normal",
+/// The `Urgency` of a notification (RFC 8030 §5.3), from the notice's own priority: the same `HIGH`/`NORMAL` the FCM
+/// message carries, so a finished turn (High) wakes the phone and a cancelled one (Normal) does not.
+pub fn urgency(priority: NotifyPriority) -> &'static str {
+    if priority.is_high() {
+        "high"
+    } else {
+        "normal"
     }
 }
 
@@ -272,7 +284,7 @@ pub fn payload(notice: &Notice, state: Option<AgentState>) -> Vec<u8> {
         "console_id": notice.console_id,
         "space_id": notice.space_id,
         "state": state,
-        "priority": urgency(state),
+        "priority": urgency(notice.priority),
     })
     .to_string()
     .into_bytes()
@@ -480,7 +492,7 @@ impl WebPush {
             endpoint: subscription.endpoint.clone(),
             authorization,
             ttl: TTL.to_string(),
-            urgency: urgency(state),
+            urgency: urgency(notice.priority),
             body,
         };
         match self.transport.send(request).await {
@@ -605,6 +617,9 @@ mod tests {
         ] {
             assert_eq!(bad(endpoint, &point_b64, &auth), Invalid::Endpoint, "{endpoint}");
         }
+        // A host with a trailing dot names the same push service.
+        assert_eq!(check("https://web.push.apple.com./x", &point_b64, &auth).map(|s| s.endpoint), Ok("https://web.push.apple.com./x".to_string()));
+        assert_eq!(bad("https://./x", &point_b64, &auth), Invalid::Endpoint);
         // A point that is not on the curve: 0x04 and 64 zero bytes.
         let mut zeros = vec![4u8];
         zeros.extend([0u8; 64]);
@@ -617,12 +632,24 @@ mod tests {
     }
 
     #[test]
-    fn a_question_or_an_error_wakes_the_phone_and_nothing_else_does() {
-        assert_eq!(urgency(Some(AgentState::Waiting)), "high");
-        assert_eq!(urgency(Some(AgentState::Error)), "high");
-        for quiet in [Some(AgentState::Idle), Some(AgentState::Working), Some(AgentState::Starting), None] {
-            assert_eq!(urgency(quiet), "normal");
-        }
+    fn the_urgency_is_the_notices_own_priority_as_fcm_gets_it() {
+        // A question, a finished turn or an error is High (lib.rs `notify`); only a cancelled turn is Normal.
+        assert_eq!(urgency(hydro_proto::NotifyPriority::High), "high");
+        assert_eq!(urgency(hydro_proto::NotifyPriority::Normal), "normal");
+        let finished = Notice {
+            console_id: Uuid::new_v4(),
+            space_id: Uuid::new_v4(),
+            title: "Pi ha terminado".into(),
+            body: "Terminó su turno".into(),
+            approval: None,
+            priority: hydro_proto::NotifyPriority::High,
+        };
+        // The agent is idle by the time the push is sent; the notice is still the news that a turn finished.
+        let value: serde_json::Value = serde_json::from_slice(&payload(&finished, Some(AgentState::Idle))).unwrap();
+        assert_eq!(value["priority"], "high");
+        let cancelled = Notice { priority: hydro_proto::NotifyPriority::Normal, ..finished };
+        let value: serde_json::Value = serde_json::from_slice(&payload(&cancelled, Some(AgentState::Idle))).unwrap();
+        assert_eq!(value["priority"], "normal");
     }
 
     #[test]
@@ -649,7 +676,7 @@ mod tests {
         // only the UI answers a request.
         assert!(value.get("approval_id").is_none());
         let finished: serde_json::Value = serde_json::from_slice(&payload(&notice, Some(AgentState::Idle))).unwrap();
-        assert_eq!(finished["priority"], "normal");
+        assert_eq!(finished["priority"], "high", "a finished turn is High, even with its agent already idle");
         assert_eq!(finished["state"], "idle");
     }
 
@@ -677,6 +704,11 @@ mod tests {
         assert_eq!(claims["sub"], SUBJECT);
         assert_eq!(claims["iat"], 1_700_000_000u64);
         assert_eq!(claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap(), JWT_TTL);
+        // A host with a trailing dot names the same service: its token is for the same audience.
+        let dotted = vapid.authorization("https://web.push.apple.com./QGx8rP3n4vT2", now).unwrap();
+        let token = dotted.strip_prefix("vapid t=").unwrap().split_once(", k=").unwrap().0;
+        let claims: serde_json::Value = serde_json::from_slice(&b64(token.split('.').nth(1).unwrap())).unwrap();
+        assert_eq!(claims["aud"], "https://web.push.apple.com");
         let verifier = ring::signature::UnparsedPublicKey::new(
             &ring::signature::ECDSA_P256_SHA256_FIXED,
             b64(key),

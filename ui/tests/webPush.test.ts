@@ -4,6 +4,7 @@
 // daemon — is pure here, so it is pinned without a browser; the service worker itself is in pwaAssets.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   STORAGE_KEY,
   applicationServerKey,
@@ -317,4 +318,27 @@ test("the daemon side is the three Web Push routes, nothing else", async () => {
     { token: "device-key", method: "POST", path: "/push/web", body: { endpoint: "https://fcm.googleapis.com/x", keys: { p256dh: "p", auth: "a" } } },
     { token: "device-key", method: "DELETE", path: "/push/web", body: { endpoint: "https://fcm.googleapis.com/x" } },
   ]);
+});
+
+test("a subscription the daemon refuses is dropped in the browser too, so the switch can be tried again", async () => {
+  const { browser, calls } = fakeBrowser({ permission: "granted", next: sub("https://web.push.apple.com/refused") });
+  const server: Server = { key: () => Promise.resolve(KEY), save: () => Promise.reject(new Error("error interno")), forget: () => Promise.resolve() };
+  const s = store();
+  await assert.rejects(enable(browser, server, s), /error interno/);
+  // The owner token gets a 403, a daemon without room a 409: either way this browser keeps nothing it could not tell
+  // the daemon about, or "off" would be unreachable from a permission already granted.
+  assert.deepEqual(calls, ["subscribe:65", "drop:https://web.push.apple.com/refused"]);
+  assert.equal(await browser.subscription(), null, "the browser's own subscription is gone");
+  assert.equal(loadSaved(s), null, "and nothing is stored");
+});
+
+// Svelte files cannot be imported by node (ui-code.md), so the component's own decisions are read from its source, as
+// ui/tests/fidelityPanels.test.ts does: the switch must be drawn again when the owner arrives late.
+test("an owner never sees the switch: Ajustes works the state out again when the owner answers", () => {
+  const component = readFileSync(new URL("../src/lib/WebPushSetting.svelte", import.meta.url), "utf8");
+  // App.svelte only knows the token is the owner's after `GET /devices` answers, so a state computed once at mount
+  // would offer the switch to the owner, whose POST the daemon answers with 403.
+  assert.match(component, /const status = \$derived\(webPushState\(facts\(\)\)\)/, "the state is derived from the page's facts");
+  assert.doesNotMatch(component, /\$state<State>\(webPushState/, "never worked out once and kept");
+  assert.match(component, /owner,/, "the owner is one of those facts");
 });

@@ -733,3 +733,84 @@ fn help_lists_the_push_commands() {
     let (help, _) = text(&hydrod(&["push", "setup", "--help"]));
     assert!(help.contains("<FILE>") && help.contains("--state-dir"), "{help}");
 }
+
+/// The browsers' push services: an endpoint naming `slow` hangs for [`HANG`], as a push service in trouble does.
+#[derive(Default)]
+struct SlowWeb {
+    sent: Mutex<Vec<(String, std::time::Instant)>>,
+}
+
+/// How long a hanging push service takes, well past the two seconds a notification is allowed.
+const HANG: Duration = Duration::from_secs(8);
+
+impl hydrod::webpush::Transport for SlowWeb {
+    fn send(&self, request: hydrod::webpush::Request) -> BoxFuture<'static, anyhow::Result<Reply>> {
+        let slow = request.endpoint.contains("slow");
+        self.sent.lock().unwrap().push((request.endpoint, std::time::Instant::now()));
+        Box::pin(async move {
+            if slow {
+                tokio::time::sleep(HANG).await;
+            }
+            Ok(Reply { status: 201, body: String::new() })
+        })
+    }
+}
+
+impl SlowWeb {
+    fn endpoints(&self) -> Vec<String> {
+        self.sent.lock().unwrap().iter().map(|(endpoint, _)| endpoint.clone()).collect()
+    }
+}
+
+/// The body `POST /api/push/web` takes: a fresh P-256 point and 16 bytes of `auth`, which is all hydrod checks.
+fn browser(endpoint: &str) -> Value {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let rng = SystemRandom::new();
+    let private = ring::agreement::EphemeralPrivateKey::generate(&ring::agreement::ECDH_P256, &rng).unwrap();
+    let point = private.compute_public_key().unwrap();
+    let mut auth = [0u8; 16];
+    rng.fill(&mut auth).unwrap();
+    json!({ "endpoint": endpoint, "keys": { "p256dh": URL_SAFE_NO_PAD.encode(point.as_ref()), "auth": URL_SAFE_NO_PAD.encode(auth) } })
+}
+
+#[tokio::test]
+async fn a_slow_push_service_delays_neither_fcm_nor_another_browser() {
+    let (_d, dir) = common::tempdir();
+    configure(&dir);
+    let google = Arc::new(Fake::default());
+    let web = Arc::new(SlowWeb::default());
+    let srv = common::start_with(hydrod::Config { push: google.clone(), web_push: web.clone(), ..common::config(&dir) }).await;
+
+    let (_, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    let subscribe_browser = |endpoint: String| {
+        srv.client().post(srv.url("/api/push/web")).bearer_auth(&key).json(&browser(&endpoint)).send()
+    };
+    // Four browsers on a push service that hangs, and one on another that answers at once.
+    for n in 0..4 {
+        assert_eq!(subscribe_browser(format!("https://web.push.apple.com/slow-{n}")).await.unwrap().status(), 204);
+    }
+    let fast = "https://updates.push.services.mozilla.com/wpush/v2/fast";
+    assert_eq!(subscribe_browser(fast.to_string()).await.unwrap().status(), 204);
+    let (_, phone) = srv.daemon.register_device("Pixel", "android").await.unwrap();
+    register(&srv, &phone, "token-1").await;
+
+    let started = std::time::Instant::now();
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "Terminó su turno"));
+    let deadline = started + Duration::from_secs(2);
+    loop {
+        let (fcm, fast_sent) = (google.sends().len(), web.endpoints().iter().any(|e| e == fast));
+        if fcm == 1 && fast_sent {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "a push service that hangs held another channel: the phone got {fcm} message(s) and the fast browser {}",
+            if fast_sent { "its push" } else { "nothing" }
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Every browser was dispatched at once, the four that hang included.
+    let mut endpoints = web.endpoints();
+    endpoints.sort();
+    assert_eq!(endpoints.len(), 5, "{endpoints:#?}");
+}

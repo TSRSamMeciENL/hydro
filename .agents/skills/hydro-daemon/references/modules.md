@@ -324,7 +324,8 @@ you rely on one.
 - `register`, `rename`, `revoke` (sets `revoked_at` once and drops the push token), `set_push_token`,
   `drop_push_token`, `push_targets`, `authenticate` (compares against every record).
 - Web Push: each record also holds `web_push: Vec<webpush::Subscription>` (`endpoint`, `p256dh`, `auth`), written by
-  `add_web_push` (replacing the same endpoint's keys; bounded by `webpush::MAX_PER_DEVICE` and `MAX_TOTAL` through
+  `add_web_push` (replacing the same endpoint's keys, and dropping that endpoint from every other device: it belongs
+  to the browser that subscribed it last; bounded by `webpush::MAX_PER_DEVICE` and `MAX_TOTAL` through
   `Subscribed::{Added, Replaced, Unchanged, Full}`), removed by `remove_web_push`/`drop_web_push` (a push service that
   answered 404/410) and dropped with the device by `revoke`. Every browser of every unrevoked device comes from
   `web_push_targets`. Never listed: `GET /api/devices` shows the `Device` fields only.
@@ -391,7 +392,9 @@ you rely on one.
   delete; kept on any failure), else the built-in sealed credential (`cfg(hydro_fcm_sealed)`, decrypted in memory
   only), else not configured. The local file is re-read when its mtime or size changes. `use_sealed_for_tests` is a
   test seam, never reachable from the CLI or HTTP. `MESSAGE_MAX` 4000
-  bytes. `TITLE_MAX` 200. `TOKEN_MAX` 4096. `CONCURRENCY` 4. `TIMEOUT` 15 s. Access tokens renew 60 s before
+  bytes. `TITLE_MAX` 200. `TOKEN_MAX` 4096. `CONCURRENCY` 4 phones (the browsers have their own dispatch on their own
+  tasks, `webpush::CONCURRENCY`, so a push service that hangs delays no phone and no later notification). `TIMEOUT` 15 s.
+  Access tokens renew 60 s before
   expiry.
 - `Transport` trait (`:47`); `Google` uses reqwest with rustls. `ServiceAccount::parse` never quotes the file.
   JWTs are RS256 signed with ring.
@@ -410,22 +413,32 @@ you rely on one.
   priority}` and nothing of the conversation, a command or a tool input; no `approval_id` (iOS web push has no action
   buttons).
 - Constants: `VAPID_FILE` (the key file), `SALT_LEN`/`AUTH_LEN` 16, `P256DH_LEN` 65, `RECORD_SIZE` 4096,
-  `MAX_PER_DEVICE` 5, `MAX_TOTAL` 20, `ENDPOINT_MAX` 1024, `JWT_TTL` 12 h, `SUBJECT` `mailto:hydro@localhost`, `TTL`
-  `3600`, `TIMEOUT` 15 s, `SERVICES` (allowlist: apple, fcm, mozilla, Windows push).
+  `MAX_PER_DEVICE` 5, `MAX_TOTAL` 20, `CONCURRENCY` = `MAX_TOTAL` (a browser's push service never makes another browser
+  wait; the phones' own limit stays `push::CONCURRENCY` 4), `ENDPOINT_MAX` 1024, `JWT_TTL` 12 h, `SUBJECT`
+  `mailto:hydro@localhost`, `TTL` `3600`, `TIMEOUT` 15 s, `SERVICES` (allowlist: apple, fcm, mozilla, Windows push).
 - `Vapid` (`load_or_create`, `public_key`, `authorization`): a P-256 ECDSA pair ring makes on first use, kept as PKCS#8
   in the state dir (DPAPI on Windows, 0600 elsewhere, temp file + rename) and in memory by `WebPush`; `authorization`
   signs an ES256 JWT (`aud` the service's origin, `exp` 12 h, `sub` `SUBJECT`) and returns `vapid t=<token>, k=<key>`.
+  A corrupt or unreadable key file is an error the daemon logs and fails that push with, never a reason to make a new
+  pair: the subscriptions on disk are bound to the old key, so they keep failing until the owner clears the file (the
+  browsers then subscribe again under the new key, `webpush.ts` `resync`).
 - `check(endpoint, p256dh, auth)` → `Subscription` or `Invalid` (each with a Spanish `message()`): `https`, no
   credentials, port or fragment, on a path, on `SERVICES`; `p256dh` a point on P-256 (`on_the_curve` proves it with a
-  throwaway agreement); `auth` 16 bytes. The SSRF guard: hydrod POSTs to whatever an endpoint names.
+  throwaway agreement); `auth` 16 bytes. The SSRF guard: hydrod POSTs to whatever an endpoint names, so the host is
+  normalised of trailing dots (`web.push.apple.com.`) before the allowlist **and** the token's `aud` see it, and the
+  stored endpoint is still the URL the browser gave.
 - `record(keys, plaintext, salt, ecdh_secret, as_public)` is the RFC 8291 derivation (HKDF-SHA256 IKM/CEK/nonce,
   AES-128-GCM, header salt + record size + key, `0x02` delimiter), pinned by its Appendix A vector in the unit tests;
-  `encrypt` adds the ephemeral key and the agreement. `urgency`: `high` for a waiting agent or an error, `normal` for a
-  finished or cancelled turn, from the `AgentState` `lib.rs` `push_web` looks up; `payload` carries it and `state`.
-- `Transport` (`Request` → `Reply`) is the seam: `Http` (reqwest/rustls, `TIMEOUT`, `e.without_url()` so no failure
-  quotes an endpoint), `NoWebPush` in `tests/common`, a recorder in `tests/webpush.rs`. `Outcome::{Sent, Gone, Failed}`;
-  `Gone` (404/410) drops the subscription and audits `push.web.gone`; a send that fails logs `web push to device
-  <id> …` with the status only, never the endpoint.
+  `encrypt` adds the ephemeral key and the agreement. `urgency` is the notice's own `NotifyPriority`, the same
+  `HIGH`/`NORMAL` FCM gets (finished, waiting and error are High; only a cancelled turn is Normal), never a state the
+  agent has left by the time the push is sent; `payload` carries it and the `state` `lib.rs` `push_web` reads once,
+  before it dispatches anything.
+- `Transport` (`Request` → `Reply`) is the seam: `Http` (reqwest/rustls, `TIMEOUT`, `redirect::Policy::none()` as
+  `updates.rs` builds its client, `e.without_url()` so no failure quotes an endpoint), `NoWebPush` in `tests/common`, a
+  recorder in `tests/webpush.rs`. `Outcome::{Sent, Gone, Failed}`: a 3xx is a failed send, never a request re-sent to
+  another host; `Gone` (404/410) drops the subscription and audits `push.web.gone`; any other refusal (a 403, say) is
+  `Failed` and keeps the subscription, because only 404/410 mean the service forgot it; a send that fails logs `web
+  push to device <id> …` with the status only, never the endpoint.
 
 ## updates.rs — in-app updates
 

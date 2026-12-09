@@ -224,7 +224,8 @@ const clear = (store: Store) => store.removeItem(STORAGE_KEY);
 /**
  * Turns the switch on, on that tap: the browser asks for the permission (only a gesture may), subscribes with the
  * daemon's key and tells the daemon where to push. Returns the state to draw: `on`, `denied`, or `off` when the user
- * dismissed the prompt without answering.
+ * dismissed the prompt without answering. A daemon that refuses the subscription throws, and the browser drops the
+ * subscription it just made: nothing would ever push to it.
  */
 export async function enable(browser: Browser, server: Server, store: Store): Promise<State> {
   let permission = browser.permission;
@@ -233,7 +234,14 @@ export async function enable(browser: Browser, server: Server, store: Store): Pr
   const saved = loadSaved(store);
   const key = await server.key();
   const sub = await browser.subscribe(applicationServerKey(key));
-  await server.save(wireOf(sub));
+  try {
+    await server.save(wireOf(sub));
+  } catch (e) {
+    // The daemon refused this browser (a 403 from the owner token, a 409 with no room left): a subscription nothing
+    // pushes to would leave "off" unreachable, because the permission cannot be asked again.
+    await browser.drop(sub).catch(() => {});
+    throw e;
+  }
   if (saved && saved.endpoint !== sub.endpoint) await server.forget(saved.endpoint).catch(() => {});
   save(store, { endpoint: sub.endpoint, key });
   return "on";

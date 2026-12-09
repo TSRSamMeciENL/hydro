@@ -52,7 +52,11 @@ hydro-architecture `references/api-contract.md` §Web Push).
 - `WebPushSetting.svelte` is a lazy chunk Settings loads on the phone, and one row of the phone's card style: "Notificaciones
   en este navegador" + the state's title and hint + the switch when it can be used. It renders nothing inside either
   Tauri app, and an owner session gets "Solo en una sesión vinculada" instead of a switch (the owner token is never
-  revoked, so a browser subscription could never be dropped with it; hydrod answers 403).
+  revoked, so a browser subscription could never be dropped with it; hydrod answers 403). The state is a `$derived`
+  of the page's facts, never worked out once at mount: `owner` only becomes true after `/devices` answers, so a switch
+  drawn from a first read would be offered to the owner. A refused subscription (`enable` throws on a 403/409) makes
+  the browser drop the subscription it just made, so a permission already granted cannot leave the switch stuck on
+  "off".
 - iPhone and iPad: Web Push exists only in the home-screen app, so a tab says "Instala Hydro en la pantalla de inicio
   primero" — the same two taps as the install hint. Permission once denied cannot be asked again, so that state sends
   the owner to the browser's own site permissions.

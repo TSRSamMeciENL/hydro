@@ -9,7 +9,7 @@
   import { api, errorMessage } from "./api";
   import { tauriInvoke } from "./events";
   import { isStandalone, platformOf } from "./pwa";
-  import { browserFrom, disable, enable, loadSaved, resync, serverFrom, webPushCopy, webPushState, type Browser, type Env, type Server, type State } from "./webPush";
+  import { browserFrom, disable, enable, loadSaved, resync, serverFrom, webPushCopy, webPushState, type Browser, type Env, type Server } from "./webPush";
 
   let { token, owner }: { token: string; owner: boolean } = $props();
 
@@ -35,8 +35,9 @@
     };
   }
 
-  // The state this page opens with; every later read goes through `facts()` again (the permission may have changed).
-  let status = $state<State>(webPushState(facts()));
+  // The state is worked out from the page's own facts on every change of them, never kept from mount: App.svelte only
+  // learns that this token is the owner's after `GET /devices` answers, and by then the switch must be gone.
+  const status = $derived(webPushState(facts()));
   let busy = $state(false);
   let problem = $state<string | null>(null);
   const copy = $derived(webPushCopy(status));
@@ -57,7 +58,6 @@
     resync(both.browser, both.server, localStorage)
       .then(() => {
         subscribed = loadSaved(localStorage) !== null;
-        status = webPushState(facts());
       })
       .catch(() => {
         // A daemon that does not answer now leaves the switch as it was; turning it on tries again.
@@ -71,13 +71,15 @@
     busy = true;
     problem = null;
     try {
-      status = copy.on ? await disable(both.browser, both.server, localStorage) : await enable(both.browser, both.server, localStorage);
-      subscribed = status === "on";
+      if (copy.on) await disable(both.browser, both.server, localStorage);
+      else await enable(both.browser, both.server, localStorage);
+      // The state follows from what is stored and from the permission the browser now reports (`facts()`), which is
+      // what `enable` and `disable` just changed.
+      subscribed = loadSaved(localStorage) !== null;
     } catch (e) {
       // Whatever the daemon refused is not stored, so the switch goes back to what it knows.
       problem = errorMessage(e);
       subscribed = loadSaved(localStorage) !== null;
-      status = webPushState(facts());
     } finally {
       busy = false;
     }
