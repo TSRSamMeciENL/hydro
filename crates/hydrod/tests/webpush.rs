@@ -34,19 +34,27 @@ fn unb64(text: &str) -> Vec<u8> {
     URL_SAFE_NO_PAD.decode(text).expect("base64url")
 }
 
-/// Google as the push sender sees it: records every request; endpoints in `gone` are answered as a push service does
-/// for a subscription it forgot (RFC 8030 §5).
+/// A push service as the sender sees it: records every request; endpoints in `gone` are answered as a push service does
+/// for a subscription it forgot (RFC 8030 §5), and endpoints in `refuse` with that status and body, as APNs answers
+/// `403 {"reason":"BadJwtToken"}`.
 #[derive(Default)]
 struct Fake {
     sent: Mutex<Vec<Request>>,
     gone: Mutex<HashSet<String>>,
+    refuse: Mutex<std::collections::HashMap<String, (u16, String)>>,
 }
 
 impl Transport for Fake {
     fn send(&self, request: Request) -> BoxFuture<'static, anyhow::Result<Reply>> {
         let gone = self.gone.lock().unwrap().contains(&request.endpoint);
+        let refused = self.refuse.lock().unwrap().get(&request.endpoint).cloned();
         self.sent.lock().unwrap().push(request);
-        Box::pin(async move { Ok(Reply { status: if gone { 410 } else { 201 }, body: String::new() }) })
+        Box::pin(async move {
+            Ok(match refused {
+                Some((status, body)) => Reply { status, body },
+                None => Reply { status: if gone { 410 } else { 201 }, body: String::new() },
+            })
+        })
     }
 }
 
@@ -768,4 +776,208 @@ async fn revoking_a_device_stops_the_pushes_it_had_queued() {
     hung.release();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(hung.started().len(), 2, "a revoked device's browsers get nothing more");
+}
+
+/// The claims of the VAPID token the push to `endpoint` carried.
+fn claims_of(push: &Request) -> Value {
+    let token = push.authorization.strip_prefix("vapid t=").expect("vapid t=…").split_once(", k=").unwrap().0;
+    serde_json::from_slice(&unb64(token.split('.').nth(1).expect("three parts"))).expect("the claims are JSON")
+}
+
+/// Apple's rules for the VAPID token, from "Sending web push notifications in web apps and browsers" (the `BadJwtToken`
+/// row): the subject must be a URL or a `mailto:`, and the expiry no more than one day into the future. APNs refuses a
+/// subject it cannot take, `mailto:…@localhost` among them (web-push-libs/web-push#947: `@localhost` → 403
+/// `BadJwtToken`, a real domain or an `https:` URL → 201), and an iPhone's browser then never shows a notification.
+#[tokio::test]
+async fn the_vapid_token_holds_the_subject_and_expiry_apple_accepts() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (_, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    subscribed(&srv, &key, Browser::new().subscription(APPLE)).await;
+
+    srv.daemon.send_event(notice(Uuid::new_v4(), Uuid::new_v4(), "Pi ha terminado", "Terminó su turno"));
+    let pushed = sent(&fake, 1).await;
+    let claims = claims_of(&pushed[0]);
+    let subject = claims["sub"].as_str().expect("a subject");
+    assert!(
+        subject.starts_with("https://") || subject.starts_with("mailto:"),
+        "Apple takes a URL or a mailto: {subject}"
+    );
+    if let Some(mail) = subject.strip_prefix("mailto:") {
+        let domain = mail.rsplit('@').next().unwrap_or_default();
+        assert!(!mail.is_empty() && mail.contains('@'), "{subject}");
+        assert_ne!(domain, "localhost", "APNs answers 403 BadJwtToken for a @localhost subject: {subject}");
+    } else {
+        let url = subject.strip_prefix("https://").unwrap();
+        let host = url.split(['/', '?', '#']).next().unwrap_or_default();
+        assert!(host.contains('.') && !host.starts_with('.') && !host.ends_with('.'), "a URL with a host: {subject}");
+    }
+    // Apple: a token whose expiry is "more than one day into the future" is refused too.
+    let (iat, exp) = (claims["iat"].as_u64().unwrap(), claims["exp"].as_u64().unwrap());
+    assert!(exp > iat && exp - iat <= 24 * 3600, "{claims}");
+}
+
+#[tokio::test]
+async fn a_test_notification_reports_what_the_push_service_answered() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    let (phone, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    let test = || srv.client().post(srv.url("/api/push/web/test")).bearer_auth(&key).send();
+
+    // A device with no browser has nothing to send a test to.
+    let res = srv.client().post(srv.url("/api/push/web/test")).bearer_auth(&key).send().await.unwrap();
+    assert_eq!(res.status(), 409);
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "este dispositivo no tiene notificaciones suscritas");
+    // Paired devices only, as the routes that subscribe a browser: the owner token is never revoked.
+    let res = srv.post("/api/push/web/test").send().await.unwrap();
+    assert_eq!(res.status(), 403);
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "el propietario no puede suscribir un navegador a las notificaciones");
+    let res = srv.client().post(srv.url("/api/push/web/test")).send().await.unwrap();
+    assert_eq!(res.status(), 401);
+
+    let mut apple = Browser::new();
+    let fcm = Browser::new();
+    subscribed(&srv, &key, apple.subscription(APPLE)).await;
+    subscribed(&srv, &key, fcm.subscription(FCM)).await;
+
+    // Apple refuses the token: the answer names the service, its status and its own reason, and keeps the subscription.
+    fake.refuse.lock().unwrap().insert(APPLE.into(), (403, r#"{"reason":"BadJwtToken"}"#.into()));
+    let res = test().await.unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["browsers"][0], json!({ "service": "apple", "status": 403, "reason": "BadJwtToken" }));
+    assert_eq!(body["browsers"][1], json!({ "service": "fcm", "status": 201, "reason": null }));
+    // What the browser shows: a notification with no console to open, so a tap only brings Hydro forward.
+    let pushed = sent(&fake, 2).await;
+    assert_eq!(pushed[0].endpoint, APPLE);
+    let plain: Value = serde_json::from_slice(&apple.open(&pushed[0].body)).expect("the test opens with the browser's keys");
+    assert_eq!(plain["title"], "Hydro");
+    assert_eq!(plain["body"], "Prueba de notificación");
+    assert!(plain.get("console_id").is_none() && plain.get("space_id").is_none(), "{plain}");
+    // Only 404/410 drop a subscription: a refusal a user can fix keeps it.
+    assert_eq!(browsers_of(&dir, phone.id).len(), 2);
+
+    // A few per minute: the button is not a way to flood a push service.
+    for _ in 0..2 {
+        assert_eq!(test().await.unwrap().status(), 200);
+    }
+    let before = fake.sent().len();
+    let res = test().await.unwrap();
+    assert_eq!(res.status(), 429);
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "demasiadas pruebas de notificaciones, espera un minuto");
+    assert_eq!(fake.sent().len(), before, "a refused test sends nothing");
+
+    // Audited with the result alone: never an endpoint or a key.
+    let events = audit(&srv).await;
+    let tests: Vec<_> = events.iter().filter(|e| e.kind == "push.web.test").collect();
+    assert_eq!(tests.len(), 3);
+    assert_eq!(
+        tests.iter().map(|e| e.detail.clone()).collect::<Vec<_>>(),
+        vec![
+            json!({ "browsers": [{ "service": "apple", "status": 403, "reason": "BadJwtToken" }, { "service": "fcm", "status": 201 }] }),
+            json!({ "browsers": [{ "service": "apple", "status": 403, "reason": "BadJwtToken" }, { "service": "fcm", "status": 201 }] }),
+            json!({ "browsers": [{ "service": "apple", "status": 403, "reason": "BadJwtToken" }, { "service": "fcm", "status": 201 }] }),
+        ]
+    );
+    assert!(tests.iter().all(|e| e.actor == AuditActor::Device { id: phone.id, name: "iPhone".into() }));
+    let text = serde_json::to_string(&events).unwrap() + &std::fs::read_to_string(dir.join("audit.jsonl")).unwrap();
+    assert!(!text.contains("web.push.apple.com") && !text.contains("fcm.googleapis.com/wp"), "{text}");
+    assert!(!text.contains("vapid ") && !text.contains(&b64(&apple.public)), "never a token or a key: {text}");
+}
+
+#[tokio::test]
+async fn a_notice_queued_while_the_browser_renews_its_keys_uses_the_new_ones() {
+    let (_d, dir) = common::tempdir();
+    let hung = Arc::new(Hung::new());
+    let srv = start_hung(&dir, &hung).await;
+    let (_, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    let old = Browser::new();
+    subscribed(&srv, &key, old.subscription(APPLE)).await;
+
+    let console = Uuid::new_v4();
+    srv.daemon.send_event(a_notice(console, "primero", NotifyPriority::High));
+    for _ in 0..100 {
+        if hung.started().len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(hung.started().len(), 1, "the first notice is on its way and never answered");
+
+    // The browser renews its subscription (same endpoint, new keys) while that send is in flight, and a notice waits.
+    let mut renewed = Browser::new();
+    subscribed(&srv, &key, renewed.subscription(APPLE)).await;
+    srv.daemon.send_event(a_notice(console, "segundo", NotifyPriority::High));
+    for _ in 0..100 {
+        if srv.daemon.queued_web_pushes() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(srv.daemon.queued_web_pushes(), 2);
+
+    hung.release();
+    for _ in 0..100 {
+        if hung.started().len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let pushed = hung.started();
+    assert_eq!(pushed.len(), 2);
+    // The notice that waited is encrypted for the keys the subscription has now, not the ones it had when its send
+    // started: the browser opens it (and an iPhone shows it) instead of discarding a record it cannot decrypt.
+    let plain: Value = serde_json::from_slice(&renewed.open(&pushed[1].body)).expect("the queued notice opens with the new keys");
+    assert_eq!(plain["title"], "segundo");
+}
+
+#[tokio::test]
+async fn a_notice_queued_while_the_browser_moves_to_another_device_goes_to_its_new_holder() {
+    let (_d, dir) = common::tempdir();
+    let hung = Arc::new(Hung::new());
+    let srv = start_hung(&dir, &hung).await;
+    let (phone, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    subscribed(&srv, &key, Browser::new().subscription(APPLE)).await;
+
+    let console = Uuid::new_v4();
+    srv.daemon.send_event(a_notice(console, "primero", NotifyPriority::High));
+    for _ in 0..100 {
+        if hung.started().len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(hung.started().len(), 1);
+
+    // The same browser pairs an iPad and subscribes there: the endpoint moves with it while the send waits.
+    let (tablet, tablet_key) = srv.daemon.register_device("iPad", "ios").await.unwrap();
+    let mut moved = Browser::new();
+    subscribed(&srv, &tablet_key, moved.subscription(APPLE)).await;
+    assert!(browsers_of(&dir, phone.id).is_empty(), "the older device no longer holds it");
+    srv.daemon.send_event(a_notice(console, "segundo", NotifyPriority::High));
+    for _ in 0..100 {
+        if srv.daemon.queued_web_pushes() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(srv.daemon.queued_web_pushes(), 2);
+
+    hung.release();
+    for _ in 0..100 {
+        if hung.started().len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let pushed = hung.started();
+    assert_eq!(pushed.len(), 2, "the queued notice still goes out, to the device that holds the browser now");
+    // Its new holder's keys: the push opens there and not with the subscription the send started with.
+    let plain: Value = serde_json::from_slice(&moved.open(&pushed[1].body)).expect("the queued notice opens with the new holder's keys");
+    assert_eq!(plain["title"], "segundo");
+    assert_eq!(browsers_of(&dir, tablet.id).len(), 1);
 }

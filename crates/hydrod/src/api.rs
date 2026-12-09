@@ -19,7 +19,7 @@ use hydro_proto::{
     PairingCode,
     Preferences,
     ProcInfo, ProcessReport, PushToken, RenameConsole, RenameDevice, RenameSpace, ReorderConsoles, ServerMsg, Space,
-    WebPushEndpoint, WebPushKey, WebPushSubscription,
+    WebPushAnswer, WebPushEndpoint, WebPushKey, WebPushSubscription, WebPushTest,
 };
 use serde_json::json;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use crate::console::{Client, Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{agents, attachments, audit, auth, browse, devices, files, git, github, helpers, hooks, pairing, push, reveal, updates, webpush, wsl, Daemon};
+use crate::{agents, attachments, audit, auth, browse, devices, files, git, github, helpers, hooks, pairing, push, reveal, updates, webpush, wsl, Daemon, WebTest};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -46,6 +46,10 @@ const WEB_PUSH_BODY: &str = "suscripción de notificaciones inválida";
 const WEB_PUSH_OWNER: &str = "el propietario no puede suscribir un navegador a las notificaciones";
 /// Both bounds are [`webpush::MAX_PER_DEVICE`] and [`webpush::MAX_TOTAL`].
 const WEB_PUSH_FULL: &str = "demasiadas suscripciones de notificaciones";
+/// `POST /api/push/web/test` on a device that holds no browser: there is nothing to send a test to.
+const WEB_TEST_NONE: &str = "este dispositivo no tiene notificaciones suscritas";
+/// `POST /api/push/web/test` more often than a minute allows (`limit::TEST_MAX`).
+const WEB_TEST_SOON: &str = "demasiadas pruebas de notificaciones, espera un minuto";
 /// How long an attaching client has to send its size before its replay goes out anyway: a client that never sends one
 /// (an older client, a phone) still sees the console's screen.
 const REPLAY_GRACE: Duration = Duration::from_millis(200);
@@ -124,6 +128,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/devices/pairing", post(create_pairing))
         .route("/devices/self/push", put(register_push).delete(remove_push))
         .route("/push/web", post(subscribe_web_push).delete(unsubscribe_web_push))
+        .route("/push/web/test", post(test_web_push))
         .route("/push/web/key", get(web_push_key))
         .route("/approvals/{id}", post(decide_approval))
         .route("/audit", get(list_audit))
@@ -618,6 +623,33 @@ async fn unsubscribe_web_push(
     let Json(req) = req.map_err(|_| ApiErr::bad_request(WEB_PUSH_BODY))?;
     d.remove_web_push(id, name, &req.endpoint, who.ip).await.map_err(ApiErr::internal)?.ok_or_else(ApiErr::unauthorized)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Sends a test notification to the calling device's browsers and answers with what each push service said: its HTTP
+/// status and, for a 4xx, its own `reason` (Apple: `BadJwtToken`). What makes a push that never arrives diagnosable
+/// from Ajustes alone; never an endpoint, a key or the VAPID token.
+async fn test_web_push(
+    Extension(principal): Extension<auth::Principal>,
+    who: auth::Who,
+    State(d): State<Daemon>,
+) -> ApiResult<Json<WebPushTest>> {
+    let (id, name) = web_push_device(&principal)?;
+    let answers = match d.send_web_test(id).await.map_err(ApiErr::internal)?.ok_or_else(ApiErr::unauthorized)? {
+        WebTest::Answers(answers) => answers,
+        WebTest::NoBrowsers => return Err(ApiErr(StatusCode::CONFLICT, WEB_TEST_NONE.into())),
+        WebTest::TooSoon => return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, WEB_TEST_SOON.into())),
+    };
+    let browsers: Vec<WebPushAnswer> = answers.into_iter().map(|a| WebPushAnswer { service: a.service.into(), status: a.status, reason: a.reason }).collect();
+    // The result alone: the status each service answered and its reason, never an endpoint, a key or the VAPID token.
+    let detail: Vec<serde_json::Value> = browsers
+        .iter()
+        .map(|b| match &b.reason {
+            Some(reason) => json!({ "service": b.service, "status": b.status, "reason": reason }),
+            None => json!({ "service": b.service, "status": b.status }),
+        })
+        .collect();
+    d.audit("push.web.test", AuditActor::Device { id, name: name.to_string() }, who.ip, json!({ "browsers": detail }));
+    Ok(Json(WebPushTest { browsers }))
 }
 
 /// This daemon as clients reach it: its Tailscale address while it listens there (a phone could not reach a loopback
