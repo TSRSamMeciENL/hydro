@@ -82,11 +82,22 @@
   import Terminal from "./lib/Terminal.svelte";
 
   let token = $state<string | null>(initToken());
+  /** A pairing link (`https://<name>.ts.net/?pair=HYD-…`): a browser with no session, which pairs itself and enters.
+   *  The code is stripped from the address at once, so it never stays in the URL bar or the browser's history. */
+  const linkPair = new URL(location.href).searchParams.get("pair");
+  if (linkPair) {
+    const clean = new URL(location.href);
+    clean.searchParams.delete("pair");
+    history.replaceState(null, "", clean);
+  }
   /** Inside the desktop app (`?client=desktop`, kept for the session), which shows agent notifications natively. */
   const client = desktopClient(new URL(location.href), sessionStorage);
   if (client.clean) history.replaceState(null, "", client.clean);
   /** The Android app: no machine serves it, so no sign-in and only paired machines; the phone layout always. */
   const app = mobileClient(location, window, sessionStorage);
+  /** What the pairing-link screen shows while it pairs itself: busy, or why it did not and how to get a new link. */
+  // svelte-ignore state_referenced_locally
+  let pairScreen = $state<{ busy: boolean; error: string | null } | null>(linkPair && !token && !app ? { busy: true, error: null } : null);
   /** Its native side (push tokens, notifications and their taps), loaded only there. */
   let native: ReturnType<typeof import("./lib/native").start> | null = null;
   /** Whether Android lets the app notify; null until it answers. */
@@ -967,7 +978,29 @@
     }
   }
 
+  /** Pairs this browser from the code its pairing link carried: it keeps the device key as its session, like a key
+   *  typed in, so it appears in the computer's device list and the owner can revoke it. */
+  async function pairFromLink(code: string) {
+    pairScreen = { busy: true, error: null };
+    try {
+      const m = await import("./lib/pairing");
+      const key = await m.pairFromLink(code, location.origin, navigator.userAgent);
+      pairScreen = null;
+      signIn(key);
+    } catch (e) {
+      pairScreen = { busy: false, error: errorMessage(e) };
+    }
+  }
+
   onMount(() => {
+    // A pairing link pairs this browser by itself; the pairing module is a lazy chunk, fetched only here.
+    if (linkPair && !token) {
+      import("./lib/pairing").then((m) => {
+        const code = m.normalizeCode(linkPair);
+        if (code) pairFromLink(code);
+        else pairScreen = { busy: false, error: m.LINK_INVALID };
+      }, () => (pairScreen = { busy: false, error: "No se pudo cargar la vinculación. Recarga la página." }));
+    }
     refresh();
     loadMachine();
     loadOwner();
@@ -1019,7 +1052,19 @@
     <bar.default left={titleBarLeft({ phone, rail: leftRail, width: sidebarWidth })}>{#if token && !phone && activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}</bar.default>
   {/await}
 {/if}
-{#if !token && !app}
+{#if !token && !app && pairScreen}
+  <main class="login pairlink">
+    <div class="card" role="status" aria-live="polite">
+      <h1 class="title-l"><span class="logo"><Icon name="i-hydro" size={18} /></span>Hydro</h1>
+      {#if pairScreen.busy}
+        <p>Vinculando este navegador con el ordenador…</p>
+      {:else}
+        <p>{pairScreen.error}</p>
+        <a class="btn tonal" href={location.pathname}>Volver a empezar</a>
+      {/if}
+    </div>
+  </main>
+{:else if !token && !app}
   {#await loadSignIn() then view}<view.default onsignin={signIn} />{/await}
 {:else if phone}
   <div class="phone">
@@ -1393,6 +1438,11 @@
 {/snippet}
 
 <style>
+  /* The pairing-link screen (browser-phone T1): one card, no form, while the browser pairs itself. */
+  .pairlink .card { display: grid; gap: 12px; width: min(360px, 100%); padding: 24px; border: var(--hair); border-radius: var(--r-md); background: var(--surface-low); }
+  .pairlink h1 { margin: 0; display: flex; align-items: center; gap: 10px; }
+  .pairlink p { margin: 0; color: var(--on-surface-variant); font: var(--t-body); line-height: 19px; }
+
   /* A floating shell (hydro-floating S1): rounded panels on a glowing backdrop, an 8 px gutter between them, at the
      window's left and bottom edges, and under the left panel's top row (artboard 01); in the desktop app the panel
      climbs to the top edge instead (S14). */

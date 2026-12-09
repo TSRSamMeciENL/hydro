@@ -162,6 +162,30 @@ export function appLabel(ua: string): { name: string; platform: string } {
   return { name: "App de Hydro", platform: `Android${v ? ` ${v}` : ""} · app` };
 }
 
+/** A pairing link that carries no Hydro code at all. */
+export const LINK_INVALID =
+  "Este enlace no lleva un código de vinculación válido. En el ordenador, abre Ajustes › Equipos y dispositivos, pulsa “Vincular un teléfono o PC” y usa el enlace nuevo.";
+
+/** Pairs this browser with the daemon that served the page (`origin`) from the code a pairing link carries, and
+ *  answers the device key it keeps as its session. Throws with [`linkError`]-ready text when the code no longer works. */
+export async function pairFromLink(code: string, origin: string, ua: string, fetcher: typeof fetch = (input, init) => fetch(input, init)): Promise<string> {
+  const label = deviceLabel(ua);
+  try {
+    const entry = await pairWith(fetcher, origin, code, label.name, label.platform);
+    return entry.key;
+  } catch (e) {
+    throw new Error(linkError((e as Error).message));
+  }
+}
+
+/** Why a link paired nothing, and how to get a new one: a code serves once and expires in five minutes. */
+export function linkError(message: string): string {
+  if (/caduc|inv[aá]lid|invalid or expired/i.test(message)) {
+    return "Este enlace ya no sirve: cada código se usa una vez y caduca a los 5 minutos. En el ordenador, abre Ajustes › Equipos y dispositivos, pulsa “Vincular un teléfono o PC” y usa el enlace nuevo.";
+  }
+  return pairError(message);
+}
+
 /** "4:32" until the code expires, then null. */
 export function countdown(expiresAt: string, now: number): string | null {
   const left = Math.ceil((Date.parse(expiresAt) - now) / 1000);

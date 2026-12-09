@@ -5,7 +5,7 @@
   import { activeCount, deviceRows, linkedRows, type Device } from "./devices";
   import { machineState, type MachineInfo, type MachineState, type PairedEntry } from "./machines";
   import { countdown, isLoopback, pairError, pairPayload, withAddress } from "./pairing";
-  import { afterStart, fromError, fromNetwork, fromStart, networkLine, TAILSCALE_DOWNLOAD, type NetState, type Network } from "./pairingNetwork";
+  import { afterStart, fromError, fromNetwork, fromStart, httpsState, httpsUrl, networkLine, pairLink, TAILSCALE_DOWNLOAD, type HttpsState, type NetState, type Network } from "./pairingNetwork";
   import { encodeQr, qrPath } from "./qr";
   import Icon from "./Icon.svelte";
   import { isTopLayer } from "./Sheet.svelte";
@@ -67,8 +67,14 @@
   let timer: ReturnType<typeof setInterval> | undefined;
   /** Where the dialog is with Tailscale; "unknown" (an older daemon) keeps the typed-address flow. */
   let net = $state<NetState>({ kind: "checking" });
-  /** What hydrod last said about its network, for the page's status line. */
+  /** What hydrod last said about its network, for the page's status line and the HTTPS controls. */
   let network = $state<Network | null>(null);
+  /** A request to turn HTTPS on or off is on its way. */
+  let httpsBusy = $state(false);
+  /** The QR shows the browser link (a phone with no app store) or the `hydro://` code the Android app scans. */
+  let qrFor = $state<"browser" | "app">("browser");
+  /** The link was copied to the clipboard just now. */
+  let copied = $state(false);
 
   let rows = $derived(deviceRows(devices, now));
   let opened = $derived(linkedRows(machines, states));
@@ -89,9 +95,18 @@
     const url = pairing && address.trim() ? withAddress(pairing.url, address) : null;
     return url && !isLoopback(url) ? url : null;
   });
+  /** What `tailscale serve` publishes, and the `https://` address the phone opens. */
+  let secure = $derived<HttpsState>(httpsState(network));
+  /** Whether there is anything for Serve to publish: Tailscale installed and connected (the dialog's own rows say so). */
+  let httpsAvailable = $derived(secure.kind !== "unsupported" && !!network?.tailscale.running);
+  let secureUrl = $derived(httpsUrl(network));
+  /** The link that pairs the phone's browser by itself: the one-time code, never the owner token. */
+  let browserLink = $derived(pairing && secureUrl ? pairLink(secureUrl, pairing.code) : null);
   /** What the QR points the phone to: the daemon's address, unless it is loopback or the owner changed it. */
-  let phoneUrl = $derived(!pairing ? null : net.kind === "ready" ? net.url : loopback || custom ? chosen : pairing.url);
-  let qr = $derived(pairing && phoneUrl ? encodeQr(pairPayload(phoneUrl, pairing.code)) : null);
+  let phoneUrl = $derived(!pairing ? null : secureUrl ?? (net.kind === "ready" ? net.url : loopback || custom ? chosen : pairing.url));
+  let qr = $derived(
+    pairing && (browserLink && qrFor === "browser" ? encodeQr(browserLink) : phoneUrl ? encodeQr(pairPayload(phoneUrl, pairing.code)) : null),
+  );
   let left = $derived(pairing ? countdown(pairing.expires_at, now) : null);
   let fraction = $derived(pairing ? Math.max(0, Math.min(1, (Date.parse(pairing.expires_at) - now) / TTL_MS)) : 0);
 
@@ -166,6 +181,54 @@
     } catch (e) {
       pairing = null;
       pairingError = pairError((e as Error).message);
+    }
+  }
+
+  /** Turns HTTPS on or off for this daemon (`tailscale serve`, owner only): exactly on this click, never on its own. */
+  async function toggleHttps(on: boolean) {
+    httpsBusy = true;
+    pairingError = null;
+    try {
+      network = await api<Network>(token, on ? "POST" : "DELETE", "/network/https");
+      if (!dialog) return;
+      const state = fromNetwork(network);
+      net = state;
+      // Turning HTTPS off brings back today's flow: hydrod has to listen on the tailnet address itself.
+      if (state.kind === "starting") await check();
+      // The phone's address changed with HTTPS: a code from before would point the browser at the other one.
+      else if (on && !linked) await newCode();
+    } catch (e) {
+      pairingError = pairError((e as Error).message);
+    } finally {
+      httpsBusy = false;
+    }
+  }
+
+  /** What the HTTPS row says: the address, Tailscale's link, its failure, or that it is just off. */
+  function httpsLine(state: HttpsState): string {
+    switch (state.kind) {
+      case "on":
+        return `Activado: el teléfono abre ${state.url} con el certificado de Tailscale.`;
+      case "serve-off":
+        return "Tailscale tiene que habilitar Serve para tu tailnet antes de publicar HTTPS. Es un paso en Tailscale, con el enlace de abajo.";
+      case "error":
+        return state.message;
+      case "off":
+        return "Apagado: el teléfono llega por http, sin cifrar. Actívalo para abrir Hydro desde el navegador de un iPhone.";
+      default:
+        return "";
+    }
+  }
+
+  /** Copies the pairing link, which the phone's own browser opens (a QR would need a camera app). */
+  async function copyLink() {
+    if (!browserLink) return;
+    try {
+      await navigator.clipboard.writeText(browserLink);
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+    } catch {
+      pairingError = "No se pudo copiar el enlace. Mantén pulsado sobre él para copiarlo.";
     }
   }
 
@@ -377,6 +440,27 @@
         {/if}
       </div>
       <div class="side">
+        {#if httpsAvailable}
+          <div class="https">
+            <span class="dot {secure.kind === "on" ? "done" : "off"}"></span>
+            <span class="tx"><b>HTTPS con Tailscale</b><span>{httpsLine(secure)}</span></span>
+            {#if httpsBusy}
+              <span class="label-s">{secure.kind === "on" ? "Apagando…" : "Activando…"}</span>
+            {:else if secure.kind === "on"}
+              <button class="btn tonal sm" onclick={() => toggleHttps(false)}>Apagar HTTPS</button>
+            {:else if secure.kind === "off"}
+              <button class="btn tonal sm" onclick={() => toggleHttps(true)}>Habilitar HTTPS</button>
+            {/if}
+          </div>
+          {#if secure.kind === "serve-off"}
+            <div class="httpsgo">
+              <a class="btn tonal sm" href={secure.link} target="_blank" rel="noopener noreferrer">Habilitar Serve en Tailscale</a>
+              <button class="btn text sm" onclick={check}>Ya está — comprobar de nuevo</button>
+            </div>
+          {:else if secure.kind === "error"}
+            <div><button class="btn tonal sm" onclick={check}>Comprobar de nuevo</button></div>
+          {/if}
+        {/if}
         {#if net.kind === "not-installed"}
           <p class="lead">Instala Tailscale para vincular un teléfono. Permite que el teléfono llegue a este ordenador de forma segura desde cualquier sitio.</p>
           <ol class="steps">
@@ -400,6 +484,12 @@
           <p class="lead">{net.kind === "starting" ? "Tailscale está instalado; Hydro lo está activando para que el teléfono llegue a este ordenador." : "Comprobando que el teléfono puede llegar a este ordenador…"}</p>
         {:else if kind === "pc"}
           <p class="lead">En el otro PC abre Hydro, pulsa el nombre del equipo arriba a la izquierda → <b>Conectar a otro equipo</b> y escribe la dirección y el código.</p>
+        {:else if secureUrl}
+          <ol class="steps">
+            <li>Con la cámara del teléfono, apunta al código: se abre Hydro en el navegador y se vincula solo.</li>
+            <li>El código sirve una vez y caduca en 5 minutos. Después, ese navegador entra con su propia clave, que puedes revocar aquí.</li>
+            <li>Para verlo como una app: <b>Compartir</b> → <b>Agregar a pantalla de inicio</b>.</li>
+          </ol>
         {:else}
           <ol class="steps">
             <li>Abre Hydro en el teléfono ({net.kind === "ready" ? "con sesión iniciada en Tailscale con la misma cuenta" : "tiene que llegar a este ordenador, por ejemplo en tu tailnet"}).</li>
@@ -425,7 +515,22 @@
               por ejemplo el nombre de Tailscale de este ordenador o su IP.
             </div>
           {/if}
-          {#if net.kind === "ready"}
+          {#if browserLink && left}
+            <div class="field">Enlace para el navegador del teléfono
+              <span class="addrline">
+                <code class="plink">{browserLink}</code>
+                <button class="btn text sm" onclick={copyLink}>{copied ? "Copiado" : "Copiar"}</button>
+              </span>
+            </div>
+            <button class="btn text sm qrswap" onclick={() => (qrFor = qrFor === "browser" ? "app" : "browser")}>
+              {qrFor === "browser" ? "Ver el código QR de la app de Android" : "Ver el enlace para el navegador"}
+            </button>
+          {/if}
+          {#if secureUrl}
+            <div class="field">Dirección para el teléfono (HTTPS)
+              <span class="addrline"><code>{secureUrl}</code></span>
+            </div>
+          {:else if net.kind === "ready"}
             <div class="field">Dirección para el teléfono (Tailscale)
               <span class="addrline"><code>{phoneUrl}</code></span>
             </div>
@@ -517,6 +622,18 @@
   .expires.gone { color: var(--error); }
   .ring { width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(var(--primary) 0 var(--f), var(--outline-variant) var(--f) 100%); }
   .tsline { display: inline-flex; align-items: center; gap: 6px; }
+  /* HTTPS with Tailscale (browser-phone T1): the state, its one button, and Tailscale's own link when Serve is off. */
+  .https { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface-high); }
+  .https .tx { flex: 1; min-width: 0; }
+  .https .tx b { font-size: 13px; font-weight: 500; }
+  .https .tx span { font: var(--t-meta); color: var(--on-surface-variant); }
+  .https .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .https .dot.done { background: var(--done); }
+  .https .dot.off { background: var(--outline); }
+  .httpsgo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .httpsgo a { text-decoration: none; }
+  .plink { max-width: 320px; }
+  .qrswap { align-self: flex-start; }
   .lead { margin: 0; font: var(--t-body); }
   .steps a { color: var(--primary); }
   .signin { align-self: flex-start; text-decoration: none; }
