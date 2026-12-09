@@ -16,8 +16,8 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - WebGL painted blank on DPR ≥ 2 phones (phase1 L5).
 - xterm 6 misreads synthetic wheels (Chromium fills `wheelDeltaY` with the wrong sign and scale): touch swipes never
   scrolled shell history; use `term.scrollLines` (phase14).
-- First-load JS budget 121.00 KiB: keep phone views lazy (phase13 L35, raised in phase 16 L26); 118.68 used after
-  phase 18 T4e, about 2.3 KiB left.
+- First-load JS budget 121.00 KiB: keep phone views lazy (phase13 L35, raised in phase 16 L26); 120.73 used after
+  browser-phone T5, about 0.27 KiB left.
 - A linked machine's project showed that machine's agents under *this* machine's name in the Agents tab (phase 18 T6):
   agents are grouped by the machine whose session opened them (`agentSections` + `machineAgents`).
 - The phone overflowed sideways when the Files tree or the editor sat in a column without `min-width: 0`/

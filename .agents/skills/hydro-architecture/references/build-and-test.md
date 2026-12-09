@@ -32,9 +32,12 @@ order load with the strip that draws them (`loadConsoleTabs` in `App.svelte`), t
 `openFiles.ts` and the preferences API to `prefs.ts`, both imported only by lazy screens). Phase 18 T1 freed 3.17 KiB by
 moving the desktop drawer body (`Drawer.svelte`), the review panel's tabs (`ReviewPanel.svelte`), the phone's Machines,
 Projects and Project screens (`PhoneMachines`, `PhoneProjects`, `PhoneProject.svelte`) and the waiting banner
-(`WaitingBanner.svelte`) into lazy chunks: 120.896 → 117.833 KiB, and **120.540 KiB after browser-phone T2** (its
-`ui/src/lib/pwa.ts` is its own chunk, loaded by `main.ts` after mounting: +0.046 KiB on the entry). About 0.46 KiB of
-headroom is left. Over budget → move
+(`WaitingBanner.svelte`) into lazy chunks: 120.896 → 117.833 KiB. Browser-phone T2 added the PWA registration
+(`ui/src/lib/pwa.ts`, its own chunk loaded by `main.ts` after mounting: +0.046 KiB on the entry) and measured
+120.540 KiB on its branch; T1 measured 120.916 KiB on its own, where the pairing-link handling in `App.svelte` (four
+lines and one small screen) is first-load while the pairing module and its link helpers are a lazy chunk. Integrated
+(browser-phone T5, T1-T4 merged) the entry is **120.733 KiB**, about 0.27 KiB of headroom: T1's self-pairing screen is
+its own chunk (`PairLink.svelte`) and only the `?pair=` reading in `pairLink.ts` stays in the first load. Over budget → move
 code to a lazy `import()` whose only consumers are lazy screens (a module split earns nothing when rollup had already
 placed that code in the lazy chunk, and a module shared by several lazy chunks adds its own chunk plus its
 `__vite__mapDeps` entry, so measure it); raising the budget is the parent's call.

@@ -51,6 +51,8 @@
   const loadAlerts = () => import("./lib/Alerts.svelte");
   const loadAgents = () => import("./lib/AgentsList.svelte");
   const loadSignIn = () => import("./lib/SignIn.svelte");
+  // A pairing link's screen is its own chunk: a normal first load never pairs a browser.
+  const loadPairLink = () => import("./lib/PairLink.svelte");
   type Dialog = typeof import("./lib/dialog");
   const loadDialog = () => import("./lib/dialog");
   /** In-app decisions instead of `confirm()`; the dialog and its questions load on first use. */
@@ -81,12 +83,21 @@
   const loadUpdateNotice = () => import("./lib/UpdateNotice.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
+  import { linkCode, withoutCode } from "./lib/pairLink";
   let token = $state<string | null>(initToken());
+  /** A pairing link (`https://<name>.ts.net/?pair=HYD-…`): a browser with no session, which pairs itself and enters.
+   *  The code is stripped from the address at once, so it never stays in the URL bar or the browser's history. */
+  const linkPair = linkCode(location.search);
+  if (linkPair) history.replaceState(null, "", withoutCode(location.href));
   /** Inside the desktop app (`?client=desktop`, kept for the session), which shows agent notifications natively. */
   const client = desktopClient(new URL(location.href), sessionStorage);
   if (client.clean) history.replaceState(null, "", client.clean);
   /** The Android app: no machine serves it, so no sign-in and only paired machines; the phone layout always. */
   const app = mobileClient(location, window, sessionStorage);
+  /** The pairing-link screen shows once, while the link pairs this browser: signing in closes it for good, so a later
+   *  disconnect shows the sign-in screen instead of spending the same code again. */
+  // svelte-ignore state_referenced_locally
+  let linkScreen = $state(Boolean(linkPair && !token && !app));
   /** Its native side (push tokens, notifications and their taps), loaded only there. */
   let native: ReturnType<typeof import("./lib/native").start> | null = null;
   /** Whether Android lets the app notify; null until it answers. */
@@ -913,6 +924,7 @@
   function signIn(t: string) {
     saveToken(t);
     token = t;
+    linkScreen = false;
     refresh();
     loadMachine();
     loadOwner();
@@ -1019,7 +1031,13 @@
     <bar.default left={titleBarLeft({ phone, rail: leftRail, width: sidebarWidth })}>{#if token && !phone && activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}</bar.default>
   {/await}
 {/if}
-{#if !token && !app}
+{#if !token && !app && linkScreen && linkPair}
+  {#await loadPairLink() then view}
+    <view.default code={linkPair} onsignin={signIn} />
+  {:catch e}
+    {chunkFail(e)}
+  {/await}
+{:else if !token && !app}
   {#await loadSignIn() then view}<view.default onsignin={signIn} />{/await}
 {:else if phone}
   <div class="phone">
@@ -1393,6 +1411,8 @@
 {/snippet}
 
 <style>
+  /* The pairing-link screen (browser-phone T1): one card, no form, while the browser pairs itself. */
+
   /* A floating shell (hydro-floating S1): rounded panels on a glowing backdrop, an 8 px gutter between them, at the
      window's left and bottom edges, and under the left panel's top row (artboard 01); in the desktop app the panel
      climbs to the top edge instead (S14). */

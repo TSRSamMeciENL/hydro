@@ -1,5 +1,6 @@
 //! This machine's Tailscale client, through its CLI. Hydro never installs Tailscale or changes its settings: it
-//! only reads its status and runs a plain `tailscale up` (no flags) to connect a stopped client.
+//! only reads its status and runs a plain `tailscale up` (no flags) to connect a stopped client. The one other change
+//! it may make is the owner's own `tailscale serve` click: publishing this daemon over HTTPS, or turning that off.
 
 use std::io::Read;
 use std::net::IpAddr;
@@ -12,6 +13,10 @@ use std::time::{Duration, Instant};
 const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 /// Longest wait for `tailscale up` to connect or print a login URL.
 const UP_TIMEOUT: Duration = Duration::from_secs(20);
+/// Longest wait for a `tailscale serve` change the owner asked for.
+const SERVE_TIMEOUT: Duration = Duration::from_secs(20);
+/// The address Tailscale prints when Serve is not enabled for this tailnet yet.
+const SERVE_LINK: &str = "https://login.tailscale.com/f/serve";
 /// How long a `tailscale up` waiting for a browser login is left running.
 const LOGIN_WAIT: Duration = Duration::from_secs(10 * 60);
 /// Where the Windows installer puts the CLI when it is not on PATH.
@@ -23,6 +28,34 @@ pub trait Cli: Send + Sync {
     fn status(&self) -> Status;
     /// Connects a stopped client without changing its settings.
     fn up(&self) -> Up;
+    /// Reads `tailscale serve status --json`: what Serve publishes for this daemon's `port`.
+    fn serve(&self, port: u16) -> Serve;
+    /// `tailscale serve --bg --https=443 http://127.0.0.1:<port>`: only on the owner's click.
+    fn serve_on(&self, port: u16) -> Changed;
+    /// `tailscale serve --https=443 off`: only on the owner's click.
+    fn serve_off(&self) -> Changed;
+}
+
+/// What `tailscale serve` publishes on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Serve {
+    /// Serve publishes nothing for this daemon.
+    Off,
+    /// Serve publishes this daemon over HTTPS on port 443.
+    On,
+    /// Serve is not enabled for this tailnet yet: the link Tailscale printed enables it.
+    NotEnabled(String),
+    /// Tailscale's own message when Serve could not be read.
+    Failed(String),
+}
+
+/// A `tailscale serve` change the owner asked for with a click.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changed {
+    Done,
+    /// Serve is not enabled for this tailnet yet: the link Tailscale printed enables it.
+    NotEnabled(String),
+    Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +86,27 @@ impl Cli for System {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Status::NotInstalled,
             Err(_) => Status::Stopped,
         }
+    }
+
+    fn serve(&self, port: u16) -> Serve {
+        let Some(exe) = exe() else { return Serve::Failed("Tailscale no está instalado".into()) };
+        match run(&exe, &["serve", "status", "--json"], STATUS_TIMEOUT, |_| false) {
+            Ok(ran) if ran.code == Some(0) => parse_serve(&ran.stdout, port),
+            Ok(ran) => serve_failure(&format!("{}\n{}", ran.stdout, ran.stderr)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Serve::Failed("Tailscale no está instalado".into()),
+            Err(e) => Serve::Failed(format!("no se puede ejecutar tailscale: {e}")),
+        }
+    }
+
+    fn serve_on(&self, port: u16) -> Changed {
+        let Some(exe) = exe() else { return Changed::Failed("Tailscale no está instalado".into()) };
+        let target = format!("http://127.0.0.1:{port}");
+        changed(run(&exe, &["serve", "--bg", "--https=443", &target], SERVE_TIMEOUT, |_| false))
+    }
+
+    fn serve_off(&self) -> Changed {
+        let Some(exe) = exe() else { return Changed::Failed("Tailscale no está instalado".into()) };
+        changed(run(&exe, &["serve", "--https=443", "off"], SERVE_TIMEOUT, |_| false))
     }
 
     fn up(&self) -> Up {
@@ -163,6 +217,68 @@ fn parse_status(json: &str) -> Status {
     Status::Running { ip, dns_name }
 }
 
+/// Reads `tailscale serve status --json`: Serve is on for this daemon when a handler on 443 forwards to its loopback
+/// port. Anything else (no config, another program, a failure) does not publish it.
+fn parse_serve(json: &str, port: u16) -> Serve {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Serve::Failed("no se puede leer el estado de Serve de Tailscale".into());
+    };
+    let web = v["Web"].as_object();
+    for (host, config) in web.into_iter().flatten() {
+        if !host.ends_with(":443") {
+            continue;
+        }
+        let handlers = config["Handlers"].as_object();
+        for handler in handlers.into_iter().flatten().map(|(_, h)| h) {
+            if handler["Proxy"].as_str().is_some_and(|target| proxies(target, port)) {
+                return Serve::On;
+            }
+        }
+    }
+    Serve::Off
+}
+
+/// Whether a Serve handler forwards to this daemon's loopback port (`http://127.0.0.1:7420`).
+fn proxies(target: &str, port: u16) -> bool {
+    let Some((_, rest)) = target.split_once("://") else { return false };
+    let Some((host, given)) = rest.trim_end_matches('/').rsplit_once(':') else { return false };
+    given.parse::<u16>() == Ok(port) && matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+/// A failed `tailscale serve` run: the link Tailscale prints when Serve is not enabled for the tailnet, else its
+/// own last line.
+fn serve_failure(out: &str) -> Serve {
+    match serve_link(out) {
+        Some(link) => Serve::NotEnabled(link),
+        None => Serve::Failed(last_line(out).unwrap_or("Tailscale no dio un estado de Serve").to_string()),
+    }
+}
+
+/// A `tailscale serve` change: done, waiting for Serve to be enabled for the tailnet, or failed.
+fn changed(ran: std::io::Result<Ran>) -> Changed {
+    let ran = match ran {
+        Ok(ran) => ran,
+        Err(e) => return Changed::Failed(format!("no se puede ejecutar tailscale: {e}")),
+    };
+    let all = format!("{}\n{}", ran.stdout, ran.stderr);
+    if let Some(link) = serve_link(&all) {
+        return Changed::NotEnabled(link);
+    }
+    match ran.code {
+        Some(0) => Changed::Done,
+        Some(_) => Changed::Failed(last_line(&all).unwrap_or("tailscale serve falló").to_string()),
+        None => Changed::Failed("tailscale serve no terminó a tiempo".into()),
+    }
+}
+
+/// The link Tailscale prints while Serve is not enabled for this tailnet.
+fn serve_link(out: &str) -> Option<String> {
+    out.split_whitespace()
+        .map(|word| word.trim_end_matches(['.', ',', ')']))
+        .find(|word| word.starts_with(SERVE_LINK) && word.len() > SERVE_LINK.len())
+        .map(str::to_string)
+}
+
 /// The first `https://` URL in the CLI's output ("To authenticate, visit: https://login.tailscale.com/a/…").
 fn login_url(out: &str) -> Option<String> {
     out.split_whitespace().find(|w| w.starts_with("https://") && w.len() > "https://".len()).map(str::to_string)
@@ -193,6 +309,46 @@ mod tests {
         ] {
             assert_eq!(parse_status(json), Status::Stopped, "{json}");
         }
+    }
+
+    const SERVE_ON: &str = r#"{"TCP":{"443":{"HTTPS":true}},"Web":{"box.tail1234.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:7420"}}}},"AllowFunnel":{"box.tail1234.ts.net:443":false}}"#;
+
+    #[test]
+    fn serve_is_on_only_for_a_handler_that_forwards_to_this_daemon() {
+        assert_eq!(parse_serve(SERVE_ON, 7420), Serve::On);
+        assert_eq!(parse_serve(SERVE_ON, 7421), Serve::Off, "another program's port");
+        assert_eq!(parse_serve("{}", 7420), Serve::Off, "nothing published");
+        let elsewhere = SERVE_ON.replace("http://127.0.0.1:7420", "http://127.0.0.1:3000");
+        assert_eq!(parse_serve(&elsewhere, 7420), Serve::Off);
+        let other_port = SERVE_ON.replace("box.tail1234.ts.net:443", "box.tail1234.ts.net:8443");
+        assert_eq!(parse_serve(&other_port, 7420), Serve::Off, "HTTPS on 443 only");
+        let localhost = SERVE_ON.replace("http://127.0.0.1:7420", "http://localhost:7420");
+        assert_eq!(parse_serve(&localhost, 7420), Serve::On);
+        assert_eq!(parse_serve("not json", 7420), Serve::Failed("no se puede leer el estado de Serve de Tailscale".into()));
+    }
+
+    #[test]
+    fn serve_that_is_not_enabled_answers_the_link_tailscale_printed() {
+        let out = "Serve is not enabled on your tailnet.\nTo enable, visit:\n\n\thttps://login.tailscale.com/f/serve?node=n1234CNTRL\n";
+        assert_eq!(serve_failure(out), Serve::NotEnabled("https://login.tailscale.com/f/serve?node=n1234CNTRL".into()));
+        assert_eq!(serve_failure("\nserve config: no serve config\n"), Serve::Failed("serve config: no serve config".into()));
+        // A success never carries the link, and a trailing full stop is not part of it.
+        assert_eq!(serve_link("visit: https://login.tailscale.com/f/serve?node=n1."), Some("https://login.tailscale.com/f/serve?node=n1".into()));
+        assert_eq!(serve_link("Success."), None);
+        assert_eq!(serve_link("https://login.tailscale.com/a/1a2b3c"), None, "a login URL is not the Serve one");
+    }
+
+    #[test]
+    fn a_serve_change_is_done_or_reports_tailscales_own_failure() {
+        let ran = |code, stdout: &str, stderr: &str| Ran { code, stdout: stdout.into(), stderr: stderr.into() };
+        assert_eq!(changed(Ok(ran(Some(0), "Success.", ""))), Changed::Done);
+        assert_eq!(
+            changed(Ok(ran(Some(1), "", "error: cannot set serve config: listener exists"))),
+            Changed::Failed("error: cannot set serve config: listener exists".into())
+        );
+        assert_eq!(changed(Ok(ran(None, "", ""))), Changed::Failed("tailscale serve no terminó a tiempo".into()));
+        let link = "https://login.tailscale.com/f/serve?node=n1";
+        assert_eq!(changed(Ok(ran(Some(1), "", &format!("To enable, visit: {link}\n")))), Changed::NotEnabled(link.into()));
     }
 
     #[test]

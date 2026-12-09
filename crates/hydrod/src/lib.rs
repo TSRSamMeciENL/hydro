@@ -67,6 +67,9 @@ const WSL_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 const WSL_POLL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long the list of running distros is kept before it is read again.
 const RUNNING_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a read of `tailscale serve status` is trusted before it is read again: it decides whether a proxied
+/// request's `Tailscale-User-Login` is believed and what `GET /api/network` says about HTTPS.
+const SERVE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long a distro's last process list is trusted while its probe answers nothing: one that failed or has not answered
 /// yet must not read as "no subagent runs", which would end a turn whose subagents still run.
 const LINUX_TREE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
@@ -193,8 +196,8 @@ struct Inner {
     pairing: Mutex<pairing::Pairing>,
     limiter: Mutex<limit::Limiter>,
     audit: audit::Audit,
-    /// Each device's last authenticated request (time and address) in this run, for `auth.signin`.
-    activity: Mutex<HashMap<Uuid, (std::time::Instant, Option<IpAddr>)>>,
+    /// Each device's last authenticated request (time and peer) in this run, for `auth.signin`.
+    activity: Mutex<HashMap<Uuid, (std::time::Instant, Option<auth::Peer>)>>,
     /// The addresses the daemon listens on, the one given at start first: consoles' agent hooks reach it there (or
     /// through loopback); the others are Tailscale listeners added at runtime.
     listen: Mutex<Vec<SocketAddr>>,
@@ -202,6 +205,9 @@ struct Inner {
     tailnet_host: Mutex<Option<String>>,
     /// Serializes enabling Tailscale, so two requests never add two listeners.
     tailscale_op: tokio::sync::Mutex<()>,
+    /// What `tailscale serve` published at the last read and when; identity headers are trusted only while it says
+    /// `On` ([`Daemon::served_by_tailscale`]).
+    serve: Mutex<Option<(std::time::Instant, tailscale::Serve)>>,
     /// Cancelled to stop the listeners added at runtime.
     listeners: tokio_util::sync::CancellationToken,
     /// What each console's agent last reported through its hooks.
@@ -334,6 +340,7 @@ impl Daemon {
                 listen: Mutex::new(Vec::new()),
                 tailnet_host: Mutex::new(None),
                 tailscale_op: tokio::sync::Mutex::new(()),
+                serve: Mutex::new(None),
                 listeners: tokio_util::sync::CancellationToken::new(),
                 reported: Mutex::new(HashMap::new()),
                 parked: Mutex::new(HashMap::new()),
@@ -1221,7 +1228,7 @@ impl Daemon {
 
     /// Sets or (`None`) removes the push token of the device `id` (`name`), audited as `push.registered` or
     /// `push.removed` when it changed, never with the token. `None` when there is no such unrevoked device.
-    async fn set_push_token(&self, id: Uuid, name: &str, token: Option<String>, ip: Option<IpAddr>) -> anyhow::Result<Option<()>> {
+    async fn set_push_token(&self, id: Uuid, name: &str, token: Option<String>, ip: Option<auth::Peer>) -> anyhow::Result<Option<()>> {
         let registering = token.is_some();
         let Some(changed) = self.inner.devices.lock().await.set_push_token(id, token)? else { return Ok(None) };
         if changed {
@@ -1281,21 +1288,21 @@ impl Daemon {
         id: Uuid,
         name: &str,
         subscription: webpush::Subscription,
-        ip: Option<IpAddr>,
+        peer: Option<auth::Peer>,
     ) -> anyhow::Result<Option<devices::Subscribed>> {
         let Some(subscribed) = self.inner.devices.lock().await.add_web_push(id, subscription)? else { return Ok(None) };
         if matches!(subscribed, devices::Subscribed::Added | devices::Subscribed::Replaced) {
-            self.audit("push.web.subscribe", AuditActor::Device { id, name: name.to_string() }, ip, json!({}));
+            self.audit("push.web.subscribe", AuditActor::Device { id, name: name.to_string() }, peer, json!({}));
         }
         Ok(Some(subscribed))
     }
 
     /// Drops one of the device `id` (`name`)'s browsers, audited as `push.web.unsubscribe` when it was there; `None`
     /// when there is no such unrevoked device.
-    async fn remove_web_push(&self, id: Uuid, name: &str, endpoint: &str, ip: Option<IpAddr>) -> anyhow::Result<Option<()>> {
+    async fn remove_web_push(&self, id: Uuid, name: &str, endpoint: &str, peer: Option<auth::Peer>) -> anyhow::Result<Option<()>> {
         let Some(removed) = self.inner.devices.lock().await.remove_web_push(id, endpoint)? else { return Ok(None) };
         if removed {
-            self.audit("push.web.unsubscribe", AuditActor::Device { id, name: name.to_string() }, ip, json!({}));
+            self.audit("push.web.unsubscribe", AuditActor::Device { id, name: name.to_string() }, peer, json!({}));
         }
         Ok(Some(()))
     }
@@ -1336,38 +1343,48 @@ impl Daemon {
     }
 
     /// Writes an audit event; a failed write is logged, never returned.
-    fn audit(&self, kind: &str, actor: AuditActor, ip: Option<IpAddr>, detail: serde_json::Value) {
-        self.inner.audit.record(self.inner.clock.wall(), kind, actor, ip, detail);
+    fn audit(&self, kind: &str, actor: AuditActor, peer: Option<auth::Peer>, detail: serde_json::Value) {
+        self.inner.audit.record(self.inner.clock.wall(), kind, actor, peer, detail);
     }
 
     /// Records a device's authenticated request and audits it as `auth.signin` when it is the device's first in
     /// this run, comes from a new address, or follows 30 minutes without activity.
-    fn note_device_use(&self, id: Uuid, name: &str, ip: Option<IpAddr>) {
+    fn note_device_use(&self, id: Uuid, name: &str, peer: Option<auth::Peer>) {
         let now = self.inner.clock.now();
-        let previous = self.inner.activity.lock().unwrap().insert(id, (now, ip));
+        let previous = self.inner.activity.lock().unwrap().insert(id, (now, peer.clone()));
         let reason = match previous {
             None => "first",
-            Some((_, last_ip)) if last_ip != ip => "new ip",
+            Some((_, last)) if last != peer => "new ip",
             Some((at, _)) if now.duration_since(at) >= audit::SIGNIN_IDLE => "idle",
             Some(_) => return,
         };
         let actor = AuditActor::Device { id, name: name.to_string() };
-        self.audit("auth.signin", actor, ip, json!({ "reason": reason }));
+        self.audit("auth.signin", actor, peer, json!({ "reason": reason }));
     }
 
-    /// Whether `ip` is locked out after too many failed attempts.
-    fn locked_out(&self, ip: Option<std::net::IpAddr>) -> bool {
-        ip.is_some_and(|ip| self.inner.limiter.lock().unwrap().is_locked(ip, self.inner.clock.now()))
+    /// Whether `peer` is locked out after too many failed attempts. A request `tailscale serve` proxied is also
+    /// refused while the proxy's own budget is spent, so a rotation of identities cannot keep guessing.
+    fn locked_out(&self, peer: Option<&auth::Peer>) -> bool {
+        let Some(peer) = peer else { return false };
+        let now = self.inner.clock.now();
+        let limiter = self.inner.limiter.lock().unwrap();
+        limiter.is_locked(peer, now) || (matches!(peer, auth::Peer::Tailscale(_)) && limiter.proxied_locked(now))
     }
 
-    /// Counts a failed authentication or pairing attempt from `ip`; the attempt that locks it is audited.
-    fn record_failure(&self, ip: Option<std::net::IpAddr>) {
-        let Some(addr) = ip else { return };
-        let locked = self.inner.limiter.lock().unwrap().fail(addr, self.inner.clock.now());
-        if locked {
-            tracing::warn!("{addr} locked out after {} failed attempts", limit::MAX_FAILURES);
+    /// Counts a failed authentication or pairing attempt from `peer`; the attempt that locks it is audited.
+    fn record_failure(&self, peer: Option<&auth::Peer>) {
+        let Some(peer) = peer else { return };
+        let now = self.inner.clock.now();
+        let (locked, proxied) = {
+            let mut limiter = self.inner.limiter.lock().unwrap();
+            let locked = limiter.fail(peer, now);
+            let proxied = matches!(peer, auth::Peer::Tailscale(_)) && limiter.fail_proxied(now);
+            (locked, proxied)
+        };
+        if locked || proxied {
+            tracing::warn!("{} locked out after too many failed attempts", peer.label());
             let until = rfc3339(self.inner.clock.wall() + limit::LOCKOUT);
-            self.audit("auth.locked", AuditActor::Unknown, ip, json!({ "until": until }));
+            self.audit("auth.locked", AuditActor::Unknown, Some(peer.clone()), json!({ "until": until }));
         }
     }
 
@@ -1490,13 +1507,94 @@ impl Daemon {
         });
         let (ip, dns_name) = running.map_or((None, None), |(ip, name)| (Some(ip.to_string()), name));
         let tailscale = hydro_proto::TailscaleStatus { installed, running: ip.is_some(), ip, dns_name, listening };
-        hydro_proto::Network { tailscale, port: self.port() }
+        hydro_proto::Network { tailscale, port: self.port(), https: hydro_proto::HttpsStatus::default() }
     }
 
-    /// How this daemon is reachable on the network (`GET /api/network`).
+    /// How this daemon is reachable on the network (`GET /api/network`), Serve included.
     async fn network(&self) -> hydro_proto::Network {
         let status = self.tailscale_status().await;
-        self.network_of(&status)
+        self.network_full(&status).await
+    }
+
+    /// [`Self::network_of`] plus what `tailscale serve` publishes (the browser flow needs HTTPS).
+    async fn network_full(&self, status: &tailscale::Status) -> hydro_proto::Network {
+        let mut network = self.network_of(status);
+        network.https = self.https_of(status).await;
+        network
+    }
+
+    /// What `tailscale serve` publishes for this daemon, read again at most every [`SERVE_TTL`].
+    async fn https_of(&self, status: &tailscale::Status) -> hydro_proto::HttpsStatus {
+        let serve = self.serve_state(status).await;
+        https_of(serve, status)
+    }
+
+    /// The `tailscale serve` state for this daemon: `Off` while Tailscale is not connected (there is nothing to read),
+    /// else the last read, refreshed when it is older than [`SERVE_TTL`].
+    async fn serve_state(&self, status: &tailscale::Status) -> tailscale::Serve {
+        if !matches!(status, tailscale::Status::Running { .. }) {
+            return tailscale::Serve::Off;
+        }
+        if let Some((at, state)) = self.inner.serve.lock().unwrap().clone() {
+            if at.elapsed() < SERVE_TTL {
+                return state;
+            }
+        }
+        self.read_serve().await
+    }
+
+    /// Reads `tailscale serve status --json` (read-only) and remembers it.
+    async fn read_serve(&self) -> tailscale::Serve {
+        let port = self.port();
+        let cli = Arc::clone(&self.inner.tailscale);
+        let state = tokio::task::spawn_blocking(move || cli.serve(port))
+            .await
+            .unwrap_or_else(|_| tailscale::Serve::Failed("no se puede leer el estado de Serve".into()));
+        *self.inner.serve.lock().unwrap() = Some((std::time::Instant::now(), state.clone()));
+        state
+    }
+
+    /// Whether `tailscale serve` publishes this daemon over HTTPS, as last read: the one condition under which the
+    /// `Tailscale-User-*` headers a proxied request carries are believed (`auth::peer`).
+    async fn served_by_tailscale(&self) -> bool {
+        if let Some((at, state)) = self.inner.serve.lock().unwrap().clone() {
+            if at.elapsed() < SERVE_TTL {
+                return matches!(state, tailscale::Serve::On);
+            }
+        }
+        matches!(self.read_serve().await, tailscale::Serve::On)
+    }
+
+    /// Publishes this daemon over HTTPS with `tailscale serve`, or turns that off (`POST`/`DELETE
+    /// /api/network/https`), only on the owner's request. Audited as `tailscale.serve.on`/`off`/`failed`, never with a
+    /// URL: the link that enables Serve for the tailnet goes to the owner alone.
+    async fn set_https(&self, on: bool, actor: AuditActor, peer: Option<auth::Peer>) -> HttpsOutcome {
+        let _op = self.inner.tailscale_op.lock().await;
+        let status = self.tailscale_status().await;
+        match status {
+            tailscale::Status::NotInstalled => return HttpsOutcome::NotInstalled,
+            tailscale::Status::Stopped => return HttpsOutcome::NotRunning,
+            tailscale::Status::Running { .. } => {}
+        }
+        let port = self.port();
+        let cli = Arc::clone(&self.inner.tailscale);
+        let change = tokio::task::spawn_blocking(move || if on { cli.serve_on(port) } else { cli.serve_off() })
+            .await
+            .unwrap_or_else(|_| tailscale::Changed::Failed("tailscale serve falló".into()));
+        let (kind, detail) = match &change {
+            tailscale::Changed::Done if on => ("tailscale.serve.on", json!({})),
+            tailscale::Changed::Done => ("tailscale.serve.off", json!({})),
+            tailscale::Changed::NotEnabled(_) => ("tailscale.serve.failed", json!({ "reason": "Serve no está habilitado en la tailnet" })),
+            tailscale::Changed::Failed(why) => ("tailscale.serve.failed", json!({ "reason": without_urls(why) })),
+        };
+        self.audit(kind, actor, peer, detail);
+        if let tailscale::Changed::Failed(why) = change {
+            return HttpsOutcome::Failed(why);
+        }
+        let state = self.read_serve().await;
+        let mut network = self.network_of(&status);
+        network.https = https_of(state, &status);
+        HttpsOutcome::Ready(network)
     }
 
     /// The URL clients reach this daemon at over Tailscale while it listens there.
@@ -1508,9 +1606,9 @@ impl Daemon {
     /// Makes the daemon reachable on Tailscale: connects a stopped client (`tailscale up`, settings untouched), then
     /// listens on its tailnet address next to the others. Does nothing that is already done. Audited as
     /// `network.tailscale` (`started`, `listening`, `failed`) by `actor`; a login URL is never audited.
-    async fn enable_tailscale(&self, actor: AuditActor, ip: Option<IpAddr>) -> Enabled {
+    async fn enable_tailscale(&self, actor: AuditActor, peer: Option<auth::Peer>) -> Enabled {
         let _op = self.inner.tailscale_op.lock().await;
-        let audit = |detail: serde_json::Value| self.audit("network.tailscale", actor.clone(), ip, detail);
+        let audit = |detail: serde_json::Value| self.audit("network.tailscale", actor.clone(), peer.clone(), detail);
         let mut status = self.tailscale_status().await;
         match status {
             tailscale::Status::NotInstalled => return Enabled::NotInstalled,
@@ -1550,7 +1648,7 @@ impl Daemon {
             }
             audit(json!({ "event": "listening", "address": addr.to_string() }));
         }
-        Enabled::Ready(self.network_of(&status))
+        Enabled::Ready(self.network_full(&status).await)
     }
 
     /// The base URL a console's agent hooks reach this daemon at (`HYDRO_URL`): the listen address given at start,
@@ -1695,6 +1793,42 @@ enum Enabled {
     /// The error for the client; already audited.
     Failed(String),
     Ready(hydro_proto::Network),
+}
+
+/// What `POST`/`DELETE /api/network/https` did.
+enum HttpsOutcome {
+    NotInstalled,
+    /// Tailscale is installed but not connected: HTTPS has nothing to publish on.
+    NotRunning,
+    /// The error for the client; already audited.
+    Failed(String),
+    Ready(hydro_proto::Network),
+}
+
+/// What `tailscale serve` publishes, as `GET /api/network` reports it: on with its `https://` address, waiting for
+/// Serve to be enabled for the tailnet (with Tailscale's link), or Tailscale's own failure message.
+fn https_of(serve: tailscale::Serve, status: &tailscale::Status) -> hydro_proto::HttpsStatus {
+    let mut https = hydro_proto::HttpsStatus::default();
+    match serve {
+        tailscale::Serve::Off => {}
+        tailscale::Serve::On => {
+            https.on = true;
+            if let tailscale::Status::Running { dns_name: Some(name), .. } = status {
+                let name = name.trim_end_matches('.');
+                if !name.is_empty() {
+                    https.url = Some(format!("https://{name}"));
+                }
+            }
+        }
+        tailscale::Serve::NotEnabled(link) => https.link = Some(link),
+        tailscale::Serve::Failed(why) => https.error = Some(why),
+    }
+    https
+}
+
+/// `why` without any URL: Tailscale's messages can carry a link, and the audit log never stores one.
+fn without_urls(why: &str) -> String {
+    why.split_whitespace().filter(|word| !word.starts_with("http://") && !word.starts_with("https://")).collect::<Vec<_>>().join(" ")
 }
 
 /// Whether a client at `ip` is this machine: loopback, or one of `listen` (all interfaces count as none).
