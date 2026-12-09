@@ -450,7 +450,8 @@ mod tests {
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-gh.mjs");
         let command = vec!["node".to_string(), script.to_string_lossy().into_owned(), dir.path().to_string_lossy().into_owned()];
         let call = tokio::spawn(async move { gh(&command, &["api".to_string(), "repos/octo/hello".to_string()], None).await });
-        for _ in 0..100 {
+        // Up to 30 s for node to start the fake: a loaded CI runner took more than 5 s (release run 48190754141).
+        for _ in 0..600 {
             if dir.path().join("hang.pid").is_file() {
                 break;
             }
