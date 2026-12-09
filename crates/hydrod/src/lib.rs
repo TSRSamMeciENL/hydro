@@ -29,6 +29,7 @@ pub mod shells;
 mod store;
 pub mod tailscale;
 pub mod updates;
+pub mod webpush;
 mod wsl;
 
 use std::collections::{HashMap, HashSet};
@@ -135,6 +136,8 @@ pub struct Config {
     pub tailscale: Arc<dyn tailscale::Cli>,
     /// Firebase's endpoints for push notifications ([`push::Google`] outside tests).
     pub push: Arc<dyn push::Transport>,
+    /// The browsers' push services for Web Push ([`webpush::Http`] outside tests).
+    pub web_push: Arc<dyn webpush::Transport>,
     /// GitHub's API ([`updates::API`] outside tests).
     pub github_api: String,
     /// GitHub's web endpoints, where the user signs in ([`updates::WEB`] outside tests).
@@ -231,6 +234,8 @@ struct Inner {
     helpers: helpers::Registry,
     /// Sends notifications to the devices' phones.
     push: push::Push,
+    /// Sends notifications to the devices' browsers.
+    web_push: webpush::WebPush,
     /// GitHub sign-in, access and update state for this machine.
     updates: updates::Updates,
     /// Starts the file manager that opens a space path (`POST /api/spaces/{id}/reveal`).
@@ -288,6 +293,7 @@ impl Daemon {
         let audit = audit::Audit::new(&config.state_dir);
         let clock = Arc::new(clock::Clock::default());
         let push = push::Push::new(&config.state_dir, config.push, Arc::clone(&clock));
+        let web_push = webpush::WebPush::new(&config.state_dir, config.web_push, Arc::clone(&clock));
         let updates = updates::Updates::new(
             &config.state_dir,
             &config.github_api,
@@ -343,6 +349,7 @@ impl Daemon {
                 approval_wait: Mutex::new(approve::WAIT),
                 helpers: helpers::Registry::default(),
                 push,
+                web_push,
                 updates,
                 reveal: Mutex::new(Arc::new(reveal::Explorer)),
             }),
@@ -1228,15 +1235,20 @@ impl Daemon {
         Ok(Some(()))
     }
 
-    /// Pushes `notice` to every unrevoked device with a push token, at most [`push::CONCURRENCY`] at once, when
-    /// pushing is set up. A token FCM no longer knows is dropped. Returns once every push has started.
+    /// Pushes `notice` to every unrevoked device with a push token and to their browsers, at most [`push::CONCURRENCY`]
+    /// at once, when pushing is set up. A token FCM no longer knows and a subscription a push service no longer knows are
+    /// dropped. Returns once every push has started.
     async fn push_notice(&self, notice: push::Notice, limit: &Arc<tokio::sync::Semaphore>) {
-        let targets = self.inner.devices.lock().await.push_targets();
+        let notice = Arc::new(notice);
+        let (targets, browsers) = {
+            let devices = self.inner.devices.lock().await;
+            (devices.push_targets(), devices.web_push_targets())
+        };
+        self.push_web(&notice, browsers, limit).await;
         if targets.is_empty() {
             return;
         }
         let Some(account) = self.inner.push.account() else { return };
-        let notice = Arc::new(notice);
         for (device_id, token) in targets {
             let Ok(permit) = Arc::clone(limit).acquire_owned().await else { return };
             let (d, account, notice) = (self.clone(), Arc::clone(&account), Arc::clone(&notice));
@@ -1252,6 +1264,72 @@ impl Daemon {
                     }
                     Ok(None) => {}
                     Err(e) => tracing::warn!("cannot drop device {device_id}'s push token: {e:#}"),
+                }
+            });
+        }
+    }
+
+    /// The VAPID public key a browser subscribes with (`GET /api/push/web/key`); makes the key pair on first use.
+    fn web_push_key(&self) -> anyhow::Result<String> {
+        self.inner.web_push.public_key()
+    }
+
+    /// Subscribes the browser of the device `id` (`name`), audited as `push.web.subscribe` when it changed, never with
+    /// the endpoint or a key. `None` when there is no such unrevoked device.
+    async fn add_web_push(
+        &self,
+        id: Uuid,
+        name: &str,
+        subscription: webpush::Subscription,
+        ip: Option<IpAddr>,
+    ) -> anyhow::Result<Option<devices::Subscribed>> {
+        let Some(subscribed) = self.inner.devices.lock().await.add_web_push(id, subscription)? else { return Ok(None) };
+        if matches!(subscribed, devices::Subscribed::Added | devices::Subscribed::Replaced) {
+            self.audit("push.web.subscribe", AuditActor::Device { id, name: name.to_string() }, ip, json!({}));
+        }
+        Ok(Some(subscribed))
+    }
+
+    /// Drops one of the device `id` (`name`)'s browsers, audited as `push.web.unsubscribe` when it was there; `None`
+    /// when there is no such unrevoked device.
+    async fn remove_web_push(&self, id: Uuid, name: &str, endpoint: &str, ip: Option<IpAddr>) -> anyhow::Result<Option<()>> {
+        let Some(removed) = self.inner.devices.lock().await.remove_web_push(id, endpoint)? else { return Ok(None) };
+        if removed {
+            self.audit("push.web.unsubscribe", AuditActor::Device { id, name: name.to_string() }, ip, json!({}));
+        }
+        Ok(Some(()))
+    }
+
+    /// Pushes `notice` to every unrevoked device's browsers, at most [`push::CONCURRENCY`] at once. A subscription its
+    /// push service no longer knows is dropped. Returns once every push has started.
+    async fn push_web(
+        &self,
+        notice: &Arc<push::Notice>,
+        browsers: Vec<(Uuid, webpush::Subscription)>,
+        limit: &Arc<tokio::sync::Semaphore>,
+    ) {
+        if browsers.is_empty() {
+            return;
+        }
+        // The notification's own state, the one `/api/events` streams: a question or an error wakes the phone, as the
+        // FCM message does. It is looked up here, off the hook's path, and only when there is a browser to wake.
+        let state = self.console(notice.console_id).and_then(|console| self.agent_of(&console)).map(|agent| agent.state);
+        for (device_id, subscription) in browsers {
+            let Ok(permit) = Arc::clone(limit).acquire_owned().await else { return };
+            let (d, notice) = (self.clone(), Arc::clone(notice));
+            let endpoint = subscription.endpoint.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                if d.inner.web_push.send(device_id, &subscription, &notice, state).await != webpush::Outcome::Gone {
+                    return;
+                }
+                match d.inner.devices.lock().await.drop_web_push(device_id, &endpoint) {
+                    Ok(Some(device)) => {
+                        let actor = AuditActor::Device { id: device_id, name: device.name };
+                        d.audit("push.web.gone", actor, None, json!({ "reason": "gone" }));
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("cannot drop device {device_id}'s browser subscription: {e:#}"),
                 }
             });
         }

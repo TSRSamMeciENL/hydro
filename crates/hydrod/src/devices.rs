@@ -24,6 +24,23 @@ struct DeviceRecord {
     /// The FCM token the device's app registered for push notifications; never listed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push_token: Option<String>,
+    /// The browsers this device subscribed to Web Push ([`crate::webpush`]); dropped with the device.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    web_push: Vec<crate::webpush::Subscription>,
+}
+
+/// What subscribing a browser came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subscribed {
+    /// The device has a new browser.
+    Added,
+    /// The browser subscribed again (its keys renewed): its subscription was replaced.
+    Replaced,
+    /// The same subscription again: nothing changed.
+    Unchanged,
+    /// The device already has [`crate::webpush::MAX_PER_DEVICE`] browsers, or the daemon
+    /// [`crate::webpush::MAX_TOTAL`] all together: nothing was stored.
+    Full,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -94,7 +111,7 @@ impl Devices {
             last_ip: None,
             revoked_at: None,
         };
-        self.records.push(DeviceRecord { device: device.clone(), key_hash: hash_key(&key), push_token: None });
+        self.records.push(DeviceRecord { device: device.clone(), key_hash: hash_key(&key), push_token: None, web_push: Vec::new() });
         if let Err(e) = self.save() {
             self.records.pop();
             return Err(e);
@@ -120,9 +137,11 @@ impl Devices {
         if self.records[idx].device.revoked_at.is_none() {
             self.records[idx].device.revoked_at = Some(rfc3339(now));
             let push_token = self.records[idx].push_token.take();
+            let web_push = std::mem::take(&mut self.records[idx].web_push);
             if let Err(e) = self.save() {
                 self.records[idx].device.revoked_at = None;
                 self.records[idx].push_token = push_token;
+                self.records[idx].web_push = web_push;
                 return Err(e);
             }
         }
@@ -157,6 +176,62 @@ impl Devices {
     pub fn push_targets(&self) -> Vec<(Uuid, String)> {
         let active = self.records.iter().filter(|r| r.device.revoked_at.is_none());
         active.filter_map(|r| Some((r.device.id, r.push_token.clone()?))).collect()
+    }
+
+    /// Adds or replaces a browser's subscription for an unrevoked device, within both bounds. `None` when there is no
+    /// such device. A failed save leaves the previous list.
+    pub fn add_web_push(&mut self, id: Uuid, subscription: crate::webpush::Subscription) -> anyhow::Result<Option<Subscribed>> {
+        let Some(idx) = self.records.iter().position(|r| r.device.id == id && r.device.revoked_at.is_none()) else { return Ok(None) };
+        // The same endpoint is the same browser: a new key set replaces the old one.
+        let same = self.records[idx].web_push.iter().position(|s| s.endpoint == subscription.endpoint);
+        if let Some(slot) = same {
+            if self.records[idx].web_push[slot] == subscription {
+                return Ok(Some(Subscribed::Unchanged));
+            }
+            let previous = std::mem::replace(&mut self.records[idx].web_push[slot], subscription);
+            if let Err(e) = self.save() {
+                self.records[idx].web_push[slot] = previous;
+                return Err(e);
+            }
+            return Ok(Some(Subscribed::Replaced));
+        }
+        if self.records[idx].web_push.len() >= crate::webpush::MAX_PER_DEVICE || self.web_push_targets().len() >= crate::webpush::MAX_TOTAL {
+            return Ok(Some(Subscribed::Full));
+        }
+        self.records[idx].web_push.push(subscription);
+        if let Err(e) = self.save() {
+            self.records[idx].web_push.pop();
+            return Err(e);
+        }
+        Ok(Some(Subscribed::Added))
+    }
+
+    /// Drops one of an unrevoked device's browsers, returning whether it was there; `None` when there is no such
+    /// device. A failed save leaves it in place.
+    pub fn remove_web_push(&mut self, id: Uuid, endpoint: &str) -> anyhow::Result<Option<bool>> {
+        let Some(idx) = self.records.iter().position(|r| r.device.id == id && r.device.revoked_at.is_none()) else { return Ok(None) };
+        let Some(slot) = self.records[idx].web_push.iter().position(|s| s.endpoint == endpoint) else { return Ok(Some(false)) };
+        let removed = self.records[idx].web_push.remove(slot);
+        if let Err(e) = self.save() {
+            self.records[idx].web_push.insert(slot, removed);
+            return Err(e);
+        }
+        Ok(Some(true))
+    }
+
+    /// Drops the device's browser subscription if it still has that endpoint (the push service no longer knows it),
+    /// returning the device when it did.
+    pub fn drop_web_push(&mut self, id: Uuid, endpoint: &str) -> anyhow::Result<Option<Device>> {
+        if self.remove_web_push(id, endpoint)? != Some(true) {
+            return Ok(None);
+        }
+        Ok(self.get(id).cloned())
+    }
+
+    /// Every unrevoked device's browsers, in pairing order.
+    pub fn web_push_targets(&self) -> Vec<(Uuid, crate::webpush::Subscription)> {
+        let active = self.records.iter().filter(|r| r.device.revoked_at.is_none());
+        active.flat_map(|r| r.web_push.iter().map(|s| (r.device.id, s.clone()))).collect()
     }
 
     /// The unrevoked device holding `key`, with its use recorded; `None` leaves the registry untouched.

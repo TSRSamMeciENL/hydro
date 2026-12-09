@@ -43,8 +43,9 @@ Load before touching `crates/hydrod/**`, `crates/hydro-proto/**`, or running a h
    (`approve.rs`); every other hook answers at once. Detail: `references/modules.md` (approve.rs).
 10. The owner token always passes the lockout: it is matched in constant time before the check (`auth.rs:75-77`), and
     a correct hook secret too (`api.rs:568`). Lockout still applies to device keys, wrong keys and `/api/pair`.
-11. Push never logs or prints tokens: not the FCM token, the access token or the key (`push.rs:1-3,279-311`).
-    Audit `push.*` events without values (`lib.rs:588`).
+11. Push never logs or prints tokens or endpoints: not the FCM token, the access token, the VAPID key, a browser's
+    push endpoint or its keys (`push.rs:1-3,279-311`, `webpush.rs:1-9`). Audit `push.*` events without values
+    (`lib.rs:588`); a failing Web Push names the device and the status only.
 12. Tailscale: never install it or change its settings; run only `status --json` and a bare `up`
     (`tailscale.rs:1-2,58-60`). Never audit the login URL.
 13. Audit never stores keys, tokens, codes, file contents, the query string, or keystrokes (`audit.rs:1-2`,
@@ -72,7 +73,7 @@ Per-area file:line index: `references/modules.md` (Where things are).
 | New endpoint | `api.rs` router inside `require_token`, proto types, `auth::Owner` if owner-only, `d.audit(...)` if security-relevant, `cors.rs:14` for a new verb | new or nearby `tests/*.rs`, `tests/machine.rs` CORS |
 | Git or files | `git.rs` via `Repo::run`; `files.rs` `Sandbox` | `tests/git.rs` (`repository_defined_filters_never_run`, `partial_clones…`, `bad_refs…`), `tests/files.rs` |
 | Devices, pairing, lockout | `devices.rs`, `pairing.rs`, `limit.rs`, `auth.rs` | `tests/{devices,pairing,audit}.rs` |
-| Push or Tailscale | `push.rs`; `tailscale.rs` + `lib.rs` `enable_tailscale` | `tests/push.rs`, `tests/network.rs` |
+| Push or Tailscale | `push.rs`, `webpush.rs`; `tailscale.rs` + `lib.rs` `enable_tailscale` | `tests/push.rs`, `tests/webpush.rs`, `tests/network.rs` |
 | CLI or background service | `main.rs`, `service.rs` | `tests/service.rs`, `help_*` tests |
 | WSL spaces, consoles, distros, hooks in a distro, `wsl_path` | `wsl.rs`; `hooks/wsl.rs`; `api.rs` `create_console`/`agent_hook`; `git.rs` `git()`; `browse.rs` `roots`; `attachments.rs` `runs_wsl` | `wsl.rs`/`hooks/wsl.rs` unit, `tests/wsl.rs`, `tests/wsl_hooks.rs`, `tests/wsl_paths.rs` (fake `fixtures/fake-wsl.mjs`; real-WSL tests skip without a distro) |
 

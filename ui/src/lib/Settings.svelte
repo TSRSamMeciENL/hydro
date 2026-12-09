@@ -53,6 +53,9 @@
   const loadCommands = () => import("./ConsolesSettings.svelte");
   // The updates UI is its own lazy chunk: Settings opens it only when the user asks for it (or on a phone, below).
   const loadUpdates = () => import("./UpdatesSection.svelte");
+  // "Notificaciones en este navegador" (browser-phone T4) is its own lazy chunk too: a phone that never opens Ajustes
+  // needs none of the subscription code.
+  const loadWebPush = () => import("./WebPushSetting.svelte");
   // svelte-ignore state_referenced_locally
   let tab = $state<"general" | "commands" | "updates" | "devices">(initialTab);
   let devices = $derived(!phone && tab === "devices");
@@ -180,6 +183,13 @@
           <button class="switch" role="switch" aria-checked={showIgnored} aria-label="Mostrar los archivos ignorados" disabled={!token} onclick={toggleIgnored}></button>
         </div>
       </div>
+      <!-- A paired device's browser can subscribe to the notifications hydrod already pushes (browser-phone T4); the
+           owner token cannot, and the section says so instead of failing. Never inside either Tauri app. -->
+      {#if !app && token}
+        {#await loadWebPush() then view}
+          <view.default {token} {owner} />
+        {:catch e}<div class="alert" role="alert">{errorMessage(e)}</div>{/await}
+      {/if}
       <div class="sec">{savedOn ?? "Este equipo"}</div>
       <div class="pgroup">
         <!-- The hooks are the serving machine's agents (its live spaces), which may not be the one above. -->

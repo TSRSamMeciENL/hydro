@@ -718,6 +718,38 @@ pub struct RenameDevice {
     pub name: String,
 }
 
+/// Body of `POST /api/push/web` (paired devices only): a browser's Web Push subscription, as
+/// `PushManager.subscribe` gives it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebPushSubscription {
+    /// The `https` URL of the browser's own push service, with the token that names this subscription.
+    pub endpoint: String,
+    /// The subscription's two keys, base64url.
+    pub keys: WebPushKeys,
+}
+
+/// The keys of a [`WebPushSubscription`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebPushKeys {
+    /// The browser's public key, base64url and uncompressed.
+    pub p256dh: String,
+    /// The subscription's authentication secret, base64url.
+    pub auth: String,
+}
+
+/// Body of `DELETE /api/push/web` (paired devices only).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebPushEndpoint {
+    pub endpoint: String,
+}
+
+/// `GET /api/push/web/key`: the VAPID public key (RFC 8292) a browser subscribes with.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebPushKey {
+    /// Base64url: the uncompressed P-256 point, `PushManager.subscribe`'s `applicationServerKey`.
+    pub key: String,
+}
+
 /// A single-use code a new device pairs with (`POST /api/devices/pairing`, owner only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingCode {

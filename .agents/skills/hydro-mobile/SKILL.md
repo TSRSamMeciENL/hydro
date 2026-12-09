@@ -16,6 +16,8 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 ## Two phone contexts
 
 - **Phone browser**: the UI served by a hydrod; sign in with a token; the serving machine is listed first (`machines.ts`). Phone layout at `max-width: 760px`.
+- **Home-screen app (browser-phone T2)**: the page installed from `https://<name>.ts.net` (through
+  `tailscale serve`), the only iOS Web Push surface (`references/phone.md` §PWA).
 - **Android app**: the same `ui/dist` in the APK, served from `http://tauri.localhost` (`tauri.conf.json`). Detected by hostname + Tauri IPC, kept in `sessionStorage hydro.client=mobile`. No sign-in, only paired machines, phone layout always, no in-app toasts (they need a token).
 
 ## Hard rules
@@ -42,6 +44,7 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 9. Settings is a phone page and names the machine it writes to ("Archivos ignorados … guardado en <equipo>").
 10. The phone editor is always live with a 40 px Guardar button (no Ctrl+S) and Revertir; dense 36 px Archivos tree;
     syntax colours hide while the field has focus.
+11. No `fetch` listener, no cache, no worker in either app; the hint shows until dismissed.
 
 ## Decision table
 
@@ -54,10 +57,12 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 | Save a file | `saveFile.ts`, `Downloads.kt` |
 | Agents across machines | Use `agentsByMachine` with probe spaces (`agents.ts`) |
 | Push data fields | hydrod sends `{console_id, space_id, device_id}`, plus `approval_id` for a waiting permission; parse via `clickTarget`/`approvalFrom` |
+| PWA files, worker, hint | `ui/public/`, `pwa.ts`, `InstallHint.svelte`; `references/phone.md` §PWA |
 
 ## How to test / verify
 
 - `npm test -w ui` and `npm run check -w ui`; mobile logic: `ui/tests/{mobile,app,keyboard,directInput,terminalSize,touch,pairing,machines,agents}.test.ts`.
+- PWA: `pwa.test.ts`, `pwaAssets.test.ts`.
 - `cargo test --manifest-path apps/mobile/src-tauri/Cargo.toml` pins the capability.
 - Browser: ego lite at 360/390/412 px with touch against a scratch hydrod (own `--state-dir`, free `--port`, scratch
   `HYDRO_HOOKS_HOME`); never the user's at 7420. No overflow; the typed line stays visible.
@@ -69,13 +74,11 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 
 ## Pitfalls (from incidents)
 
-All of them, with phase/Log ids: `references/pitfalls.md`. Never break these: `--vh` and the inset padding keep the
+With phase/Log ids: `references/pitfalls.md`. Never break these: `--vh` and the inset padding keep the
 keyboard off the WebView (phase13 L13); the Agentes tab probes every machine (phase13 L13); the phone's `in_use` size
 never loses to another client (phase13 L22, L35); swipes go through `term.scrollLines` (phase14); 118.68 of 121.00 KiB
 used, so phone views stay lazy (phase16 L26, phase 18 L18).
 
 ## WSL (phase 16 slices A-C)
 
-A project inside a distro shows a CSS "WSL" badge on its `.proj` row (its cwd in `title`, either slash); new consoles
-ask Windows or WSL (hydro-desktop). An agent in a distro reports like any other, from the distro's hooks plus a 3 s
-`/proc` probe, so its state and pushes reach the phone (phase16 L18, L26).
+`references/phone.md` §WSL: badge, console choice, distro agents.
