@@ -8,6 +8,7 @@
   import { waitingAcross } from "./agents";
   import NeedsYouCard from "./NeedsYouCard.svelte";
   import Icon from "./Icon.svelte";
+  import InstallHint from "./InstallHint.svelte";
 
   let {
     machines,
@@ -36,6 +37,7 @@
 </script>
 
 <div class="pscroll">
+  <InstallHint />
   <NeedsYouCard items={waiting} {now} {onmore} onopen={(w: { machine: Machine | null; ref: AgentRef }) => onopen(w.machine!.id, w.ref.console.id)} />
   <div class="sec"><span>Equipos</span><span class="n">{machines.length}</span></div>
   {#each machines as m (m.id)}

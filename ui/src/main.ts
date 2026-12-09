@@ -12,3 +12,9 @@ try {
 }
 
 mount(App, { target: document.getElementById("app")! });
+
+// The PWA side (odd/tasks/browser-phone.md T2) is not first-load work: the worker registration and the Android install
+// prompt are wanted a moment after the app paints, never before it, and they do nothing inside either Tauri app.
+import("./lib/pwa")
+  .then((pwa) => pwa.start(window))
+  .catch(() => {});
