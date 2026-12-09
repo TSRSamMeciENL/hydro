@@ -13,7 +13,15 @@ only iOS 16.4+ surface with Web Push, and it needs no store.
 
 - `ui/index.html` links `manifest.webmanifest`, `apple-touch-icon` and the three `apple-mobile-web-app-*` metas; the
   status-bar style is `black-translucent`, which is why every phone top bar pads itself with
-  `env(safe-area-inset-top)`.
+  `env(safe-area-inset-top)`. With `black-translucent` the app is drawn over the status bar and the home indicator, so
+  `ui/index.html`'s viewport says `viewport-fit=cover` (without it iOS insets the page and leaves strips around it) and
+  the layout lives inside those insets: `App.svelte`'s `.phone` pads left/right with `env(safe-area-inset-left/right)`,
+  `.ptop` the top and `.pnav` the bottom. In the installed app the page is the whole screen: `.phone`'s height is
+  `calc(var(--vh, 100dvh) - var(--bar, 0px))`, and `--vh` is only set while a keyboard covers a page it did not resize
+  (`keyboard.ts` `shellCss`). It used to be set from `visualViewport`/`innerHeight` always, and an installed app reports
+  an `innerHeight` short of what its screen shows, so the shell ended above the bottom edge — the strip the owner saw on
+  an iPhone 17 (L15 bug 2). `followViewport` also re-reads the window on `pageshow`, `orientationchange` and
+  `visibilitychange`, because a home-screen app comes back to the same window without a `resize`.
 - `ui/public/manifest.webmanifest`: name Hydro, `lang: "es"`, `display: "standalone"`, an explicit `id` `/` beside
   `start_url`/`scope` `/`, the colours of `--surface` and `--surface-lowest`, and three PNGs from the brand mark (192 and
   512 `any`, 512 `maskable`). The `id` is what lets Chrome and Android tell that a URL belongs to the installed app.
@@ -42,7 +50,15 @@ only iOS 16.4+ surface with Web Push, and it needs no store.
   (`platformOf` reads iPhone/iPad and Android from the user agent, iPadOS by its touch points), is not `standalone`
   (`display-mode` or `navigator.standalone`) and was not dismissed (`hydro.installHint.dismissed`).
   iPhone/iPad: "Compartir → Agregar a pantalla de inicio"; Android: an **Instalar** button that calls the deferred
-  prompt. "Ahora no" (or installing) closes it for good on that browser.
+  prompt. "Ahora no" (or installing) closes it for good on that browser. On an iPhone the card says a second line
+  (`hintNote`): the installed app asks for a code of its own, because iOS keeps its storage apart from Safari's.
+- **The installed app has no session of its own** (L15 bug 4: paired in Safari, added to the home screen, asked to sign
+  in again). `ui/src/lib/PhonePair.svelte`, the phone's first screen with no session, is its own lazy chunk: in the
+  installed app (`installedNeedsCode` in `pwa.ts`) it shows `LinkMachine.svelte` with `url={location.origin}` and
+  `standalone`, so the screen asks only for the code — `sameMachine` hides the address field — above a line explaining
+  that the computer gives a new one (Ajustes › Dispositivos › Vincular un teléfono) and that it serves once. Its back
+  button falls back to the browser's sign-in screen (`SignIn.svelte`), where a hand-pasted owner token still works.
+  Pairing is unchanged: a 5-minute single-use code, never the owner token.
 
 Check it with a scratch hydrod (build-and-test.md) at 390 px, iPhone user agent: the manifest is detected, the worker is
 `activated` with scope `/`, Chrome reports no installability errors (`Page.getInstallabilityErrors`), and the hint is
@@ -56,6 +72,28 @@ user by looking at Android's Ajustes › Aplicaciones (a WebAPK is listed as Hyd
 **A phone showing an old build** (Ajustes without a row a newer build has) was a browser cache from before hydrod sent
 `no-cache` for the document, the worker and the manifest: a reload after the update is enough, and the worker still caches
 nothing of its own (L13).
+
+## The pairing screen with an iPhone keyboard (L15 bug 1)
+
+`LinkMachine.svelte` is the "Vincular un equipo" screen: a header with the machine it is pairing, the camera block (or
+the line that says this browser cannot scan here), and the card at the bottom with the fields. iOS lets the keyboard
+cover the page instead of resizing it, so the card and the field being typed in end up behind the keyboard and its
+accessory bar, and the page cannot scroll to them (`html, body { overflow: hidden }`). Two things keep the field visible:
+
+- `.body` is the form's own scroll container (`overflow: auto`, `scroll-padding-bottom` with the bottom inset). A field
+  that takes the focus (or that had it when the keyboard changed the visible area) is scrolled above the keyboard by
+  `viewport.ts`'s `revealInScroller`, which moves that container's `scrollTop` and never the page. `revealTop` is the
+  whole rule — the field's bottom plus a 16 px margin ends at the container's bottom, a field above the form's start
+  comes back down, a field in view moves nothing — and `ui/tests/viewport.test.ts` pins it.
+- A browser that is already on the machine it pairs with (the sign-in screen's "Vincular con un código", the installed
+  app) needs no address: `pairing.ts`'s `sameMachine` compares the host and its port (not the scheme: `tailscale serve`
+  puts https in front of the same daemon), and the address field gives way to "Este navegador ya está en <host>: solo
+  hace falta el código". A screen opened with no address (the Machines screen's **+**, pairing another machine) keeps
+  the field.
+
+Check it at 390×844 with an iPhone user agent: focus the code field, shrink the visible area to ~470 px, and the field
+stays inside it with the form's `scrollTop` moved (`revealInScroller`). Chromium cannot emulate iOS's split of a stable
+layout viewport and a shrinking visual viewport, so only a real iPhone confirms the iOS side.
 
 ## Notifications in the browser (Web Push, odd/tasks/browser-phone.md T4)
 
@@ -195,11 +233,17 @@ T4).
 - Layout: no page scroll (`html, body { overflow: hidden; overscroll-behavior: none }`), `.phone` height
   `var(--vh, 100dvh)` set from `visualViewport` (`keyboard.ts`), `env(safe-area-inset-*)` on each bar.
 
-## Not verified on a real phone (phase 18 L15, L17, L18)
+## Not verified on a real phone (phase 18 L15, L17, L18; browser-phone L15)
 
 Android WebView (including whether its Chromium is 111+ for `color-mix`, L11), a real long press, the IME and
-`visualViewport` behaviour under Gboard, safe areas, the Tauri title bar, screen readers, and "N more" on the
-NeedsYouCard. Browser checks dispatch a `contextmenu` and resize with CDP instead.
+`visualViewport` behaviour under Gboard, the Tauri title bar, screen readers, and "N more" on the NeedsYouCard. Browser
+checks dispatch a `contextmenu` and resize with CDP instead.
+
+The iPhone is the least covered: `Emulation.setSafeAreaInsetsOverride` proves the shell pads the four insets and fills
+the screen, but only a real iOS home-screen app confirms that iOS reports non-zero insets at all, that its `innerHeight`
+is the short one, that `100dvh` is the screen, that the keyboard does not resize the layout viewport, and that
+`visualViewport`'s resize arrives before the field is scrolled (L15, bugs 1, 2, 4; `display-mode: standalone` was
+stubbed for the check).
 
 ## WSL (phase 16 slices A-C)
 

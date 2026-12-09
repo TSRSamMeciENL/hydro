@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { appLabel, deviceLabel, normalizeCode, normalizeUrl, pairWith, parsePairing } from "./pairing";
+  import { appLabel, deviceLabel, normalizeCode, normalizeUrl, pairWith, parsePairing, sameMachine } from "./pairing";
   import { errorMessage } from "./api";
   import { tauriInvoke } from "./events";
+  import { revealInScroller } from "./viewport";
   import type { PairedEntry } from "./machines";
   import Icon from "./Icon.svelte";
 
@@ -11,6 +12,9 @@
     url = "",
     subtitle = "Escanea el código de tu ordenador",
     app = false,
+    /** The installed app with no session: the browser is on the machine that pairs it, and iOS keeps its storage apart
+     *  from Safari's, so all it types is a code of its own (browser-phone L15 bug 4). */
+    standalone = false,
     onlinked,
     oncancel,
   }: {
@@ -18,6 +22,7 @@
     subtitle?: string;
     /** The Android app: its native scanner reads the QR, and it links as "Hydro app". */
     app?: boolean;
+    standalone?: boolean;
     onlinked: (entry: PairedEntry) => void;
     oncancel: () => void;
   } = $props();
@@ -32,6 +37,31 @@
   let name = $state(label.name);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  /** The browser is already on the machine it pairs with: the address field would only ask for what the page knows. It is
+   *  decided from the address the screen opened with, so a typed one is never taken away mid-word. */
+  // svelte-ignore state_referenced_locally
+  const onThisMachine = sameMachine(url, location.origin);
+  let form = $state<HTMLDivElement>();
+
+  /** iOS's keyboard covers the page instead of resizing it: the form scrolls the field being typed into above it, when
+   *  the field takes the focus and again as the keyboard opens and changes the visible area (browser-phone L15 bug 1). */
+  function reveal(field: Element | null) {
+    if (field && form) revealInScroller(form, field, 16);
+  }
+
+  function revealFocused(ev?: FocusEvent) {
+    reveal((ev?.target as Element | null) ?? document.activeElement);
+  }
+
+  $effect(() => {
+    const view = window.visualViewport;
+    const again = () => {
+      const field = document.activeElement;
+      if (field && form?.contains(field)) reveal(field);
+    };
+    view?.addEventListener("resize", again);
+    return () => view?.removeEventListener("resize", again);
+  });
 
   type Detector = { detect(source: HTMLVideoElement): Promise<{ rawValue: string }[]> };
   const Barcode = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => Detector }).BarcodeDetector;
@@ -153,7 +183,7 @@
   <button class="icon-btn" aria-label="Volver" onclick={oncancel}><Icon name="i-back" size={20} /></button>
   <span class="t"><b>Vincular un equipo</b><span class="ps">{subtitle}</span></span>
 </header>
-<div class="body">
+<div class="body" bind:this={form} onfocusin={revealFocused}>
   {#if scanning}
     <div class="cam">
       <!-- svelte-ignore a11y_media_has_caption -->
@@ -172,11 +202,19 @@
     </div>
   {/if}
   <form class="pairsheet" onsubmit={link}>
-    <span class="label-l">En el ordenador: Ajustes › Dispositivos › Vincular un teléfono</span>
+    {#if standalone}
+      <span class="note">Hydro está instalado como app: iOS guarda su sesión aparte de la del navegador. En el ordenador, Ajustes › Dispositivos › <b>Vincular un teléfono</b>: escribe aquí el código nuevo. Sirve una vez y caduca en 5 minutos.</span>
+    {:else}
+      <span class="label-l">En el ordenador: Ajustes › Dispositivos › Vincular un teléfono</span>
+    {/if}
     <span class="muted">O escribe el código que muestra. Sirve una vez y caduca en 5 minutos; este teléfono recibe su propia clave, que puedes revocar desde el ordenador.</span>
-    <label class="field">Dirección del ordenador
-      <input bind:value={address} placeholder="100.125.66.87:7420" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" />
-    </label>
+    {#if onThisMachine}
+      <span class="muted">Este navegador ya está en <b>{location.host}</b>: solo hace falta el código.</span>
+    {:else}
+      <label class="field">Dirección del ordenador
+        <input bind:value={address} placeholder="100.125.66.87:7420" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" />
+      </label>
+    {/if}
     <label class="field">Código
       <input class="code" bind:value={code} placeholder="HYD-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" />
     </label>
@@ -196,7 +234,7 @@
   .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; }
   .ptop .t b { font-size: 15px; font-weight: 600; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptop .ps { font-size: 11.5px; line-height: 14px; color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+  .body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; scroll-padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
   .cam { flex: 1; min-height: 260px; position: relative; display: grid; place-items: center; overflow: hidden; background: linear-gradient(160deg, var(--surface-high), var(--surface-lowest)); }
   .cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .cam.idle { min-height: 160px; }
@@ -211,6 +249,8 @@
   .noscan { max-width: 340px; margin: 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; font-size: 13px; line-height: 19px; color: var(--on-surface-variant); }
   .pairsheet { background: var(--surface-low); border-radius: 28px 28px 0 0; padding: 16px 20px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
   .muted { font-size: 12px; line-height: 17px; color: var(--on-surface-variant); }
+  .note { font-size: 12px; line-height: 17px; color: var(--on-surface); background: var(--surface-high); border-radius: var(--r-sm); padding: 10px 12px; }
+  .note b, .muted b { font-weight: 600; color: var(--on-surface); }
   .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--on-surface-variant); }
   .field input { height: 48px; padding: 0 14px; border-color: var(--outline); font-size: 15px; }
   .field .code { font: 16px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }

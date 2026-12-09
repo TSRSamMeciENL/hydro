@@ -132,11 +132,27 @@ export function isStandalone(win: { matchMedia?: (query: string) => { matches: b
   return (win.matchMedia?.("(display-mode: standalone)").matches ?? false) || ios === true;
 }
 
+/**
+ * Whether the first screen with no session asks for a pairing code instead of offering the sign-in form: iOS gives a
+ * home-screen app its own storage, so a phone that paired in Safari opens the installed app with nothing, and the code
+ * it types is a new one from the computer (odd/tasks/browser-phone.md L15 bug 4). The Android app links its own
+ * machines through its own screen and never gets here.
+ */
+export function installedNeedsCode(o: { standalone: boolean; token: boolean; app: boolean }): boolean {
+  return o.standalone && !o.token && !o.app;
+}
+
 /** Which hint this page shows, if any: only a phone browser that can be installed, and only until it says no. */
 export function installHint(o: { platform: Platform; app: boolean; standalone: boolean; dismissed: boolean; prompt: boolean }): HintKind | null {
   if (o.app || o.standalone || o.dismissed) return null;
   if (o.platform === "ios") return "ios";
   return o.platform === "android" && o.prompt ? "install" : null;
+}
+
+/** The second line of the hint, for the browser whose rules need saying: an iPhone's home-screen app is a session of its
+ * own, so it asks for a code the first time it opens (browser-phone L15 bug 4); Android's shares the browser's. */
+export function hintNote(kind: HintKind): string | null {
+  return kind === "ios" ? "La app de la pantalla de inicio pide un código nuevo al abrirse: iOS la guarda aparte del navegador." : null;
 }
 
 /** Whether the hint was dismissed on this browser. */

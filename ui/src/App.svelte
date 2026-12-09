@@ -50,7 +50,9 @@
   const loadSettings = () => import("./lib/Settings.svelte");
   const loadAlerts = () => import("./lib/Alerts.svelte");
   const loadAgents = () => import("./lib/AgentsList.svelte");
-  const loadSignIn = () => import("./lib/SignIn.svelte");
+  // The phone's first screen with no session: the owner token in a browser tab, or a pairing code in the app installed on
+  // iOS, which keeps its own storage (browser-phone L15 bug 4). Its own chunk, so a normal load never holds it.
+  const loadFirstScreen = () => import("./lib/PhonePair.svelte");
   // A pairing link's screen is its own chunk: a normal first load never pairs a browser.
   const loadPairLink = () => import("./lib/PairLink.svelte");
   type Dialog = typeof import("./lib/dialog");
@@ -1038,7 +1040,7 @@
     {chunkFail(e)}
   {/await}
 {:else if !token && !app}
-  {#await loadSignIn() then view}<view.default onsignin={signIn} />{/await}
+  {#await loadFirstScreen() then view}<view.default onsignin={signIn} />{:catch e}{@render chunkFail(e)}{/await}
 {:else if phone}
   <div class="phone">
     {#if linking}
@@ -1487,10 +1489,14 @@
   /* Windows narrower than the three columns: same panel and rail, review views replace the console. */
   @media (pointer: coarse) { .keys { display: flex; } }
 
-  /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03). */
-  /* As tall as what the keyboard leaves visible (`--vh`, keyboard.ts); nothing in it scrolls the page. */
-  /* The phone screens sit on the same glowing backdrop as the desktop shell (artboard 08), never on a flat tone. */
-  .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); overflow: hidden; background:
+  /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03); nothing in
+     it scrolls the page. The phone screens sit on the same glowing backdrop as the desktop shell (artboard 08), never on
+     a flat tone. */
+  /* The installed app covers the screen under the status bar and the home indicator (`black-translucent`, index.html):
+     the bars pad the top and the bottom, and the shell keeps the screens clear of a landscape notch (browser-phone L15).
+     Its height is the keyboard's (`--vh`, keyboard.ts) or, with no keyboard, the window's own `100dvh`: an installed
+     app's `innerHeight` is short of what its screen shows, and a shell measured from it left a strip at the bottom. */
+  .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); overflow: hidden; background:
     radial-gradient(600px 420px at 12% 108%, color-mix(in srgb, var(--primary-container) 38%, transparent), transparent 70%),
     radial-gradient(520px 380px at 92% -8%, color-mix(in srgb, var(--secondary-container) 42%, transparent), transparent 70%),
     var(--surface-lowest); }
