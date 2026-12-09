@@ -17,6 +17,10 @@
    * browser's own subscription is not enough — hydrod may have refused it. */
   let subscribed = $state(loadSaved(localStorage) !== null);
 
+  /** The permission the browser reports. It is not a reactive fact — answering the prompt or changing the site's
+   * settings changes it without the page changing — so it is kept here and read again after a tap and on mount. */
+  let permission = $state<string>(typeof Notification === "undefined" ? "default" : Notification.permission);
+
   /** The page's own facts; `pwa.ts` owns what "a phone" and "installed" mean. */
   function facts(): Env {
     const notification = typeof Notification === "undefined" ? null : Notification;
@@ -27,12 +31,17 @@
       serviceWorker: !!sw,
       pushManager: typeof window.PushManager === "function",
       notification: !!notification,
-      permission: notification?.permission ?? "default",
+      permission,
       ios: platformOf(navigator.userAgent, navigator.maxTouchPoints) === "ios",
       standalone: isStandalone(window),
       owner,
       subscribed,
     };
+  }
+
+  /** What the browser reports right now, to be kept in `permission` after it may have changed. */
+  function permissionNow(): string {
+    return typeof Notification === "undefined" ? "default" : Notification.permission;
   }
 
   // The state is worked out from the page's own facts on every change of them, never kept from mount: App.svelte only
@@ -50,6 +59,8 @@
   }
 
   onMount(() => {
+    // The browser may have answered the prompt (or lost the permission) since this page was opened.
+    permission = permissionNow();
     // Only the two live states have a subscription to reconcile: one the browser made or dropped by itself, or a VAPID
     // key hydrod rotated under it. A page that cannot subscribe reconciles nothing.
     if (status !== "on" && status !== "off") return;
@@ -81,6 +92,9 @@
       problem = errorMessage(e);
       subscribed = loadSaved(localStorage) !== null;
     } finally {
+      // The tap may have answered the prompt: the permission is read again, so the row says "Permiso denegado"
+      // instead of staying "Desactivadas" until Ajustes is reopened.
+      permission = permissionNow();
       busy = false;
     }
   }

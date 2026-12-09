@@ -242,6 +242,10 @@ struct Inner {
     push: push::Push,
     /// Sends notifications to the devices' browsers.
     web_push: webpush::WebPush,
+    /// The notices waiting for each of those browsers ([`webpush::Queue`]).
+    web_queue: webpush::Queue,
+    /// How many browser pushes have been queued since the daemon started, for `queued_web_pushes`.
+    web_pushes: std::sync::atomic::AtomicUsize,
     /// GitHub sign-in, access and update state for this machine.
     updates: updates::Updates,
     /// Starts the file manager that opens a space path (`POST /api/spaces/{id}/reveal`).
@@ -357,6 +361,8 @@ impl Daemon {
                 helpers: helpers::Registry::default(),
                 push,
                 web_push,
+                web_queue: webpush::Queue::new(),
+                web_pushes: std::sync::atomic::AtomicUsize::new(0),
                 updates,
                 reveal: Mutex::new(Arc::new(reveal::Explorer)),
             }),
@@ -1243,17 +1249,17 @@ impl Daemon {
     }
 
     /// Pushes `notice` to every unrevoked device with a push token and to their browsers, at most [`push::CONCURRENCY`]
-    /// phones and [`webpush::CONCURRENCY`] browsers at once, when pushing is set up. The browsers are dispatched on
-    /// their own tasks, so a slow or failing push service never delays a phone or this worker's next notification. A
-    /// token FCM no longer knows and a subscription a push service no longer knows are dropped. Returns once every push
-    /// has started.
-    async fn push_notice(&self, notice: push::Notice, fcm: &Arc<tokio::sync::Semaphore>, web: &Arc<tokio::sync::Semaphore>) {
+    /// phones at once and one queued notice per browser ([`webpush::Queue`]), when pushing is set up. The browsers are
+    /// dispatched on their own tasks, so a slow or failing push service never delays a phone or this worker's next
+    /// notification. A token FCM no longer knows and a subscription a push service no longer knows are dropped.
+    /// Returns once every push is queued.
+    async fn push_notice(&self, notice: push::Notice, fcm: &Arc<tokio::sync::Semaphore>) {
         let notice = Arc::new(notice);
         let (targets, browsers) = {
             let devices = self.inner.devices.lock().await;
             (devices.push_targets(), devices.web_push_targets())
         };
-        self.push_web(&notice, browsers, web);
+        self.push_web(&notice, browsers);
         if targets.is_empty() {
             return;
         }
@@ -1292,9 +1298,22 @@ impl Daemon {
         subscription: webpush::Subscription,
         peer: Option<auth::Peer>,
     ) -> anyhow::Result<Option<devices::Subscribed>> {
-        let Some(subscribed) = self.inner.devices.lock().await.add_web_push(id, subscription)? else { return Ok(None) };
+        let (subscribed, previous) = {
+            let mut devices = self.inner.devices.lock().await;
+            let previous = devices.web_push_holder(&subscription.endpoint).filter(|held| held.id != id);
+            match devices.add_web_push(id, subscription)? {
+                Some(subscribed) => (subscribed, previous),
+                None => return Ok(None),
+            }
+        };
         if matches!(subscribed, devices::Subscribed::Added | devices::Subscribed::Replaced) {
-            self.audit("push.web.subscribe", AuditActor::Device { id, name: name.to_string() }, peer, json!({}));
+            self.audit("push.web.subscribe", AuditActor::Device { id, name: name.to_string() }, peer.clone(), json!({}));
+            // The browser left the device it was subscribed from, which is told so: the same event an explicit
+            // unsubscribe audits, never with the endpoint.
+            if let Some(previous) = previous {
+                let actor = AuditActor::Device { id: previous.id, name: previous.name };
+                self.audit("push.web.unsubscribe", actor, peer, json!({ "reason": "moved" }));
+            }
         }
         Ok(Some(subscribed))
     }
@@ -1309,15 +1328,13 @@ impl Daemon {
         Ok(Some(()))
     }
 
-    /// Dispatches `notice` to every unrevoked device's browsers, each on its own task and at most
-    /// [`webpush::CONCURRENCY`] at once, so a subscription that hangs or fails delays neither another browser nor the
-    /// phones. A subscription its push service no longer knows is dropped. Returns at once, once every push has started.
-    fn push_web(
-        &self,
-        notice: &Arc<push::Notice>,
-        browsers: Vec<(Uuid, webpush::Subscription)>,
-        limit: &Arc<tokio::sync::Semaphore>,
-    ) {
+    /// Dispatches `notice` to every unrevoked device's browsers, one task and one notice waiting per endpoint, at most
+    /// [`webpush::CONCURRENCY`] sends at once, so a subscription that hangs or fails delays neither another browser nor
+    /// the phones. A notice for a browser whose send is still in flight replaces the one waiting for it: the latest is
+    /// all its tag needs, and a flood of notices can never pile up a task per notice. A subscription its push service no
+    /// longer knows is dropped, and a device revoked (or a browser gone) by the time a send's turn comes gets nothing.
+    /// Returns at once, once every notice is queued.
+    fn push_web(&self, notice: &Arc<push::Notice>, browsers: Vec<(Uuid, webpush::Subscription)>) {
         if browsers.is_empty() {
             return;
         }
@@ -1325,20 +1342,29 @@ impl Daemon {
         // what a browser's payload says about its agent. The urgency follows the notice (`webpush::urgency`).
         let state = self.console(notice.console_id).and_then(|console| self.agent_of(&console)).map(|agent| agent.state);
         for (device_id, subscription) in browsers {
-            let (d, notice, limit) = (self.clone(), Arc::clone(notice), Arc::clone(limit));
             let endpoint = subscription.endpoint.clone();
+            self.inner.web_pushes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(slot) = self.inner.web_queue.push(&endpoint, Arc::clone(notice), state) else { continue };
+            let d = self.clone();
             tokio::spawn(async move {
-                let Ok(_permit) = limit.acquire_owned().await else { return };
-                if d.inner.web_push.send(device_id, &subscription, &notice, state).await != webpush::Outcome::Gone {
-                    return;
-                }
-                match d.inner.devices.lock().await.drop_web_push(device_id, &endpoint) {
-                    Ok(Some(device)) => {
-                        let actor = AuditActor::Device { id: device_id, name: device.name };
-                        d.audit("push.web.gone", actor, None, json!({ "reason": "gone" }));
+                while let Some((notice, state)) = d.inner.web_queue.take(&endpoint, &slot) {
+                    let _permit = d.inner.web_queue.permit().await;
+                    // Right before sending: the device may have been revoked, the browser unsubscribed, or the
+                    // endpoint moved to another device while this send waited for its turn.
+                    if !d.inner.devices.lock().await.holds_web_push(device_id, &endpoint) {
+                        continue;
                     }
-                    Ok(None) => {}
-                    Err(e) => tracing::warn!("cannot drop device {device_id}'s browser subscription: {e:#}"),
+                    if d.inner.web_push.send(device_id, &subscription, &notice, state).await != webpush::Outcome::Gone {
+                        continue;
+                    }
+                    match d.inner.devices.lock().await.drop_web_push(device_id, &endpoint) {
+                        Ok(Some(device)) => {
+                            let actor = AuditActor::Device { id: device_id, name: device.name };
+                            d.audit("push.web.gone", actor, None, json!({ "reason": "gone" }));
+                        }
+                        Ok(None) => {}
+                        Err(e) => tracing::warn!("cannot drop device {device_id}'s browser subscription: {e:#}"),
+                    }
                 }
             });
         }
@@ -1419,6 +1445,13 @@ impl Daemon {
     #[doc(hidden)]
     pub fn set_repaint_grace(&self, by: std::time::Duration) {
         *self.inner.repaint_grace.lock().unwrap() = by;
+    }
+
+    /// How many browser pushes have been queued since this daemon started; for tests, which wait for a notice to
+    /// reach the queue before they let a hung push service answer.
+    #[doc(hidden)]
+    pub fn queued_web_pushes(&self) -> usize {
+        self.inner.web_pushes.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Makes a `PermissionRequest` wait at most `by` for a phone's answer; for tests (production waits
@@ -1863,7 +1896,6 @@ async fn monitor_loop(inner: Weak<Inner>) {
 async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Receiver<DaemonEvent>) {
     use tokio::sync::broadcast::error::RecvError;
     let fcm = Arc::new(tokio::sync::Semaphore::new(push::CONCURRENCY));
-    let web = Arc::new(tokio::sync::Semaphore::new(webpush::CONCURRENCY));
     loop {
         let event = match events.recv().await {
             Ok(event) => event,
@@ -1879,7 +1911,7 @@ async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Rec
         // A console with a permission request waiting for the phone's answer offers it in the notification. The id is
         // looked up here, from the request the hook opened, so the event clients read carries nothing new.
         let approval = daemon.pending_approval(console_id);
-        daemon.push_notice(push::Notice { console_id, space_id, title, body, approval, priority }, &fcm, &web).await;
+        daemon.push_notice(push::Notice { console_id, space_id, title, body, approval, priority }, &fcm).await;
     }
 }
 

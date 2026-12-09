@@ -326,9 +326,12 @@ you rely on one.
 - Web Push: each record also holds `web_push: Vec<webpush::Subscription>` (`endpoint`, `p256dh`, `auth`), written by
   `add_web_push` (replacing the same endpoint's keys, and dropping that endpoint from every other device: it belongs
   to the browser that subscribed it last; bounded by `webpush::MAX_PER_DEVICE` and `MAX_TOTAL` through
-  `Subscribed::{Added, Replaced, Unchanged, Full}`), removed by `remove_web_push`/`drop_web_push` (a push service that
-  answered 404/410) and dropped with the device by `revoke`. Every browser of every unrevoked device comes from
-  `web_push_targets`. Never listed: `GET /api/devices` shows the `Device` fields only.
+  `Subscribed::{Added, Replaced, Unchanged, Full}`; a browser that moves takes a place instead of adding one, so only
+  an endpoint the daemon does not hold counts against `MAX_TOTAL`), removed by `remove_web_push`/`drop_web_push` (a
+  push service that answered 404/410) and dropped with the device by `revoke`. Every browser of every unrevoked device
+  comes from `web_push_targets`; `web_push_holder` names the device that would lose an endpoint to another, and
+  `holds_web_push(id, endpoint)` answers what a queued send re-checks. Never listed: `GET /api/devices` shows the
+  `Device` fields only.
 - Saves are atomic (`.json.tmp` + rename) and roll back in memory on failure. `rfc3339` (`:199`) gives
   millisecond UTC.
 
@@ -393,7 +396,8 @@ you rely on one.
   only), else not configured. The local file is re-read when its mtime or size changes. `use_sealed_for_tests` is a
   test seam, never reachable from the CLI or HTTP. `MESSAGE_MAX` 4000
   bytes. `TITLE_MAX` 200. `TOKEN_MAX` 4096. `CONCURRENCY` 4 phones (the browsers have their own dispatch on their own
-  tasks, `webpush::CONCURRENCY`, so a push service that hangs delays no phone and no later notification). `TIMEOUT` 15 s.
+  tasks, one notice waiting per endpoint and `webpush::CONCURRENCY` sends at once, so a push service that hangs delays
+  no phone and no later notification). `TIMEOUT` 15 s.
   Access tokens renew 60 s before
   expiry.
 - `Transport` trait (`:47`); `Google` uses reqwest with rustls. `ServiceAccount::parse` never quotes the file.
@@ -439,6 +443,18 @@ you rely on one.
   another host; `Gone` (404/410) drops the subscription and audits `push.web.gone`; any other refusal (a 403, say) is
   `Failed` and keeps the subscription, because only 404/410 mean the service forgot it; a send that fails logs `web
   push to device <id> …` with the status only, never the endpoint.
+- `Queue`/`Slot` (`lib.rs` `push_web`): at most one notice waiting per endpoint and one task driving it, so a flood of
+  notices starts tasks bounded by the subscriptions (`MAX_TOTAL`), never by the notices. `push(endpoint, notice,
+  state)` stores the newest notice (replacing the one queued there, which the notification's tag makes irrelevant) and
+  answers `Some(slot)` only when nothing was running, so the caller spawns exactly one task per endpoint; `take` gives
+  that task the notice to send now and forgets the slot when nothing waits (the next notice starts a new task);
+  `permit` is [`CONCURRENCY`]. The loop re-checks `devices::holds_web_push(id, endpoint)` right before every send: a
+  device revoked, a browser unsubscribed or an endpoint moved while the send waited gets nothing.
+- `lib.rs` `queued_web_pushes()` (doc hidden) counts the pushes queued since start, which is how `tests/webpush.rs`
+  knows a notice reached the queue before it lets a hung push service answer (3 tests: the flood, the latest notice, a
+  revocation with sends queued).
+- `lib.rs` `add_web_push` audits `push.web.unsubscribe` with `{"reason": "moved"}` for the device that loses an
+  endpoint to another, never with the endpoint.
 
 ## updates.rs — in-app updates
 

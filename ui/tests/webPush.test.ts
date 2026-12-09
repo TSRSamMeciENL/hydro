@@ -342,3 +342,19 @@ test("an owner never sees the switch: Ajustes works the state out again when the
   assert.doesNotMatch(component, /\$state<State>\(webPushState/, "never worked out once and kept");
   assert.match(component, /owner,/, "the owner is one of those facts");
 });
+
+// N2 (browser-phone T4, a regression the independent verify found): `Notification.permission` is not a reactive fact
+// of the page, so a state worked out only from it never moves after the prompt is answered — the row stayed
+// "Desactivadas" instead of "Permiso denegado" until Ajustes was reopened. The permission is therefore kept in $state.
+test("a denied prompt turns the row into 'Permiso denegado' without reopening Ajustes", () => {
+  const component = readFileSync(new URL("../src/lib/WebPushSetting.svelte", import.meta.url), "utf8");
+  /** The body of the first function starting with `signature`. */
+  const bodyOf = (signature: RegExp) => component.match(signature)?.[1] ?? "";
+  assert.match(component, /let permission = \$state[<(]/, "the permission the browser reports is kept in $state");
+  const facts = bodyOf(/function facts\(\): Env \{([\s\S]*?)\n  \}/);
+  assert.match(facts, /\bpermission,/, "the state is one of the page's facts");
+  assert.doesNotMatch(facts, /Notification\.permission/, "never read live, where nothing recomputes the state");
+  // Refreshed after the tap that may have answered the prompt, and when the page opens.
+  assert.match(bodyOf(/async function toggle\(\) \{([\s\S]*?)\n  \}/), /permission = permissionNow\(\)/, "refreshed after enable/disable");
+  assert.match(bodyOf(/onMount\(\(\) => \{([\s\S]*?)\n  \}\);/), /permission = permissionNow\(\)/, "refreshed on mount");
+});

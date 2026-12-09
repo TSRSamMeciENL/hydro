@@ -12,7 +12,7 @@ use std::time::Duration;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use futures_util::future::BoxFuture;
-use hydro_proto::{ApiError, AuditActor, AuditEvent, DaemonEvent};
+use hydro_proto::{ApiError, AuditActor, AuditEvent, DaemonEvent, NotifyPriority};
 use hydrod::push::Reply;
 use hydrod::webpush::{Request, Transport, P256DH_LEN};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_128_GCM};
@@ -545,4 +545,227 @@ async fn revoking_a_device_drops_its_browsers() {
     // A revoked device cannot bring its browser back.
     let res = subscribe(&srv, &key, browser.subscription(APPLE)).send().await.unwrap();
     assert_eq!(res.status(), 401);
+}
+
+#[tokio::test]
+async fn a_browser_that_moves_to_another_device_takes_a_place_instead_of_adding_one() {
+    let (_d, dir) = common::tempdir();
+    let fake = Arc::new(Fake::default());
+    let srv = start(&dir, &fake).await;
+    // The daemon's twenty browsers: four devices of five each.
+    let mut phones = Vec::new();
+    for device in 0..hydrod::webpush::MAX_TOTAL / hydrod::webpush::MAX_PER_DEVICE {
+        phones.push(srv.daemon.register_device(&format!("phone {device}"), "ios").await.unwrap());
+    }
+    let browser = Browser::new();
+    let endpoint = |device: usize, n: usize| format!("https://fcm.googleapis.com/wp/{device}-{n}");
+    for (device, (_, key)) in phones.iter().enumerate() {
+        for n in 0..hydrod::webpush::MAX_PER_DEVICE {
+            subscribed(&srv, key, browser.subscription(&endpoint(device, n))).await;
+        }
+    }
+    assert_eq!(stored(&dir).iter().map(|(_, s)| s.len()).sum::<usize>(), hydrod::webpush::MAX_TOTAL);
+
+    // A fifth device the daemon has no room for moves browsers another device already has instead of adding one: the
+    // total stays where it was, so a move is no growth and must not answer 409.
+    let (tablet, tablet_key) = srv.daemon.register_device("iPad", "ios").await.unwrap();
+    for n in 0..hydrod::webpush::MAX_PER_DEVICE {
+        let res = subscribe(&srv, &tablet_key, browser.subscription(&endpoint(0, n))).send().await.unwrap();
+        assert_eq!(res.status(), 204, "a move adds no subscription");
+        assert_eq!(browsers_of(&dir, tablet.id).len(), n + 1);
+        assert_eq!(stored(&dir).iter().map(|(_, s)| s.len()).sum::<usize>(), hydrod::webpush::MAX_TOTAL);
+    }
+    // Its own bound still holds: the sixth browser has nowhere to go, even as a move.
+    let res = subscribe(&srv, &tablet_key, browser.subscription(&endpoint(1, 0))).send().await.unwrap();
+    assert_eq!(res.status(), 409);
+    assert_eq!(res.json::<ApiError>().await.unwrap().error, "demasiadas suscripciones de notificaciones");
+    assert_eq!(browsers_of(&dir, tablet.id).len(), hydrod::webpush::MAX_PER_DEVICE);
+
+    // The device that lost each browser is told so, without its endpoint.
+    let events = audit(&srv).await;
+    let moved: Vec<_> = events.iter().filter(|e| e.kind == "push.web.unsubscribe").collect();
+    assert_eq!(moved.len(), hydrod::webpush::MAX_PER_DEVICE);
+    let (loser, _) = &phones[0];
+    assert!(moved.iter().all(|e| e.actor == AuditActor::Device { id: loser.id, name: loser.name.clone() } && e.detail == json!({ "reason": "moved" })));
+    let text = serde_json::to_string(&events).unwrap() + &std::fs::read_to_string(dir.join("audit.jsonl")).unwrap();
+    assert!(!text.contains("fcm.googleapis.com/wp"), "never an endpoint: {text}");
+}
+
+/// A push service that answers nothing until the test releases it, as one in trouble does.
+struct Hung {
+    sent: Mutex<Vec<Request>>,
+    open: tokio::sync::watch::Sender<bool>,
+}
+
+impl Hung {
+    fn new() -> Self {
+        let (open, _) = tokio::sync::watch::channel(false);
+        Self { sent: Mutex::new(Vec::new()), open }
+    }
+
+    /// Every send that has started, in order.
+    fn started(&self) -> Vec<Request> {
+        self.sent.lock().unwrap().clone()
+    }
+
+    /// Answers every send still waiting, and every send after it.
+    fn release(&self) {
+        self.open.send(true).unwrap();
+    }
+}
+
+impl Transport for Hung {
+    fn send(&self, request: Request) -> BoxFuture<'static, anyhow::Result<Reply>> {
+        let mut open = self.open.subscribe();
+        self.sent.lock().unwrap().push(request);
+        Box::pin(async move {
+            loop {
+                if *open.borrow() {
+                    break;
+                }
+                if open.changed().await.is_err() {
+                    break;
+                }
+            }
+            Ok(Reply { status: 201, body: String::new() })
+        })
+    }
+}
+
+async fn start_hung(state: &Path, hung: &Arc<Hung>) -> common::TestServer {
+    common::start_with(hydrod::Config { web_push: hung.clone(), ..common::config(state) }).await
+}
+
+/// A notice of `title` on `console`, at `priority`.
+fn a_notice(console: Uuid, title: &str, priority: NotifyPriority) -> DaemonEvent {
+    DaemonEvent::Notify { console_id: console, space_id: Uuid::new_v4(), kind: "pi".into(), title: title.into(), body: "Terminó su turno".into(), priority }
+}
+
+#[tokio::test]
+async fn a_flood_of_notices_starts_one_send_per_browser_not_one_per_notice() {
+    let (_d, dir) = common::tempdir();
+    let hung = Arc::new(Hung::new());
+    let srv = start_hung(&dir, &hung).await;
+    // The daemon's twenty browsers, on a push service that never answers.
+    for device in 0..hydrod::webpush::MAX_TOTAL / hydrod::webpush::MAX_PER_DEVICE {
+        let (_, key) = srv.daemon.register_device(&format!("phone {device}"), "ios").await.unwrap();
+        for n in 0..hydrod::webpush::MAX_PER_DEVICE {
+            subscribed(&srv, &key, Browser::new().subscription(&format!("https://fcm.googleapis.com/wp/{device}-{n}"))).await;
+        }
+    }
+
+    // Thirty notices, one per turn of the push worker, with nothing answering in between; the last of them is a
+    // cancelled turn, a normal notice, so what comes out after the recovery says which notice it was.
+    let console = Uuid::new_v4();
+    for n in 0..30 {
+        let priority = if n == 29 { NotifyPriority::Normal } else { NotifyPriority::High };
+        srv.daemon.send_event(a_notice(console, &format!("aviso {n}"), priority));
+    }
+    // Every browser got every notice (`MAX_TOTAL` browsers, thirty notices), and every notice reached the queue.
+    for _ in 0..100 {
+        if srv.daemon.queued_web_pushes() >= 30 * hydrod::webpush::MAX_TOTAL {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(srv.daemon.queued_web_pushes(), 30 * hydrod::webpush::MAX_TOTAL);
+    assert_eq!(hung.started().len(), hydrod::webpush::MAX_TOTAL, "one send in flight per browser, not one per notice");
+
+    // The service recovers. What a browser still needs is the latest notice only, so the whole flood is at most the
+    // one in flight plus the queued one per browser: never one push per notice, which is the 600 sends (and, unbounded
+    // at a notice a second, the ever-growing queue of tasks) this keeps from happening.
+    hung.release();
+    let mut settled = 0;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let started = hung.started().len();
+        if started == settled && started > hydrod::webpush::MAX_TOTAL {
+            break;
+        }
+        settled = started;
+    }
+    let pushed = hung.started();
+    assert!(pushed.len() <= 2 * hydrod::webpush::MAX_TOTAL, "{} sends for 30 notices and 20 browsers", pushed.len());
+    assert!(pushed[hydrod::webpush::MAX_TOTAL..].iter().all(|r| r.urgency == "normal"), "the latest notice is the one that goes out");
+}
+
+#[tokio::test]
+async fn when_the_push_service_recovers_only_the_latest_queued_notice_goes_out() {
+    let (_d, dir) = common::tempdir();
+    let hung = Arc::new(Hung::new());
+    let srv = start_hung(&dir, &hung).await;
+    let (_, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    subscribed(&srv, &key, Browser::new().subscription(APPLE)).await;
+
+    let console = Uuid::new_v4();
+    srv.daemon.send_event(a_notice(console, "primero", NotifyPriority::High));
+    for _ in 0..100 {
+        if hung.started().len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(hung.started().len(), 1, "the first notice is on its way and never answered");
+
+    // Two questions and then a cancelled turn while nothing answers: each replaces the notice waiting for that
+    // browser, which is all a tag makes it need.
+    for (title, priority) in [("segundo", NotifyPriority::High), ("tercero", NotifyPriority::High), ("cuarto", NotifyPriority::Normal)] {
+        srv.daemon.send_event(a_notice(console, title, priority));
+    }
+    for _ in 0..100 {
+        if srv.daemon.queued_web_pushes() >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(srv.daemon.queued_web_pushes(), 4, "every notice reached the queue");
+
+    hung.release();
+    for _ in 0..100 {
+        if hung.started().len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let pushed = hung.started();
+    assert_eq!(pushed.len(), 2, "the one in flight and the latest, never the two it replaced");
+    assert_eq!(pushed[0].urgency, "high");
+    assert_eq!(pushed[1].urgency, "normal", "the latest notice (a cancelled turn) is the one that goes out");
+}
+
+#[tokio::test]
+async fn revoking_a_device_stops_the_pushes_it_had_queued() {
+    let (_d, dir) = common::tempdir();
+    let hung = Arc::new(Hung::new());
+    let srv = start_hung(&dir, &hung).await;
+    let (phone, key) = srv.daemon.register_device("iPhone", "ios").await.unwrap();
+    for endpoint in [APPLE, FCM] {
+        subscribed(&srv, &key, Browser::new().subscription(endpoint)).await;
+    }
+
+    let console = Uuid::new_v4();
+    srv.daemon.send_event(a_notice(console, "primero", NotifyPriority::High));
+    for _ in 0..100 {
+        if hung.started().len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(hung.started().len(), 2, "both browsers of the device have a send in flight");
+    // A second notice waits for both of them while the device is revoked.
+    srv.daemon.send_event(a_notice(console, "segundo", NotifyPriority::High));
+    for _ in 0..100 {
+        if srv.daemon.queued_web_pushes() >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(srv.daemon.queued_web_pushes(), 4);
+    assert_eq!(srv.delete(&format!("/api/devices/{}", phone.id)).send().await.unwrap().status(), 204);
+
+    // Nothing more starts for a device that no longer holds those browsers.
+    hung.release();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(hung.started().len(), 2, "a revoked device's browsers get nothing more");
 }

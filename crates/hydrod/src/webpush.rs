@@ -430,6 +430,81 @@ fn unprotect(sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(sealed.to_vec())
 }
 
+/// At most one notice waiting per browser endpoint (odd/tasks/browser-phone.md T3/T4): a notice for an endpoint whose
+/// send is still in flight replaces the one queued for it, because a notification's tag makes only the latest one
+/// matter to that browser. The tasks a flood of notices starts are therefore bounded by the subscriptions
+/// ([`MAX_TOTAL`], the same number [`CONCURRENCY`] lets through at once), never by the notices.
+pub struct Queue {
+    slots: Mutex<std::collections::HashMap<String, Arc<Slot>>>,
+    /// One send at a time per permit: [`CONCURRENCY`] at once, so no browser waits for another's push service.
+    limit: tokio::sync::Semaphore,
+}
+
+/// One endpoint's slot: the notice waiting for it and the task that owns it.
+#[derive(Default)]
+pub struct Slot {
+    queued: Mutex<Queued>,
+}
+
+#[derive(Default)]
+struct Queued {
+    /// The newest notice still to go out and the agent state its payload reports.
+    next: Option<(Arc<Notice>, Option<AgentState>)>,
+    /// A task drives this endpoint: it takes `next`, sends it, and loops while newer notices arrive.
+    running: bool,
+}
+
+impl Default for Queue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Queue {
+    pub fn new() -> Self {
+        Self { slots: Mutex::new(std::collections::HashMap::new()), limit: tokio::sync::Semaphore::new(CONCURRENCY) }
+    }
+
+    /// Queues `notice` for `endpoint`, replacing any notice still waiting there. `Some(slot)` when the caller must
+    /// spawn the task that drives this endpoint (nothing was sending to it yet); `None` when a task already owns it and
+    /// will take this notice itself.
+    pub fn push(&self, endpoint: &str, notice: Arc<Notice>, state: Option<AgentState>) -> Option<Arc<Slot>> {
+        let mut slots = self.slots.lock().unwrap();
+        let slot = Arc::clone(slots.entry(endpoint.to_string()).or_default());
+        let was_running = {
+            let mut queued = slot.queued.lock().unwrap();
+            queued.next = Some((notice, state));
+            let running = queued.running;
+            queued.running = true;
+            running
+        };
+        if was_running {
+            return None;
+        }
+        Some(slot)
+    }
+
+    /// The notice to send now for `endpoint`, or `None` when nothing waits for it: the slot is forgotten then, so the
+    /// next notice starts a new task.
+    pub fn take(&self, endpoint: &str, slot: &Arc<Slot>) -> Option<(Arc<Notice>, Option<AgentState>)> {
+        let mut slots = self.slots.lock().unwrap();
+        let mut queued = slot.queued.lock().unwrap();
+        if let Some(next) = queued.next.take() {
+            return Some(next);
+        }
+        queued.running = false;
+        if slots.get(endpoint).is_some_and(|held| Arc::ptr_eq(held, slot)) {
+            slots.remove(endpoint);
+        }
+        None
+    }
+
+    /// This send's turn at the push services: at most [`CONCURRENCY`] at once.
+    pub async fn permit(&self) -> tokio::sync::SemaphorePermit<'_> {
+        self.limit.acquire().await.expect("the queue's semaphore is never closed")
+    }
+}
+
 /// Web Push to the browsers of this machine's paired devices.
 pub struct WebPush {
     state_dir: std::path::PathBuf,
