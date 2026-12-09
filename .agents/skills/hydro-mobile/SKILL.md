@@ -69,10 +69,10 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 
 ## Pitfalls (from incidents)
 
-All of them, with phase/Log ids: `references/pitfalls.md`. Never break these: keep `--vh` and the inset padding so the
-keyboard never covers the WebView (phase13 L13); the Agentes tab probes every machine (phase13 L13); the phone's
-`in_use` size never loses to another client (phase13 L22, L35); swipes go through `term.scrollLines` (phase14); 121.07
-of 145.20 KiB used before upstream v0.2.7, so phone views stay lazy (phase16 L26, phase 18 L18).
+All of them, with phase/Log ids: `references/pitfalls.md`. Never break these: `--vh` and the inset padding keep the
+keyboard off the WebView (phase13 L13); the Agentes tab probes every machine (phase13 L13); the phone's `in_use` size
+never loses to another client (phase13 L22, L35); swipes go through `term.scrollLines` (phase14); 121.07 of 145.20 KiB
+used, so phone views stay lazy (phase16 L26, phase 18 L18).
 
 ## WSL (phase 16 slices A-C)
 

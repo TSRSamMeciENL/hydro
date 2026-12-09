@@ -7,7 +7,7 @@ description: "Trigger: UI design, styling, CSS, tokens, colors, icons, component
 
 ## Activation
 
-Load before you touch `ui/src/**` styles or markup, icons, `apps/desktop/icons-src/**`, or `design/**`. Full token table,
+Load before touching `ui/src/**` styles or markup, icons, `apps/desktop/icons-src/**`, or `design/**`. Full token table,
 props and symbols: `references/tokens-and-components.md`; incidents: `references/pitfalls.md`.
 New screens start as a gentle-design canvas in `design/<slug>/` (workflow: reference §10).
 Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
@@ -23,7 +23,7 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 2. **Use tokens, never raw hex.** Colors come from `var(--…)` roles (`ui/src/app.css:5-43`), radii from `--r-*`
    (`:44-49`), fonts from `--font`/`--mono` (`:50-51`), density from `--row`/`--strip`/`--status`/`--p-*` (`:54-62`),
    the editor's own (`:65-73`). Raw hex only for brand assets and the documented exceptions (reference §1). Never
-   invent a token in a component; add it to `:root` if truly new.
+   invent a token in a component; add it to `:root` when new.
 3. **System fonts only.** Base `13px/19px var(--font)` (`ui/src/app.css:85`; 14/20 before phase 18 T3); type scale
    `.label-s` (600 11/16 `--mono`, chrome labels, counters, paths) `.label-m/.label-l/.title-m/.title-l` (`:113-117`).
    Code and terminals use `--mono`.
@@ -39,8 +39,8 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 6. **Icons from sprites.** `<Icon name="i-…">` only. First-load symbols live in `ui/src/lib/Sprite.svelte`; symbols
    used only by lazy views go in `ui/public/sprite-lazy.svg` (fetched on mount, `ui/src/App.svelte:678`); file-type
    icons in lazy `ui/src/lib/fileIcons.ts`. Without `label` an icon is decorative (`ui/src/lib/Icon.svelte:6`).
-7. **First-load JS ≤ 145.20 KiB gzip** (raised 20 % in the SamDev merge; 121.07 used before upstream v0.2.7: about 24 KiB
-   left). New UI goes in a lazy chunk: `const loadX = () => import("./lib/X.svelte")` + `{#await}` **with a `{:catch}`**
+7. **First-load JS ≤ 145.20 KiB gzip** (raised 20 % in the SamDev merge; 121.07 used before upstream v0.2.7). New UI
+   goes in a lazy chunk: `const loadX = () => import("./lib/X.svelte")` + `{#await}` **with a `{:catch}`**
    (`ui/tests/lazyChunks.test.ts`, phase 18 L8).
 8. **Markdown is untrusted.** Render only through `renderMarkdown` (`ui/src/lib/markdown.ts`): all text escaped,
    links http/https/mailto only, images http/https with `referrerpolicy="no-referrer"`, heading ids `md-`. Never feed
@@ -93,12 +93,12 @@ closes, focus back after (`Sheet.svelte`, `Ask.svelte`). Never open the phone ke
 
 - `cd ui && npm test` and `npm run check` (`ui/package.json`) — 0 errors, 0 warnings.
 - Budget: `npm run build`, then the node one-liner in `../hydro-architecture/references/build-and-test.md`; compare
-  deltas measured the same way; budget 145.20 KiB.
+  deltas measured the same way.
 - Browser checks with **ego lite**, never headless Edge (phase 9 L3): 1440×900, ~900 px, 390×844, the 760/761 boundary;
   no page-level scroll at 360/412 px. Throwaway hydrod, never the user's at 127.0.0.1:7420.
 
 ## Pitfalls (real incidents)
 
 All incidents with phase/Log ids: `references/pitfalls.md`. Four to keep in mind: budget overflow forced late
-lazy-chunk moves, so design lazy from the start (about 24 KiB of 145.20 KiB left after the SamDev merge); narrow desktop
-modes squeezed at 761–999 px; the phone page scrolled sideways; idle agents shown as "Te necesita".
+lazy-chunk moves, so design lazy from the start; narrow desktop modes squeezed at 761–999 px; the phone page scrolled
+sideways; idle agents shown as "Te necesita".

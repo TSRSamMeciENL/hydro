@@ -60,7 +60,7 @@ State dir: `--state-dir`, default `%APPDATA%\hydro`; file list in `references/re
    reports.
 4. `master` is the only long-lived branch; feature branches merge back and are deleted (phase 9 L1-L2).
 5. UI: no new npm dependencies, no web fonts, no UI library; first-load JS ≤ **145.20 KiB** gzip (raised 20 % in the
-   SamDev merge; 121.07 used before upstream v0.2.7; measure after touching the UI). New UI goes in a lazy chunk whose `{#await}` has a
+   SamDev merge; 121.07 used before upstream v0.2.7). New UI goes in a lazy chunk whose `{#await}` has a
    `{:catch}` (`ui/tests/lazyChunks.test.ts`; a failed chunk must never leave a blank screen, phase 18 L8).
 6. Browser checks use ego lite (ego-browser), not headless Edge (phase 9 L3, L5).
 7. Every new API error is a specific `{"error": "<text>"}`; never a bare `internal error` for a user-actionable

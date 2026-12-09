@@ -64,9 +64,10 @@ tabs: `references/layout.md`; internals: `references/tauri-app.md`; incidents: `
 
 - Never touch the user's running app or hydrod (127.0.0.1:7420, `%APPDATA%\hydro`, identifier `ec.perseo.hydro`).
 - Never print environment variables or dump `HKCU\Environment`.
-- Keep the 6 window commands; a change updates `tests/capabilities.rs` too.
+- Keep the 6 window commands; a change updates `tests/capabilities.rs`.
 - Inside the app show only native notifications (`showsToast`, `events.ts`).
-- New desktop UI pieces load lazily; first-load JS budget 145.20 KiB (+20 % in the SamDev merge), 121.56 used after merging upstream v0.2.5.
+- New desktop UI pieces load lazily; first-load JS budget 145.20 KiB (+20 % in the SamDev merge), 121.56 used after
+  upstream v0.2.5.
 - No new dependencies; only `master` is long-lived.
 
 ## Decision table
