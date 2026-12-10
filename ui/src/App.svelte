@@ -1492,14 +1492,22 @@
   /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03); nothing in
      it scrolls the page. The phone screens sit on the same glowing backdrop as the desktop shell (artboard 08), never on
      a flat tone. */
-  /* The installed app covers the screen under the status bar and the home indicator (`black-translucent`, index.html):
-     the bars pad the top and the bottom, and the shell keeps the screens clear of a landscape notch (browser-phone L15).
-     Its height is the keyboard's (`--vh`, keyboard.ts) or, with no keyboard, the window's own `100dvh`: an installed
-     app's `innerHeight` is short of what its screen shows, and a shell measured from it left a strip at the bottom. */
+  /* The phone shell is the window the browser reports and pads itself with the four safe areas: a long-press notch
+     in landscape, and the home indicator at the bottom. It used to draw under the status bar too
+     (`black-translucent`, browser-phone L15), which iOS 26+ answers with its own blur over the page and a layout box
+     short of the screen (L18), so index.html no longer asks for it. Its height is the keyboard's (`--vh`,
+     keyboard.ts) or, with no keyboard, the window's own `100dvh`: an installed app's `innerHeight` is short of what
+     its screen shows, and a shell measured from it left a strip at the bottom. */
   .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); overflow: hidden; background:
     radial-gradient(600px 420px at 12% 108%, color-mix(in srgb, var(--primary-container) 38%, transparent), transparent 70%),
     radial-gradient(520px 380px at 92% -8%, color-mix(in srgb, var(--secondary-container) 42%, transparent), transparent 70%),
     var(--surface-lowest); }
+  /* The installed app has no browser bars that could make the large viewport taller than the visible area, so its own
+     window is `100vh` — and `dvh` is the one unit iOS can still report uninitialised on a cold start (browser-phone
+     L18), which left the shell short of the bottom edge until the phone was rotated. */
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    .phone { height: calc(var(--vh, 100vh) - var(--bar, 0px)); }
+  }
   /* The compact phone header (hydro-floating S13): 44 px, a 15 px one-line title with ellipsis, an 11.5 px subtitle
      and 34 px back/menu buttons. */
   .ptop { display: flex; align-items: center; gap: 2px; min-height: calc(var(--p-top-compact) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 6px 0 2px; border-bottom: var(--hair); flex: none; min-width: 0; }

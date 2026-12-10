@@ -33,4 +33,9 @@
 <style>
   /* As tall as the window the browser reports, and clear of a landscape notch, exactly like App's `.phone` shell. */
   .pair { display: flex; flex-direction: column; height: calc(100dvh - var(--bar, 0px)); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+  /* The installed app pairs on this very screen, and its own window is `100vh` (`dvh` can still arrive uninitialised,
+     browser-phone L18): the code card must not sit above a strip at the bottom. */
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    .pair { height: calc(100vh - var(--bar, 0px)); }
+  }
 </style>
