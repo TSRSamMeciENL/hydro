@@ -40,10 +40,13 @@ test("the page is the screen the system gives the app, never drawn under the sta
 test("the phone shell fills the screen and pads the four safe areas", () => {
   const shell = decls(app, ".phone");
   assert.match(shell, /height: calc\(var\(--vh, 100dvh\) - var\(--bar, 0px\)\)/, "the keyboard's height, else the window's own");
-  // In an installed app there are no browser bars to make the large viewport bigger than the visible one, and `dvh`
-  // is the one unit iOS can still report uninitialised on a cold start (L18): the installed shell is `100vh`.
+  // An installed iPhone app measured a 402 × 812 window under a 402 × 874 screen (L21), where `100vh` is the screen
+  // and pushed the bottom nav 62 px off it (L22): the installed shell is the window the page measured (`--win`).
   const standalone = /@media \(display-mode: standalone\)[^{]*\{([\s\S]*?)\n  \}/.exec(style(app))?.[1] ?? "";
-  assert.match(standalone, /\.phone \{[^}]*height: calc\(var\(--vh, 100vh\) - var\(--bar, 0px\)\)/, "the installed shell takes the whole window");
+  assert.match(standalone, /\.phone \{[^}]*height: calc\(var\(--vh, var\(--win, 100dvh\)\) - var\(--bar, 0px\)\)/, "the installed shell is the measured window");
+  assert.doesNotMatch(style(app) + style(pair), /100vh/, "never the screen's 100vh");
+  assert.match(standalone, /\.ptop \{[^}]*padding-top: calc\(env\(safe-area-inset-top\) \+ 24px\)/, "the title sits below iOS's own top-edge blur");
+  assert.match(readFileSync(new URL("../src/lib/keyboard.ts", import.meta.url), "utf8"), /setProperty\("--win", `\$\{w\.innerHeight\}px`\)/, "the window is measured on every viewport change");
   assert.match(shell, /padding-left: env\(safe-area-inset-left\)/, "a landscape notch never covers the screens");
   assert.match(shell, /padding-right: env\(safe-area-inset-right\)/);
   assert.match(decls(app, ".ptop"), /env\(safe-area-inset-top\)/, "the top bar clears the status bar");

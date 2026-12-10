@@ -56,6 +56,8 @@ const size = (w: Window): Size => ({ width: w.innerWidth, height: w.visualViewpo
  *  the page itself unscrolled (focus scrolls it into view). */
 export function followViewport(w: Window, root: HTMLElement): () => void {
   const update = () => {
+    // The window itself, for the installed app's shell: its `100vh` is the whole screen (browser-phone L22).
+    root.style.setProperty("--win", `${w.innerHeight}px`);
     const height = shellCss(w.visualViewport, w.innerHeight);
     if (height) root.style.setProperty("--vh", height);
     else root.style.removeProperty("--vh");

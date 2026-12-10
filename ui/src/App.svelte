@@ -1502,11 +1502,15 @@
     radial-gradient(600px 420px at 12% 108%, color-mix(in srgb, var(--primary-container) 38%, transparent), transparent 70%),
     radial-gradient(520px 380px at 92% -8%, color-mix(in srgb, var(--secondary-container) 42%, transparent), transparent 70%),
     var(--surface-lowest); }
-  /* The installed app has no browser bars that could make the large viewport taller than the visible area, so its own
-     window is `100vh` — and `dvh` is the one unit iOS can still report uninitialised on a cold start (browser-phone
-     L18), which left the shell short of the bottom edge until the phone was rotated. */
+  /* The installed app is the window the page measured (`--win`, keyboard.ts): an iPhone home-screen app measured a
+     402 × 812 window under a 402 × 874 screen (browser-phone L21), where `100vh` is the screen and put the bottom nav
+     62 px off it (L22), and `dvh` may still arrive unsettled on a cold start (L18). */
+  /* iOS 26+ blurs the top edge of an installed web app on its own: on the owner's iPhone the band reached ~80 pt from
+     the screen's top, ~18 pt into the window, and blurred the header's title while its subtitle stayed sharp (L22). The
+     installed app's top bar starts 24 px lower, so nothing to read sits under that band. */
   @media (display-mode: standalone), (display-mode: fullscreen) {
-    .phone { height: calc(var(--vh, 100vh) - var(--bar, 0px)); }
+    .phone { height: calc(var(--vh, var(--win, 100dvh)) - var(--bar, 0px)); }
+    .ptop { padding-top: calc(env(safe-area-inset-top) + 24px); min-height: calc(var(--p-top-compact) + env(safe-area-inset-top) + 24px); }
   }
   /* The compact phone header (hydro-floating S13): 44 px, a 15 px one-line title with ellipsis, an 11.5 px subtitle
      and 34 px back/menu buttons. */
