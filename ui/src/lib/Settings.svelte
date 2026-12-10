@@ -56,6 +56,9 @@
   // "Notificaciones en este navegador" (browser-phone T4) is its own lazy chunk too: a phone that never opens Ajustes
   // needs none of the subscription code.
   const loadWebPush = () => import("./WebPushSetting.svelte");
+  // "Diagnóstico de pantalla" (browser-phone L18) is its own lazy chunk: the numbers an installed iPhone app reports
+  // are only needed when the owner goes looking for them.
+  const loadDiagnostics = () => import("./ScreenDiagnostics.svelte");
   // svelte-ignore state_referenced_locally
   let tab = $state<"general" | "commands" | "updates" | "devices">(initialTab);
   let devices = $derived(!phone && tab === "devices");
@@ -210,6 +213,11 @@
         {/each}
       </div>
       <p class="note">Vincular, olvidar y Procesos siguen en el menú ⋮ de cada equipo.</p>
+      <!-- What the installed app's window actually is (browser-phone L18): the owner's next iPhone test reports these
+           numbers instead of a screenshot. Its own lazy chunk, like the notifications above. -->
+      {#await loadDiagnostics() then view}
+        <view.default />
+      {:catch e}<div class="alert" role="alert">{errorMessage(e)}</div>{/await}
       <!-- The phone shows the paired PC's update state here, read-only (S7); no tab strip on a page. -->
       {#if token}
         {#await loadUpdates() then view}

@@ -64,7 +64,7 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
 ## How to test / verify
 
 - `npm test -w ui` and `npm run check -w ui`; mobile logic: `ui/tests/{mobile,app,keyboard,directInput,terminalSize,touch,pairing,machines,agents}.test.ts`;
-  PWA: `pwa.test.ts`, `pwaAssets.test.ts`, `viewport.test.ts`, `iosStandalone.test.ts`.
+  PWA: `pwa.test.ts`, `pwaAssets.test.ts`, `viewport.test.ts`, `iosStandalone.test.ts`, `screenInfo.test.ts`.
 - `cargo test --manifest-path apps/mobile/src-tauri/Cargo.toml` pins capabilities.
 - Browser: ego lite at 360/390/412 px with touch against a scratch hydrod (own `--state-dir`, free `--port`,
   `HYDRO_HOOKS_HOME`), never 7420. No overflow.

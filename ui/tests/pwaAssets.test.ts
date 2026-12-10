@@ -94,7 +94,9 @@ test("index.html links the manifest, the Apple touch icon and the standalone fla
   assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest" \/>/);
   assert.match(html, /<link rel="apple-touch-icon" href="\/icons\/apple-touch-icon\.png" \/>/);
   assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes" \/>/, "iOS 16.4 opens Web Push only in a home-screen app");
-  assert.match(html, /<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" \/>/);
+  // No status-bar-style meta: the installed app keeps the status bar area to iOS instead of drawing under it, where
+  // iOS 26+ paints its own blur over the page and the layout box stops short of the screen (browser-phone L18).
+  assert.doesNotMatch(html, /<meta name="apple-mobile-web-app-status-bar-style"/);
   assert.match(html, /<meta name="apple-mobile-web-app-title" content="Hydro" \/>/);
   const [w, h] = pngSize("icons/apple-touch-icon.png");
   assert.deepEqual([w, h], [180, 180]);

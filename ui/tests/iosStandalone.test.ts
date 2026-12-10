@@ -26,17 +26,24 @@ function decls(src: string, sel: string): string {
   return out.join("\n");
 }
 
-test("the page covers the whole screen: viewport-fit=cover, which black-translucent needs to hear about the insets", () => {
+test("the page is the screen the system gives the app, never drawn under the status bar", () => {
   const viewport = /<meta name="viewport" content="([^"]+)"/.exec(html)?.[1] ?? "";
   assert.match(viewport, /width=device-width/);
   assert.match(viewport, /initial-scale=1/);
   assert.match(viewport, /viewport-fit=cover/, "without it iOS insets the page and leaves strips around it");
-  assert.match(html, /apple-mobile-web-app-status-bar-style" content="black-translucent"/);
+  // black-translucent is what made the installed app draw under the status bar, and on iOS 26+ that is where the
+  // system paints its own blur/wash over the page (WebKit 332418, 334553) and where the layout box stops short of the
+  // screen (WebKit 323403). Without it iOS gives the app a viewport that starts below the status bar (L18).
+  assert.doesNotMatch(html, /<meta name="apple-mobile-web-app-status-bar-style"/, "the installed app keeps the status bar to itself");
 });
 
 test("the phone shell fills the screen and pads the four safe areas", () => {
   const shell = decls(app, ".phone");
   assert.match(shell, /height: calc\(var\(--vh, 100dvh\) - var\(--bar, 0px\)\)/, "the keyboard's height, else the window's own");
+  // In an installed app there are no browser bars to make the large viewport bigger than the visible one, and `dvh`
+  // is the one unit iOS can still report uninitialised on a cold start (L18): the installed shell is `100vh`.
+  const standalone = /@media \(display-mode: standalone\)[^{]*\{([\s\S]*?)\n  \}/.exec(style(app))?.[1] ?? "";
+  assert.match(standalone, /\.phone \{[^}]*height: calc\(var\(--vh, 100vh\) - var\(--bar, 0px\)\)/, "the installed shell takes the whole window");
   assert.match(shell, /padding-left: env\(safe-area-inset-left\)/, "a landscape notch never covers the screens");
   assert.match(shell, /padding-right: env\(safe-area-inset-right\)/);
   assert.match(decls(app, ".ptop"), /env\(safe-area-inset-top\)/, "the top bar clears the status bar");

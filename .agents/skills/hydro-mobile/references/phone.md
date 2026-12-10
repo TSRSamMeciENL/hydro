@@ -11,17 +11,28 @@ branch of `App.svelte`, and the plain modules `mobile.ts`, `sidebar.ts`, `machin
 A phone browser on `https://<name>.ts.net` (through `tailscale serve`) installs Hydro as a standalone app: that is the
 only iOS 16.4+ surface with Web Push, and it needs no store.
 
-- `ui/index.html` links `manifest.webmanifest`, `apple-touch-icon` and the three `apple-mobile-web-app-*` metas; the
-  status-bar style is `black-translucent`, which is why every phone top bar pads itself with
-  `env(safe-area-inset-top)`. With `black-translucent` the app is drawn over the status bar and the home indicator, so
-  `ui/index.html`'s viewport says `viewport-fit=cover` (without it iOS insets the page and leaves strips around it) and
-  the layout lives inside those insets: `App.svelte`'s `.phone` pads left/right with `env(safe-area-inset-left/right)`,
-  `.ptop` the top and `.pnav` the bottom. In the installed app the page is the whole screen: `.phone`'s height is
-  `calc(var(--vh, 100dvh) - var(--bar, 0px))`, and `--vh` is only set while a keyboard covers a page it did not resize
-  (`keyboard.ts` `shellCss`). It used to be set from `visualViewport`/`innerHeight` always, and an installed app reports
-  an `innerHeight` short of what its screen shows, so the shell ended above the bottom edge — the strip the owner saw on
-  an iPhone 17 (L15 bug 2). `followViewport` also re-reads the window on `pageshow`, `orientationchange` and
-  `visibilitychange`, because a home-screen app comes back to the same window without a `resize`.
+- `ui/index.html` links `manifest.webmanifest`, `apple-touch-icon` and the two `apple-mobile-web-app-*` metas, and its
+  viewport says `width=device-width, initial-scale=1, viewport-fit=cover` (without `cover` iOS insets the page and
+  leaves strips around it). There is deliberately **no** `apple-mobile-web-app-status-bar-style`: with
+  `black-translucent` the installed app drew the page under the status bar, and on iOS 26+ that is the one configuration
+  the platform breaks — the system paints its own blur/wash over the top of the page (WebKit 332418 measured ~77 pt of
+  blur over a `black-translucent` app; 334553, 325807 are the iOS 27 regressions: the band stays, or the page may no
+  longer draw under the bar at all) and the app's layout box resolves short of `screen.height`, an unpaintable strip no
+  CSS unit reaches (WebKit 323403: `100vh`, `100dvh`, `height: 100%` all capped at 812 of an 874 px screen on iOS
+  26.6.1). Without the meta iOS gives the installed app a window that starts **below** the status bar — measured 402 × 812
+  with a 0 px top inset on iOS 18.6.2 (OpenPWA device test, 2026-10-20, N25-N29) — so the header can never sit under the
+  clock and never gets blurred; the status bar takes `theme-color` (`--surface`). `viewport-fit=cover` still matters:
+  it keeps `env(safe-area-inset-bottom)` (34 px, home indicator) and the landscape notch, so `App.svelte`'s `.phone`
+  pads left/right with `env(safe-area-inset-left/right)`, `.ptop` the top and `.pnav` the bottom — all 0 where the system
+  already reserved that area, which is what makes the same markup work in a tab and in the app.
+- Height: `.phone` is `calc(var(--vh, 100dvh) - var(--bar, 0px))`, and under `@media (display-mode: standalone),
+  (display-mode: fullscreen)` it is `100vh` instead (`PhonePair.svelte`'s `.pair` the same): an installed app has no
+  browser bars, so the large viewport is its own window, while `dvh` is reported uninitialised on a cold start until the
+  phone is rotated. `--vh` is only set while a keyboard covers a page it did not resize (`keyboard.ts` `shellCss`). It
+  used to be set from `visualViewport`/`innerHeight` always, and an installed app reports an `innerHeight` short of what
+  its screen shows, so the shell ended above the bottom edge — the strip the owner saw on an iPhone 17 (L15 bug 2).
+  `followViewport` also re-reads the window on `pageshow`, `orientationchange` and `visibilitychange`, because a
+  home-screen app comes back to the same window without a `resize`.
 - `ui/public/manifest.webmanifest`: name Hydro, `lang: "es"`, `display: "standalone"`, an explicit `id` `/` beside
   `start_url`/`scope` `/`, the colours of `--surface` and `--surface-lowest`, and three PNGs from the brand mark (192 and
   512 `any`, 512 `maskable`). The `id` is what lets Chrome and Android tell that a URL belongs to the installed app.
@@ -142,6 +153,21 @@ hydro-architecture `references/api-contract.md` §Web Push).
   the allowlist), the entry keeping `beforeinstallprompt` (`window.__hydroInstallPrompt` emptied once `pwa.ts` adopted
   it) and Machines offering **Instalar**, and `Page.getInstallabilityErrors` empty with the manifest's `id`.
 
+## Diagnóstico de pantalla (browser-phone L18)
+
+The owner's iPhone reports that the installed app and a Safari tab draw the same build differently, and a screenshot
+cannot say which number is wrong: a Home Screen app's window is not a tab's (measured on iOS 18.6.2: 402 × 812 in the
+app against 402 × 678 in the tab, all four insets 0 in the tab). Ajustes (phone, any phone context, its own lazy chunk)
+carries a **Diagnóstico de pantalla** card with a **Ver** button: it measures the page once, prints nine lines — mode
+(app instalada / navegador / app Android), the iOS version from the user agent, `innerWidth × innerHeight`,
+`visualViewport` width × height and its `scale`, `documentElement.clientWidth/clientHeight` (**Página**),
+`scrollWidth/scrollHeight` (**Contenido**, larger than the page means something overflows), `screen.width/height`,
+`devicePixelRatio`, and `env(safe-area-inset-*)` as top/right/bottom/left — and copies them with **Copiar** (or leaves
+them selectable when the clipboard is refused: an older WebView). **Volver a medir** takes the numbers again, because
+geometry moves with the keyboard and on a resume. The values are decided in `ui/src/lib/screenInfo.ts` (pure, pinned in
+`ui/tests/screenInfo.test.ts`) and read from `window`/`document` in `ui/src/lib/ScreenDiagnostics.svelte`. Nothing is
+sent anywhere, and no token, key or URL is read: the only page fact it prints is what the browser reports.
+
 ## Navigation and chrome
 
 - Machines → Projects → Project (`mobile.ts`); every step forward is one `history.pushState` so Android back walks up
@@ -243,7 +269,8 @@ T4).
 - Resize sends `in_use` = visible AND (user activation OR shown < 5 s) and re-claims on `visibilitychange`; never fewer
   than 10 cols or 3 rows. No xterm WebGL on narrow/touch.
 - Layout: no page scroll (`html, body { overflow: hidden; overscroll-behavior: none }`), `.phone` height
-  `var(--vh, 100dvh)` set from `visualViewport` (`keyboard.ts`), `env(safe-area-inset-*)` on each bar.
+  `var(--vh, 100dvh)` (`100vh` in an installed app) set from `visualViewport` (`keyboard.ts`),
+  `env(safe-area-inset-*)` on each bar.
 
 ## Not verified on a real phone (phase 18 L15, L17, L18; browser-phone L15)
 
@@ -252,10 +279,14 @@ Android WebView (including whether its Chromium is 111+ for `color-mix`, L11), a
 checks dispatch a `contextmenu` and resize with CDP instead.
 
 The iPhone is the least covered: `Emulation.setSafeAreaInsetsOverride` proves the shell pads the four insets and fills
-the screen, but only a real iOS home-screen app confirms that iOS reports non-zero insets at all, that its `innerHeight`
-is the short one, that `100dvh` is the screen, that the keyboard does not resize the layout viewport, and that
-`visualViewport`'s resize arrives before the field is scrolled (L15, bugs 1, 2, 4; `display-mode: standalone` was
-stubbed for the check).
+the screen (browser-phone L18: 390 × 844 and 402 × 874 with 59/34 and 62/34 px of inset, `scrollWidth` equal to
+`clientWidth` and to `innerWidth` in every case, `.ptop`'s content below the top inset, `.pnav` flush with the bottom), but
+only a real iOS home-screen app confirms that iOS reports non-zero insets at all, that its `innerHeight` is the short
+one, that the status-bar area is what the system paints, that the keyboard does not resize the layout viewport, and that
+`visualViewport`'s resize arrives before the field is scrolled (L15, bugs 1, 2, 4). **`display-mode: standalone` cannot
+be emulated**: `Emulation.setEmulatedMedia` accepts a `display-mode` feature and Chromium still answers `matches: false`,
+so the browser check reads that rule out of the built stylesheet instead, and the installed app's own geometry is exactly
+what Ajustes › Diagnóstico de pantalla exists to report.
 
 ## WSL (phase 16 slices A-C)
 
