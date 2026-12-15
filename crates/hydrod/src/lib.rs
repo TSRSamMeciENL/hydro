@@ -29,6 +29,7 @@ pub mod shells;
 mod store;
 pub mod tailscale;
 pub mod updates;
+pub mod webpush;
 mod wsl;
 
 use std::collections::{HashMap, HashSet};
@@ -66,6 +67,9 @@ const WSL_POLL: std::time::Duration = std::time::Duration::from_secs(3);
 const WSL_POLL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long the list of running distros is kept before it is read again.
 const RUNNING_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a read of `tailscale serve status` is trusted before it is read again: it decides whether a proxied
+/// request's `Tailscale-User-Login` is believed and what `GET /api/network` says about HTTPS.
+const SERVE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long a distro's last process list is trusted while its probe answers nothing: one that failed or has not answered
 /// yet must not read as "no subagent runs", which would end a turn whose subagents still run.
 const LINUX_TREE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
@@ -135,6 +139,8 @@ pub struct Config {
     pub tailscale: Arc<dyn tailscale::Cli>,
     /// Firebase's endpoints for push notifications ([`push::Google`] outside tests).
     pub push: Arc<dyn push::Transport>,
+    /// The browsers' push services for Web Push ([`webpush::Http`] outside tests).
+    pub web_push: Arc<dyn webpush::Transport>,
     /// GitHub's API ([`updates::API`] outside tests).
     pub github_api: String,
     /// GitHub's web endpoints, where the user signs in ([`updates::WEB`] outside tests).
@@ -190,8 +196,8 @@ struct Inner {
     pairing: Mutex<pairing::Pairing>,
     limiter: Mutex<limit::Limiter>,
     audit: audit::Audit,
-    /// Each device's last authenticated request (time and address) in this run, for `auth.signin`.
-    activity: Mutex<HashMap<Uuid, (std::time::Instant, Option<IpAddr>)>>,
+    /// Each device's last authenticated request (time and peer) in this run, for `auth.signin`.
+    activity: Mutex<HashMap<Uuid, (std::time::Instant, Option<auth::Peer>)>>,
     /// The addresses the daemon listens on, the one given at start first: consoles' agent hooks reach it there (or
     /// through loopback); the others are Tailscale listeners added at runtime.
     listen: Mutex<Vec<SocketAddr>>,
@@ -202,6 +208,9 @@ struct Inner {
     /// Serializes a space's restore: the emptiness check and the whole creation loop run under it, so two clients
     /// opening the same project at once never double its consoles.
     restore_lock: tokio::sync::Mutex<()>,
+    /// What `tailscale serve` published at the last read and when; identity headers are trusted only while it says
+    /// `On` ([`Daemon::served_by_tailscale`]).
+    serve: Mutex<Option<(std::time::Instant, tailscale::Serve)>>,
     /// Cancelled to stop the listeners added at runtime.
     listeners: tokio_util::sync::CancellationToken,
     /// What each console's agent last reported through its hooks.
@@ -234,6 +243,14 @@ struct Inner {
     helpers: helpers::Registry,
     /// Sends notifications to the devices' phones.
     push: push::Push,
+    /// Sends notifications to the devices' browsers.
+    web_push: webpush::WebPush,
+    /// The notices waiting for each of those browsers ([`webpush::Queue`]).
+    web_queue: webpush::Queue,
+    /// How many of the diagnostic test notifications each device spent (`POST /api/push/web/test`).
+    web_tests: Mutex<limit::Quota>,
+    /// How many browser pushes have been queued since the daemon started, for `queued_web_pushes`.
+    web_pushes: std::sync::atomic::AtomicUsize,
     /// GitHub sign-in, access and update state for this machine.
     updates: updates::Updates,
     /// Starts the file manager that opens a space path (`POST /api/spaces/{id}/reveal`).
@@ -283,6 +300,16 @@ struct Accepted {
     unknown: bool,
 }
 
+/// What the diagnostic notification of `POST /api/push/web/test` came to.
+pub(crate) enum WebTest {
+    /// One answer per browser the device holds, in subscription order.
+    Answers(Vec<webpush::Answer>),
+    /// The device asked for more test notifications than a minute allows.
+    TooSoon,
+    /// The device holds no browser to send to.
+    NoBrowsers,
+}
+
 impl Daemon {
     pub async fn open(config: Config) -> anyhow::Result<Self> {
         let store = Store::open(&config.state_dir)?;
@@ -291,6 +318,7 @@ impl Daemon {
         let audit = audit::Audit::new(&config.state_dir);
         let clock = Arc::new(clock::Clock::default());
         let push = push::Push::new(&config.state_dir, config.push, Arc::clone(&clock));
+        let web_push = webpush::WebPush::new(&config.state_dir, config.web_push, Arc::clone(&clock));
         let updates = updates::Updates::new(
             &config.state_dir,
             &config.github_api,
@@ -332,6 +360,7 @@ impl Daemon {
                 tailnet_host: Mutex::new(None),
                 tailscale_op: tokio::sync::Mutex::new(()),
                 restore_lock: tokio::sync::Mutex::new(()),
+                serve: Mutex::new(None),
                 listeners: tokio_util::sync::CancellationToken::new(),
                 reported: Mutex::new(HashMap::new()),
                 parked: Mutex::new(HashMap::new()),
@@ -347,6 +376,10 @@ impl Daemon {
                 approval_wait: Mutex::new(approve::WAIT),
                 helpers: helpers::Registry::default(),
                 push,
+                web_push,
+                web_queue: webpush::Queue::new(),
+                web_tests: Mutex::new(limit::Quota::default()),
+                web_pushes: std::sync::atomic::AtomicUsize::new(0),
                 updates,
                 reveal: Mutex::new(Arc::new(reveal::Explorer)),
             }),
@@ -1218,7 +1251,7 @@ impl Daemon {
 
     /// Sets or (`None`) removes the push token of the device `id` (`name`), audited as `push.registered` or
     /// `push.removed` when it changed, never with the token. `None` when there is no such unrevoked device.
-    async fn set_push_token(&self, id: Uuid, name: &str, token: Option<String>, ip: Option<IpAddr>) -> anyhow::Result<Option<()>> {
+    async fn set_push_token(&self, id: Uuid, name: &str, token: Option<String>, ip: Option<auth::Peer>) -> anyhow::Result<Option<()>> {
         let registering = token.is_some();
         let Some(changed) = self.inner.devices.lock().await.set_push_token(id, token)? else { return Ok(None) };
         if changed {
@@ -1232,17 +1265,24 @@ impl Daemon {
         Ok(Some(()))
     }
 
-    /// Pushes `notice` to every unrevoked device with a push token, at most [`push::CONCURRENCY`] at once, when
-    /// pushing is set up. A token FCM no longer knows is dropped. Returns once every push has started.
-    async fn push_notice(&self, notice: push::Notice, limit: &Arc<tokio::sync::Semaphore>) {
-        let targets = self.inner.devices.lock().await.push_targets();
+    /// Pushes `notice` to every unrevoked device with a push token and to their browsers, at most [`push::CONCURRENCY`]
+    /// phones at once and one queued notice per browser ([`webpush::Queue`]), when pushing is set up. The browsers are
+    /// dispatched on their own tasks, so a slow or failing push service never delays a phone or this worker's next
+    /// notification. A token FCM no longer knows and a subscription a push service no longer knows are dropped.
+    /// Returns once every push is queued.
+    async fn push_notice(&self, notice: push::Notice, fcm: &Arc<tokio::sync::Semaphore>) {
+        let notice = Arc::new(notice);
+        let (targets, browsers) = {
+            let devices = self.inner.devices.lock().await;
+            (devices.push_targets(), devices.web_push_targets())
+        };
+        self.push_web(&notice, browsers);
         if targets.is_empty() {
             return;
         }
         let Some(account) = self.inner.push.account() else { return };
-        let notice = Arc::new(notice);
         for (device_id, token) in targets {
-            let Ok(permit) = Arc::clone(limit).acquire_owned().await else { return };
+            let Ok(permit) = Arc::clone(fcm).acquire_owned().await else { return };
             let (d, account, notice) = (self.clone(), Arc::clone(&account), Arc::clone(&notice));
             tokio::spawn(async move {
                 let _permit = permit;
@@ -1261,39 +1301,184 @@ impl Daemon {
         }
     }
 
+    /// The VAPID public key a browser subscribes with (`GET /api/push/web/key`); makes the key pair on first use.
+    fn web_push_key(&self) -> anyhow::Result<String> {
+        self.inner.web_push.public_key()
+    }
+
+    /// Subscribes the browser of the device `id` (`name`), audited as `push.web.subscribe` when it changed, never with
+    /// the endpoint or a key. `None` when there is no such unrevoked device.
+    async fn add_web_push(
+        &self,
+        id: Uuid,
+        name: &str,
+        subscription: webpush::Subscription,
+        peer: Option<auth::Peer>,
+    ) -> anyhow::Result<Option<devices::Subscribed>> {
+        let (subscribed, previous) = {
+            let mut devices = self.inner.devices.lock().await;
+            let previous = devices.web_push_holder(&subscription.endpoint).filter(|held| held.id != id);
+            match devices.add_web_push(id, subscription)? {
+                Some(subscribed) => (subscribed, previous),
+                None => return Ok(None),
+            }
+        };
+        if matches!(subscribed, devices::Subscribed::Added | devices::Subscribed::Replaced) {
+            self.audit("push.web.subscribe", AuditActor::Device { id, name: name.to_string() }, peer.clone(), json!({}));
+            // The browser left the device it was subscribed from, which is told so: the same event an explicit
+            // unsubscribe audits, never with the endpoint.
+            if let Some(previous) = previous {
+                let actor = AuditActor::Device { id: previous.id, name: previous.name };
+                self.audit("push.web.unsubscribe", actor, peer, json!({ "reason": "moved" }));
+            }
+        }
+        Ok(Some(subscribed))
+    }
+
+    /// Drops one of the device `id` (`name`)'s browsers, audited as `push.web.unsubscribe` when it was there; `None`
+    /// when there is no such unrevoked device.
+    async fn remove_web_push(&self, id: Uuid, name: &str, endpoint: &str, peer: Option<auth::Peer>) -> anyhow::Result<Option<()>> {
+        let Some(removed) = self.inner.devices.lock().await.remove_web_push(id, endpoint)? else { return Ok(None) };
+        if removed {
+            self.audit("push.web.unsubscribe", AuditActor::Device { id, name: name.to_string() }, peer, json!({}));
+        }
+        Ok(Some(()))
+    }
+
+    /// Dispatches `notice` to every unrevoked device's browsers, one task and one notice waiting per endpoint, at most
+    /// [`webpush::CONCURRENCY`] sends at once, so a subscription that hangs or fails delays neither another browser nor
+    /// the phones. A notice for a browser whose send is still in flight replaces the one waiting for it: the latest is
+    /// all its tag needs, and a flood of notices can never pile up a task per notice. A subscription its push service no
+    /// longer knows is dropped, and a device revoked (or a browser gone) by the time a send's turn comes gets nothing.
+    /// Returns at once, once every notice is queued.
+    fn push_web(&self, notice: &Arc<push::Notice>, browsers: Vec<(Uuid, webpush::Subscription)>) {
+        if browsers.is_empty() {
+            return;
+        }
+        // The notification's own state, the one `/api/events` streams, read here once, before any push is dispatched:
+        // what a browser's payload says about its agent. The urgency follows the notice (`webpush::urgency`).
+        let state = self.console(notice.console_id).and_then(|console| self.agent_of(&console)).map(|agent| agent.state);
+        for (_, subscription) in browsers {
+            let endpoint = subscription.endpoint.clone();
+            self.inner.web_pushes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(slot) = self.inner.web_queue.push(&endpoint, Arc::clone(notice), state) else { continue };
+            let d = self.clone();
+            tokio::spawn(async move {
+                while let Some((notice, state)) = d.inner.web_queue.take(&endpoint, &slot) {
+                    let _permit = d.inner.web_queue.permit().await;
+                    // Right before sending: the browser may have renewed its keys, moved to another device,
+                    // unsubscribed, or its device been revoked while this send waited for its turn. The notice goes
+                    // to the device that holds the endpoint now and is encrypted for the keys it has now (L9 R1/R2),
+                    // never to the values this task started with.
+                    let current = d.inner.devices.lock().await.web_push_current(&endpoint);
+                    let Some((device_id, subscription)) = current else { continue };
+                    if d.inner.web_push.send(device_id, &subscription, &notice, state).await != webpush::Outcome::Gone {
+                        continue;
+                    }
+                    match d.inner.devices.lock().await.drop_web_push(device_id, &endpoint) {
+                        Ok(Some(device)) => {
+                            let actor = AuditActor::Device { id: device_id, name: device.name };
+                            d.audit("push.web.gone", actor, None, json!({ "reason": "gone" }));
+                        }
+                        Ok(None) => {}
+                        Err(e) => tracing::warn!("cannot drop device {device_id}'s browser subscription: {e:#}"),
+                    }
+                }
+            });
+        }
+    }
+
+    /// Sends the diagnostic notification of `POST /api/push/web/test` to every browser the device `id` holds now, and
+    /// answers with what each push service said. `None` when there is no such unrevoked device. The device's quota
+    /// ([`limit::TEST_MAX`] a minute) is spent before anything is sent, so a refused press sends nothing; a device with
+    /// no browser is told so without spending any of it.
+    async fn send_web_test(&self, id: Uuid) -> anyhow::Result<Option<WebTest>> {
+        let browsers = self.inner.devices.lock().await.web_push_of(id);
+        if browsers.is_empty() {
+            return Ok(Some(WebTest::NoBrowsers));
+        }
+        if !self.inner.web_tests.lock().unwrap().spend(id, self.inner.clock.now()) {
+            return Ok(Some(WebTest::TooSoon));
+        }
+        let mut answers = Vec::with_capacity(browsers.len());
+        for subscription in browsers {
+            // One at a time, each within the same bound as a notification's sends: a test never makes another browser
+            // wait longer than the push service takes to answer.
+            let _permit = self.inner.web_queue.permit().await;
+            // A push service that answers nothing (a timeout, a refused connection) is that browser's own answer, never
+            // a failed test: the other browsers' answers are still reported and the press is still audited.
+            let answer = match self.inner.web_push.test(&subscription).await {
+                Ok(reply) => webpush::answer(&subscription.endpoint, &reply),
+                Err(e) => {
+                    tracing::warn!("the web push test got no answer: {e:#}");
+                    webpush::unanswered(&subscription.endpoint)
+                }
+            };
+            // An endpoint is only stored when its host is one of `webpush::SERVICES`, so `None` cannot happen; it is
+            // still no reason to quote the endpoint in an error.
+            let Some(answer) = answer else {
+                anyhow::bail!("una suscripción guardada no nombra un servicio de notificaciones conocido")
+            };
+            // A service that no longer knows the subscription (RFC 8030 §5) has forgotten it, exactly as a
+            // notification's send finds out: the browser is dropped and audited `push.web.gone`, so the user can
+            // switch notifications on again instead of keeping a subscription nothing will ever reach.
+            if answer.status == 404 || answer.status == 410 {
+                match self.inner.devices.lock().await.drop_web_push(id, &subscription.endpoint) {
+                    Ok(Some(device)) => {
+                        self.audit("push.web.gone", AuditActor::Device { id, name: device.name }, None, json!({ "reason": "gone" }));
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("cannot drop device {id}'s browser subscription: {e:#}"),
+                }
+            }
+            answers.push(answer);
+        }
+        Ok(Some(WebTest::Answers(answers)))
+    }
+
     /// Writes an audit event; a failed write is logged, never returned.
-    fn audit(&self, kind: &str, actor: AuditActor, ip: Option<IpAddr>, detail: serde_json::Value) {
-        self.inner.audit.record(self.inner.clock.wall(), kind, actor, ip, detail);
+    fn audit(&self, kind: &str, actor: AuditActor, peer: Option<auth::Peer>, detail: serde_json::Value) {
+        self.inner.audit.record(self.inner.clock.wall(), kind, actor, peer, detail);
     }
 
     /// Records a device's authenticated request and audits it as `auth.signin` when it is the device's first in
     /// this run, comes from a new address, or follows 30 minutes without activity.
-    fn note_device_use(&self, id: Uuid, name: &str, ip: Option<IpAddr>) {
+    fn note_device_use(&self, id: Uuid, name: &str, peer: Option<auth::Peer>) {
         let now = self.inner.clock.now();
-        let previous = self.inner.activity.lock().unwrap().insert(id, (now, ip));
+        let previous = self.inner.activity.lock().unwrap().insert(id, (now, peer.clone()));
         let reason = match previous {
             None => "first",
-            Some((_, last_ip)) if last_ip != ip => "new ip",
+            Some((_, last)) if last != peer => "new ip",
             Some((at, _)) if now.duration_since(at) >= audit::SIGNIN_IDLE => "idle",
             Some(_) => return,
         };
         let actor = AuditActor::Device { id, name: name.to_string() };
-        self.audit("auth.signin", actor, ip, json!({ "reason": reason }));
+        self.audit("auth.signin", actor, peer, json!({ "reason": reason }));
     }
 
-    /// Whether `ip` is locked out after too many failed attempts.
-    fn locked_out(&self, ip: Option<std::net::IpAddr>) -> bool {
-        ip.is_some_and(|ip| self.inner.limiter.lock().unwrap().is_locked(ip, self.inner.clock.now()))
+    /// Whether `peer` is locked out after too many failed attempts. A request `tailscale serve` proxied is also
+    /// refused while the proxy's own budget is spent, so a rotation of identities cannot keep guessing.
+    fn locked_out(&self, peer: Option<&auth::Peer>) -> bool {
+        let Some(peer) = peer else { return false };
+        let now = self.inner.clock.now();
+        let limiter = self.inner.limiter.lock().unwrap();
+        limiter.is_locked(peer, now) || (matches!(peer, auth::Peer::Tailscale(_)) && limiter.proxied_locked(now))
     }
 
-    /// Counts a failed authentication or pairing attempt from `ip`; the attempt that locks it is audited.
-    fn record_failure(&self, ip: Option<std::net::IpAddr>) {
-        let Some(addr) = ip else { return };
-        let locked = self.inner.limiter.lock().unwrap().fail(addr, self.inner.clock.now());
-        if locked {
-            tracing::warn!("{addr} locked out after {} failed attempts", limit::MAX_FAILURES);
+    /// Counts a failed authentication or pairing attempt from `peer`; the attempt that locks it is audited.
+    fn record_failure(&self, peer: Option<&auth::Peer>) {
+        let Some(peer) = peer else { return };
+        let now = self.inner.clock.now();
+        let (locked, proxied) = {
+            let mut limiter = self.inner.limiter.lock().unwrap();
+            let locked = limiter.fail(peer, now);
+            let proxied = matches!(peer, auth::Peer::Tailscale(_)) && limiter.fail_proxied(now);
+            (locked, proxied)
+        };
+        if locked || proxied {
+            tracing::warn!("{} locked out after too many failed attempts", peer.label());
             let until = rfc3339(self.inner.clock.wall() + limit::LOCKOUT);
-            self.audit("auth.locked", AuditActor::Unknown, ip, json!({ "until": until }));
+            self.audit("auth.locked", AuditActor::Unknown, Some(peer.clone()), json!({ "until": until }));
         }
     }
 
@@ -1326,6 +1511,13 @@ impl Daemon {
     #[doc(hidden)]
     pub fn set_repaint_grace(&self, by: std::time::Duration) {
         *self.inner.repaint_grace.lock().unwrap() = by;
+    }
+
+    /// How many browser pushes have been queued since this daemon started; for tests, which wait for a notice to
+    /// reach the queue before they let a hung push service answer.
+    #[doc(hidden)]
+    pub fn queued_web_pushes(&self) -> usize {
+        self.inner.web_pushes.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Makes a `PermissionRequest` wait at most `by` for a phone's answer; for tests (production waits
@@ -1416,13 +1608,94 @@ impl Daemon {
         });
         let (ip, dns_name) = running.map_or((None, None), |(ip, name)| (Some(ip.to_string()), name));
         let tailscale = hydro_proto::TailscaleStatus { installed, running: ip.is_some(), ip, dns_name, listening };
-        hydro_proto::Network { tailscale, port: self.port() }
+        hydro_proto::Network { tailscale, port: self.port(), https: hydro_proto::HttpsStatus::default() }
     }
 
-    /// How this daemon is reachable on the network (`GET /api/network`).
+    /// How this daemon is reachable on the network (`GET /api/network`), Serve included.
     async fn network(&self) -> hydro_proto::Network {
         let status = self.tailscale_status().await;
-        self.network_of(&status)
+        self.network_full(&status).await
+    }
+
+    /// [`Self::network_of`] plus what `tailscale serve` publishes (the browser flow needs HTTPS).
+    async fn network_full(&self, status: &tailscale::Status) -> hydro_proto::Network {
+        let mut network = self.network_of(status);
+        network.https = self.https_of(status).await;
+        network
+    }
+
+    /// What `tailscale serve` publishes for this daemon, read again at most every [`SERVE_TTL`].
+    async fn https_of(&self, status: &tailscale::Status) -> hydro_proto::HttpsStatus {
+        let serve = self.serve_state(status).await;
+        https_of(serve, status)
+    }
+
+    /// The `tailscale serve` state for this daemon: `Off` while Tailscale is not connected (there is nothing to read),
+    /// else the last read, refreshed when it is older than [`SERVE_TTL`].
+    async fn serve_state(&self, status: &tailscale::Status) -> tailscale::Serve {
+        if !matches!(status, tailscale::Status::Running { .. }) {
+            return tailscale::Serve::Off;
+        }
+        if let Some((at, state)) = self.inner.serve.lock().unwrap().clone() {
+            if at.elapsed() < SERVE_TTL {
+                return state;
+            }
+        }
+        self.read_serve().await
+    }
+
+    /// Reads `tailscale serve status --json` (read-only) and remembers it.
+    async fn read_serve(&self) -> tailscale::Serve {
+        let port = self.port();
+        let cli = Arc::clone(&self.inner.tailscale);
+        let state = tokio::task::spawn_blocking(move || cli.serve(port))
+            .await
+            .unwrap_or_else(|_| tailscale::Serve::Failed("no se puede leer el estado de Serve".into()));
+        *self.inner.serve.lock().unwrap() = Some((std::time::Instant::now(), state.clone()));
+        state
+    }
+
+    /// Whether `tailscale serve` publishes this daemon over HTTPS, as last read: the one condition under which the
+    /// `Tailscale-User-*` headers a proxied request carries are believed (`auth::peer`).
+    async fn served_by_tailscale(&self) -> bool {
+        if let Some((at, state)) = self.inner.serve.lock().unwrap().clone() {
+            if at.elapsed() < SERVE_TTL {
+                return matches!(state, tailscale::Serve::On);
+            }
+        }
+        matches!(self.read_serve().await, tailscale::Serve::On)
+    }
+
+    /// Publishes this daemon over HTTPS with `tailscale serve`, or turns that off (`POST`/`DELETE
+    /// /api/network/https`), only on the owner's request. Audited as `tailscale.serve.on`/`off`/`failed`, never with a
+    /// URL: the link that enables Serve for the tailnet goes to the owner alone.
+    async fn set_https(&self, on: bool, actor: AuditActor, peer: Option<auth::Peer>) -> HttpsOutcome {
+        let _op = self.inner.tailscale_op.lock().await;
+        let status = self.tailscale_status().await;
+        match status {
+            tailscale::Status::NotInstalled => return HttpsOutcome::NotInstalled,
+            tailscale::Status::Stopped => return HttpsOutcome::NotRunning,
+            tailscale::Status::Running { .. } => {}
+        }
+        let port = self.port();
+        let cli = Arc::clone(&self.inner.tailscale);
+        let change = tokio::task::spawn_blocking(move || if on { cli.serve_on(port) } else { cli.serve_off() })
+            .await
+            .unwrap_or_else(|_| tailscale::Changed::Failed("tailscale serve falló".into()));
+        let (kind, detail) = match &change {
+            tailscale::Changed::Done if on => ("tailscale.serve.on", json!({})),
+            tailscale::Changed::Done => ("tailscale.serve.off", json!({})),
+            tailscale::Changed::NotEnabled(_) => ("tailscale.serve.failed", json!({ "reason": "Serve no está habilitado en la tailnet" })),
+            tailscale::Changed::Failed(why) => ("tailscale.serve.failed", json!({ "reason": without_urls(why) })),
+        };
+        self.audit(kind, actor, peer, detail);
+        if let tailscale::Changed::Failed(why) = change {
+            return HttpsOutcome::Failed(why);
+        }
+        let state = self.read_serve().await;
+        let mut network = self.network_of(&status);
+        network.https = https_of(state, &status);
+        HttpsOutcome::Ready(network)
     }
 
     /// The URL clients reach this daemon at over Tailscale while it listens there.
@@ -1434,9 +1707,9 @@ impl Daemon {
     /// Makes the daemon reachable on Tailscale: connects a stopped client (`tailscale up`, settings untouched), then
     /// listens on its tailnet address next to the others. Does nothing that is already done. Audited as
     /// `network.tailscale` (`started`, `listening`, `failed`) by `actor`; a login URL is never audited.
-    async fn enable_tailscale(&self, actor: AuditActor, ip: Option<IpAddr>) -> Enabled {
+    async fn enable_tailscale(&self, actor: AuditActor, peer: Option<auth::Peer>) -> Enabled {
         let _op = self.inner.tailscale_op.lock().await;
-        let audit = |detail: serde_json::Value| self.audit("network.tailscale", actor.clone(), ip, detail);
+        let audit = |detail: serde_json::Value| self.audit("network.tailscale", actor.clone(), peer.clone(), detail);
         let mut status = self.tailscale_status().await;
         match status {
             tailscale::Status::NotInstalled => return Enabled::NotInstalled,
@@ -1476,7 +1749,7 @@ impl Daemon {
             }
             audit(json!({ "event": "listening", "address": addr.to_string() }));
         }
-        Enabled::Ready(self.network_of(&status))
+        Enabled::Ready(self.network_full(&status).await)
     }
 
     /// The base URL a console's agent hooks reach this daemon at (`HYDRO_URL`): the listen address given at start,
@@ -1623,6 +1896,42 @@ enum Enabled {
     Ready(hydro_proto::Network),
 }
 
+/// What `POST`/`DELETE /api/network/https` did.
+enum HttpsOutcome {
+    NotInstalled,
+    /// Tailscale is installed but not connected: HTTPS has nothing to publish on.
+    NotRunning,
+    /// The error for the client; already audited.
+    Failed(String),
+    Ready(hydro_proto::Network),
+}
+
+/// What `tailscale serve` publishes, as `GET /api/network` reports it: on with its `https://` address, waiting for
+/// Serve to be enabled for the tailnet (with Tailscale's link), or Tailscale's own failure message.
+fn https_of(serve: tailscale::Serve, status: &tailscale::Status) -> hydro_proto::HttpsStatus {
+    let mut https = hydro_proto::HttpsStatus::default();
+    match serve {
+        tailscale::Serve::Off => {}
+        tailscale::Serve::On => {
+            https.on = true;
+            if let tailscale::Status::Running { dns_name: Some(name), .. } = status {
+                let name = name.trim_end_matches('.');
+                if !name.is_empty() {
+                    https.url = Some(format!("https://{name}"));
+                }
+            }
+        }
+        tailscale::Serve::NotEnabled(link) => https.link = Some(link),
+        tailscale::Serve::Failed(why) => https.error = Some(why),
+    }
+    https
+}
+
+/// `why` without any URL: Tailscale's messages can carry a link, and the audit log never stores one.
+fn without_urls(why: &str) -> String {
+    why.split_whitespace().filter(|word| !word.starts_with("http://") && !word.starts_with("https://")).collect::<Vec<_>>().join(" ")
+}
+
 /// Whether a client at `ip` is this machine: loopback, or one of `listen` (all interfaces count as none).
 fn is_local(ip: IpAddr, listen: &[SocketAddr]) -> bool {
     let ip = ip.to_canonical();
@@ -1652,7 +1961,7 @@ async fn monitor_loop(inner: Weak<Inner>) {
 /// dropped.
 async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Receiver<DaemonEvent>) {
     use tokio::sync::broadcast::error::RecvError;
-    let limit = Arc::new(tokio::sync::Semaphore::new(push::CONCURRENCY));
+    let fcm = Arc::new(tokio::sync::Semaphore::new(push::CONCURRENCY));
     loop {
         let event = match events.recv().await {
             Ok(event) => event,
@@ -1668,7 +1977,7 @@ async fn push_worker(inner: Weak<Inner>, mut events: tokio::sync::broadcast::Rec
         // A console with a permission request waiting for the phone's answer offers it in the notification. The id is
         // looked up here, from the request the hook opened, so the event clients read carries nothing new.
         let approval = daemon.pending_approval(console_id);
-        daemon.push_notice(push::Notice { console_id, space_id, title, body, approval, priority }, &limit).await;
+        daemon.push_notice(push::Notice { console_id, space_id, title, body, approval, priority }, &fcm).await;
     }
 }
 

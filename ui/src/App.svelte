@@ -51,7 +51,11 @@
   const loadSettings = () => import("./lib/Settings.svelte");
   const loadAlerts = () => import("./lib/Alerts.svelte");
   const loadAgents = () => import("./lib/AgentsList.svelte");
-  const loadSignIn = () => import("./lib/SignIn.svelte");
+  // The phone's first screen with no session: the owner token in a browser tab, or a pairing code in the app installed on
+  // iOS, which keeps its own storage (browser-phone L15 bug 4). Its own chunk, so a normal load never holds it.
+  const loadFirstScreen = () => import("./lib/PhonePair.svelte");
+  // A pairing link's screen is its own chunk: a normal first load never pairs a browser.
+  const loadPairLink = () => import("./lib/PairLink.svelte");
   type Dialog = typeof import("./lib/dialog");
   const loadDialog = () => import("./lib/dialog");
   /** In-app decisions instead of `confirm()`; the dialog and its questions load on first use. */
@@ -82,12 +86,21 @@
   const loadUpdateNotice = () => import("./lib/UpdateNotice.svelte");
   import Terminal from "./lib/Terminal.svelte";
 
+  import { linkCode, withoutCode } from "./lib/pairLink";
   let token = $state<string | null>(initToken());
+  /** A pairing link (`https://<name>.ts.net/?pair=HYD-…`): a browser with no session, which pairs itself and enters.
+   *  The code is stripped from the address at once, so it never stays in the URL bar or the browser's history. */
+  const linkPair = linkCode(location.search);
+  if (linkPair) history.replaceState(null, "", withoutCode(location.href));
   /** Inside the desktop app (`?client=desktop`, kept for the session), which shows agent notifications natively. */
   const client = desktopClient(new URL(location.href), sessionStorage);
   if (client.clean) history.replaceState(null, "", client.clean);
   /** The Android app: no machine serves it, so no sign-in and only paired machines; the phone layout always. */
   const app = mobileClient(location, window, sessionStorage);
+  /** The pairing-link screen shows once, while the link pairs this browser: signing in closes it for good, so a later
+   *  disconnect shows the sign-in screen instead of spending the same code again. */
+  // svelte-ignore state_referenced_locally
+  let linkScreen = $state(Boolean(linkPair && !token && !app));
   /** Its native side (push tokens, notifications and their taps), loaded only there. */
   let native: ReturnType<typeof import("./lib/native").start> | null = null;
   /** Whether Android lets the app notify; null until it answers. */
@@ -963,6 +976,7 @@
   function signIn(t: string) {
     saveToken(t);
     token = t;
+    linkScreen = false;
     refresh();
     loadMachine();
     loadOwner();
@@ -1085,8 +1099,14 @@
     <bar.default left={titleBarLeft({ phone, rail: leftRail, width: sidebarWidth })}>{#if token && !phone && activeSpace && consoleShown}{@render consoleTabs(activeSpace)}{/if}</bar.default>
   {/await}
 {/if}
-{#if !token && !app}
-  {#await loadSignIn() then view}<view.default onsignin={signIn} />{/await}
+{#if !token && !app && linkScreen && linkPair}
+  {#await loadPairLink() then view}
+    <view.default code={linkPair} onsignin={signIn} />
+  {:catch e}
+    {chunkFail(e)}
+  {/await}
+{:else if !token && !app}
+  {#await loadFirstScreen() then view}<view.default onsignin={signIn} />{:catch e}{@render chunkFail(e)}{/await}
 {:else if phone}
   <div class="phone">
     {#if linking}
@@ -1462,6 +1482,8 @@
 {/snippet}
 
 <style>
+  /* The pairing-link screen (browser-phone T1): one card, no form, while the browser pairs itself. */
+
   /* A floating shell (hydro-floating S1): rounded panels on a glowing backdrop, an 8 px gutter between them, at the
      window's left and bottom edges, and under the left panel's top row (artboard 01); in the desktop app the panel
      climbs to the top edge instead (S14). */
@@ -1536,13 +1558,29 @@
   /* Windows narrower than the three columns: same panel and rail, review views replace the console. */
   @media (pointer: coarse) { .keys { display: flex; } }
 
-  /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03). */
-  /* As tall as what the keyboard leaves visible (`--vh`, keyboard.ts); nothing in it scrolls the page. */
-  /* The phone screens sit on the same glowing backdrop as the desktop shell (artboard 08), never on a flat tone. */
-  .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); overflow: hidden; background:
+  /* Phones: machines → projects → project, each screen with a top bar and a bottom navigation (artboard 03); nothing in
+     it scrolls the page. The phone screens sit on the same glowing backdrop as the desktop shell (artboard 08), never on
+     a flat tone. */
+  /* The phone shell is the window the browser reports and pads itself with the four safe areas: a long-press notch
+     in landscape, and the home indicator at the bottom. It used to draw under the status bar too
+     (`black-translucent`, browser-phone L15), which iOS 26+ answers with its own blur over the page and a layout box
+     short of the screen (L18), so index.html no longer asks for it. Its height is the keyboard's (`--vh`,
+     keyboard.ts) or, with no keyboard, the window's own `100dvh`: an installed app's `innerHeight` is short of what
+     its screen shows, and a shell measured from it left a strip at the bottom. */
+  .phone { display: flex; flex-direction: column; height: calc(var(--vh, 100dvh) - var(--bar, 0px)); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); overflow: hidden; background:
     radial-gradient(600px 420px at 12% 108%, color-mix(in srgb, var(--primary-container) 38%, transparent), transparent 70%),
     radial-gradient(520px 380px at 92% -8%, color-mix(in srgb, var(--secondary-container) 42%, transparent), transparent 70%),
     var(--surface-lowest); }
+  /* The installed app is the window the page measured (`--win`, keyboard.ts): an iPhone home-screen app measured a
+     402 × 812 window under a 402 × 874 screen (browser-phone L21), where `100vh` is the screen and put the bottom nav
+     62 px off it (L22), and `dvh` may still arrive unsettled on a cold start (L18). */
+  /* iOS 26+ blurs the top edge of an installed web app on its own: on the owner's iPhone the band reached ~80 pt from
+     the screen's top, ~18 pt into the window, and blurred the header's title while its subtitle stayed sharp (L22). The
+     installed app's top bar starts 24 px lower, so nothing to read sits under that band. */
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    .phone { height: calc(var(--vh, var(--win, 100dvh)) - var(--bar, 0px)); }
+    .ptop { padding-top: calc(env(safe-area-inset-top) + 24px); min-height: calc(var(--p-top-compact) + env(safe-area-inset-top) + 24px); }
+  }
   /* The compact phone header (hydro-floating S13): 44 px, a 15 px one-line title with ellipsis, an 11.5 px subtitle
      and 34 px back/menu buttons. */
   .ptop { display: flex; align-items: center; gap: 2px; min-height: calc(var(--p-top-compact) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 6px 0 2px; border-bottom: var(--hair); flex: none; min-width: 0; }

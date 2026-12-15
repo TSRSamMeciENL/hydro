@@ -722,6 +722,57 @@ pub struct RenameDevice {
     pub name: String,
 }
 
+/// Body of `POST /api/push/web` (paired devices only): a browser's Web Push subscription, as
+/// `PushManager.subscribe` gives it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebPushSubscription {
+    /// The `https` URL of the browser's own push service, with the token that names this subscription.
+    pub endpoint: String,
+    /// The subscription's two keys, base64url.
+    pub keys: WebPushKeys,
+}
+
+/// The keys of a [`WebPushSubscription`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebPushKeys {
+    /// The browser's public key, base64url and uncompressed.
+    pub p256dh: String,
+    /// The subscription's authentication secret, base64url.
+    pub auth: String,
+}
+
+/// Body of `DELETE /api/push/web` (paired devices only).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebPushEndpoint {
+    pub endpoint: String,
+}
+
+/// `GET /api/push/web/key`: the VAPID public key (RFC 8292) a browser subscribes with.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebPushKey {
+    /// Base64url: the uncompressed P-256 point, `PushManager.subscribe`'s `applicationServerKey`.
+    pub key: String,
+}
+
+/// Answer to `POST /api/push/web/test`: what each of the calling device's push services said to a test notification,
+/// so a refusal is visible in Ajustes without a log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPushTest {
+    /// One entry per browser the device holds, in subscription order.
+    pub browsers: Vec<WebPushAnswer>,
+}
+
+/// One push service's answer to a test notification: its status and, when it refused, why. Never its endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPushAnswer {
+    /// The service's short name: `apple`, `fcm`, `mozilla` or `windows`.
+    pub service: String,
+    /// The HTTP status it answered.
+    pub status: u16,
+    /// Why it refused a 4xx, in its own words (Apple: `BadJwtToken`).
+    pub reason: Option<String>,
+}
+
 /// A single-use code a new device pairs with (`POST /api/devices/pairing`, owner only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingCode {
@@ -768,6 +819,26 @@ pub struct Network {
     pub tailscale: TailscaleStatus,
     /// The port hydrod listens on, on loopback and on Tailscale.
     pub port: u16,
+    /// What `tailscale serve` publishes for this daemon; absent from daemons that do not read Serve.
+    #[serde(default)]
+    pub https: HttpsStatus,
+}
+
+/// What `tailscale serve` publishes for this daemon: HTTPS for a phone with no app store (the browser flow).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpsStatus {
+    /// Serve publishes this daemon over HTTPS, so `https://<MagicDNS name>` reaches it.
+    #[serde(default)]
+    pub on: bool,
+    /// The `https://` address of this daemon while `on`: its MagicDNS name, without a port.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Serve is not enabled for this tailnet yet: the link Tailscale printed enables it. Never audited.
+    #[serde(default)]
+    pub link: Option<String>,
+    /// Tailscale's own message when Serve could not be read or changed.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// This machine's Tailscale client, as hydrod sees it.

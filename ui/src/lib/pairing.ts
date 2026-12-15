@@ -42,6 +42,19 @@ export function parsePairing(text: string): { url: string; code: string } | null
   return url && code ? { url, code } : null;
 }
 
+/** Whether the browser is already on the machine it would pair with (the page that serves the UI, a pairing link, the
+ *  installed app): then its address needs no typing, only the code. The port is part of the machine; the scheme is not,
+ *  because `tailscale serve` puts https in front of the same daemon (browser-phone L15 bug 1). */
+export function sameMachine(url: string, origin: string): boolean {
+  const machine = normalizeUrl(url);
+  if (!machine) return false;
+  try {
+    return new URL(machine).host === new URL(origin).host;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether a phone could not reach this address: it points back at the computer itself. */
 export function isLoopback(url: string): boolean {
   try {
@@ -160,6 +173,30 @@ export function pcLabel(ua: string): { name: string; platform: string } {
 export function appLabel(ua: string): { name: string; platform: string } {
   const v = /Android ([\d.]+)/.exec(ua)?.[1];
   return { name: "App de Hydro", platform: `Android${v ? ` ${v}` : ""} · app` };
+}
+
+/** A pairing link that carries no Hydro code at all. */
+export const LINK_INVALID =
+  "Este enlace no lleva un código de vinculación válido. En el ordenador, abre Ajustes › Equipos y dispositivos, pulsa “Vincular un teléfono o PC” y usa el enlace nuevo.";
+
+/** Pairs this browser with the daemon that served the page (`origin`) from the code a pairing link carries, and
+ *  answers the device key it keeps as its session. Throws with [`linkError`]-ready text when the code no longer works. */
+export async function pairFromLink(code: string, origin: string, ua: string, fetcher: typeof fetch = (input, init) => fetch(input, init)): Promise<string> {
+  const label = deviceLabel(ua);
+  try {
+    const entry = await pairWith(fetcher, origin, code, label.name, label.platform);
+    return entry.key;
+  } catch (e) {
+    throw new Error(linkError((e as Error).message));
+  }
+}
+
+/** Why a link paired nothing, and how to get a new one: a code serves once and expires in five minutes. */
+export function linkError(message: string): string {
+  if (/caduc|inv[aá]lid|invalid or expired/i.test(message)) {
+    return "Este enlace ya no sirve: cada código se usa una vez y caduca a los 5 minutos. En el ordenador, abre Ajustes › Equipos y dispositivos, pulsa “Vincular un teléfono o PC” y usa el enlace nuevo.";
+  }
+  return pairError(message);
 }
 
 /** "4:32" until the code expires, then null. */

@@ -15,7 +15,7 @@ npm run check -w ui        # svelte-check, must report 0 errors / 0 warnings
 Do not use `npm run ui:dev` for checks: Vite proxies `/api` to `127.0.0.1:7420`, the user's own hydrod
 (`ui/vite.config.ts`). Serve `ui/dist` from a throwaway hydrod instead (below).
 
-### First-load JS budget: 145.20 KiB gzip (121.00 in phase 16 L26, raised 20 % in the SamDev merge of upstream v0.1.10; 121.07 used after it)
+### First-load JS budget: 145.20 KiB gzip (121.00 in phase 16 L26, raised 20 % in the SamDev merge of upstream v0.1.10; 121.33 used after merging upstream v0.3.3)
 
 First-load JS = the JS files `ui/dist/index.html` references (entry `<script type="module">` + `<link
 rel="modulepreload">`), each gzipped at the default level (6), summed. After `npm run build -w ui`:
@@ -32,17 +32,23 @@ order load with the strip that draws them (`loadConsoleTabs` in `App.svelte`), t
 `openFiles.ts` and the preferences API to `prefs.ts`, both imported only by lazy screens). Phase 18 T1 freed 3.17 KiB by
 moving the desktop drawer body (`Drawer.svelte`), the review panel's tabs (`ReviewPanel.svelte`), the phone's Machines,
 Projects and Project screens (`PhoneMachines`, `PhoneProjects`, `PhoneProject.svelte`) and the waiting banner
-(`WaitingBanner.svelte`) into lazy chunks: 120.896 → 117.833 KiB. After the SamDev merge of upstream v0.1.10: 121.07 KiB
-of a budget raised 20 % to 145.20, about 24 KiB of headroom. Over budget → move code to a lazy `import()` whose only
-consumers are lazy screens (a module split earns nothing when rollup had already placed that code in the lazy chunk, and
-a module shared by several lazy chunks adds its own chunk plus its `__vite__mapDeps` entry, so measure it; pattern: those
-components, `fileIcons.ts`, `probe.ts`, `transfer.ts`, `hooks.ts`, `sprite-lazy.svg`); raising the budget is the parent's
-call.
+(`WaitingBanner.svelte`) into lazy chunks: 120.896 → 117.833 KiB. After the SamDev merge of upstream v0.1.10: 121.07 KiB of a budget raised 20 %
+to 145.20. Browser-phone T2 added the PWA registration
+(`ui/src/lib/pwa.ts`, its own chunk loaded by `main.ts` after mounting: +0.046 KiB on the entry) and measured
+120.540 KiB on its branch; T1 measured 120.916 KiB on its own, where the pairing-link handling in `App.svelte` (four
+lines and one small screen) is first-load while the pairing module and its link helpers are a lazy chunk. Integrated
+(browser-phone T5, T1-T4 merged) the entry is **120.733 KiB**; the fix after the v0.2.9 Android report measured **120.744**
+at the start and **120.791** after it (the entry's `beforeinstallprompt` listener in `main.ts`, +0.047 KiB), on upstream's 121.00 budget. SamDev's budget is 145.20 (raised 20 %); merging
+upstream v0.3.3 into SamDev measured **121.333 KiB**. Over budget → move
+code to a lazy `import()` whose only consumers are lazy screens (a module split earns nothing when rollup had already
+placed that code in the lazy chunk, and a module shared by several lazy chunks adds its own chunk plus its
+`__vite__mapDeps` entry, so measure it); raising the budget is the parent's call.
 
 A lazy piece of the first screen keeps its frame (width, background, header) in `App.svelte` so nothing jumps while
 it loads, and a piece that shows only after a tap or an event is fetched on mount (`App.svelte` `onMount`). A
-first-screen `{#await}` **must** end in `{:catch}`: an offline chunk or a stale `index.html` (hydrod serves it with
-`last-modified` and no `cache-control`, phase 18 L7 open item) otherwise left the drawer or a phone screen blank;
+first-screen `{#await}` **must** end in `{:catch}`: an offline chunk or a stale `index.html` (hydrod now serves it with
+`cache-control: no-cache`, and the entry reloads once on Vite's `vite:preloadError`, `ui/src/lib/preloadReload.ts`)
+otherwise left the drawer or a phone screen blank;
 `ui/tests/lazyChunks.test.ts` walks every such block in `App.svelte` and `PhoneProject.svelte` and fails without it
 (phase 18 L8, blocker B1; the catch renders `chunkFail(e)`, an alert with a Reload button). To see what the entry
 holds, build once with `npx vite build --sourcemap --outDir <temp dir>` (from `ui/`) and sum each source's share of
@@ -174,6 +180,29 @@ cd apps/desktop && npm run icons     # sources: apps/desktop/icons-src (brand ma
 cd apps/mobile && npm run icons      # same script, also Android adaptive + legacy mipmaps
 ```
 
+The PWA icons in `ui/public/icons` are rendered by the same rasterizer (`tauri icon`, the CLI in `apps/desktop`, no
+script of their own): `icon-192.png` and `icon-512.png` from `apps/desktop/icons-src/hydro.svg` as it is, and
+`icon-maskable-512.png` and `apple-touch-icon.png` (180) from that SVG with the tile's `rx="112"` removed, so the square
+is full-bleed and it is the launcher's or iOS's own mask that rounds it. Render into a temp dir and copy the
+`<size>x<size>.png` files under those names; `ui/tests/pwaAssets.test.ts` fails if a name in the manifest is missing or
+a PNG's size disagrees with `sizes`.
+
+`ui/public/icons/badge-96.png` is the Android notification badge, not a manifest icon: the brand mark alone, filled
+`#fff`, on a transparent 96×96 canvas (RGBA). Re-render it from `apps/desktop/icons-src/android-foreground.svg` with its
+path's `fill` set to white through any SVG rasterizer if the mark changes; `pwaAssets.test.ts` decodes it and fails
+unless every pixel is white or fully transparent, with the mark inside the middle of the canvas.
+
+### The PWA files hydrod serves (browser-phone T2)
+
+`ui/public/manifest.webmanifest`, `ui/public/sw.js` and `ui/public/icons/` reach `ui/dist` as they are (Vite copies
+`public/`), so no build step but `npm run build -w ui` and `ls ui/dist/{manifest.webmanifest,sw.js,icons}`. hydrod
+serves them from `ui_dir` through `ServeDir` (`crates/hydrod/src/api.rs`, outside the auth layer): the manifest
+arrives as `application/manifest+json` (mime_guess 2.0.5) and `sw.js` as `text/javascript`. Both names are fixed, so
+`cache_ui` answers them with `Cache-Control: no-cache` (with `/assets/` immutable and the document `no-cache`) and a new
+build's worker is picked up on the next update check (`crates/hydrod/tests/static_ui.rs`
+`the_service_worker_and_the_manifest_are_never_cached`). `ui/tests/pwa.test.ts`, `ui/tests/webPush.test.ts` and
+`ui/tests/pwaAssets.test.ts` pin the decisions, the subscription logic and the files.
+
 ## Throwaway hydrod (never the user's)
 
 The user's daemon is `127.0.0.1:7420` with state in `%APPDATA%\hydro`. A scratch daemon needs all three: its own
@@ -205,5 +234,6 @@ Use ego lite (ego-browser), never headless Edge (phase 9 L3). Open
 URL, `ui/src/lib/api.ts:243-252`). Desktop layout ≥ 761 px, phone ≤ 760 px (phase 8 L10); phone checks at 390×844
 with touch. Add `&client=desktop` to emulate the desktop app (no in-app toasts, title bar needs Tauri IPC). An
 unfocused ego lite window paints about once a second; do not read that as a rendering bug (phase 9 L9). After
-`npm run build -w ui`, reload with the cache bypassed: hydrod serves `index.html` with `last-modified` and no
-`cache-control`, so a plain reload can show the previous build (phase 18 L7, open).
+`npm run build -w ui`, then a plain reload: hydrod serves `index.html` with `cache-control: no-cache` and the hashed
+`/assets/` chunks as `immutable`, so a reload picks up the new build (phase 18 L7, fixed by `fix/stale-ui-chunks`); a
+page still holding the old `index.html` reloads itself once when its lazy chunk fails.

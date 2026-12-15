@@ -45,9 +45,12 @@ Each entry comes from an incident in `odd/tasks/phase*.md`, cited by phase and L
 - **Open, not fixed** (phase 18 L6, independent verify of T2): the *read* side is not protected like the write side —
   `file/view` and `file` can read `.git` and Hydro's own state dir when either lies inside a space. Only writes,
   creates, renames and deletes refuse them. Do not describe the read routes as sandboxed against those two paths.
-- **Open, not fixed** (phase 18 L7): hydrod serves `index.html` with `last-modified` and no `cache-control`, so a
-  browser (or a WebView) can keep running the previous UI until a hard reload. Candidate for a small static-UI fix;
-  until then see `static_ui` tests and remember it when a browser check shows old code.
+- **Fixed** (phase 18 L7; `fix/stale-ui-chunks`): hydrod served `index.html` with `last-modified` and no `cache-control`, so a
+  browser (or a WebView) could keep running the previous UI, and after an update its lazy imports asked for chunks the
+  new build no longer served (`Failed to fetch dynamically imported module`). Now `cache_ui` (`api.rs`) answers the
+  document (directly or as the SPA fallback) `no-cache` and everything under `/assets/` `public, max-age=31536000,
+  immutable`, and the entry (`ui/src/lib/preloadReload.ts`) reloads the page once per 10 s on Vite's
+  `vite:preloadError`.
 - **A replay was raw bytes, so a differential repaint was cut** (console-repaint L4, solved by console-screen): a TUI
   (Pi with live subagent widgets) repaints only what changed, so once its last full frame fell out of the 512 KiB
   byte buffer, switching back to the console (the UI recreates xterm per switch) painted a mosaic of fragments, and

@@ -3,8 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#0f1115" />
+    <meta name="theme-color" content="#111418" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- The home-screen app (odd/tasks/browser-phone.md T2): ui/public/manifest.webmanifest with /icons, and what iOS
+         reads instead of the manifest. There is deliberately no apple-mobile-web-app-status-bar-style: with
+         black-translucent the installed app drew the page under the status bar, and on iOS 26+ that is exactly where
+         the system paints its own blur/wash over the page and where the app's layout box stops short of the screen
+         (browser-phone L18). Without it iOS gives the app a window that starts below the status bar and keeps
+         viewport-fit=cover for the home indicator and a landscape notch. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Hydro" />
     <title>Hydro</title>
   </head>
   <body>

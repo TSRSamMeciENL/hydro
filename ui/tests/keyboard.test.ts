@@ -1,19 +1,26 @@
-// The phone keyboard (phase 13, S5): the shell follows the visible viewport, the keyboard field loses focus when
-// Android hides the keyboard, so the key bar's keyboard button stays a toggle.
+// The phone keyboard (phase 13, S5; odd/tasks/browser-phone.md L15 bug 2): the shell is the window the browser
+// reports (`100dvh`) until a keyboard covers part of it, and the keyboard field loses focus when Android hides the
+// keyboard, so the key bar's keyboard button stays a toggle.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keyboardStep, shellHeight, tracker } from "../src/lib/keyboard.ts";
+import { keyboardStep, shellCss, tracker } from "../src/lib/keyboard.ts";
 
-test("without visualViewport the shell is as tall as the window", () => {
-  assert.equal(shellHeight(780, null), 780);
+test("without a keyboard the shell keeps the window's own height, never a measured one", () => {
+  assert.equal(shellCss(null, 780), null, "no visualViewport: the shell's 100dvh decides");
+  assert.equal(shellCss({ height: 780, scale: 1 }, 780), null);
+  // An iOS home-screen app draws the page over the status bar: innerHeight may be short of what the screen shows, and a
+  // shell measured from it left a strip at the bottom (L15 bug 2).
+  assert.equal(shellCss({ height: 844, scale: 1 }, 785), null);
+  assert.equal(shellCss({ height: 785, scale: 1 }, 844), null, "taller than innerHeight is still no keyboard");
 });
 
-test("a keyboard over a page that was not resized shrinks the shell to the visible part, in whole pixels", () => {
-  assert.equal(shellHeight(780, { height: 420.6, scale: 1 }), 420);
+test("a keyboard over a page that was not resized sets the shell to the visible part, in whole pixels", () => {
+  assert.equal(shellCss({ height: 420.6, scale: 1 }, 780), "420px");
+  assert.equal(shellCss({ height: 430, scale: 1 }, 844), "430px", "the status bar does not have to agree with innerHeight");
 });
 
 test("a pinch zoom is not a keyboard: the shell keeps the window height", () => {
-  assert.equal(shellHeight(780, { height: 390, scale: 2 }), 780);
+  assert.equal(shellCss({ height: 390, scale: 2 }, 780), null);
 });
 
 test("the keyboard opening (the viewport shrinks by a keyboard) keeps the field focused", () => {

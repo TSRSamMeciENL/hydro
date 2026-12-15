@@ -7,9 +7,9 @@ use std::time::Duration;
 use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, Extension, OriginalUri, Path, Query, State};
-use axum::http::header::{AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE, HOST};
-use axum::http::{Extensions, HeaderMap, StatusCode};
+use axum::extract::{DefaultBodyLimit, Extension, OriginalUri, Path, Query, Request, State};
+use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, HOST};
+use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{middleware, Json, Router};
@@ -19,6 +19,7 @@ use hydro_proto::{
     PairingCode,
     Preferences,
     ProcInfo, ProcessReport, PushToken, RenameConsole, RenameDevice, RenameSpace, ReorderConsoles, ServerMsg, Space,
+    WebPushAnswer, WebPushEndpoint, WebPushKey, WebPushSubscription, WebPushTest,
 };
 use serde_json::json;
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -27,7 +28,7 @@ use uuid::Uuid;
 
 use crate::console::{Client, Console, Event, Spawn};
 use crate::store::SpaceRecord;
-use crate::{agents, attachments, audit, auth, browse, files, git, github, helpers, hooks, pairing, push, reveal, updates, wsl, Daemon};
+use crate::{agents, attachments, audit, auth, browse, devices, files, git, github, helpers, hooks, pairing, push, reveal, updates, webpush, wsl, Daemon, WebTest};
 
 /// Largest accepted upload request.
 const UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
@@ -39,6 +40,16 @@ const DEVICE_FIELD_MAX: usize = 64;
 const CONSOLE_NAME_MAX: usize = 64;
 /// The one body `PUT /api/preferences` accepts; anything else is rejected as a whole, leaving the stored value alone.
 const PREFERENCES_BODY: &str = "el cuerpo debe ser {\"show_ignored\": true|false}";
+/// What `POST`/`DELETE /api/push/web` answer when the body is not a subscription at all.
+const WEB_PUSH_BODY: &str = "suscripción de notificaciones inválida";
+/// A paired device's browser only: the owner token is not revocable, and a browser push has to end when its device does.
+const WEB_PUSH_OWNER: &str = "el propietario no puede suscribir un navegador a las notificaciones";
+/// Both bounds are [`webpush::MAX_PER_DEVICE`] and [`webpush::MAX_TOTAL`].
+const WEB_PUSH_FULL: &str = "demasiadas suscripciones de notificaciones";
+/// `POST /api/push/web/test` on a device that holds no browser: there is nothing to send a test to.
+const WEB_TEST_NONE: &str = "este dispositivo no tiene notificaciones suscritas";
+/// `POST /api/push/web/test` more often than a minute allows (`limit::TEST_MAX`).
+const WEB_TEST_SOON: &str = "demasiadas pruebas de notificaciones, espera un minuto";
 /// How long an attaching client has to send its size before its replay goes out anyway: a client that never sends one
 /// (an older client, a phone) still sees the console's screen.
 const REPLAY_GRACE: Duration = Duration::from_millis(200);
@@ -117,6 +128,9 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/devices/{id}", patch(rename_device).delete(revoke_device))
         .route("/devices/pairing", post(create_pairing))
         .route("/devices/self/push", put(register_push).delete(remove_push))
+        .route("/push/web", post(subscribe_web_push).delete(unsubscribe_web_push))
+        .route("/push/web/test", post(test_web_push))
+        .route("/push/web/key", get(web_push_key))
         .route("/approvals/{id}", post(decide_approval))
         .route("/audit", get(list_audit))
         .route("/audit.csv", get(export_audit))
@@ -125,6 +139,7 @@ pub fn router(daemon: Daemon) -> Router {
         .route("/preferences", get(get_preferences).put(set_preferences))
         .route("/network", get(network))
         .route("/network/tailscale", post(enable_tailscale))
+        .route("/network/https", post(enable_https).delete(disable_https))
         .route("/updates", get(updates::status))
         .route("/updates/sign-in", post(updates::sign_in).delete(updates::sign_out))
         .route("/updates/check", post(updates::check))
@@ -141,9 +156,46 @@ pub fn router(daemon: Daemon) -> Router {
 
     let mut app = Router::new().nest("/api", api);
     if let Some(dir) = &daemon.inner.ui_dir {
-        app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));
+        let ui = Router::new()
+            .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))))
+            .layer(middleware::from_fn(cache_ui));
+        app = app.fallback_service(ui);
     }
     app.with_state(daemon)
+}
+
+/// A file Vite hashed into its name (`assets/Files-Dgbr_wi3.js`) never changes under that name: the client keeps it.
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+/// The entry document does change, and it names the chunks of one build: a cached copy keeps asking for chunks a newer
+/// daemon no longer serves ("Failed to fetch dynamically imported module", v0.2.7). Always revalidate it.
+const NO_CACHE: &str = "no-cache";
+/// Files whose name never changes but whose content does between builds: the entry document, the service worker (an old
+/// copy would keep running after an update) and the manifest a phone's home-screen app reads.
+const UNVERSIONED: [&str; 4] = ["/", "/index.html", "/sw.js", "/manifest.webmanifest"];
+
+/// How long hydrod's own UI may be cached: the hashed chunks forever, the document (directly or as the SPA fallback for
+/// a deep link) and the unversioned files not at all. Anything else it serves from `ui_dir` keeps its own headers.
+async fn cache_ui(req: Request, next: middleware::Next) -> Response {
+    let path = req.uri().path();
+    let hashed = path.starts_with("/assets/");
+    let unversioned = UNVERSIONED.contains(&path);
+    let mut res = next.run(req).await;
+    let html = res
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
+    let value = if hashed {
+        Some(IMMUTABLE)
+    } else if unversioned || html {
+        Some(NO_CACHE)
+    } else {
+        None
+    };
+    if let Some(value) = value {
+        res.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static(value));
+    }
+    res
 }
 
 fn space_view(daemon: &Daemon, rec: &SpaceRecord) -> Space {
@@ -262,7 +314,7 @@ async fn delete_space(who: auth::Who, State(d): State<Daemon>, Path(id): Path<Uu
         attachments::forget(&d, id).await;
     }
     for detail in details {
-        d.audit("console.closed", who.actor.clone(), who.ip, detail);
+        d.audit("console.closed", who.actor.clone(), who.ip.clone(), detail);
     }
     d.audit("space.deleted", who.actor, who.ip, space_detail(&rec));
     d.publish_spaces();
@@ -332,7 +384,7 @@ async fn start_console(d: &Daemon, space_id: Uuid, req: &CreateConsole) -> ApiRe
 /// starts, so an agent installed later is picked up.
 fn register_console(d: &Daemon, console: &Arc<Console>, who: &auth::Who) {
     d.inner.consoles.lock().unwrap().push(Arc::clone(console));
-    d.audit("console.created", who.actor.clone(), who.ip, console_detail(console));
+    d.audit("console.created", who.actor.clone(), who.ip.clone(), console_detail(console));
     if let Some(distro) = &console.wsl {
         d.install_wsl_hooks(distro.clone());
     }
@@ -446,7 +498,7 @@ async fn close_restored(d: &Daemon, who: &auth::Who, started: &[Arc<Console>]) {
             tracing::error!("no se pudo cerrar una consola restaurada: {e:#}");
         }
         attachments::forget(d, id).await;
-        d.audit("console.closed", who.actor.clone(), who.ip, detail);
+        d.audit("console.closed", who.actor.clone(), who.ip.clone(), detail);
     }
 }
 
@@ -656,6 +708,79 @@ async fn remove_push(Extension(principal): Extension<auth::Principal>, who: auth
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The calling device's id and name; the owner gets `403 the owner cannot subscribe a browser`: a browser push has to
+/// end when its device is revoked, and the owner token is the one key that cannot be revoked.
+fn web_push_device(principal: &auth::Principal) -> ApiResult<(Uuid, &str)> {
+    match principal {
+        auth::Principal::Device { id, name } => Ok((*id, name)),
+        auth::Principal::Owner => Err(ApiErr::forbidden(WEB_PUSH_OWNER)),
+    }
+}
+
+/// The VAPID public key a browser subscribes with (any authenticated principal: it is public, and the key pair is made
+/// the first time it is asked for).
+async fn web_push_key(State(d): State<Daemon>) -> ApiResult<Json<WebPushKey>> {
+    let key = d.web_push_key().map_err(ApiErr::internal)?;
+    Ok(Json(WebPushKey { key }))
+}
+
+/// Subscribes the calling device's browser to Web Push, replacing that browser's previous keys.
+async fn subscribe_web_push(
+    Extension(principal): Extension<auth::Principal>,
+    who: auth::Who,
+    State(d): State<Daemon>,
+    req: Result<Json<WebPushSubscription>, JsonRejection>,
+) -> ApiResult<StatusCode> {
+    let (id, name) = web_push_device(&principal)?;
+    let Json(req) = req.map_err(|_| ApiErr::bad_request(WEB_PUSH_BODY))?;
+    let subscription = webpush::check(&req.endpoint, &req.keys.p256dh, &req.keys.auth).map_err(|e| ApiErr::bad_request(e.message()))?;
+    match d.add_web_push(id, name, subscription, who.ip).await.map_err(ApiErr::internal)? {
+        Some(devices::Subscribed::Full) => Err(ApiErr(StatusCode::CONFLICT, WEB_PUSH_FULL.into())),
+        Some(_) => Ok(StatusCode::NO_CONTENT),
+        None => Err(ApiErr::unauthorized()),
+    }
+}
+
+/// Stops pushing to one of the calling device's browsers.
+async fn unsubscribe_web_push(
+    Extension(principal): Extension<auth::Principal>,
+    who: auth::Who,
+    State(d): State<Daemon>,
+    req: Result<Json<WebPushEndpoint>, JsonRejection>,
+) -> ApiResult<StatusCode> {
+    let (id, name) = web_push_device(&principal)?;
+    let Json(req) = req.map_err(|_| ApiErr::bad_request(WEB_PUSH_BODY))?;
+    d.remove_web_push(id, name, &req.endpoint, who.ip).await.map_err(ApiErr::internal)?.ok_or_else(ApiErr::unauthorized)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Sends a test notification to the calling device's browsers and answers with what each push service said: its HTTP
+/// status and, for a 4xx, its own `reason` (Apple: `BadJwtToken`). What makes a push that never arrives diagnosable
+/// from Ajustes alone; never an endpoint, a key or the VAPID token.
+async fn test_web_push(
+    Extension(principal): Extension<auth::Principal>,
+    who: auth::Who,
+    State(d): State<Daemon>,
+) -> ApiResult<Json<WebPushTest>> {
+    let (id, name) = web_push_device(&principal)?;
+    let answers = match d.send_web_test(id).await.map_err(ApiErr::internal)?.ok_or_else(ApiErr::unauthorized)? {
+        WebTest::Answers(answers) => answers,
+        WebTest::NoBrowsers => return Err(ApiErr(StatusCode::CONFLICT, WEB_TEST_NONE.into())),
+        WebTest::TooSoon => return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, WEB_TEST_SOON.into())),
+    };
+    let browsers: Vec<WebPushAnswer> = answers.into_iter().map(|a| WebPushAnswer { service: a.service.into(), status: a.status, reason: a.reason }).collect();
+    // The result alone: the status each service answered and its reason, never an endpoint, a key or the VAPID token.
+    let detail: Vec<serde_json::Value> = browsers
+        .iter()
+        .map(|b| match &b.reason {
+            Some(reason) => json!({ "service": b.service, "status": b.status, "reason": reason }),
+            None => json!({ "service": b.service, "status": b.status }),
+        })
+        .collect();
+    d.audit("push.web.test", AuditActor::Device { id, name: name.to_string() }, who.ip, json!({ "browsers": detail }));
+    Ok(Json(WebPushTest { browsers }))
+}
+
 /// This daemon as clients reach it: its Tailscale address while it listens there (a phone could not reach a loopback
 /// host), else as this client reached it, from the `Host` header: `http://<host>`.
 fn base_url(d: &Daemon, headers: &HeaderMap) -> ApiResult<String> {
@@ -725,6 +850,27 @@ async fn enable_tailscale(_: auth::Owner, who: auth::Who, State(d): State<Daemon
     }
 }
 
+/// Publishes this daemon over HTTPS with `tailscale serve` (owner only, and only on this click): the phone then opens
+/// `https://<name>.ts.net`, pairs itself from a link and uses Hydro without an app. Answers the network with what
+/// Serve now publishes; 409 when Tailscale is not installed or not connected, 502 when it failed (its own message).
+async fn enable_https(_: auth::Owner, who: auth::Who, State(d): State<Daemon>) -> ApiResult<Json<Network>> {
+    https_answer(d.set_https(true, who.actor, who.ip).await)
+}
+
+/// Stops publishing this daemon over HTTPS with `tailscale serve` (owner only, and only on this click).
+async fn disable_https(_: auth::Owner, who: auth::Who, State(d): State<Daemon>) -> ApiResult<Json<Network>> {
+    https_answer(d.set_https(false, who.actor, who.ip).await)
+}
+
+fn https_answer(outcome: crate::HttpsOutcome) -> ApiResult<Json<Network>> {
+    match outcome {
+        crate::HttpsOutcome::NotInstalled => Err(ApiErr(StatusCode::CONFLICT, "Tailscale no está instalado".into())),
+        crate::HttpsOutcome::NotRunning => Err(ApiErr(StatusCode::CONFLICT, "Tailscale no está conectado".into())),
+        crate::HttpsOutcome::Failed(why) => Err(ApiErr(StatusCode::BAD_GATEWAY, why)),
+        crate::HttpsOutcome::Ready(network) => Ok(Json(network)),
+    }
+}
+
 /// Opens a single-use code for linking a phone; the previous unused code stops working.
 async fn create_pairing(
     _: auth::Owner,
@@ -747,8 +893,8 @@ async fn pair(
     headers: HeaderMap,
     req: Result<Json<PairRequest>, JsonRejection>,
 ) -> ApiResult<(StatusCode, Json<Paired>)> {
-    let ip = auth::client_ip(&extensions);
-    if d.locked_out(ip) {
+    let peer = auth::peer(&d, &headers, &extensions).await;
+    if d.locked_out(peer.as_ref()) {
         return Err(ApiErr::too_many_attempts());
     }
     let Json(req) = req.map_err(|e| ApiErr(e.status(), e.body_text()))?;
@@ -757,8 +903,8 @@ async fn pair(
     let platform = device_field(&req.platform, "plataforma demasiado larga")?;
     let url = base_url(&d, &headers)?;
     let Some(expires) = d.inner.pairing.lock().unwrap().take(&req.code, d.inner.clock.now()) else {
-        d.audit("pairing.failed", AuditActor::Unknown, ip, json!({ "name": name, "platform": platform }));
-        d.record_failure(ip);
+        d.audit("pairing.failed", AuditActor::Unknown, peer.clone(), json!({ "name": name, "platform": platform }));
+        d.record_failure(peer.as_ref());
         return Err(ApiErr::bad_request("código inválido o caducado"));
     };
     let (device, key) = match d.register_device(&name, platform).await {
@@ -769,7 +915,7 @@ async fn pair(
         }
     };
     let actor = AuditActor::Device { id: device.id, name: device.name.clone() };
-    d.audit("device.paired", actor, ip, json!({ "platform": device.platform }));
+    d.audit("device.paired", actor, peer, json!({ "platform": device.platform }));
     Ok((StatusCode::CREATED, Json(Paired { device_id: device.id, key, machine: machine(url) })))
 }
 
@@ -881,6 +1027,7 @@ async fn console_ws(
 /// address's lockout; a missing one does not.
 fn hook_console(d: &Daemon, extensions: &Extensions, headers: &HeaderMap, path: &str) -> ApiResult<Arc<Console>> {
     let ip = auth::client_ip(extensions);
+    let peer = ip.map(auth::Peer::Ip);
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     if !d.local_client(ip) {
         return Err(ApiErr::forbidden("los hooks solo valen desde esta máquina"));
@@ -889,11 +1036,11 @@ fn hook_console(d: &Daemon, extensions: &Extensions, headers: &HeaderMap, path: 
     let console = header(hooks::CONSOLE_HEADER).and_then(|v| Uuid::parse_str(v.trim()).ok()).and_then(|id| d.console(id));
     match (secret, console) {
         (Some(s), Some(c)) if auth::constant_time_eq(s.as_bytes(), c.hook_secret.as_bytes()) => Ok(c),
-        _ if d.locked_out(ip) => Err(ApiErr::too_many_attempts()),
+        _ if d.locked_out(peer.as_ref()) => Err(ApiErr::too_many_attempts()),
         (None, _) => Err(ApiErr::unauthorized()),
         _ => {
-            d.audit("auth.failed", AuditActor::Unknown, ip, json!({ "path": path }));
-            d.record_failure(ip);
+            d.audit("auth.failed", AuditActor::Unknown, peer.clone(), json!({ "path": path }));
+            d.record_failure(peer.as_ref());
             Err(ApiErr::unauthorized())
         }
     }
