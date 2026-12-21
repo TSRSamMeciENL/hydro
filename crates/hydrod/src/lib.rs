@@ -34,7 +34,7 @@ mod wsl;
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 use axum::Router;
@@ -76,6 +76,19 @@ const LINUX_TREE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long the list of installed distros is kept: it only changes when the user installs one, and every browsed
 /// folder asks for it.
 const DISTROS_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A space as a notification names it: its name, and its folder, whose git branch (if any) the title adds.
+#[derive(Clone)]
+struct Place {
+    name: String,
+    cwd: String,
+}
+
+impl Place {
+    fn of(s: &store::SpaceRecord) -> Self {
+        Self { name: s.name.clone(), cwd: s.cwd.clone() }
+    }
+}
 
 /// A hook accepted for a console, waiting for the console's hook worker ([`Daemon::queue_hook`]).
 struct HookJob {
@@ -773,7 +786,7 @@ impl Daemon {
         let Some((notice, text)) = notify else { return waiting };
         let space = {
             let store = self.inner.store.lock().await;
-            store.spaces.iter().find(|s| s.id == console.space_id).map(|s| s.name.clone())
+            store.spaces.iter().find(|s| s.id == console.space_id).map(Place::of)
         };
         self.notify(console, kind, notice, text, space);
         waiting
@@ -952,8 +965,10 @@ impl Daemon {
     }
 
     /// Notifies that the console's main agent `kind` waits for the user, finished, failed or was cancelled, named by
-    /// its detected kind. The notice decides the title, the text and how urgently it is pushed.
-    fn notify(&self, console: &Console, kind: agents::Kind, notice: hooks::Notice, text: Option<String>, space: Option<String>) {
+    /// its detected kind. The notice decides the title, the text and how urgently it is pushed. The title names the
+    /// space and, when its folder is a repository, the branch checked out there (read from the filesystem here, never
+    /// by spawning git).
+    fn notify(&self, console: &Console, kind: agents::Kind, notice: hooks::Notice, text: Option<String>, space: Option<Place>) {
         use hooks::Notice;
         let (what, fallback, priority) = match notice {
             Notice::Waiting => ("te espera", "Esperando tu respuesta", NotifyPriority::High),
@@ -961,9 +976,12 @@ impl Daemon {
             Notice::Failed => ("se detuvo con error", "Se detuvo con error", NotifyPriority::High),
             Notice::Cancelled => ("canceló su turno", "Cancelado", NotifyPriority::Normal),
         };
-        let title = match space {
-            Some(name) => format!("{} {what} en {name}", kind.label),
-            None => format!("{} {what}", kind.label),
+        let branch = space.as_ref().and_then(|p| git::head_branch(Path::new(&p.cwd)));
+        let title = match (space, branch) {
+            (Some(space), Some(branch)) => format!("{} {what} en {} · {branch}", kind.label, space.name),
+            (Some(space), None) => format!("{} {what} en {}", kind.label, space.name),
+            (None, Some(branch)) => format!("{} {what} · {branch}", kind.label),
+            (None, None) => format!("{} {what}", kind.label),
         };
         // An error or a cancelled turn says exactly that: what the agent had answered is not the news.
         let body = match notice {
@@ -1015,9 +1033,9 @@ impl Daemon {
     /// remembered. Blocking.
     fn tick(&self) -> Vec<procs::Tracked> {
         let table = self.inner.monitor.refresh();
-        let names: HashMap<Uuid, String> = {
+        let places: HashMap<Uuid, Place> = {
             let store = self.inner.store.blocking_lock();
-            store.spaces.iter().map(|s| (s.id, s.name.clone())).collect()
+            store.spaces.iter().map(|s| (s.id, Place::of(s))).collect()
         };
         let consoles = self.inner.consoles.lock().unwrap().clone();
         let previous = self.inner.trees.lock().unwrap().clone();
@@ -1092,7 +1110,7 @@ impl Daemon {
                     start_time: *start_time,
                     name: p.name.clone(),
                     console_title: console.title.clone(),
-                    space_name: names.get(&console.space_id).cloned().unwrap_or_default(),
+                    space_name: places.get(&console.space_id).map(|p| p.name.clone()).unwrap_or_default(),
                 });
             }
             trees.insert(console.id, tree);
@@ -1134,7 +1152,7 @@ impl Daemon {
         self.inner.streamed.lock().unwrap().retain(|id, _| live.contains(id));
         for (id, kind, text) in finished {
             if let Some(console) = consoles.iter().find(|c| c.id == id) {
-                self.notify(console, kind, hooks::Notice::Finished, text, names.get(&console.space_id).cloned());
+                self.notify(console, kind, hooks::Notice::Finished, text, places.get(&console.space_id).cloned());
             }
         }
         // Agents found, gone, or changing state with time (the terminal guess, a hook going stale).
