@@ -332,7 +332,16 @@
   // spaces changes.
   let spaceKey = $derived(spaces.map((s) => s.id).join("\n"));
   $effect(() => {
-    if ((phone && nav.screen !== "projects") || !spaceKey) return;
+    if (!spaceKey) return;
+    // An open project on the phone shows its branch in the header: fetched on entry and on each tab switch, so a
+    // checkout made in its console shows up without leaving the project.
+    if (phone && nav.screen === "project") {
+      const id = nav.space;
+      void nav.tab;
+      untrack(() => loadBranches([id]));
+      return;
+    }
+    if (phone && nav.screen !== "projects") return;
     const ids = spaceKey.split("\n");
     untrack(() => loadBranches(ids));
   });
@@ -1118,6 +1127,7 @@
         <view.default
           tab={nav.tab}
           here={activeSpace}
+          branch={branches[activeSpace.id]}
           agent={nav.tab === "consoles" ? activeAgent : null}
           machineName={navMachine?.name}
           {now}

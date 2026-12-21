@@ -37,7 +37,8 @@ Load before touching `apps/mobile/**`, the phone branch of `ui/src/App.svelte`, 
    `var(--vh, 100dvh)`: `100dvh` unless a keyboard covers the page (`keyboard.ts`); chrome pads with
    `env(safe-area-inset-*)`, the shell's sides included. Only panels
    scroll. Nav and status line hide while the keyboard field is focused.
-7. Phone chrome (phase 18 T6): a top bar with the section's title (Equipos: "Hydro" + Vincular un equipo); 30 px
+7. Phone chrome (phase 18 T6): a top bar with the section's title (Equipos: "Hydro" + Vincular un equipo; a project:
+   its name plus a mono branch chip, `branchLabel`, refetched on entry and each tab switch); 30 px
    console chips with a state dot and **no ✕** (project menu or long press); a question bar over a waiting terminal;
    a 26 px status line over the key bar; a NeedsYouCard on Equipos; project rows grouped Este equipo / WSL.
 8. Agents is per machine: an offline, revoked or unchecked machine reads `<estado> · agentes desconocidos`, never
