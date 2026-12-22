@@ -13,7 +13,7 @@
   import type { ProjectTab } from "./mobile";
   import { agentLook } from "./agentState";
   import { waitingAcross } from "./agents";
-  import { questionBar } from "./sidebar";
+  import { branchLabel, questionBar } from "./sidebar";
   import { consoleLabel, moveBounds } from "./consoleTabs";
   import Sheet from "./Sheet.svelte";
   import ConsoleRename from "./ConsoleRename.svelte";
@@ -24,6 +24,7 @@
   let {
     tab,
     here,
+    branch,
     agent,
     machineName,
     now,
@@ -60,6 +61,8 @@
   }: {
     tab: ProjectTab;
     here: Space;
+    /** The project's git branch (`undefined` until it loads, `null` without one); shown beside the name. */
+    branch?: string | null;
     agent: AgentInfo | null;
     machineName: string | undefined;
     now: number;
@@ -158,6 +161,8 @@
   let tabLabel = $derived(projectTabs.find(([t]) => t === tab)?.[1] ?? "");
   /** The Revisión header's second line: "Revisión · 12 cambios" (artboard 08 screen 4). */
   let reviewCount = $derived(counts.changes === null ? null : plural(counts.changes, "cambio"));
+  /** The branch chip beside the name, worded like the projects list, so a worktree's branch is always in sight. */
+  let br = $derived(branchLabel(branch));
   let subtitle = $derived(tab === "consoles" && activeConsole ? consoleLabel(activeConsole) : tab === "review" && reviewCount ? `Revisión · ${reviewCount}` : tabLabel);
 </script>
 
@@ -165,7 +170,10 @@
   <button class="icon-btn" aria-label="Volver a proyectos" onclick={onback}><Icon name="i-back" size={20} /></button>
   {#if agent}<AgentIcon kind={agent.kind} label={agent.label} state={agent.state} size={24} />{/if}
   <span class="t" class:gap={!!agent}>
-    <b title={machineName ? `${machineName} › ${here.name}` : here.name}>{here.name}</b>
+    <span class="tl">
+      <b title={machineName ? `${machineName} › ${here.name}` : here.name}>{here.name}</b>
+      {#if br.text}<span class="pbranch" title={br.title}><Icon name="i-branch" size={12} /><span>{br.text}</span></span>{/if}
+    </span>
     <span class="ps">
       {#if agent}
         <button class="state {agent.state}" onclick={onfocus} title="Ir a la consola del agente"><span class="dot {agent.state}"></span>{agentLook(agent.state).label}</button>
@@ -262,6 +270,12 @@
   .ptop .t { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; }
   .ptop .t.gap { margin-left: 4px; }
   .ptop .t b { font-size: 15px; font-weight: 600; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The title line: the name, then the branch chip; both shrink, the name first keeps at least a few letters. */
+  .ptop .tl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .ptop .tl b { flex: 0 1 auto; min-width: 3em; }
+  .ptop .pbranch { flex: 0 1 auto; min-width: 0; max-width: 60%; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: var(--r-xs); background: var(--surface-high); color: var(--on-surface-variant); font: 500 11px/18px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptop .pbranch > :global(svg) { flex: none; }
+  .ptop .pbranch > span { overflow: hidden; text-overflow: ellipsis; }
   .ptop .ps { display: flex; align-items: center; gap: 0; min-width: 0; font-size: 11.5px; line-height: 14px; color: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptop .ps .state { display: inline-flex; align-items: center; gap: 5px; padding: 0; background: transparent; border-radius: var(--r-xs); color: var(--outline); font-size: 11.5px; font-weight: 600; }
   .ptop .ps .state.waiting { color: var(--waiting); }

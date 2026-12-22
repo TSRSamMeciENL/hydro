@@ -169,3 +169,25 @@ test("the project's bottom navigation keeps five equal cells and drops the old s
 test("the phone's history header lets its 'frente a' label wrap (S9, T9 advisory)", () => {
   assert.match(style("History"), /@media \(max-width: 760px\)[^{]*\{[\s\S]*?\.vs \{[^}]*white-space: normal/, "it wraps instead of clipping");
 });
+
+// "en la parte superior donde indica el nombre del proyecto agregar que se vea el nombre de la rama, como utilizo un
+// worktree me confundo de en que rama estoy": the project's header shows its branch beside the name, on every tab.
+test("PhoneProject: the header shows the project's branch beside its name", () => {
+  const markup = src("PhoneProject");
+  const header = (markup.match(/<header class="ptop">([\s\S]*?)<\/header>/) ?? ["", ""])[1];
+  assert.match(markup, /branch\??: string \| null/, "the screen takes the branch as a prop");
+  assert.match(markup, /branchLabel\(branch\)/, "it words it like the projects list (branchLabel)");
+  assert.match(header, /class="pbranch"[^>]*title=\{br\.title\}/, "the header carries a branch chip with its title");
+  assert.match(header, /<Icon name="i-branch"/, "with the branch glyph");
+  assert.match(header, /\{br\.text\}/, "and the branch name");
+  const chip = decls("PhoneProject", ".ptop .pbranch");
+  has(chip, /text-overflow:\s*ellipsis/, "a long branch truncates");
+  has(chip, /white-space:\s*nowrap/, "on one line");
+  has(chip, /flex:\s*0 1 auto/, "and shrinks before the project name disappears");
+});
+
+test("App: the phone project screen gets its branch and loads it when it opens", () => {
+  const app = readFileSync(new URL("../src/App.svelte", import.meta.url), "utf8");
+  assert.match(app, /branch=\{branches\[activeSpace\.id\]\}/, "App passes the open project's branch");
+  assert.match(app, /nav\.screen === "project"[\s\S]{0,200}loadBranches\(\[/, "and fetches it on the project screen");
+});
