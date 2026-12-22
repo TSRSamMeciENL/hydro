@@ -459,7 +459,10 @@ socket closes. Any other client frame is ignored (no disconnect).
 so older clients are unaffected.
 
 `agent` fields other than the ids are `null` when the console has no agent; `hooks` is omitted for agents without
-hooks. Notify titles: `<Label> is waiting in <space>` / `<Label> finished in <space>`; default bodies
+hooks. Notify titles: `<Label> is waiting in <space> · <branch>` / `<Label> finished in <space> · <branch>`; the
+`· <branch>` is added only when the space's folder is a git repository with a branch checked out (a linked worktree
+included, read from the filesystem, never by running git), and is left out with no repository or a detached HEAD;
+without a space name the title is `<Label> <what> · <branch>`. Default bodies
 `Waiting for your input` / `Finished its turn` (`lib.rs:392-405`). The push worker sends every `notify` to devices
 with push tokens (`lib.rs:918-934`) and to their browsers through Web Push (`webpush.rs`).
 

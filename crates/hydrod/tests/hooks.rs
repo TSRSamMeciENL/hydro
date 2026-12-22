@@ -1092,6 +1092,27 @@ async fn the_events_socket_streams_agent_changes_and_notifies_only_on_transition
     assert!(!got.iter().any(|e| activity_is(e, "Grep")), "subagent events are not streamed");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_name_the_spaces_git_branch() {
+    let (_d, dir) = common::tempdir();
+    let srv = common::start(&dir.join("state")).await;
+    // The space is a git repository on a branch; HEAD is written by hand so the test needs no git.
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(dir.join(".git").join("HEAD"), "ref: refs/heads/feat/login\n").unwrap();
+    let space = srv.create_space("web", &dir).await;
+    let mut ws = events(&srv, &srv.token).await;
+    let h = hooked(&srv, &space, &dir, "claude").await;
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "rm -r build" } })).await;
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    let DaemonEvent::Notify { title, body, .. } = got.last().unwrap().clone() else { panic!() };
+    assert_eq!((title.as_str(), body.as_str()), ("Claude te espera en web · feat/login", "Permiso: Bash: rm -r build"));
+    // A finished turn names it too.
+    hook(&srv, &h, "claude", json!({ "hook_event_name": "Stop", "last_assistant_message": "Cleaned the build." })).await;
+    let got = read_events(&mut ws, |e| matches!(e, DaemonEvent::Notify { .. })).await;
+    let DaemonEvent::Notify { title, .. } = got.last().unwrap().clone() else { panic!() };
+    assert_eq!(title.as_str(), "Claude ha terminado en web · feat/login");
+}
+
 #[tokio::test]
 async fn revoking_a_device_closes_its_events_socket() {
     let (_d, dir) = common::tempdir();

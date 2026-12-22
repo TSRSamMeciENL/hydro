@@ -77,7 +77,10 @@ you rely on one.
   - `apply_hook` also parks a report a `SubagentWait` replaced (`parked`, pruned with the consoles) and gives it
     back on `SubagentDone`; any other signal drops it. `notify` reads `hooks::Notice` for a title ("te espera",
     "ha terminado", "se detuvo con error", "canceló su turno") and a body, and pushes an error or a question at
-    high priority and a cancelled turn at normal.
+    high priority and a cancelled turn at normal. The title names the space and, when its folder is a repository,
+    the branch checked out there: `<Agent> <what> en <space> · <branch>` (`Place`, `git.rs` `head_branch`, read from
+    HEAD on the filesystem: no `git` process, nothing slow). No repository, a detached HEAD or a failure keeps the
+    plain `<Agent> <what> en <space>`.
   - `apply_hook` drops a hook with one `info!` line when no agent has been found yet, the kind differs, or the
     sender is not in the main chain. Before dropping, it falls back to a fresh `tree_now` in case a launcher just
     started the real agent. An accepted hook marks the console `hooked`. A settling `Set{Idle, notify}` recounts
@@ -608,6 +611,10 @@ you rely on one.
 - A WSL space's git runs through `wsl::output_within` (`:108`), so it ends when the daemon stops; a `wsl.exe` that
   cannot start reads as `timed out after 30 s`. `github.rs` `gh()` wraps its call in `wsl::while_running` (`:78`),
   so `gh` ends at daemon stop for every space.
+- `head_branch(dir)` (sync, `pub(crate)`) is the one thing that does not run git: notifications read it from the
+  filesystem. It walks up to the first `.git` (a directory, or a linked worktree's file with `gitdir: <path>`,
+  absolute or relative to the folder holding it), reads `HEAD`, and takes `ref: refs/heads/<branch>`; a raw sha
+  (detached) or any failure is `None`. Unit tests in `git.rs`.
 
 ## files.rs
 

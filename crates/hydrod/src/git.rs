@@ -128,6 +128,29 @@ where
     }
 }
 
+/// The branch checked out in `dir`'s repository, read straight from the filesystem: no `git` process, nothing slow,
+/// so it is safe where a notification is built. The first ancestor holding a `.git` entry decides the repository: a
+/// directory, or in a linked worktree a file naming its gitdir (relative to the folder holding it). `None` outside any
+/// repository, with a detached HEAD (a raw sha), or on any failure.
+pub(crate) fn head_branch(dir: &Path) -> Option<String> {
+    let dot = dir.ancestors().filter(|d| !d.as_os_str().is_empty()).map(|d| d.join(".git")).find(|p| p.exists())?;
+    let gitdir = if dot.is_file() {
+        let text = std::fs::read_to_string(&dot).ok()?;
+        let raw = text.trim().strip_prefix("gitdir:")?.trim();
+        let path = Path::new(raw);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            dot.parent()?.join(path)
+        }
+    } else {
+        dot
+    };
+    let head = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
+    let branch = head.trim().strip_prefix("ref: refs/heads/")?.trim();
+    (!branch.is_empty()).then(|| branch.to_string())
+}
+
 /// git's `fatal:`/`error:` lines without the prefix (warnings such as CRLF notices only add noise), at most 500 chars.
 fn failure(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -779,6 +802,53 @@ mod tests {
         crate::wsl::resume();
         let err = ended.expect("the git call ended with the daemon").unwrap().expect_err("not a success");
         assert!(matches!(err, GitErr::Failed(ref why) if why.contains("deteniendo")), "{err:?}");
+    }
+
+    /// A folder holding a plain repository whose HEAD says `head`.
+    fn repo(dir: &Path, head: &str) {
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join(".git").join("HEAD"), head).unwrap();
+    }
+
+    #[test]
+    fn head_branch_names_the_branch_of_a_repo_and_finds_it_from_a_subfolder() {
+        let dir = tempfile::tempdir().unwrap();
+        repo(dir.path(), "ref: refs/heads/main\n");
+        assert_eq!(head_branch(dir.path()).as_deref(), Some("main"));
+        let nested = dir.path().join("a").join("b");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert_eq!(head_branch(&nested).as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn head_branch_follows_a_worktrees_git_file_with_an_absolute_or_relative_gitdir() {
+        let dir = tempfile::tempdir().unwrap();
+        let gitdir = dir.path().join("main").join(".git").join("worktrees").join("wt");
+        std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::write(gitdir.join("HEAD"), "ref: refs/heads/feat/login\n").unwrap();
+        let worktree = dir.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(worktree.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        assert_eq!(head_branch(&worktree).as_deref(), Some("feat/login"));
+        // A relative gitdir is resolved from the folder that holds the `.git` file.
+        std::fs::write(worktree.join(".git"), "gitdir: ../main/.git/worktrees/wt\n").unwrap();
+        assert_eq!(head_branch(&worktree).as_deref(), Some("feat/login"));
+        // And from a subfolder of the worktree, like any other repository.
+        let nested = worktree.join("sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert_eq!(head_branch(&nested).as_deref(), Some("feat/login"));
+    }
+
+    #[test]
+    fn head_branch_is_none_for_a_detached_head_or_no_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        // No `.git` anywhere above it.
+        assert_eq!(head_branch(dir.path()), None);
+        repo(dir.path(), "0123456789abcdef0123456789abcdef01234567\n");
+        assert_eq!(head_branch(dir.path()), None, "a detached HEAD is a raw sha");
+        // An empty HEAD names no branch either.
+        std::fs::write(dir.path().join(".git").join("HEAD"), "").unwrap();
+        assert_eq!(head_branch(dir.path()), None);
     }
 
     #[test]
