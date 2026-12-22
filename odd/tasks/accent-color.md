@@ -26,7 +26,7 @@ primary tokens; the agent's working state follows it. Branch `feat/accent-color`
 - T1 (S1-S8) inline: `ui/src/lib/accent.ts` (load/save/derive/apply), applied before mount in `main.ts`; primary-blue
   literals (`--working`, `--row-on`, `--sel`, `.chip.working`, SignIn logo, xterm cursor) follow `--primary`;
   `AccentPicker.svelte` in Settings (desktop General and the phone's "Este dispositivo" group); tests; hydro-design
-  rule 1 note; secondary (waiting) tokens and WaitingBanner gradient follow --waiting; the error glow. Commit: pending.
+  rule 1 note; secondary (waiting) tokens and WaitingBanner gradient follow --waiting; the error glow. Commit: 738ebd2.
 
 ## Log
 
