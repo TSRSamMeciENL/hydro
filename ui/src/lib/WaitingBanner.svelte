@@ -42,8 +42,8 @@
   /* The tonal violet "Te necesita" strip (hydro-floating S5, artboard 01 `.banner`): full width, the container's
      gradient, a --waiting-line at the bottom, a 3 px accent bar inset at the left, the agent's name in violet at 13 px,
      the project and console after it in the normal colour, a 12 px second line and a round Responder; no shadow, it is
-     inline. Phone: 52 px. */
-  .banner { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--waiting-line); box-shadow: inset 3px 0 0 var(--waiting); background: linear-gradient(90deg, rgba(201, 182, 255, 0.12), rgba(201, 182, 255, 0.03)); color: var(--on-surface); font: var(--t-body); flex: none; }
+     inline. Phone: 52 px. The gradient is mixed from --waiting, so the secondary accent drives it (accent-color S7). */
+  .banner { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--waiting-line); box-shadow: inset 3px 0 0 var(--waiting); background: linear-gradient(90deg, color-mix(in srgb, var(--waiting) 12%, transparent), color-mix(in srgb, var(--waiting) 3%, transparent)); color: var(--on-surface); font: var(--t-body); flex: none; }
   .banner > :global(.agent-ring svg) { width: 18px; height: 18px; }
   .banner .msg { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .banner .q { display: flex; align-items: baseline; min-width: 0; font: 13px/18px var(--font); overflow: hidden; white-space: nowrap; }

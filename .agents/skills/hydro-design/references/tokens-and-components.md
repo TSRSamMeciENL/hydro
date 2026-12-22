@@ -34,12 +34,13 @@ touch sizes from one media block (`ui/src/app.css`, the `@media` at the end).
 
 | Token | Value | Line | Use |
 |---|---|---|---|
-| `--working` | `#9ecaff` | 21 | Working dot/ring/text (pulses) |
-| `--waiting` | `#ffb951` | 22 | "Needs you": dot, ring, badge, banner buttons, `.st.mod`, `.note` |
-| `--on-waiting` | `#2a1800` | 23 | Text on `--waiting` (Reply/Open, waiting badge) |
-| `--waiting-container` | `#4a3400` | 24 | Waiting chip and banner background |
-| `--on-waiting-container` | `#ffddb3` | 25 | Text on the waiting container and on `--waiting-tint` |
-| `--waiting-tint` | `rgba(255, 185, 81, 0.08)` | 26 | Rows whose agent waits (`.nav-item:has(.chip.status.waiting)`), phone "Needs you" card |
+| `--working` | `var(--primary)` | 21 | Working dot/ring/text (pulses); follows the accent (accent-color S6) |
+| `--waiting` | `#c9b6ff` | 22 | "Needs you": dot, ring, badge, banner buttons, `.st.mod`, `.note`; the secondary accent's base (S7) |
+| `--on-waiting` | `#2a1659` | 23 | Text on `--waiting` (Reply/Open, waiting badge) |
+| `--waiting-container` | `#352a5a` | 24 | Waiting chip and banner background |
+| `--on-waiting-container` | `#e9ddff` | 25 | Text on the waiting container and on `--waiting-tint` |
+| `--waiting-tint` | `color-mix(in srgb, var(--waiting) 7%, transparent)` | 26 | Rows whose agent waits (`.nav-item:has(.chip.status.waiting)`), phone "Needs you" card |
+| `--waiting-line` | `color-mix(in srgb, var(--waiting) 32%, transparent)` | 27 | Waiting chip edge, `.btn.warn` and the banner's bottom line |
 | `--done` | `#7ddb9a` | 27 | Done dot/ring/chip, online machine, `.st.new` |
 | `--done-container` | `#00391c` | 28 | Done chip background |
 | `--error` | `#ffb4ab` | 29 | Errors, `.st.del/.conflict`, danger, Ask danger button |
@@ -51,7 +52,7 @@ touch sizes from one media block (`ui/src/app.css`, the `@media` at the end).
 | `--diff-fill` | `rgba(225, 226, 232, 0.035)` | 40 | Hatched side of a split diff row with no line (artboard 08) |
 | `--hover` | `rgba(225, 226, 232, 0.08)` | 41 | Hover state layer (`button:hover` inset shadow, `:84`) |
 | `--pressed` | `rgba(225, 226, 232, 0.12)` | 42 | Pressed state layer (`:85`) |
-| `--row-on` | `rgba(158, 202, 255, 0.14)` | 43 | Selected row in menus, quick open, tree (artboards 06-08) |
+| `--row-on` | `color-mix(in srgb, var(--primary) 14%, transparent)` | 43 | Selected row in menus, quick open, tree (artboards 06-08); a tint of the accent |
 
 ### Shape and type
 
@@ -69,6 +70,21 @@ touch sizes from one media block (`ui/src/app.css`, the `@media` at the end).
 Legacy aliases for the review views, do not use in new code (`:74-82`): `--bg`→`--surface`, `--panel`→`--surface-low`,
 `--line`→`--surface-high`, `--text`→`--on-surface`, `--muted`→`--outline`, `--accent`→`--primary`,
 `--danger`→`--error`. `ui/tests/tokens.test.ts` pins them, the palette and the compact tokens.
+
+**The accent override (odd/tasks/accent-color.md S1-S8).** Two roles are per device: the primary
+(`--primary`, `--on-primary`, `--primary-container`, `--on-primary-container`) and the secondary (`--waiting`,
+`--on-waiting`, `--waiting-container`, `--on-waiting-container`). The values above are their defaults (blue and
+violet); `ui/src/lib/accent.ts` exports the eight swatches (`ACCENTS`: Verde `#86d993`, Azul `#9ecaff`, Naranja
+`#ffb870`, Violeta `#c9b6ff`, Rosa `#ff9ec4`, Rojo `#ff8f84`, Celeste `#7fd4ec`, Amarillo `#f0d264`) and derives any
+other color from its hue: on-color at L17 or L95 (whichever passes 4.5:1, white or black as the last resort), container
+at L25 and an on-container at L91 or L12. `accentTokens()` returns the role's four tokens, `applyAccent()` sets them on
+`document.documentElement` (the default removes them, leaving app.css's own values), `main.ts` applies both roles
+before mounting, and `AccentPicker.svelte` (in Ajustes, desktop General and the phone page) saves the choice in
+localStorage (`hydro.accent`, `hydro.accent2`) and fires `hydro:accent` so open terminals repaint their cursor. Every
+tint that followed the default blue or violet is now mixed from the role: `--row-on`, `--sel`, `.chip.working` and its
+background, `--waiting-tint`, `--waiting-line` and the `WaitingBanner` gradient (12 % to 3 % `--waiting`). Nothing else
+in the palette changes: the surfaces, `--error` (fixed red, plus a `--error` glow on `.dot.error`,
+`.agent-ring.error::after` and `.chip.error` so a red accent still reads apart, S8) and the brand assets stay put.
 
 Base: `color-scheme: dark; font: var(--t-body)` (14/20) (`:84-85`; 14/20 before phase 18 T3). Thin scrollbars in
 `--outline-variant` for every element (`:86`).
@@ -96,7 +112,7 @@ Editor tokens (`:65-73`, artboard 08; `ui/tests/tokens.test.ts` pins them): `--e
 textarea and its gutter share one row height), `--crumb` 26px (the breadcrumb row), `--ln-fg` `--outline` (line
 numbers, 6.1:1 on `--surface-lowest`) / `--ln-fg-on` `--on-surface` (current line), `--cur-line`
 `rgba(225, 226, 232, 0.045)`, `--guide` `rgba(225, 226, 232, 0.09)` (indent guides), `--sel`
-`rgba(158, 202, 255, 0.24)` (selection), `--hit`/`--hit-on` `rgba(255, 185, 81, 0.18)`/`…0.32)` (find hits; the
+`color-mix(in srgb, var(--primary) 24%, transparent)` (selection, a tint of the accent), `--hit`/`--hit-on` `rgba(255, 185, 81, 0.18)`/`…0.32)` (find hits; the
 current one also gets a `--waiting` ring), `--pop-shadow` `0 4px 12px rgba(0, 0, 0, 0.4)` (find and go-to-line popovers).
 
 Other compact sizes (no token): banner 30 px (phone 52 with 40 px buttons); console chips 30 px in a 44 px strip with
@@ -129,7 +145,7 @@ transparent)` (a file open in a tab), `color-mix(in srgb, var(--primary) 8%, tra
 
 | Value | Where | Why |
 |---|---|---|
-| `rgba(158, 202, 255, 0.14)` | `.chip.working` (`app.css`) | Tinted working chip (same value as `--row-on`) |
+| `color-mix(in srgb, var(--working) 14%, transparent)` | `.chip.working` (`app.css`) | Tinted working chip, mixed from the accent (same as `--row-on`) |
 | `color-mix(in srgb, var(--waiting) 35%, transparent)` | phone "Needs you" card border (`NeedsYouCard.svelte`) | Amber edge, mixed from the token (was `rgba(255, 185, 81, 0.35)`, phase 18 T6) |
 | `#c42b1c` / `#fff` | title bar Close hover (`TitleBar.svelte`) | Windows close convention |
 | `rgba(0, 0, 0, 0.55)`, `#fff`/`#000` | Devices / LinkMachine scrims and camera hint; the QR code | Scrim; a QR needs black on white |
@@ -149,8 +165,8 @@ Class names are stable; line numbers are not, so they are only cited where a ran
 | `.btn` + `.filled/.tonal/.text/.outlined/.sm` | Desktop 28 px (`.sm` 24), `--r-xs`, 12.5 px; touch: 40 px pill (`.sm` 32) |
 | `.icon-btn` / `.sm` | Desktop 28 / 24 px square `--r-xs`; touch 40 / 32 px round |
 | `.chip` / `.chip.status` + state | 22 px; `.chip` `--r-xs` with a border, `.status` a full-radius pill, 11 px |
-| `.dot` + state + `.error` | 7 px; only `working` pulses; **idle = hollow ring** in `--outline` (shape cue, 5.41:1) |
-| `.agent-ring` + state | 1.5 px ring at −2 px (touch: 2 px at −3 px); `working` pulses, no idle ring |
+| `.dot` + state + `.error` | 7 px; only `working` pulses; **idle = hollow ring** in `--outline` (shape cue, 5.41:1); `error` carries a `0 0 6px var(--error)` glow (S8) |
+| `.agent-ring` + state | 1.5 px ring at −2 px (touch: 2 px at −3 px); `working` pulses, no idle ring; `error` glows in `--error` |
 | `.nav-item` / `.active` | `--row` row, `--r-xs`, `.text b` + dim `span` (`--outline`, `--on-surface-variant` on hover/selected); `.active` = `--surface-high` + 2 px `--primary` bar (`::before`); a row holding a waiting chip gets `--waiting-tint` and its text `--on-waiting-container`. `.compact` has no style of its own. |
 | `.segmented` | 24 px (touch 32), `--r-xs`, `--outline` borders, `button.on` = secondary container |
 | `.app-badge` / `.waiting` | 16 px count badge on icons |
@@ -214,6 +230,7 @@ each word).
 | `ui/src/lib/FileEditor.svelte` | `token`, `space`, `path`, … | Always editable (no toggle); Ctrl/Cmd+S, find, go to line, status bar, Markdown modes, phone Save/Revert, `COLOUR_LIMIT` for the colour layer. |
 | `ui/src/lib/Helpers.svelte` | `token`, `consoleId`, `dialog?=false`, `onclose()` | Lazy, from the status line's "Tareas del agente" button (`ConsoleStatus.svelte`, desktop bar and phone line, Pi consoles only); a `Sheet` (dialog on desktop, bottom sheet on the phone) listing the console's subagents and jobs: one 44 px row per helper with the state dot (`working|waiting|done|error|idle`, only a running one pulses), its label, `kind · state` in `.label` mono type, and a `Detener` `.btn.text.sm` for a running or queued one (confirmed with `ask()`). Re-read every 2 s while open; Spanish copy from `helpers.ts`. |
 | `ui/src/lib/Settings.svelte` | `token, owner, phone, machine, spaces, panels, app, push, onreset, ondisconnect…` (`:6-30`) | Large modal on desktop, a page on phones. |
+| `ui/src/lib/AccentPicker.svelte` | `role: AccentRole` (`"primary"` \| `"secondary"`) | The accent color of `role`: title ("Color de acento" / "Color secundario"), the current name at the right, the eight swatches of `ACCENTS` (`aria-pressed` on the chosen one) and a "+" ring wrapping a hidden `<input type="color">`. Choosing saves to localStorage, applies the role's four tokens on `document.documentElement` and fires `hydro:accent` (open terminals repaint their cursor). Rendered twice per place in `Settings.svelte` (phone "Este teléfono"/"Este navegador" group and desktop General); the "+" ring's conic-gradient is its one raw gradient. |
 
 Helpers: `agentLook(state)` / `waitingText(agent)` (`agentState.ts:11-18`); `agentIcon(kind)` (`icons.ts:7-10`);
 `fileIcon(path, dir)` (`fileIcons.ts:55-61`); `machineIcon(m)` → `i-cpu` for Linux, else `i-terminal`
@@ -228,6 +245,11 @@ Helpers: `agentLook(state)` / `waitingText(agent)` (`agentState.ts:11-18`); `age
 | `starting` | Starting / starting | `--surface-highest` / variant | `--outline` | `--outline-variant`, static |
 | `idle` | Idle / idle | `--surface-highest` / variant | hollow 1.5 px ring in `--outline` (5.41:1; was a 1.83:1 fill) | none |
 | `done` (UI only, `AgentIcon`) | "done" | `--done-container` / `--done` | `--done` | `--done` |
+| `error` | Error / se detuvo con error | `--error-container` / `--on-error-container` + `0 0 6px var(--error)` glow | `--error` + glow | `--error` + glow |
+
+Working follows the primary accent and `waiting` ("Te necesita") the secondary one (odd/tasks/accent-color.md S6, S7);
+`error` keeps its fixed red and adds the glow so it still reads as an error when either accent is red (S8). Only
+`working` pulses.
 
 Chips (22 px) on the phone and in tabs; on desktop rows (the drawer's agents) the state is dot + coloured text, no chip.
 Waiting banner (`WaitingBanner.svelte`): a 30 px `--waiting-container` row (phone: full width, 52 px, 40 px buttons)

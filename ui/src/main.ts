@@ -2,6 +2,7 @@ import { mount } from "svelte";
 import "./app.css";
 import App from "./App.svelte";
 import { watchPreloadReload } from "./lib/preloadReload";
+import { applyAccent, loadAccent } from "./lib/accent";
 
 // Before mounting: a lazy chunk that fails on this page (a hydrod update left it running the old index.html) reloads
 // it once, so the user gets the new chunks instead of "Failed to fetch dynamically imported module".
@@ -20,6 +21,16 @@ window.addEventListener("beforeinstallprompt", (event) => {
   (window as { __hydroInstallPrompt?: Event }).__hydroInstallPrompt = event;
   window.dispatchEvent(new Event("hydro:install-prompt"));
 });
+
+// The accent colors picked in Ajustes (odd/tasks/accent-color.md S1, S2, S5, S7) are this device's own, kept in
+// localStorage, and applied before mounting so the first paint already has them: the primary (the working state
+// follows it) and the secondary ("Te necesita").
+try {
+  applyAccent(document.documentElement.style, loadAccent(localStorage));
+  applyAccent(document.documentElement.style, loadAccent(localStorage, "secondary"), "secondary");
+} catch {
+  // No storage (an opaque origin): app.css's own palette stays.
+}
 
 mount(App, { target: document.getElementById("app")! });
 

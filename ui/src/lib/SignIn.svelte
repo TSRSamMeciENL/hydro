@@ -35,5 +35,6 @@
 
 <style>
   .link { display: flex; flex-direction: column; height: calc(100dvh - var(--bar, 0px)); overflow: hidden; background: var(--surface); }
-  .logo { width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(135deg, var(--primary-container), #003258); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
+  /* The logo tile follows the accent (odd/tasks/accent-color.md S6): its two dark tones are the primary's own. */
+  .logo { width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(135deg, var(--primary-container), var(--on-primary)); color: var(--on-primary-container); display: grid; place-items: center; flex: none; }
 </style>

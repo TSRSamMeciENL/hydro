@@ -110,6 +110,12 @@
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }
 
+  /** The terminal's cursor follows the accent chosen in Ajustes (odd/tasks/accent-color.md S6), read from the resolved
+   * --primary token; a newly picked color fires `hydro:accent` on the window. */
+  function accentColor(): string {
+    return getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#ffffff";
+  }
+
   onMount(() => {
     const narrow = matchMedia("(max-width: 760px)").matches;
     term = new Terminal({
@@ -117,7 +123,7 @@
       fontSize: narrow ? 12 : 13,
       fontFamily: "'Cascadia Mono', 'JetBrains Mono', Menlo, Consolas, monospace",
       scrollback: 10000,
-      theme: { background: "#0b0e12", foreground: "#d6dae1", cursor: "#9ecaff", selectionBackground: "#2c3450" },
+      theme: { background: "#0b0e12", foreground: "#d6dae1", cursor: accentColor(), selectionBackground: "#2c3450" },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -300,6 +306,9 @@
       scheduled.ask("force");
     };
     document.addEventListener("visibilitychange", onShown);
+    // Already-open terminals repaint their cursor when the accent changes in Ajustes.
+    const onAccent = () => (term.options.theme = { ...term.options.theme, cursor: accentColor() });
+    window.addEventListener("hydro:accent", onAccent);
     scheduled.ask("fit");
     connect();
     if (!narrow) term.focus();
@@ -315,6 +324,7 @@
       host.removeEventListener("paste", onPaste, true);
       host.removeEventListener("mouseup", onMouseUp);
       document.removeEventListener("visibilitychange", onShown);
+      window.removeEventListener("hydro:accent", onAccent);
       input.dispose();
       ws?.close();
       term.dispose();

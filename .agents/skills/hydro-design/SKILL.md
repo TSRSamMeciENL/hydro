@@ -9,7 +9,7 @@ description: "Trigger: UI design, styling, CSS, tokens, colors, icons, component
 
 Load before touching `ui/src/**` styles or markup, icons, `apps/desktop/icons-src/**`, or `design/**`. Full token table,
 props and symbols: `references/tokens-and-components.md`; incidents: `references/pitfalls.md`.
-New screens start as a gentle-design canvas in `design/<slug>/` (workflow: reference §10).
+New screens start as a gentle-design canvas in `design/<slug>/`.
 Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 
 ## Hard rules
@@ -17,7 +17,8 @@ Svelte 5 runes and UI test rules: `../hydro-architecture/references/ui-code.md`.
 1. **Material as a system, not a library.** Tokens and components are CSS custom properties and classes in
    `ui/src/app.css` plus small Svelte components. No UI library, no new npm dependency, no web
    font (phase 8 S1). Only `color-scheme: dark` exists; keep the approved palette ("el color y
-   temas dejalos tal cual", phase 8 L2/L6). The look is "Material ligero" drawn **compact**
+   temas dejalos tal cual", phase 8 L2/L6). The accent (`ui/src/lib/accent.ts`) is the exception: per-device primary
+   and secondary roles (odd/tasks/accent-color.md L2). The look is "Material ligero" drawn **compact**
    (`design/hydro-compact/05-system.html`, phase 18 T3): 1 px hairlines (`--hair`), monospace chrome labels, rows of
    32 px.
 2. **Use tokens, never raw hex.** Colors come from `var(--…)` roles (`ui/src/app.css:5-43`), radii from `--r-*`
@@ -93,12 +94,12 @@ closes, focus back after (`Sheet.svelte`, `Ask.svelte`). Never open the phone ke
 
 - `cd ui && npm test` and `npm run check` (`ui/package.json`) — 0 errors, 0 warnings.
 - Budget: `npm run build`, then the node one-liner in `../hydro-architecture/references/build-and-test.md`; compare
-  deltas measured the same way.
+  deltas.
 - Browser checks with **ego lite**, never headless Edge (phase 9 L3): 1440×900, ~900 px, 390×844, the 760/761 boundary;
   no page-level scroll at 360/412 px. Throwaway hydrod, never the user's at 127.0.0.1:7420.
 
 ## Pitfalls (real incidents)
 
-All incidents with phase/Log ids: `references/pitfalls.md`. Four to keep in mind: budget overflow forced late
-lazy-chunk moves, so design lazy from the start; narrow desktop modes squeezed at 761–999 px; the phone page scrolled
+All incidents with phase/Log ids: `references/pitfalls.md`. Four: budget overflow forced late
+lazy-chunk moves, design lazy from the start; narrow desktop modes squeezed at 761–999 px; the phone page scrolled
 sideways; idle agents shown as "Te necesita".

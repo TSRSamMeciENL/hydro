@@ -27,8 +27,8 @@ test("the violet 'needs you', the amber modified file, and the floating shell's 
     "--on-waiting": "#2a1659",
     "--waiting-container": "#352a5a",
     "--on-waiting-container": "#e9ddff",
-    "--waiting-tint": "rgba(201, 182, 255, 0.07)",
-    "--waiting-line": "rgba(201, 182, 255, 0.32)",
+    "--waiting-tint": "color-mix(in srgb, var(--waiting) 7%, transparent)",
+    "--waiting-line": "color-mix(in srgb, var(--waiting) 32%, transparent)",
     "--git-mod": "#e2c08d",
     "--gutter": "8px",
     "--tree-row": "26px",
@@ -168,6 +168,6 @@ test("dialogs keep the floating edge and the waiting banner becomes a tonal viol
   const banner = style("WaitingBanner.svelte");
   assert.match(banner, /border-bottom: 1px solid var\(--waiting-line\)/, "the strip's own line");
   assert.match(banner, /box-shadow: inset 3px 0 0 var\(--waiting\)/, "the accent bar inside it");
-  assert.match(banner, /linear-gradient\(90deg, rgba\(201, 182, 255, 0\.12\)/, "the gradient tone");
+  assert.match(banner, /linear-gradient\(90deg, color-mix\(in srgb, var\(--waiting\) 12%/, "the gradient tone");
   assert.match(banner, /\.banner \.reply \{[^}]*border-radius: var\(--r-full\)/, "the pill Responder");
 });

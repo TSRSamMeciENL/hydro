@@ -316,7 +316,7 @@ test("the waiting banner is a full-width violet strip with an inset accent bar a
   const s = style("WaitingBanner.svelte");
   const banner = s.match(/(?:^|\s)\.banner \{[^}]*\}/)?.[0] ?? "";
   assert.match(banner, /padding: 10px 14px/, "the mockup's padding");
-  assert.match(banner, /linear-gradient\(90deg, rgba\(201, 182, 255, 0\.12\), rgba\(201, 182, 255, 0\.03\)\)/, "the gradient tone");
+  assert.match(banner, /linear-gradient\(90deg, color-mix\(in srgb, var\(--waiting\) 12%, transparent\), color-mix\(in srgb, var\(--waiting\) 3%, transparent\)\)/, "the gradient tone");
   assert.match(banner, /border-bottom: 1px solid var\(--waiting-line\)/);
   assert.match(banner, /box-shadow: inset 3px 0 0 var\(--waiting\)/, "a 3 px accent bar inside the strip");
   assert.match(s, /\.banner \.reply \{[^}]*border-radius: var\(--r-full\)/, "the pill Responder");

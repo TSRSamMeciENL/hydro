@@ -7,6 +7,9 @@
   import Shortcuts from "./Shortcuts.svelte";
   import AgentIcon from "./AgentIcon.svelte";
   import Icon from "./Icon.svelte";
+  // The accent colors (odd/tasks/accent-color.md S1, S2, S7) are this device's own, so the picker is not lazy like
+  // the remote sections: it is part of Ajustes' own chunk and shown on desktop General and on the phone's page.
+  import AccentPicker from "./AccentPicker.svelte";
 
   /** General (panels, connection) and, for the owner on desktop, Devices; a large modal on desktop, a page on phones
    * (artboard design/hydro-compact/03 screen 9: this phone, then the machine the preference is saved on). */
@@ -185,6 +188,8 @@
           <span class="pl"><b>Archivos ignorados</b><span>{showIgnored ? "Se muestran en el árbol de Archivos" : "Ocultos, como dice .gitignore"}{prefError ? ` — ${prefError}` : ""}</span></span>
           <button class="switch" role="switch" aria-checked={showIgnored} aria-label="Mostrar los archivos ignorados" disabled={!token} onclick={toggleIgnored}></button>
         </div>
+        <AccentPicker role="primary" />
+        <AccentPicker role="secondary" />
       </div>
       <!-- A paired device's browser can subscribe to the notifications hydrod already pushes (browser-phone T4); the
            owner token cannot, and the section says so instead of failing. Never inside either Tauri app. -->
@@ -226,6 +231,8 @@
       {/if}
     {:else}
       <div class="sbody">
+      <AccentPicker role="primary" />
+      <AccentPicker role="secondary" />
       <div class="setting">
         <span class="text"><b>Paneles laterales</b><span>{panels}, guardados en este dispositivo</span></span>
         <button class="btn outlined sm" onclick={onreset}>Restablecer tamaños</button>
