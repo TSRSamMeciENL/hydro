@@ -16,7 +16,7 @@ and a browser never tells a page a file's path. Branch `feat/drop-files`.
 - T1 (S1, S2) inline: `attachments.rs` accepts any file (`sanitize` keeps a safe extension, falls back to
   `image.<ext>`/`file.<ext>`/`file`; messages say "archivo"); `attach.ts` `typeDropped`; `consoleClipboard.ts`
   `attachDropped`; `Terminal.svelte` dragover/drop; `App.svelte` stops page-level file drops; api-contract and
-  modules.md. Commit: (pending).
+  modules.md. Commit: 5b6b7d8.
 
 ## Log
 
@@ -24,3 +24,8 @@ and a browser never tells a page a file's path. Branch `feat/drop-files`.
   te pase, en vez de copiar el nombre completo con direcctorio" / "puedes corregir lo de arrastrar por favor".
 - L2 Decision (ask_user_question): "Subir cualquier archivo y escribir la ruta de la copia". The real path is out of
   reach in a browser; only the desktop app (Tauri) has it.
+- L3 T1 evidence: `cargo test -p hydrod --test attachments --test wsl` 14 + 7 passed (RED first), `--lib attachments` 2
+  passed; `ui` `npm test` 959/959; `svelte-check` 0/0; first-load JS 122.706 KiB of 145.20; Chrome against a scratch
+  daemon: two files dropped on the console were stored and their paths typed, a drop on the page opened nothing. The
+  independent verifier was unavailable (its provider's auth failed); the desktop app cannot double-type, since Tauri
+  takes file drops natively (`apps/desktop/src-tauri/src/lib.rs:98`) and WebView2 then fires no HTML file drop.
