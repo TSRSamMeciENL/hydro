@@ -1,7 +1,8 @@
-// Images handed to the agent of a console from the phone; loaded only when the key bar's attach button is used.
+// Files handed to the agent of a console: images from the phone's attach button or a paste, and any file dropped on a
+// console in a browser (drop-files); loaded only when one of them is used.
 
 /**
- * Uploads one image for a console; hydrod keeps it outside the project and answers with its path on the PC, plus its
+ * Uploads one file for a console (an image, or anything dropped in a browser); hydrod keeps it outside the project and answers with its path on the PC, plus its
  * `/mnt/<drive>/…` path when the console runs WSL, which is the one to type there. `origin` and `credentials` are the
  * machine's (api.ts `remote`/`credentials`): this module imports nothing, so it loads alone.
  */
@@ -22,6 +23,15 @@ export async function attachImage(token: string, consoleId: string, file: File, 
 /** The path as one prompt argument, followed by a space so the user can keep typing; never Enter. */
 export function promptPath(path: string): string {
   return /\s/.test(path) ? `"${path}" ` : `${path} `;
+}
+
+/**
+ * Files dropped on a console in a browser, which never tells a page where a file lives: each one is uploaded to the
+ * console's machine (`upload`, attachImage) and the copy's path typed as its own argument, in order. A failed upload
+ * stops there with its error; the paths already typed stay.
+ */
+export async function typeDropped(files: readonly File[], upload: (file: File) => Promise<string>, type: (data: string) => void) {
+  for (const file of files) type(promptPath(await upload(file)));
 }
 
 /**

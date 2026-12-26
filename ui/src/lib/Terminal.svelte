@@ -101,6 +101,13 @@
       .catch((err) => note(`no se pudo adjuntar la imagen: ${(err as Error).message}`));
   }
 
+  /** Uploads files dropped on the console and types the copies' paths (drop-files S1); loads only on a drop. */
+  function attachDrop(files: File[]) {
+    import("./consoleClipboard")
+      .then((c) => c.attachDropped(files, token, consoleId, remote(token), credentials(token), sendKey))
+      .catch((err) => note(`no se pudo adjuntar el archivo: ${(err as Error).message}`));
+  }
+
   /** A grey line of Hydro's own in the terminal; the shell never sees it. */
   function note(text: string) {
     term?.write(`\r\n\x1b[90m[${text}]\x1b[0m\r\n`);
@@ -152,6 +159,24 @@
       void attach(Array.from(data.files));
     };
     host.addEventListener("paste", onPaste, true);
+    // A file dragged onto the console in a browser (drop-files S1, S2): the browser would open it in place of Hydro and
+    // never tells the page its path, so it is uploaded and the copy's path typed. The desktop app never gets here: its
+    // shell takes file drops natively and types the real paths (App.svelte `__hydroDrop`). Dragged text stays xterm's.
+    const onDragOver = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    };
+    const onDrop = (e: DragEvent) => {
+      const files = e.dataTransfer?.types.includes("Files") ? Array.from(e.dataTransfer.files) : [];
+      if (!files.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      term.focus();
+      void attachDrop(files);
+    };
+    host.addEventListener("dragover", onDragOver);
+    host.addEventListener("drop", onDrop);
     // Selecting with the mouse copies, as in Windows Terminal; xterm settles the selection on the same mouseup, so the
     // copy runs right after it. Phones copy from the long press sheet instead.
     const onMouseUp = () => setTimeout(copy);
@@ -322,6 +347,8 @@
       clearTimeout(retry);
       observer.disconnect();
       host.removeEventListener("paste", onPaste, true);
+      host.removeEventListener("dragover", onDragOver);
+      host.removeEventListener("drop", onDrop);
       host.removeEventListener("mouseup", onMouseUp);
       document.removeEventListener("visibilitychange", onShown);
       window.removeEventListener("hydro:accent", onAccent);

@@ -1,6 +1,6 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { attachImage, dropText, promptPath } from "../src/lib/attach.ts";
+import { attachImage, dropText, promptPath, typeDropped } from "../src/lib/attach.ts";
 
 test("files dropped on a console become their full paths, one argument each, separated by spaces, never Enter", () => {
   assert.equal(dropText(["C:\\proj\\README.md"]), "C:\\proj\\README.md ");
@@ -59,4 +59,29 @@ test("attachImage rejects with the daemon's error text", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response('{"error":"only images can be attached (png, jpg, gif, webp)"}', { status: 400, statusText: "Bad Request" }));
   await assert.rejects(attachImage("tok", "c1", new File(["x"], "a.txt")), { message: "only images can be attached (png, jpg, gif, webp)" });
   void mock;
+});
+
+test("dropped files are uploaded one by one and each copy's path typed as its own argument, never Enter (drop-files S1)", async () => {
+  const uploaded: string[] = [];
+  let typed = "";
+  const upload = async (f: File) => {
+    uploaded.push(f.name);
+    return `/home/ana/.local/share/hydro/attachments/c1/ab-${f.name}`;
+  };
+  await typeDropped([new File(["x"], "notes.txt"), new File(["y"], "my report.pdf")], upload, (d) => (typed += d));
+  assert.deepEqual(uploaded, ["notes.txt", "my report.pdf"]);
+  assert.equal(typed, '/home/ana/.local/share/hydro/attachments/c1/ab-notes.txt "/home/ana/.local/share/hydro/attachments/c1/ab-my report.pdf" ');
+  assert.ok(!typed.includes("\r"));
+});
+
+test("a failed upload stops the drop with the daemon's error and types nothing for it (drop-files S1)", async () => {
+  let typed = "";
+  const upload = async (f: File) => {
+    if (f.name === "big.iso") throw new Error("archivo demasiado grande (máximo 20 MiB)");
+    return `/x/ab-${f.name}`;
+  };
+  await assert.rejects(typeDropped([new File(["x"], "a.txt"), new File(["y"], "big.iso"), new File(["z"], "c.txt")], upload, (d) => (typed += d)), {
+    message: "archivo demasiado grande (máximo 20 MiB)",
+  });
+  assert.equal(typed, "/x/ab-a.txt ", "the files before it were typed; none after it");
 });

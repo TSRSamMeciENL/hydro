@@ -1,4 +1,4 @@
-//! `POST /api/consoles/{id}/attachments`: an image from the phone stored under `<state>/attachments/<console>`,
+//! `POST /api/consoles/{id}/attachments`: an image from the phone, or any file dropped on a console in a browser, stored under `<state>/attachments/<console>`,
 //! outside the project, so the agent in the console can read it by its absolute path.
 
 mod common;
@@ -11,7 +11,6 @@ use reqwest::multipart::{Form, Part};
 use serde_json::json;
 
 const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 3];
-const ONLY_IMAGES: &str = "solo se pueden adjuntar imágenes (png, jpg, gif, webp)";
 
 struct Setup {
     _d: tempfile::TempDir,
@@ -114,10 +113,29 @@ async fn two_attachments_with_the_same_name_do_not_overwrite_each_other() {
 }
 
 #[tokio::test]
-async fn files_that_are_not_images_are_rejected_and_nothing_is_written() {
+async fn any_file_is_stored_under_a_safe_name_that_keeps_its_extension() {
+    // A file dropped on a console in a browser (no path of its own) is uploaded whatever its type (drop-files S1).
     let s = setup().await;
-    for name in ["notes.txt", "shot.png.exe", "png", "shot.", "shot.svg", ""] {
-        assert_error(attach(&s, image(name, PNG)).await, 400, ONLY_IMAGES).await;
+    let cases = [
+        ("notes.txt", "-notes.txt"),
+        ("shot.png.exe", "-shot.png.exe"),
+        ("report.PDF", "-report.PDF"),
+        ("archive.tar.gz", "-archive.tar.gz"),
+        ("Makefile", "-Makefile"),
+        ("png", "-png"),
+        ("shot.", "-shot"),
+        ("shot.svg", "-shot.svg"),
+        ("con.txt", "-file.txt"),
+        ("nul", "-file"),
+        ("a;b`$(x).log", "-ab(x).log"),
+        ("", "-file"),
+    ];
+    for (name, suffix) in cases {
+        let res = attach(&s, image(name, b"data")).await;
+        assert_eq!(res.status(), 201, "{name:?}");
+        let att: Attachment = res.json().await.unwrap();
+        assert!(att.name.ends_with(suffix) && att.name.len() == 9 + suffix.len() - 1, "{name:?} -> {}", att.name);
+        assert_eq!(std::fs::read(&att.path).unwrap(), b"data");
     }
     let res = s
         .srv
@@ -126,8 +144,11 @@ async fn files_that_are_not_images_are_rejected_and_nothing_is_written() {
         .send()
         .await
         .unwrap();
-    assert_error(res, 400, ONLY_IMAGES).await;
-    assert!(files_under(&attachments(&s)).is_empty());
+    assert_eq!(res.status(), 201);
+    let att: Attachment = res.json().await.unwrap();
+    assert!(att.name.ends_with("-file"), "{}", att.name);
+    assert_eq!(files_under(&attachments(&s)).len(), cases.len() + 1);
+    assert!(files_under(&s.root).is_empty());
 }
 
 #[tokio::test]
@@ -207,12 +228,12 @@ async fn a_paired_device_can_attach() {
 async fn exactly_one_part_named_file_is_accepted() {
     let s = setup().await;
     let none = Form::new().text("note", "hello");
-    assert_error(attach(&s, none).await, 400, "adjunta una imagen en una parte llamada \"file\"").await;
-    assert_error(attach(&s, Form::new()).await, 400, "adjunta una imagen en una parte llamada \"file\"").await;
+    assert_error(attach(&s, none).await, 400, "adjunta un archivo en una parte llamada \"file\"").await;
+    assert_error(attach(&s, Form::new()).await, 400, "adjunta un archivo en una parte llamada \"file\"").await;
     let two = image("a.png", PNG).part("file", Part::bytes(PNG.to_vec()).file_name("b.png"));
-    assert_error(attach(&s, two).await, 400, "adjunta una imagen a la vez").await;
+    assert_error(attach(&s, two).await, 400, "adjunta un archivo a la vez").await;
     let extra = image("a.png", PNG).text("note", "hello");
-    assert_error(attach(&s, extra).await, 400, "adjunta una imagen a la vez").await;
+    assert_error(attach(&s, extra).await, 400, "adjunta un archivo a la vez").await;
     let res = s
         .srv
         .post(&format!("/api/consoles/{}/attachments", s.console))
@@ -225,10 +246,10 @@ async fn exactly_one_part_named_file_is_accepted() {
 }
 
 #[tokio::test]
-async fn images_over_20_mib_are_rejected_and_nothing_is_written() {
+async fn files_over_20_mib_are_rejected_and_nothing_is_written() {
     let s = setup().await;
     let big = vec![7u8; 20 * 1024 * 1024 + 1];
-    assert_error(attach(&s, image("big.png", &big)).await, 413, "imagen demasiado grande (máximo 20 MiB)").await;
+    assert_error(attach(&s, image("big.png", &big)).await, 413, "archivo demasiado grande (máximo 20 MiB)").await;
     assert!(files_under(&attachments(&s)).is_empty());
 }
 

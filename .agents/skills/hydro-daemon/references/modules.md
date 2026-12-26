@@ -662,9 +662,11 @@ you rely on one.
 
 ## attachments.rs
 
-- `POST /api/consoles/{id}/attachments`: the phone hands the agent an image. One `file` part, image extensions only,
-  `LIMIT` 20 MiB; written to a temp name then renamed into `<state>/attachments/<console>/<8 hex>-<name>`; names keep
-  the base name, lose control/reserved characters, whitespace becomes `_`, device names fall back to `image.<ext>`.
+- `POST /api/consoles/{id}/attachments`: the phone hands the agent an image, or a browser a file dropped on a console
+  (it gives the page no path; `odd/tasks/drop-files.md`). One `file` part, any type, `LIMIT` 20 MiB; written to a temp
+  name then renamed into `<state>/attachments/<console>/<8 hex>-<name>`; names keep the base name and its extension
+  (ASCII letters/digits, ≤ 16), lose control/reserved characters, whitespace becomes `_`; a device name or nothing left
+  falls back to `image.<ext>` (image types), `file.<ext>` or `file`.
 - Each attach prunes files older than 7 days; `forget(console)` runs on console and space delete. Audits
   `file.attached` with `{console_id, size}` only.
 - `wsl_path` = `wsl::mnt_path(path)` when `runs_wsl`: the console was started as WSL, or a `wsl.exe` runs in its
