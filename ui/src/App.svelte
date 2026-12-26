@@ -1079,7 +1079,14 @@
     const onVisibility = () => (pageVisible = document.visibilityState === "visible");
     const onFocus = () => (pageFocused = true);
     const onBlur = () => (pageFocused = false);
+    // A file dropped anywhere but a console (which uploads it, Terminal.svelte) must not make the browser open it in
+    // place of Hydro (drop-files S2). The desktop app's shell takes file drops itself.
+    const keepPage = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+    };
     window.addEventListener("resize", onResize);
+    window.addEventListener("dragover", keepPage);
+    window.addEventListener("drop", keepPage);
     window.addEventListener("popstate", onPopState);
     window.addEventListener("hashchange", openFromHash);
     document.addEventListener("visibilitychange", onVisibility);
@@ -1089,6 +1096,8 @@
       delete w.__hydroDrop;
       clearInterval(clock);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("dragover", keepPage);
+      window.removeEventListener("drop", keepPage);
       window.removeEventListener("popstate", onPopState);
       window.removeEventListener("hashchange", openFromHash);
       document.removeEventListener("visibilitychange", onVisibility);

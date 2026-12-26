@@ -1,5 +1,6 @@
-//! Images attached to a console (screenshots from the phone): stored under `<state>/attachments/<console>`, never in
-//! the project, so the agent in the console can read them by their absolute path.
+//! Files attached to a console (screenshots from the phone, any file dropped on a console in a browser, which hands
+//! the page no path of its own): stored under `<state>/attachments/<console>`, never in the project, so the agent in
+//! the console can read them by their absolute path.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -21,18 +22,17 @@ pub const LIMIT: usize = 20 * 1024 * 1024;
 /// Attachments older than this are deleted on the next attach.
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
 const DIR: &str = "attachments";
-const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+/// Image types: a name with nothing usable left becomes `image.<ext>` for them, `file.<ext>` for anything else.
+const IMAGES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+/// Longest extension kept, in characters; a longer "extension" is part of the name.
+const EXT_MAX: usize = 16;
 const TEMP_SUFFIX: &str = ".hydro-upload";
 /// Longest kept original name, in characters, extension included.
 const NAME_MAX: usize = 100;
 
-fn not_an_image() -> ApiErr {
-    ApiErr(StatusCode::BAD_REQUEST, "solo se pueden adjuntar imágenes (png, jpg, gif, webp)".into())
-}
-
 fn bad_body(e: MultipartError) -> ApiErr {
     if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "imagen demasiado grande (máximo 20 MiB)".into())
+        ApiErr(StatusCode::PAYLOAD_TOO_LARGE, "archivo demasiado grande (máximo 20 MiB)".into())
     } else {
         ApiErr(StatusCode::BAD_REQUEST, e.body_text())
     }
@@ -42,17 +42,11 @@ fn folder(d: &Daemon, console: Uuid) -> PathBuf {
     d.inner.state_dir.join(DIR).join(console.to_string())
 }
 
-/// The lowercase extension of `name` when it is an accepted image type.
-fn image_extension(name: &str) -> Option<String> {
-    let (_, ext) = name.rsplit_once('.')?;
-    let ext = ext.to_ascii_lowercase();
-    EXTENSIONS.contains(&ext.as_str()).then_some(ext)
-}
-
 /// The base name of a client file name, reduced to ASCII letters, digits and `._-()`, because the path is typed into
 /// a shell prompt: no separators, drives, streams, shell syntax (`& ; $ % ^ !` …), bidi or other controls; whitespace
-/// becomes `_`; no leading or trailing dots and no device names; `image.<ext>` when nothing usable is left.
-fn sanitize(name: &str, ext: &str) -> String {
+/// becomes `_`; no leading or trailing dots and no device names. Its extension (after the last dot, ASCII letters and
+/// digits, at most `EXT_MAX`) is kept; `image.<ext>`, `file.<ext>` or `file` when nothing usable is left.
+fn sanitize(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let kept: String = base
         .chars()
@@ -63,14 +57,22 @@ fn sanitize(name: &str, ext: &str) -> String {
             _ => None,
         })
         .collect();
+    // Read before the dots are trimmed, so `..png` is an extension with no name (`image.png`), not a file named `png`.
+    let ext = kept
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .filter(|ext| !ext.is_empty() && ext.len() <= EXT_MAX && ext.chars().all(|c| c.is_ascii_alphanumeric()));
     let kept = kept.trim_matches(['.', '_']);
+    let suffix = ext.filter(|_| kept.contains('.')).map(|e| format!(".{e}")).unwrap_or_default();
     let stem = kept.split('.').next().unwrap_or("").to_ascii_lowercase();
-    let suffix = format!(".{ext}");
-    let usable = kept.len() > suffix.len()
-        && kept.to_ascii_lowercase().ends_with(&suffix)
-        && !crate::files::RESERVED.contains(&stem.as_str());
+    let only_ext = ext.is_some() && suffix.is_empty();
+    let usable = !only_ext && !stem.is_empty() && !crate::files::RESERVED.contains(&stem.as_str());
     if !usable {
-        return format!("image.{ext}");
+        return match ext.map(str::to_ascii_lowercase) {
+            Some(e) if IMAGES.contains(&e.as_str()) => format!("image.{e}"),
+            Some(e) => format!("file.{e}"),
+            None => "file".into(),
+        };
     }
     let count = kept.chars().count();
     if count <= NAME_MAX {
@@ -113,7 +115,7 @@ pub async fn attach(
 ) -> Result<(StatusCode, Json<Attachment>), ApiErr> {
     let running = d.console(console).ok_or_else(|| ApiErr::not_found("consola no encontrada"))?;
     let mut multipart = multipart.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.body_text()))?;
-    let one_part = || ApiErr(StatusCode::BAD_REQUEST, "adjunta una imagen en una parte llamada \"file\"".into());
+    let one_part = || ApiErr(StatusCode::BAD_REQUEST, "adjunta un archivo en una parte llamada \"file\"".into());
     // A body without any part does not even parse: it is a missing part too.
     let first = multipart.next_field().await.map_err(|e| match e.status() {
         StatusCode::PAYLOAD_TOO_LARGE => bad_body(e),
@@ -124,21 +126,20 @@ pub async fn attach(
         return Err(one_part());
     }
     let original = field.file_name().unwrap_or_default().to_string();
-    let ext = image_extension(&original).ok_or_else(not_an_image)?;
 
     let root = d.inner.state_dir.join(DIR);
     tokio::task::spawn_blocking(move || prune(&root, SystemTime::now())).await.map_err(ApiErr::internal)?;
 
     let dir = folder(&d, console);
     tokio::fs::create_dir_all(&dir).await.map_err(ApiErr::internal)?;
-    let name = format!("{}-{}", &Uuid::new_v4().simple().to_string()[..8], sanitize(&original, &ext));
+    let name = format!("{}-{}", &Uuid::new_v4().simple().to_string()[..8], sanitize(&original));
     let target = std::path::absolute(dir.join(&name)).map_err(ApiErr::internal)?;
     let temp = dir.join(format!(".{}{TEMP_SUFFIX}", Uuid::new_v4().simple()));
     // Written to a temp name first, so a failed or rejected upload leaves nothing behind.
     let written = match write(field, &temp).await {
         Ok(size) => match multipart.next_field().await {
             Ok(None) => tokio::fs::rename(&temp, &target).await.map(|()| size).map_err(ApiErr::internal),
-            Ok(Some(_)) => Err(ApiErr(StatusCode::BAD_REQUEST, "adjunta una imagen a la vez".into())),
+            Ok(Some(_)) => Err(ApiErr(StatusCode::BAD_REQUEST, "adjunta un archivo a la vez".into())),
             Err(e) => Err(bad_body(e)),
         },
         Err(e) => Err(e),
@@ -186,16 +187,16 @@ mod tests {
     #[test]
     fn control_characters_are_dropped() {
         // HTTP headers cannot carry most of them, so they never reach the daemon in a part's file name.
-        assert_eq!(sanitize("ctl\u{1}\u{7f}.webp", "webp"), "ctl.webp");
-        assert_eq!(sanitize("tab\tname.png", "png"), "tabname.png");
+        assert_eq!(sanitize("ctl\u{1}\u{7f}.webp"), "ctl.webp");
+        assert_eq!(sanitize("tab\tname.png"), "tabname.png");
     }
 
     #[test]
     fn long_names_are_cut_keeping_the_extension() {
-        let name = sanitize(&format!("{}.png", "a".repeat(300)), "png");
+        let name = sanitize(&format!("{}.png", "a".repeat(300)));
         assert_eq!(name.chars().count(), NAME_MAX);
         assert!(name.ends_with(".png"));
-        let name = sanitize(&format!("{}.PNG", "b".repeat(300)), "png");
+        let name = sanitize(&format!("{}.PNG", "b".repeat(300)));
         assert_eq!(name.chars().count(), NAME_MAX);
         assert!(name.ends_with(".PNG"));
     }
